@@ -1,0 +1,85 @@
+# pi-term
+
+An always-on personal assistant built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). The agent runs in a Cloudflare Durable Object and keeps its state in the object's SQLite. Your Mac connects to it as a **runner**: the agent's `read`/`write`/`edit`/`bash` tools execute there, and ChatGPT-subscription models (`openai-codex/*`) are relayed through the Mac's own `pi` login, so those OAuth tokens never leave it.
+
+## Layout
+
+- `src/index.ts`: Worker entry. Checks the bearer token and routes to the `AgentDO` named by `?agent=` (default `root`).
+- `src/agent-do.ts`: `AgentDO`. Opens the harness on DO SQLite and uses alarms to keep runs alive and resume them after eviction.
+- `src/storage/do-sqlite.ts`: the `SqliteDatabase` adapter over `ctx.storage`. It passes pi-durable's storage conformance suite.
+- `src/runner/protocol.ts`: the runner wire protocol (JSON frames over one WebSocket), shared by both sides.
+- `src/runner/remote-env.ts`: `RemoteExecutionEnv` (an `ExecutionEnv` whose files and processes live on the runner) and `RunnerLink` (call correlation, plus a liveness watchdog that fails in-flight calls when the Mac goes silent).
+- `src/runner/relay-provider.ts`: a pi-ai provider whose requests stream through the runner.
+- `runner/`: the Mac side. `main.ts` (connection, heartbeat, reconnect, single-instance lock), `server.ts` (serves calls with `NodeExecutionEnv` and model requests with pi's `ModelRuntime`), and `install.sh`/`uninstall.sh` (launchd).
+
+## Memory (OptChat)
+
+The root conversation is one endless chat with the memory design from [OptChat](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) (`src/memory/`):
+
+- **Log**: every message (`user`, the agent's replies `talk`, its tool calls `tool`, their results `echo`) is derived from the pi-durable transcript into the agent's SQLite (`optchat_messages`). Thinking is never logged. Tool results are capped at 30k characters, and `zoom` results are recorded only as a note.
+- **Tree**: a background compactor (DeepSeek Flash; 8 jobs at once) builds a binary tree of ≤512-byte summaries (`optchat_nodes`), messages in order, merges alongside. A short message is its own line, word for word.
+- **View**: up to 128 KB of summary lines tiling the whole chat, recent ones fine-grained, older ones coarser. It is folded incrementally (append, then merge the most due pair), so consecutive views share their start and stay prompt-cached.
+- **Turns**: a `beforeRequest` hook rewrites every model request to `[system] [view of everything before this run] [the run]`. Earlier turns are never resent raw. The view is rendered once per run and reused for every step of the run. Before a run starts it waits (up to 90s) until every line is summarized. The agent opens lines with `zoom(id, n)` and gets timestamps with `date(id)`.
+- pi-durable's own compaction is off. Memory started fresh on 2026-10-05 (earlier test chatter stays in the transcript, outside memory).
+
+Inspect it with `GET /memory?view`. `POST /memory/rebuild` re-derives the log from the transcript and summarizes it again (after changing the log mapping or the compactor prompt).
+
+## Clients
+
+- **Web app**: open the Worker URL on any device (on a phone, "Add to Home Screen"). It shows the conversation live: answers stream in, commands running on your Mac stream their output, and while the agent works you can **Steer** (fold a message into the current task), **Queue** (send after it), or **Stop**. The header shows whether your Mac is online and lets you switch model. Messages sent while disconnected are delivered on reconnect, exactly once.
+- **`pt` CLI** (`npm run pt --`, or `npm link` for a global `pt`):
+  - `pt`: attach. Prints recent history, streams new activity as plain append-only text (scrollback stays usable), and sends what you type. Plain lines steer while the agent works. Also `/queue`, `/stop`, `/model <provider/id>`, `/status`, `/quit`.
+  - `pt send <message>`: one message; streams the run, exits when it ends.
+  - `pt status`, `pt runner-token <id>`, `pt revoke-runner <id>`.
+
+Both speak the same WebSocket protocol (`/client`, `src/clients.ts`) and share one reducer (`public/app/state.js`). It turns the agent's snapshot plus event batches into a transcript.
+
+## Auth
+
+- **People and the CLI**: Cloudflare Access in front of the whole hostname. The Worker also verifies the Access JWT itself (`src/auth.ts`: signature, audience, issuer, expiry), so anything that reaches it without passing Access is refused. Set up with `ALLOW_EMAIL=you@example.com node scripts/setup-access.ts`. It creates the app (email one-time PIN, only your address), a service token for `pt` (saved to `~/.config/pi-term/access-service-token.json`), and a bypass for `/runner`, then stores `ACCESS_TEAM_DOMAIN`/`ACCESS_AUD` as Worker secrets. Before that, a bearer token (`PI_TERM_TOKEN`, `~/.config/pi-term/token`) is used instead. It stops working once Access is configured.
+- **Runners**: each machine has its own credential (`pt runner-token <id>` mints it into `~/.config/pi-term/runner-token`). Only its hash is stored. `pt revoke-runner <id>` revokes it and disconnects the runner at once.
+
+## Runner
+
+```bash
+./runner/install.sh       # launchd agent: starts at login, restarts on crash; logs in ~/Library/Logs/pi-term-runner.log
+./runner/uninstall.sh
+npm run runner            # or run it in the foreground (exits if the launchd one is already running)
+```
+
+The runner connects outbound only, so it needs no open ports. It sends a heartbeat every 25s. If the cloud hears nothing for 70s (typically because the Mac went to sleep), it treats the Mac as offline: in-flight tool calls fail with a clear error, and the system prompt tells the model the Mac is offline. On wake, the runner notices the dead socket and reconnects.
+
+The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
+
+## HTTP API
+
+Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
+
+| Route | |
+|---|---|
+| `POST /submit` `{text, requestId?, steer?}` | Durably admit input. Returns `{submissionId}`. Retrying with the same `requestId` returns the same submission. |
+| `GET /wait?submission=<id>` | Resolves when the submission settles. |
+| `GET /context` | The model context of the next request. |
+| `GET /inspect` | Unfinished tasks and submissions. |
+| `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai-codex","modelId":"gpt-6-sol"}`. |
+| `GET /runners` | Connected runners, the models they relay, and their last heartbeat. |
+| `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
+| `GET /client` | WebSocket upgrade for a live client. |
+| `POST/GET/DELETE /runner-tokens` | Mint, list, or revoke runner credentials. |
+| `GET /whoami` | Who the request authenticated as. |
+
+## Develop
+
+```bash
+npm test          # workerd tests (storage, crash/resume, auth, runner, relay) + Node runner tests
+npm run typecheck
+DEEPSEEK_API_KEY=... PI_TERM_TOKEN=dev CLOUDFLARE_INCLUDE_PROCESS_ENV=true npm run dev
+```
+
+## Deploy
+
+```bash
+npx wrangler deploy
+npx wrangler secret put DEEPSEEK_API_KEY
+npx wrangler secret put PI_TERM_TOKEN   # the Worker returns 401 for everything without it
+```

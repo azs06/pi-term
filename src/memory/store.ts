@@ -1,0 +1,175 @@
+import type { LogKind, LogMessage } from "./log.ts";
+import { bytes, type Part, type TreeReader } from "./view.ts";
+
+/**
+ * OptChat storage in the AgentDO's SQLite, beside (not inside) pi-durable's tables. The log and tree are append-only
+ * (spec §2: never edit or delete). Writes are synchronous DO SQL, so each batch commits atomically with its bookkeeping.
+ */
+
+export type StoredMessage = { readonly i: number; readonly kind: LogKind; readonly text: string; readonly date: number; readonly entry: number };
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS optchat_messages (i INTEGER PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, size INTEGER NOT NULL, date INTEGER NOT NULL, entry INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS optchat_nodes (l INTEGER NOT NULL, i INTEGER NOT NULL, text TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (l, i));
+CREATE TABLE IF NOT EXISTS optchat_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS optchat_runs (run INTEGER PRIMARY KEY, view TEXT NOT NULL);
+`;
+
+/** Node texts kept in memory at most; the view and the nodes the compactor is merging are the hot set. */
+const NODE_CACHE = 4096;
+
+/** One bit per node of a level: which nodes are built. About 2 bits per message in all, so memory stays small. */
+class Bits {
+	private bits = new Uint8Array(64);
+
+	has(i: number): boolean {
+		return i >> 3 < this.bits.length && (this.bits[i >> 3] & (1 << (i & 7))) !== 0;
+	}
+
+	set(i: number): void {
+		if (i >> 3 >= this.bits.length) {
+			const grown = new Uint8Array(Math.max(this.bits.length * 2, (i >> 3) + 1));
+			grown.set(this.bits);
+			this.bits = grown;
+		}
+		this.bits[i >> 3] |= 1 << (i & 7);
+	}
+}
+
+export class MemoryStore implements TreeReader {
+	/** Which nodes are built, per level. Texts stay in SQLite; only the recently used ones are cached. */
+	private built: Bits[] = [];
+	/** Per level, the lowest node index not built yet: everything before it is built. */
+	private lowest: number[] = [];
+	/** Recently read node texts by `l:i`, least recently used first. */
+	private readonly cache = new Map<string, string>();
+	private messageCount: number;
+
+	constructor(private readonly storage: DurableObjectStorage) {
+		storage.sql.exec(SCHEMA);
+		for (const row of storage.sql.exec<{ l: number; i: number }>("SELECT l, i FROM optchat_nodes")) this.mark(row.l, row.i);
+		this.messageCount = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM optchat_messages").one().n;
+	}
+
+	get total(): number {
+		return this.messageCount;
+	}
+
+	has(l: number, i: number): boolean {
+		return this.built[l]?.has(i) ?? false;
+	}
+
+	/** The lowest unbuilt node index at level `l`; no node below it needs building. */
+	firstUnbuiltAt(l: number): number {
+		return this.lowest[l] ?? 0;
+	}
+
+	text(l: number, i: number): string | undefined {
+		if (!this.has(l, i)) return undefined;
+		const key = `${l}:${i}`;
+		let text = this.cache.get(key);
+		if (text !== undefined) {
+			this.cache.delete(key);
+		} else {
+			const row = this.storage.sql.exec<{ text: string }>("SELECT text FROM optchat_nodes WHERE l = ? AND i = ?", l, i).next();
+			if (row.done) return undefined;
+			text = row.value.text;
+			if (this.cache.size >= NODE_CACHE) this.cache.delete(this.cache.keys().next().value!);
+		}
+		this.cache.set(key, text);
+		return text;
+	}
+
+	private mark(l: number, i: number): void {
+		while (this.built.length <= l) {
+			this.built.push(new Bits());
+			this.lowest.push(0);
+		}
+		this.built[l].set(i);
+		while (this.built[l].has(this.lowest[l])) this.lowest[l]++;
+	}
+
+	message(i: number): StoredMessage | undefined {
+		const row = this.storage.sql.exec<StoredMessage>("SELECT i, kind, text, date, entry FROM optchat_messages WHERE i = ?", i).next();
+		return row.done ? undefined : row.value;
+	}
+
+	/** First log index whose message came from entry `entry` or later; `total` if none. */
+	firstIndexFromEntry(entry: number): number {
+		const row = this.storage.sql.exec<{ i: number | null }>("SELECT MIN(i) AS i FROM optchat_messages WHERE entry >= ?", entry).one();
+		return row.i ?? this.messageCount;
+	}
+
+	/** Append messages and record the last entry they came from, atomically. Returns the new messages' indexes. */
+	appendMessages(batch: readonly { message: LogMessage; entry: number; date: number }[], lastEntry: number): number[] {
+		const indexes: number[] = [];
+		this.storage.transactionSync(() => {
+			for (const { message, entry, date } of batch) {
+				const i = this.messageCount + indexes.length;
+				this.storage.sql.exec(
+					"INSERT INTO optchat_messages (i, kind, text, size, date, entry) VALUES (?, ?, ?, ?, ?, ?)",
+					i,
+					message.kind,
+					message.text,
+					bytes(`${message.kind}: ${message.text}`),
+					date,
+					entry,
+				);
+				indexes.push(i);
+			}
+			this.setMeta("last_entry", String(lastEntry));
+		});
+		this.messageCount += indexes.length;
+		return indexes;
+	}
+
+	/** Drop the log, tree, and views (the transcript, their source, is untouched) and restart the log after `fromEntry`. */
+	reset(fromEntry: number): void {
+		this.storage.transactionSync(() => {
+			this.storage.sql.exec("DELETE FROM optchat_messages");
+			this.storage.sql.exec("DELETE FROM optchat_nodes");
+			this.storage.sql.exec("DELETE FROM optchat_runs");
+			this.storage.sql.exec("DELETE FROM optchat_meta WHERE key IN ('view', 'last_entry')");
+			this.setMeta("last_entry", String(fromEntry));
+		});
+		this.built = [];
+		this.lowest = [];
+		this.cache.clear();
+		this.messageCount = 0;
+	}
+
+	putNode(l: number, i: number, text: string): void {
+		this.storage.sql.exec("INSERT OR REPLACE INTO optchat_nodes (l, i, text, size) VALUES (?, ?, ?, ?)", l, i, text, bytes(text));
+		this.mark(l, i);
+		this.cache.delete(`${l}:${i}`); // drop a stale copy if the text was replaced
+	}
+
+	meta(key: string): string | undefined {
+		const row = this.storage.sql.exec<{ value: string }>("SELECT value FROM optchat_meta WHERE key = ?", key).next();
+		return row.done ? undefined : row.value.value;
+	}
+
+	setMeta(key: string, value: string): void {
+		this.storage.sql.exec("INSERT OR REPLACE INTO optchat_meta (key, value) VALUES (?, ?)", key, value);
+	}
+
+	view(): Part[] | undefined {
+		const stored = this.meta("view");
+		return stored === undefined ? undefined : (JSON.parse(stored) as [number, number][]).map(([l, i]) => ({ l, i }));
+	}
+
+	setView(view: readonly Part[]): void {
+		this.setMeta("view", JSON.stringify(view.map((part) => [part.l, part.i])));
+	}
+
+	runView(run: number): string | undefined {
+		const row = this.storage.sql.exec<{ view: string }>("SELECT view FROM optchat_runs WHERE run = ?", run).next();
+		return row.done ? undefined : row.value.view;
+	}
+
+	/** Remember the view a run was shown (every step of the run reuses it, for caching); only recent runs are kept. */
+	setRunView(run: number, view: string): void {
+		this.storage.sql.exec("INSERT OR IGNORE INTO optchat_runs (run, view) VALUES (?, ?)", run, view);
+		this.storage.sql.exec("DELETE FROM optchat_runs WHERE run NOT IN (SELECT run FROM optchat_runs ORDER BY run DESC LIMIT 20)");
+	}
+}

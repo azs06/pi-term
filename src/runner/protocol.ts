@@ -1,0 +1,149 @@
+/**
+ * Wire protocol between the AgentDO and a runner (a machine that executes tool calls). JSON text frames over one
+ * WebSocket. Shared by both sides, so it uses no Node or Workers APIs.
+ *
+ * DO → runner: `call` (one ExecutionEnv method), `model` (stream one model request through the runner's own pi
+ * credentials, e.g. a ChatGPT subscription), and `cancel` (abort either).
+ * Runner → DO: `hello` (once, right after connecting), `output` (streamed shell output), `model-event` (one stream
+ * event), and `result` (settles a call or a model stream).
+ */
+
+/** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
+export const ENV_METHODS = [
+	"absolutePath",
+	"joinPath",
+	"readTextFile",
+	"openTextLineReader",
+	"readTextLines",
+	"readBinaryFile",
+	"writeFile",
+	"appendFile",
+	"truncateFile",
+	"flushFile",
+	"renameFile",
+	"fileInfo",
+	"listDir",
+	"canonicalPath",
+	"exists",
+	"createDir",
+	"remove",
+	"createTempDir",
+	"createTempFile",
+	"exec",
+] as const;
+
+export type EnvMethod = (typeof ENV_METHODS)[number];
+export type ReaderMethod = "reader.readLine" | "reader.close";
+export type CallMethod = EnvMethod | ReaderMethod;
+
+export type RunnerHello = {
+	readonly type: "hello";
+	readonly runnerId: string;
+	readonly hostname: string;
+	readonly platform: string;
+	readonly home: string;
+	readonly version: string;
+	/** Models this runner can relay, as `provider/modelId`, from its own pi configuration. */
+	readonly models?: readonly string[];
+};
+
+export type CallFrame = {
+	readonly type: "call";
+	readonly id: number;
+	readonly method: CallMethod;
+	/** The calling environment's cwd, which relative paths resolve against. */
+	readonly cwd: string;
+	/** Encoded arguments without the trailing Context. `exec` options carry `streamOutput` instead of `onOutput`. */
+	readonly args: unknown[];
+};
+
+export type ModelFrame = {
+	readonly type: "model";
+	readonly id: number;
+	/** The provider and model on the runner, e.g. `openai-codex` / `gpt-6-sol`. */
+	readonly provider: string;
+	readonly modelId: string;
+	/** The normalized transcript (`TranscriptContext.messages`). */
+	readonly messages: unknown[];
+	/** JSON-safe `SimpleStreamOptions` (no signal or callbacks). */
+	readonly options: Record<string, unknown>;
+};
+
+export type CancelFrame = { readonly type: "cancel"; readonly id: number };
+
+export type WireError = {
+	readonly kind: "file" | "exec";
+	readonly code: string;
+	readonly message: string;
+	readonly path?: string;
+	readonly spillPath?: string;
+};
+
+export type ResultFrame =
+	| { readonly type: "result"; readonly id: number; readonly ok: true; readonly value: unknown }
+	| { readonly type: "result"; readonly id: number; readonly ok: false; readonly error: WireError }
+	/** The method threw instead of returning a Result. */
+	| { readonly type: "result"; readonly id: number; readonly thrown: string };
+
+export type OutputFrame = { readonly type: "output"; readonly id: number; readonly text: string };
+
+/**
+ * One AssistantMessageEvent. Deltas travel without their `partial` (which would make a stream quadratic in size);
+ * the receiver rebuilds it. `start`, block ends, `done`, and `error` carry their full payloads.
+ */
+export type ModelEventFrame = { readonly type: "model-event"; readonly id: number; readonly event: Record<string, unknown> };
+
+export type ToRunner = CallFrame | ModelFrame | CancelFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame;
+
+/** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
+export type ReaderHandle = { readonly $reader: number };
+
+const BYTES = "$bytes";
+
+function toBase64(bytes: Uint8Array): string {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return btoa(binary);
+}
+
+function fromBase64(text: string): Uint8Array {
+	const binary = atob(text);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
+/** JSON-safe copy of `value`: byte arrays become `{ $bytes: base64 }`, `undefined` object fields are dropped. */
+export function encode(value: unknown): unknown {
+	if (value instanceof Uint8Array) return { [BYTES]: toBase64(value) };
+	if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : encode(item)));
+	if (value !== null && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [key, item] of Object.entries(value)) if (item !== undefined) out[key] = encode(item);
+		return out;
+	}
+	return value;
+}
+
+export function decode(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(decode);
+	if (value !== null && typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		const keys = Object.keys(record);
+		if (keys.length === 1 && keys[0] === BYTES && typeof record[BYTES] === "string") return fromBase64(record[BYTES]);
+		const out: Record<string, unknown> = {};
+		for (const [key, item] of Object.entries(record)) out[key] = decode(item);
+		return out;
+	}
+	return value;
+}
+
+export function parseFrame<T>(data: string | ArrayBuffer): T | undefined {
+	try {
+		const parsed = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
+		return parsed !== null && typeof parsed === "object" && typeof parsed.type === "string" ? (parsed as T) : undefined;
+	} catch {
+		return undefined;
+	}
+}

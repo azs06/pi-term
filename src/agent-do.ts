@@ -1,0 +1,466 @@
+import { DurableObject } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
+import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
+import {
+	type Conversation,
+	createRegistry,
+	defineExtension,
+	Harness,
+	type ModelRef,
+	section,
+	watchEvents,
+} from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { ClientHub, type RunnerStatus } from "./clients.ts";
+import type { Env } from "./index.ts";
+import { memoryExtension } from "./memory/extension.ts";
+import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
+import { type FromRunner, parseFrame, type RunnerHello } from "./runner/protocol.ts";
+import { relayProvider } from "./runner/relay-provider.ts";
+import { RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
+import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
+
+const context = BACKGROUND_CONTEXT;
+
+/** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
+const ALARM_SLICE_MS = 10 * 60_000;
+
+export const DEFAULT_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
+
+/** The runner tool calls go to until conversations can pick their own. */
+export const DEFAULT_RUNNER = "mac";
+
+const runnerTag = (runnerId: string) => `runner:${runnerId}`;
+
+/**
+ * Providers whose requests run on the Mac with its own pi credentials. Each keeps its native provider id, so
+ * transcripts and reasoning signatures look the same as when pi talks to it directly.
+ */
+const RELAYED_PROVIDERS = [
+	// ChatGPT subscription: the OAuth tokens never leave the Mac.
+	{ providerId: "openai-codex", name: "OpenAI Codex (via your Mac)", models: Object.values(OPENAI_CODEX_MODELS) },
+	{ providerId: "zai", name: "Z.ai (via your Mac)", models: Object.values(ZAI_MODELS) },
+];
+
+/** What a runner socket keeps across hibernation. The hello can arrive after requests that already need the link. */
+type RunnerAttachment = {
+	readonly acceptedAt: number;
+	readonly hello?: RunnerHello;
+	readonly helloAt?: number;
+	/** Stamp of the credential this connection authenticated with; it is cut off when that credential is replaced. */
+	readonly credential?: number;
+	/**
+	 * Set when a newer connection for the same runner arrives. A socket whose peer died (a killed or sleeping runner)
+	 * never finishes its close handshake, so it can stay "open" indefinitely; it must never be picked again.
+	 */
+	readonly replaced?: boolean;
+};
+
+/**
+ * A runner's self-description reaches the system prompt (where tools run), so keep it to short, plain values. It is
+ * the runner's own claim; the credential, not the hello, decides which runner it is.
+ */
+export function sanitizeHello(hello: RunnerHello): RunnerHello {
+	const plain = (value: unknown, max: number) =>
+		typeof value === "string" ? value.replace(/[^\w .@~/+-]/g, "").slice(0, max) : "";
+	return {
+		type: "hello",
+		runnerId: hello.runnerId,
+		hostname: plain(hello.hostname, 64),
+		platform: plain(hello.platform, 16),
+		home: plain(hello.home, 128),
+		version: plain(hello.version, 32),
+		models: Array.isArray(hello.models) ? hello.models.filter((m) => typeof m === "string").map((m) => plain(m, 80)).slice(0, 64) : [],
+	};
+}
+
+/** The runner's current socket: the newest one not replaced by a later connection. */
+function currentRunnerSocket(sockets: WebSocket[]): WebSocket | undefined {
+	let best: { socket: WebSocket; acceptedAt: number } | undefined;
+	for (const socket of sockets) {
+		if (socket.readyState !== WebSocket.OPEN) continue;
+		const attachment = socket.deserializeAttachment() as RunnerAttachment | null;
+		if (attachment?.replaced) continue;
+		const acceptedAt = attachment?.acceptedAt ?? 0;
+		if (best === undefined || acceptedAt > best.acceptedAt) best = { socket, acceptedAt };
+	}
+	return best?.socket;
+}
+
+/** Runner silence limits. The runner pings every 25s, so 70s means at least two missed heartbeats. Tests shorten them. */
+export const runnerTiming = { staleMs: 70_000, checkMs: 10_000 };
+
+/**
+ * Where tools run. Deliberately stable text (no online/offline state): the system prompt heads every cached prefix,
+ * and each change is recorded in the transcript. The model learns the Mac is asleep from the tool error instead.
+ */
+function machineSection(lastKnown: () => RunnerHello | undefined) {
+	return defineExtension({
+		name: "machine",
+		sections: [
+			section("machine", () => {
+				const hello = lastKnown();
+				const where = hello ? `the user's computer "${hello.hostname}" (${hello.platform}, home ${hello.home})` : "the user's computer";
+				return `Your tools (read, write, edit, bash) run on ${where}. When it is asleep or disconnected, they fail with an "offline" error: then tell the user instead of retrying.`;
+			}),
+		],
+	});
+}
+
+export type AgentDeps = { models: MutableModels; model: ModelRef; memory?: Partial<MemoryOptions> };
+
+/** Builds the model registry. Tests replace it to run on the faux provider. */
+export let createAgentDeps = (env: Env): AgentDeps => {
+	const models = createModels({
+		authContext: {
+			env: async (name) => (env as unknown as Record<string, unknown>)[name] as string | undefined,
+			fileExists: async () => false,
+		},
+	});
+	models.setProvider(deepseekProvider());
+	return { models, model: DEFAULT_MODEL };
+};
+
+export function setAgentDepsFactory(factory: (env: Env) => AgentDeps): void {
+	createAgentDeps = factory;
+}
+
+export class AgentDO extends DurableObject<Env> {
+	private harness!: Harness;
+	private root!: Conversation;
+	/** Live runner connections by id. Rebuilt lazily from hibernated sockets after a wake. */
+	private readonly links = new Map<string, RunnerLink>();
+	private readonly tokens: RunnerTokens;
+	private readonly clients: ClientHub;
+	private memory!: Memory;
+
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		this.tokens = new RunnerTokens(ctx.storage.kv);
+		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses());
+		this.clients.onSubmitted = () => this.keepAlive();
+		// Runner heartbeats are answered by the runtime without waking a hibernated object.
+		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+		ctx.blockConcurrencyWhile(async () => {
+			const { models, model, memory: memoryOptions } = createAgentDeps(env);
+			for (const relayed of RELAYED_PROVIDERS) {
+				models.setProvider(
+					relayProvider({
+						...relayed,
+						link: (model) => {
+							const link = this.link(DEFAULT_RUNNER);
+							const advertised = link?.alive ? link.hello?.models : undefined;
+							return advertised?.includes(`${model.provider}/${model.id}`) ? link : undefined;
+						},
+					}),
+				);
+			}
+			const registry = createRegistry();
+			registry.install(CodingTools);
+			// Install order is prompt order: MASTER (memory) first, then where tools run.
+			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
+			registry.install(machineSection(() => ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)));
+			this.harness = await Harness.open(
+				await openDurableObjectStorage(ctx.storage),
+				{
+					models,
+					registry,
+					// OptChat's view replaces compaction: each turn sends the view, not the transcript.
+					settings: { compaction: { enabled: false } },
+					env: ({ cwd }) => {
+						const runnerId = DEFAULT_RUNNER;
+						return new RemoteExecutionEnv(runnerId, cwd ?? this.link(runnerId)?.hello?.home ?? "/", () => this.link(runnerId));
+					},
+				},
+				context,
+			);
+			this.root = await this.harness.root(context, { agent: { model } });
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			await this.memory.startFreshIfNew();
+			this.clients.reattach();
+			void this.watchForMemory();
+			// Work left unfinished by an evicted or crashed instance continues here; the alarm keeps us alive for it.
+			if (await this.hasPendingWork()) {
+				this.harness.resume();
+				await this.keepAlive();
+			}
+		});
+	}
+
+	async fetch(request: Request): Promise<Response> {
+		const url = new URL(request.url);
+		if (url.pathname === "/runner") return this.acceptRunner(request, url);
+		if (url.pathname === "/client") {
+			if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+				return new Response("expected a WebSocket upgrade", { status: 426 });
+			}
+			return this.clients.accept(request);
+		}
+		try {
+			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
+			if (request.method === "GET" && url.pathname === "/runners") {
+				const runners = this.runnerStatuses().map((status) => {
+					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(status.runnerId)));
+					const hello = (socket?.deserializeAttachment() as RunnerAttachment | null)?.hello;
+					const heartbeat = socket ? this.ctx.getWebSocketAutoResponseTimestamp(socket) : null;
+					return { ...hello, online: status.online, lastHeartbeat: heartbeat?.toISOString() ?? null };
+				});
+				return Response.json(runners);
+			}
+			if (request.method === "POST" && url.pathname === "/submit") {
+				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
+				const submission = await this.root.submit(
+					{
+						type: "input",
+						content: body.text,
+						requestId: body.requestId,
+						whenBusy: body.steer ? "steer" : undefined,
+					},
+					context,
+				);
+				await this.keepAlive();
+				return Response.json({ submissionId: submission.id });
+			}
+			if (request.method === "POST" && url.pathname === "/configure") {
+				const body = (await request.json()) as { model?: ModelRef; thinkingLevel?: string };
+				await this.root.configure(
+					{ model: body.model, thinkingLevel: body.thinkingLevel as never },
+					context,
+				);
+				const agent = await this.root.agent(context);
+				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
+			}
+			if (request.method === "GET" && url.pathname === "/wait") {
+				const id = url.searchParams.get("submission");
+				const submission = id ? await this.harness.submission(id as never, context) : undefined;
+				if (!submission) return Response.json({ error: "unknown submission" }, { status: 404 });
+				return Response.json(await submission.wait(context));
+			}
+			if (request.method === "GET" && url.pathname === "/context") {
+				return Response.json((await this.root.context(context)).messages);
+			}
+			if (request.method === "POST" && url.pathname === "/memory/rebuild") {
+				await this.memory.rebuild();
+				await this.keepAlive();
+				return Response.json(this.memory.viewStats());
+			}
+			if (request.method === "GET" && url.pathname === "/memory") {
+				await this.memory.index();
+				const stats = this.memory.viewStats();
+				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
+				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
+			}
+			if (request.method === "GET" && url.pathname === "/inspect") {
+				return Response.json(await this.harness.inspect(context));
+			}
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			return Response.json({ error: String(error) }, { status: 500 });
+		}
+	}
+
+	/** Mint (`POST {runnerId}`), list (`GET`), or revoke (`DELETE ?runner=`) runner credentials. */
+	private async runnerTokens(request: Request, url: URL): Promise<Response> {
+		if (request.method === "GET") return Response.json(this.tokens.list());
+		if (request.method === "POST") {
+			const { runnerId } = (await request.json()) as { runnerId?: string };
+			if (typeof runnerId !== "string" || !validRunnerId(runnerId)) {
+				return Response.json({ error: "runnerId must be lowercase letters, digits, and dashes" }, { status: 400 });
+			}
+			const token = await this.tokens.mint(runnerId);
+			// Whoever holds the old credential (perhaps stolen) must not keep the connection it already has.
+			this.disconnectRunner(runnerId, "credential replaced");
+			return Response.json({ runnerId, token });
+		}
+		if (request.method === "DELETE") {
+			const runnerId = url.searchParams.get("runner") ?? "";
+			const revoked = this.tokens.revoke(runnerId);
+			this.disconnectRunner(runnerId, "credential revoked");
+			return Response.json({ runnerId, revoked });
+		}
+		return Response.json({ error: "method not allowed" }, { status: 405 });
+	}
+
+	/** Close every connection of a runner whose credential changed; code 4003 tells the runner not to retry. */
+	private disconnectRunner(runnerId: string, reason: string): void {
+		this.links.get(runnerId)?.close(reason);
+		this.links.delete(runnerId);
+		for (const socket of this.ctx.getWebSockets(runnerTag(runnerId))) {
+			const previous = socket.deserializeAttachment() as RunnerAttachment | null;
+			socket.serializeAttachment({ ...(previous ?? { acceptedAt: 0 }), replaced: true } satisfies RunnerAttachment);
+			try {
+				socket.close(4003, reason);
+			} catch {
+				// Already closing.
+			}
+		}
+		this.clients.broadcastRunners();
+	}
+
+	private async acceptRunner(request: Request, url: URL): Promise<Response> {
+		if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+			return new Response("expected a WebSocket upgrade", { status: 426 });
+		}
+		const runnerId = url.searchParams.get("runner") ?? DEFAULT_RUNNER;
+		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+		const credential = await this.tokens.verify(runnerId, token);
+		if (credential === undefined) return new Response("unauthorized runner", { status: 401 });
+		// A runner that reconnects before its old socket is noticed dead replaces it.
+		this.links.get(runnerId)?.close("replaced by a newer connection");
+		this.links.delete(runnerId);
+		for (const old of this.ctx.getWebSockets(runnerTag(runnerId))) {
+			const previous = old.deserializeAttachment() as RunnerAttachment | null;
+			old.serializeAttachment({ ...(previous ?? { acceptedAt: 0 }), replaced: true } satisfies RunnerAttachment);
+			try {
+				old.close(4000, "replaced by a newer connection");
+			} catch {
+				// Already closing.
+			}
+		}
+		const [client, server] = Object.values(new WebSocketPair());
+		this.ctx.acceptWebSocket(server, [runnerTag(runnerId)]);
+		server.serializeAttachment({ acceptedAt: Date.now(), credential } satisfies RunnerAttachment);
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	/** The live link for `runnerId`, rebuilt from its hibernated socket when needed. */
+	private link(runnerId: string): RunnerLink | undefined {
+		const existing = this.links.get(runnerId);
+		if (existing !== undefined && !existing.closed) return existing;
+		const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(runnerId)));
+		if (socket === undefined) return undefined;
+		const attachment = socket.deserializeAttachment() as RunnerAttachment | null;
+		const link = new RunnerLink(
+			runnerId,
+			socket,
+			attachment?.hello,
+			{ ...runnerTiming, heartbeatAt: () => this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() },
+			Math.max(attachment?.acceptedAt ?? 0, attachment?.helloAt ?? 0),
+		);
+		this.links.set(runnerId, link);
+		return link;
+	}
+
+	private linkFor(socket: WebSocket): RunnerLink | undefined {
+		const tag = this.ctx.getTags(socket).find((t) => t.startsWith("runner:"));
+		if (tag === undefined) return undefined;
+		const link = this.link(tag.slice("runner:".length));
+		return link?.socket === socket ? link : undefined;
+	}
+
+	/** One status per runner, from its current socket. */
+	private runnerStatuses(): RunnerStatus[] {
+		const runnerIds = new Set(
+			this.ctx.getWebSockets().flatMap((socket) => this.ctx.getTags(socket).filter((t) => t.startsWith("runner:")).map((t) => t.slice(7))),
+		);
+		return [...runnerIds].flatMap((runnerId) => {
+			const link = this.link(runnerId);
+			const hello = link?.hello;
+			if (link === undefined || hello === undefined) return [];
+			return [{ runnerId, hostname: hello.hostname, online: link.alive, models: hello.models ?? [] }];
+		});
+	}
+
+	async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+		if (this.clients.isClient(socket)) return this.clients.message(socket, message);
+		const frame = parseFrame<FromRunner>(message);
+		if (frame === undefined) return;
+		// Who the runner is comes from the credential it connected with (the socket's tag), never from what it says.
+		const runnerId = this.ctx.getTags(socket).find((t) => t.startsWith("runner:"))?.slice("runner:".length);
+		const attachment = socket.deserializeAttachment() as RunnerAttachment | null;
+		if (runnerId === undefined || attachment === null) return;
+		if (attachment.credential === undefined || attachment.credential !== this.tokens.stamp(runnerId)) {
+			return this.disconnectRunner(runnerId, "credential replaced");
+		}
+		const link = this.linkFor(socket);
+		if (link === undefined) return; // a replaced connection: its late frames are ignored
+		if (frame.type === "hello") {
+			if (frame.runnerId !== runnerId) {
+				socket.close(4002, "hello names a different runner");
+				return;
+			}
+			const hello = sanitizeHello(frame);
+			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
+			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
+			link.handle(hello);
+			this.clients.broadcastRunners();
+			return;
+		}
+		link.handle(frame);
+	}
+
+	async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
+		this.dropSocket(socket, `closed ${code}${reason ? ` ${reason}` : ""}`);
+	}
+
+	async webSocketError(socket: WebSocket, error: unknown): Promise<void> {
+		this.dropSocket(socket, `error ${String(error)}`);
+	}
+
+	private dropSocket(socket: WebSocket, reason: string): void {
+		if (this.clients.isClient(socket)) return this.clients.closed(socket);
+		for (const [runnerId, link] of this.links) {
+			if (link.socket === socket) {
+				link.close(reason);
+				this.links.delete(runnerId);
+			}
+		}
+		this.clients.broadcastRunners();
+	}
+
+	/**
+	 * Each alarm invocation waits a bounded slice for idle; if work remains, the next alarm takes over. Whichever side
+	 * of the race loses is cancelled, and no timer survives it: a pending timer would keep the object from hibernating.
+	 */
+	async alarm(): Promise<void> {
+		this.harness.resume();
+		this.memory.pump();
+		const { context: waiting, cancel } = withCancel(context);
+		const stop = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const idle = this.harness
+				.waitForIdle(waiting)
+				.then(() => this.memory.waitForIdle(ALARM_SLICE_MS, stop.signal))
+				.catch(() => false);
+			const slice = new Promise<false>((resolve) => {
+				timer = setTimeout(() => resolve(false), ALARM_SLICE_MS);
+			});
+			const done = await Promise.race([idle, slice]);
+			if (!done || (await this.hasPendingWork())) await this.ctx.storage.setAlarm(Date.now() + 1_000);
+		} finally {
+			clearTimeout(timer);
+			cancel();
+			stop.abort();
+		}
+	}
+
+	private async hasPendingWork(): Promise<boolean> {
+		if (this.memory?.needsKeepAlive) return true;
+		const inspection = await this.harness.inspect(context);
+		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
+	}
+
+	/**
+	 * Index the transcript into the memory log as entries land, so the compactor works during a run (a turn with many
+	 * tool calls would otherwise leave the next turn waiting on a long sequential backlog).
+	 */
+	private async watchForMemory(): Promise<void> {
+		await this.memory.index();
+		if (this.memory.needsKeepAlive) await this.keepAlive();
+		const stream = await watchEvents(this.harness, this.root.id, context);
+		stream.start(async (events) => {
+			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end")) return;
+			await this.memory.index();
+			if (this.memory.needsKeepAlive) await this.keepAlive();
+		});
+	}
+
+	private async keepAlive(): Promise<void> {
+		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+	}
+}

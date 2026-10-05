@@ -1,0 +1,352 @@
+import type { Context } from "@earendil-works/chord";
+import {
+	err,
+	type ExecutionEnv,
+	ExecutionError,
+	type ExecutionErrorCode,
+	FileError,
+	type FileErrorCode,
+	type FileInfo,
+	ok,
+	type Result,
+	type ShellExecOptions,
+	type ShellExecResult,
+	type TextLine,
+	type TextLineReader,
+} from "@earendil-works/pi-durable/env";
+import { join, resolve } from "./posix-path.ts";
+import {
+	type CallMethod,
+	decode,
+	encode,
+	type FromRunner,
+	type ModelFrame,
+	type ReaderHandle,
+	type RunnerHello,
+	type ToRunner,
+	type WireError,
+} from "./protocol.ts";
+
+type Settled =
+	| { readonly ok: true; readonly value: unknown }
+	| { readonly ok: false; readonly error: WireError }
+	| { readonly thrown: string };
+
+type Pending = {
+	readonly resolve: (settled: Settled) => void;
+	readonly onOutput?: (text: string) => void;
+	readonly onEvent?: (event: Record<string, unknown>) => void;
+};
+
+/** Minimal socket surface, so tests can drive a link without a real WebSocket. */
+export interface RunnerSocket {
+	send(data: string): void;
+	close(code?: number, reason?: string): void;
+}
+
+export type RunnerLiveness = {
+	/** A runner silent this long (no heartbeat, no frame) is treated as gone: the Mac is usually asleep. */
+	readonly staleMs: number;
+	/** How often in-flight calls check for staleness. */
+	readonly checkMs: number;
+	/** Newest time the runtime answered the runner's heartbeat on our behalf, if known. */
+	readonly heartbeatAt: () => number | undefined;
+};
+
+/** One connected runner: correlates calls with results over its socket, and gives up on it when it goes silent. */
+export class RunnerLink {
+	private readonly pending = new Map<number, Pending>();
+	private nextId = 1;
+	private closedReason: string | undefined;
+	private watchdog: ReturnType<typeof setInterval> | undefined;
+
+	constructor(
+		readonly runnerId: string,
+		readonly socket: RunnerSocket,
+		public hello: RunnerHello | undefined,
+		private readonly liveness: RunnerLiveness,
+		/** When the runner was last heard from before this link existed (e.g. its hello, before a hibernation). */
+		private lastFrameAt: number,
+	) {}
+
+	get closed(): boolean {
+		return this.closedReason !== undefined;
+	}
+
+	/** Connected and heard from recently. */
+	get alive(): boolean {
+		if (this.closed) return false;
+		const seen = Math.max(this.lastFrameAt, this.liveness.heartbeatAt() ?? 0);
+		return Date.now() - seen <= this.liveness.staleMs;
+	}
+
+	call(method: CallMethod, cwd: string, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+		return this.request((id) => ({ type: "call", id, method, cwd, args: encode(args) as unknown[] }), context.abortSignal, { onOutput });
+	}
+
+	/** Stream one model request through the runner; `onEvent` sees each event, the promise settles at the end. */
+	model(request: Omit<ModelFrame, "type" | "id">, signal: AbortSignal | undefined, onEvent: (event: Record<string, unknown>) => void): Promise<Settled> {
+		return this.request((id) => ({ type: "model", id, ...request }), signal, { onEvent });
+	}
+
+	private request(
+		frame: (id: number) => ToRunner,
+		signal: AbortSignal | undefined,
+		handlers: Pick<Pending, "onOutput" | "onEvent">,
+	): Promise<Settled> {
+		if (this.closedReason !== undefined) return Promise.resolve(disconnected(this.closedReason));
+		const id = this.nextId++;
+		return new Promise<Settled>((resolve) => {
+			const onAbort = () => this.send({ type: "cancel", id });
+			this.pending.set(id, {
+				resolve: (settled) => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve(settled);
+				},
+				...handlers,
+			});
+			this.send(frame(id));
+			if (signal?.aborted) onAbort();
+			else signal?.addEventListener("abort", onAbort, { once: true });
+			this.watchdog ??= setInterval(() => this.checkAlive(), this.liveness.checkMs);
+		});
+	}
+
+	private checkAlive(): void {
+		if (this.pending.size === 0) {
+			clearInterval(this.watchdog);
+			this.watchdog = undefined;
+			return;
+		}
+		if (this.alive) return;
+		const seconds = Math.round(this.liveness.staleMs / 1000);
+		this.close(`no heartbeat for ${seconds}s; the computer is probably asleep`);
+		try {
+			this.socket.close(4001, "runner stopped responding");
+		} catch {
+			// Already closed.
+		}
+	}
+
+	/** Feed one frame from the runner. */
+	handle(frame: FromRunner): void {
+		this.lastFrameAt = Date.now();
+		if (frame.type === "hello") {
+			this.hello = frame;
+			return;
+		}
+		const pending = this.pending.get(frame.id);
+		if (pending === undefined) return;
+		if (frame.type === "output") {
+			pending.onOutput?.(frame.text);
+			return;
+		}
+		if (frame.type === "model-event") {
+			pending.onEvent?.(frame.event);
+			return;
+		}
+		this.pending.delete(frame.id);
+		pending.resolve(frame);
+	}
+
+	/** Settle every in-flight call as disconnected; later calls settle the same way at once. */
+	close(reason: string): void {
+		if (this.closedReason !== undefined) return;
+		this.closedReason = reason;
+		clearInterval(this.watchdog);
+		this.watchdog = undefined;
+		const pending = [...this.pending.values()];
+		this.pending.clear();
+		for (const call of pending) call.resolve(disconnected(reason));
+	}
+
+	private send(frame: ToRunner): void {
+		try {
+			this.socket.send(JSON.stringify(frame));
+		} catch (error) {
+			this.close(`send failed: ${String(error)}`);
+		}
+	}
+}
+
+function disconnected(reason: string): Settled {
+	return { ok: false, error: { kind: "exec", code: "unknown", message: `The runner disconnected (${reason}).` } };
+}
+
+const FILE_ERROR_CODES = new Set<string>([
+	"aborted",
+	"not_found",
+	"permission_denied",
+	"not_directory",
+	"is_directory",
+	"invalid",
+	"not_supported",
+	"unknown",
+]);
+
+function toFileResult<T>(settled: Settled, map: (value: unknown) => T = (value) => decode(value) as T): Result<T, FileError> {
+	if ("thrown" in settled) throw new Error(settled.thrown);
+	if (settled.ok) return ok(map(settled.value));
+	const code = (FILE_ERROR_CODES.has(settled.error.code) ? settled.error.code : "unknown") as FileErrorCode;
+	return err(new FileError(code, settled.error.message, settled.error.path));
+}
+
+function toExecResult(settled: Settled): Result<ShellExecResult, ExecutionError> {
+	if ("thrown" in settled) throw new Error(settled.thrown);
+	if (settled.ok) return ok(decode(settled.value) as ShellExecResult);
+	const error = new ExecutionError(settled.error.code as ExecutionErrorCode, settled.error.message);
+	if (settled.error.spillPath !== undefined) error.spillPath = settled.error.spillPath;
+	return err(error);
+}
+
+/**
+ * ExecutionEnv whose files and processes live on a runner. The link is looked up per call, so an environment built
+ * while the runner was offline works once it reconnects, and one built while online fails cleanly after it leaves.
+ */
+export class RemoteExecutionEnv implements ExecutionEnv {
+	readonly id: string;
+
+	constructor(
+		readonly runnerId: string,
+		public cwd: string,
+		private readonly link: () => RunnerLink | undefined,
+	) {
+		this.id = `runner:${runnerId}`;
+	}
+
+	get online(): RunnerHello | undefined {
+		const link = this.link();
+		return link?.alive ? link.hello : undefined;
+	}
+
+	/** The current link, if the runner is reachable through it. */
+	private liveLink(): RunnerLink | undefined {
+		const link = this.link();
+		return link?.alive ? link : undefined;
+	}
+
+	private offline(): Promise<Settled> {
+		return Promise.resolve({
+			ok: false,
+			error: {
+				kind: "exec",
+				code: "shell_unavailable",
+				message: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`,
+			},
+		});
+	}
+
+	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+		const link = this.liveLink();
+		return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
+	}
+
+	private async file<T>(method: CallMethod, args: unknown[], context: Context): Promise<Result<T, FileError>> {
+		return toFileResult<T>(await this.call(method, args, context));
+	}
+
+	/** Pure path math is answered here, as the runner's NodeExecutionEnv would; only `file://` URLs go remote. */
+	async absolutePath(path: string, context: Context): Promise<Result<string, FileError>> {
+		if (path.startsWith("file://")) return this.file<string>("absolutePath", [path], context);
+		if (path === "~" || path.startsWith("~/")) {
+			const home = this.online?.home;
+			if (home === undefined) return this.file<string>("absolutePath", [path], context);
+			path = path === "~" ? home : join(home, path.slice(2));
+		}
+		return ok(resolve(this.cwd, path));
+	}
+	async joinPath(parts: string[], _context: Context): Promise<Result<string, FileError>> {
+		return ok(join(...parts));
+	}
+	readTextFile(path: string, context: Context) {
+		return this.file<string>("readTextFile", [path], context);
+	}
+	readTextLines(path: string, options: { maxLines?: number } | undefined, context: Context) {
+		return this.file<string[]>("readTextLines", [path, options], context);
+	}
+	readBinaryFile(path: string, context: Context) {
+		return this.file<Uint8Array>("readBinaryFile", [path], context);
+	}
+	writeFile(path: string, content: string | Uint8Array, context: Context) {
+		return this.file<void>("writeFile", [path, content], context);
+	}
+	appendFile(path: string, content: string | Uint8Array, context: Context) {
+		return this.file<void>("appendFile", [path, content], context);
+	}
+	truncateFile(path: string, size: number, context: Context) {
+		return this.file<void>("truncateFile", [path, size], context);
+	}
+	flushFile(path: string, context: Context) {
+		return this.file<void>("flushFile", [path], context);
+	}
+	renameFile(sourcePath: string, destinationPath: string, context: Context) {
+		return this.file<void>("renameFile", [sourcePath, destinationPath], context);
+	}
+	fileInfo(path: string, context: Context) {
+		return this.file<FileInfo>("fileInfo", [path], context);
+	}
+	listDir(path: string, context: Context) {
+		return this.file<FileInfo[]>("listDir", [path], context);
+	}
+	canonicalPath(path: string, context: Context) {
+		return this.file<string>("canonicalPath", [path], context);
+	}
+	exists(path: string, context: Context) {
+		return this.file<boolean>("exists", [path], context);
+	}
+	createDir(path: string, options: { recursive?: boolean } | undefined, context: Context) {
+		return this.file<void>("createDir", [path, options], context);
+	}
+	remove(path: string, options: { recursive?: boolean; force?: boolean } | undefined, context: Context) {
+		return this.file<void>("remove", [path, options], context);
+	}
+	createTempDir(prefix: string | undefined, context: Context) {
+		return this.file<string>("createTempDir", [prefix], context);
+	}
+	createTempFile(options: { prefix?: string; suffix?: string } | undefined, context: Context) {
+		return this.file<string>("createTempFile", [options], context);
+	}
+
+	/**
+	 * A reader handle names a reader kept by one runner connection, and a new connection numbers its readers afresh. So
+	 * the reader stays bound to the link that opened it: once that link is gone, its reads fail instead of reaching
+	 * whatever reader has the same number on the next connection.
+	 */
+	async openTextLineReader(path: string, context: Context): Promise<Result<TextLineReader, FileError>> {
+		const origin = this.liveLink();
+		if (origin === undefined) return toFileResult(await this.offline());
+		const settled = await origin.call("openTextLineReader", this.cwd, [path], context);
+		const viaOrigin = (method: CallMethod, args: unknown[], callContext: Context): Promise<Settled> => {
+			if (origin.alive && this.link() === origin) return origin.call(method, this.cwd, args, callContext);
+			if (this.liveLink() === undefined) return this.offline();
+			return Promise.resolve({
+				ok: false,
+				error: { kind: "file", code: "unknown", message: `The runner reconnected since ${path} was opened; open it again.`, path },
+			});
+		};
+		return toFileResult(settled, (value) => {
+			const handle = value as ReaderHandle;
+			const reader: TextLineReader = {
+				readLine: async (readContext) =>
+					toFileResult<TextLine | undefined>(await viaOrigin("reader.readLine", [handle], readContext)),
+				close: async (closeContext) => {
+					await viaOrigin("reader.close", [handle], closeContext);
+				},
+			};
+			return reader;
+		});
+	}
+
+	async exec(command: string, options: ShellExecOptions | undefined, context: Context): Promise<Result<ShellExecResult, ExecutionError>> {
+		const { onOutput, ...rest } = options ?? {};
+		const settled = await this.call(
+			"exec",
+			[command, { ...rest, streamOutput: onOutput !== undefined }],
+			context,
+			onOutput && ((text) => onOutput(text, context)),
+		);
+		return toExecResult(settled);
+	}
+
+	async cleanup(_context: Context): Promise<void> {}
+}

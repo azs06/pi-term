@@ -1,0 +1,129 @@
+import { env } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import type { ServerToClient } from "../src/clients.ts";
+import type { FromRunner } from "../src/runner/protocol.ts";
+// @ts-expect-error plain JS module shared with the browser
+import { emptyState, reduce, transcript } from "../public/app/state.js";
+import { openRunnerSocket } from "./helpers.ts";
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }], tokensPerSecond: 60 });
+
+beforeEach(() => {
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+});
+
+/** A client socket that records every message and can wait for one matching a predicate. */
+async function openClient(stub: DurableObjectStub) {
+	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+	const socket = response.webSocket!;
+	socket.accept();
+	const received: ServerToClient[] = [];
+	const waiters: { match: (m: ServerToClient) => boolean; resolve: (m: ServerToClient) => void }[] = [];
+	socket.addEventListener("message", (event) => {
+		const message = JSON.parse(event.data as string) as ServerToClient;
+		received.push(message);
+		for (const waiter of [...waiters]) {
+			if (waiter.match(message)) {
+				waiters.splice(waiters.indexOf(waiter), 1);
+				waiter.resolve(message);
+			}
+		}
+	});
+	const next = (match: (m: ServerToClient) => boolean) =>
+		new Promise<ServerToClient>((resolve) => {
+			const seen = received.find(match);
+			if (seen) resolve(seen);
+			else waiters.push({ match, resolve });
+		});
+	return { socket, received, next, send: (message: unknown) => socket.send(JSON.stringify(message)) };
+}
+
+const hasEvent = (type: string) => (m: ServerToClient) => m.type === "events" && m.events.some((e) => e.type === type);
+
+it("streams a run to a connected client, and a late joiner gets it in its snapshot", async () => {
+	faux.setResponses([fauxAssistantMessage(`Hello there, streamed. ${"More words arrive in pieces. ".repeat(8)}`)]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients"));
+	const client = await openClient(stub);
+
+	const first = await client.next((m) => m.type === "snapshot");
+	expect(first.type === "snapshot" && first.snapshot.entries).toEqual([]);
+	expect(first.type === "snapshot" && first.runners).toEqual([]);
+
+	client.send({ type: "submit", text: "hi", requestId: "c1" });
+	const ack = await client.next((m) => m.type === "ack");
+	expect(ack).toMatchObject({ type: "ack", requestId: "c1", submissionId: expect.any(Number) });
+	await client.next(hasEvent("run_end"));
+
+	const types = client.received.flatMap((m) => (m.type === "events" ? m.events.map((e) => e.type) : []));
+	expect(types).toContain("run_start");
+	expect(types).toContain("message_update"); // streamed deltas, not just the final message
+	expect(types).toContain("message_end");
+
+	const late = await openClient(stub);
+	const snapshot = await late.next((m) => m.type === "snapshot");
+	const kinds = snapshot.type === "snapshot" ? snapshot.snapshot.entries.map((e) => e.kind) : [];
+	expect(kinds).toContain("pi.user");
+	expect(kinds).toContain("pi.assistant");
+	expect(JSON.stringify(snapshot)).toContain("Hello there, streamed.");
+});
+
+it("reports bad requests as errors without dropping the socket", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-errors"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "   ", requestId: "empty" });
+	expect(await client.next((m) => m.type === "error")).toMatchObject({ requestId: "empty", message: "empty message" });
+	client.socket.send("{not json");
+	expect(await client.next((m) => m.type === "error" && m.message === "malformed message")).toBeTruthy();
+});
+
+it("rebuilds the same transcript from live events as from a late joiner's snapshot", async () => {
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "echo from-mac" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage(`The Mac said hi. ${"Streaming text. ".repeat(6)}`),
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-replay"));
+	const runner = await openRunnerSocket(stub);
+	const send = (frame: FromRunner) => runner.send(JSON.stringify(frame));
+	runner.addEventListener("message", (event) => {
+		const frame = JSON.parse(event.data as string);
+		if (frame.type !== "call") return;
+		send({ type: "output", id: frame.id, text: "from-mac\n" });
+		send({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } });
+	});
+	send({ type: "hello", runnerId: "mac", hostname: "test-mac", platform: "darwin", home: "/Users/test", version: "test" });
+
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "say hi from the mac" });
+	await client.next(hasEvent("run_end"));
+
+	const streamed = client.received.reduce((state, message) => reduce(state, message), emptyState());
+	expect(streamed.busy).toBe(false);
+	expect(streamed.live).toBeNull();
+	const late = await openClient(stub);
+	const fromSnapshot = reduce(emptyState(), await late.next((m) => m.type === "snapshot"));
+
+	const items = transcript(streamed);
+	expect(items).toEqual(transcript(fromSnapshot));
+	expect(items.map((item: { kind: string }) => item.kind)).toEqual(["user", "tool", "assistant"]);
+	expect(items[1]).toMatchObject({ name: "bash", args: { command: "echo from-mac" }, status: "done", isError: false });
+	expect(items[1].result).toContain("from-mac");
+	expect(items[2].text).toContain("The Mac said hi.");
+	expect(fromSnapshot.runners).toEqual([{ runnerId: "mac", hostname: "test-mac", online: true, models: [] }]);
+});
+
+it("answers a status request with current runner status", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-status"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "status" });
+	expect(await client.next((m) => m.type === "runners")).toEqual({ type: "runners", runners: [] });
+});

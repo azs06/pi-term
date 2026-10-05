@@ -1,0 +1,331 @@
+import { emptyState, reduce, toolSummary, transcript } from "./state.js";
+
+const TOKEN_KEY = "pi-term.token";
+const CLOUD_MODELS = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+	log: $("log"),
+	empty: $("empty"),
+	scroller: $("scroller"),
+	notices: $("notices"),
+	mac: $("mac"),
+	macLabel: $("mac-label"),
+	model: $("model"),
+	modelWrap: $("model-wrap"),
+	composer: $("composer"),
+	input: $("input"),
+	send: $("send"),
+	queue: $("queue"),
+	stop: $("stop"),
+	working: $("working"),
+	workingLabel: $("working-label"),
+	tokenDialog: $("token-dialog"),
+	tokenForm: $("token-form"),
+	tokenInput: $("token-input"),
+	tokenError: $("token-error"),
+};
+
+let state = emptyState();
+let socket;
+let connected = false;
+let backoff = 500;
+/** Sends not yet acknowledged; replayed on reconnect with the same requestId, which the agent deduplicates. */
+const outbox = new Map();
+
+function readToken() {
+	try {
+		return localStorage.getItem(TOKEN_KEY) ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function writeToken(token) {
+	try {
+		if (token) localStorage.setItem(TOKEN_KEY, token);
+		else localStorage.removeItem(TOKEN_KEY);
+	} catch {
+		// Private mode: the token lasts for this page only.
+	}
+	memoryToken = token;
+}
+
+let memoryToken = readToken();
+
+/* ---------- Connection ---------- */
+
+async function start() {
+	const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+	const response = await fetch("/whoami", { headers, redirect: "manual" }).catch(() => undefined);
+	if (response?.status === 401) return askForToken(Boolean(memoryToken));
+	if (response === undefined || response.type === "opaqueredirect") {
+		// Offline: try again soon. Online but redirected: the Access session expired; a reload goes to its login.
+		if (navigator.onLine && response?.type === "opaqueredirect") return location.reload();
+		setTimeout(start, 3000);
+		return;
+	}
+	connect();
+}
+
+function askForToken(refused) {
+	els.tokenError.hidden = !refused;
+	els.tokenDialog.showModal();
+	els.tokenInput.focus();
+}
+
+els.tokenForm.addEventListener("submit", (event) => {
+	event.preventDefault();
+	writeToken(els.tokenInput.value.trim());
+	els.tokenDialog.close();
+	start();
+});
+
+function connect() {
+	const url = `${location.origin.replace(/^http/, "ws")}/client`;
+	const protocols = memoryToken ? ["pi-term", `bearer.${memoryToken}`] : ["pi-term"];
+	socket = new WebSocket(url, protocols);
+	socket.addEventListener("open", () => {
+		connected = true;
+		backoff = 500;
+		for (const message of outbox.values()) socket.send(JSON.stringify(message));
+		render();
+	});
+	socket.addEventListener("message", (event) => {
+		const message = JSON.parse(event.data);
+		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
+		if (message.type === "error" && message.requestId) outbox.delete(message.requestId);
+		state = reduce(state, message);
+		scheduleRender();
+	});
+	socket.addEventListener("close", () => {
+		const wasConnected = connected;
+		connected = false;
+		render();
+		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
+		const retry = !wasConnected && backoff >= 4000 ? start : connect;
+		setTimeout(retry, backoff);
+		backoff = Math.min(backoff * 2, 15000);
+	});
+}
+
+function send(message) {
+	if (message.requestId) outbox.set(message.requestId, message);
+	if (connected) socket.send(JSON.stringify(message));
+	render();
+}
+
+/* ---------- Composer ---------- */
+
+function submit(steer) {
+	const text = els.input.value.trim();
+	if (!text) return;
+	send({ type: "submit", text, steer, requestId: crypto.randomUUID() });
+	els.input.value = "";
+	autosize();
+	stickToBottom = true;
+}
+
+els.composer.addEventListener("submit", (event) => {
+	event.preventDefault();
+	submit(state.busy);
+});
+els.queue.addEventListener("click", () => submit(false));
+els.stop.addEventListener("click", () => send({ type: "abort" }));
+
+els.input.addEventListener("keydown", (event) => {
+	const touch = matchMedia("(pointer: coarse)").matches;
+	if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !touch) {
+		event.preventDefault();
+		els.composer.requestSubmit();
+	}
+});
+
+function autosize() {
+	els.input.style.height = "auto";
+	els.input.style.height = `${els.input.scrollHeight}px`;
+}
+els.input.addEventListener("input", autosize);
+
+els.model.addEventListener("change", () => {
+	const [provider, ...rest] = els.model.value.split("/");
+	send({ type: "configure", model: { provider, modelId: rest.join("/") } });
+});
+
+/* ---------- Rendering ---------- */
+
+let stickToBottom = true;
+els.scroller.addEventListener("scroll", () => {
+	const { scrollTop, scrollHeight, clientHeight } = els.scroller;
+	stickToBottom = scrollHeight - scrollTop - clientHeight < 80;
+});
+
+let renderQueued = false;
+function scheduleRender() {
+	if (renderQueued) return;
+	renderQueued = true;
+	requestAnimationFrame(() => {
+		renderQueued = false;
+		render();
+	});
+}
+
+const markdownCache = new Map();
+function markdown(text) {
+	let html = markdownCache.get(text);
+	if (html === undefined) {
+		html = window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(text)) : escapeHtml(text);
+		if (markdownCache.size > 500) markdownCache.clear();
+		markdownCache.set(text, html);
+	}
+	return html;
+}
+
+function escapeHtml(text) {
+	const div = document.createElement("div");
+	div.textContent = text;
+	return div.innerHTML;
+}
+
+/** Keyed rendering: each item keeps its element, rebuilt only when its content changes. */
+const rendered = new Map();
+
+function renderItem(item) {
+	const li = document.createElement("li");
+	li.className = `item ${item.kind}`;
+	if (item.live) li.dataset.live = "true";
+	if (item.kind === "user") {
+		li.innerHTML = `<span class="item-label">You</span><div class="body"></div>`;
+		li.querySelector(".body").textContent = item.text;
+	} else if (item.kind === "assistant") {
+		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;
+	} else if (item.kind === "thinking") {
+		li.innerHTML = `<details><summary>Thinking</summary><div class="body"></div></details>`;
+		li.querySelector(".body").textContent = item.text;
+	} else if (item.kind === "tool") {
+		const output = item.result ?? item.output ?? "";
+		const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running on Mac" : "starting";
+		li.dataset.status = item.status;
+		li.dataset.error = String(Boolean(item.isError));
+		li.innerHTML = `<details class="tool-card"><summary><span class="tool-name"></span><span class="tool-cmd"></span><span class="tool-state"></span></summary><pre class="tool-output"></pre></details>`;
+		li.querySelector(".tool-name").textContent = item.name;
+		li.querySelector(".tool-cmd").textContent = toolSummary(item.name, item.args);
+		li.querySelector(".tool-state").textContent = stateLabel;
+		li.querySelector(".tool-output").textContent = output || (item.status === "done" ? "(no output)" : "…");
+		// Running commands open so their output streams in view; finished ones fold away.
+		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
+	} else if (item.kind === "divider") {
+		li.textContent = item.text;
+	} else if (item.kind === "error") {
+		li.innerHTML = `<div class="body"></div>`;
+		li.querySelector(".body").textContent = item.text;
+	}
+	return li;
+}
+
+function renderTranscript() {
+	const items = transcript(state);
+	const keep = new Set();
+	let previous = null;
+	for (const item of items) {
+		const key = String(item.id);
+		keep.add(key);
+		const signature = JSON.stringify(item);
+		let entry = rendered.get(key);
+		if (!entry || entry.signature !== signature) {
+			const wasOpen = entry?.el.querySelector("details")?.open;
+			const el = renderItem(item);
+			if (wasOpen !== undefined && item.kind !== "tool") el.querySelector("details") && (el.querySelector("details").open = wasOpen);
+			if (entry) entry.el.replaceWith(el);
+			entry = { el, signature };
+			rendered.set(key, entry);
+		}
+		const expectedNext = previous ? previous.nextSibling : els.log.firstChild;
+		if (entry.el !== expectedNext) els.log.insertBefore(entry.el, expectedNext);
+		previous = entry.el;
+	}
+	for (const [key, entry] of rendered) {
+		if (!keep.has(key)) {
+			entry.el.remove();
+			rendered.delete(key);
+		}
+	}
+	els.empty.hidden = items.length > 0;
+}
+
+function renderStatus() {
+	const mac = state.runners.find((r) => r.runnerId === "mac") ?? state.runners[0];
+	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
+	els.mac.dataset.state = macState;
+	els.macLabel.textContent = !connected ? "Connecting" : mac?.online ? "Mac online" : "Mac asleep";
+	els.mac.title = mac?.online ? `Tools run on ${mac.hostname}` : "Tools are unavailable until your Mac wakes up";
+	document.body.dataset.mac = macState;
+
+	const current = state.agent?.model ? `${state.agent.model.provider}/${state.agent.model.modelId}` : "";
+	const relayed = state.runners.filter((r) => r.online).flatMap((r) => r.models);
+	const options = [...new Set([...CLOUD_MODELS, ...relayed, ...(current ? [current] : [])])];
+	const signature = options.join("|") + "#" + current;
+	if (els.model.dataset.signature !== signature) {
+		els.model.replaceChildren(
+			...options.map((value) => {
+				const option = document.createElement("option");
+				option.value = value;
+				const viaMac = relayed.includes(value) && !CLOUD_MODELS.includes(value);
+				const modelId = value.slice(value.indexOf("/") + 1);
+				option.textContent = viaMac ? `${modelId} · via Mac` : modelId;
+				option.title = value;
+				return option;
+			}),
+		);
+		els.model.value = current;
+		els.model.dataset.signature = signature;
+	}
+	els.modelWrap.hidden = !connected;
+}
+
+function renderComposer() {
+	const busy = state.busy;
+	document.body.dataset.busy = String(busy);
+	els.working.hidden = !busy;
+	const running = [...state.tools.values()].find((t) => t.status === "running");
+	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
+	els.send.textContent = busy ? "Steer" : "Send";
+	els.send.title = busy ? "Add this to the current task after its next step" : "";
+	els.queue.hidden = !busy;
+	els.stop.hidden = !busy;
+	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
+}
+
+function renderNotices() {
+	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
+	if (!connected) fresh.push({ level: "info", text: outbox.size ? `Reconnecting… ${outbox.size} unsent` : "Reconnecting…" });
+	if (state.truncated) fresh.unshift({ level: "info", text: `Showing recent history (${state.truncated} older entries not loaded).` });
+	els.notices.replaceChildren(
+		...fresh.map((n) => {
+			const div = document.createElement("div");
+			div.className = "notice";
+			div.dataset.level = n.level;
+			div.textContent = n.text;
+			return div;
+		}),
+	);
+}
+
+function render() {
+	renderTranscript();
+	renderStatus();
+	renderComposer();
+	renderNotices();
+	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
+}
+
+setInterval(renderNotices, 5000);
+
+/* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
+function refreshStatus() {
+	if (connected && document.visibilityState === "visible") socket.send(JSON.stringify({ type: "status" }));
+}
+setInterval(refreshStatus, 30000);
+document.addEventListener("visibilitychange", refreshStatus);
+
+start();

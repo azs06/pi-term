@@ -1,0 +1,240 @@
+// Client-side conversation state, built from the AgentDO's client protocol (snapshot + pi-durable agent events).
+// Plain JavaScript so the browser loads it without a build step; the `pt` CLI imports the same file.
+
+/**
+ * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
+ * @typedef {{ id: number, kind: string, model?: any[], data?: any }} Entry
+ * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
+ * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[] }} Runner
+ * @typedef {{
+ *   entries: Entry[],
+ *   live: any | null,
+ *   tools: Map<string, LiveTool>,
+ *   busy: boolean,
+ *   inbox: { id: number, mode: string }[],
+ *   agent: any,
+ *   usage: any,
+ *   runners: Runner[],
+ *   truncated: number,
+ *   notices: { level: "info" | "error", text: string, at: number }[],
+ * }} State
+ */
+
+/** @returns {State} */
+export function emptyState() {
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], truncated: 0, notices: [] };
+}
+
+const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+function appendEntry(state, entry) {
+	if (!entry || state.entries.some((e) => e.id === entry.id)) return;
+	state.entries.push(entry);
+	state.entries.sort((a, b) => a.id - b.id);
+}
+
+function notice(state, level, text) {
+	state.notices.push({ level, text, at: Date.now() });
+	if (state.notices.length > 20) state.notices.shift();
+}
+
+/** Append `delta` to the string at `path` inside `target`, creating it as needed. */
+function appendAtPath(target, path, delta) {
+	let node = target;
+	for (let i = 0; i < path.length - 1; i++) {
+		const key = path[i];
+		if (node[key] === undefined || node[key] === null) node[key] = typeof path[i + 1] === "number" ? [] : {};
+		node = node[key];
+	}
+	const leaf = path[path.length - 1];
+	node[leaf] = (typeof node[leaf] === "string" ? node[leaf] : "") + delta;
+}
+
+function applyChange(message, change) {
+	const content = message.content;
+	switch (change.type) {
+		case "text_start":
+		case "thinking_start":
+		case "toolcall_start":
+		case "block":
+			content[change.contentIndex] = clone(change.block);
+			break;
+		case "text_delta":
+			content[change.contentIndex].text = (content[change.contentIndex].text ?? "") + change.delta;
+			break;
+		case "thinking_delta":
+			content[change.contentIndex].thinking = (content[change.contentIndex].thinking ?? "") + change.delta;
+			break;
+		case "toolcall_delta":
+			appendAtPath(content[change.contentIndex], change.path, change.delta);
+			break;
+		case "message":
+			return clone(change.message);
+	}
+	return message;
+}
+
+/**
+ * Apply one server message to `state` (mutating it) and return it.
+ * @param {State} state
+ * @param {any} message
+ */
+export function reduce(state, message) {
+	if (message.type === "snapshot") {
+		const s = message.snapshot;
+		const next = emptyState();
+		next.entries = [...s.entries];
+		next.live = s.generation?.message ? clone(s.generation.message) : null;
+		for (const slot of s.tools ?? []) {
+			if (slot.status !== "done") next.tools.set(slot.callId, { callId: slot.callId, name: slot.name, output: slot.output ?? "", status: slot.status });
+		}
+		next.busy = s.run !== undefined;
+		next.inbox = [...(s.inbox ?? [])];
+		next.agent = s.agent ?? {};
+		next.usage = s.usage ?? next.usage;
+		next.runners = message.runners ?? [];
+		next.truncated = message.truncated ?? 0;
+		next.notices = state.notices;
+		return Object.assign(state, next);
+	}
+	if (message.type === "runners") {
+		state.runners = message.runners;
+		return state;
+	}
+	if (message.type === "error") {
+		notice(state, "error", message.message);
+		return state;
+	}
+	if (message.type !== "events") return state;
+
+	for (const event of message.events) {
+		switch (event.type) {
+			case "run_start":
+				state.busy = true;
+				break;
+			case "run_end":
+				state.busy = false;
+				state.live = null;
+				break;
+			case "message_start":
+				if (event.message.role === "assistant") state.live = clone(event.message);
+				break;
+			case "message_update":
+				if (state.live) for (const change of event.changes) state.live = applyChange(state.live, change);
+				break;
+			case "message_end":
+				if (event.entry?.kind === "pi.assistant") state.live = null;
+				appendEntry(state, event.entry);
+				break;
+			case "entry_appended":
+				appendEntry(state, event.entry);
+				break;
+			case "tool_execution_start":
+				state.tools.set(event.toolCallId, { callId: event.toolCallId, name: event.toolName, args: event.args, output: "", status: "running" });
+				break;
+			case "tool_execution_update": {
+				const tool = state.tools.get(event.toolCallId);
+				if (!tool || !event.output) break;
+				if ("set" in event.output) tool.output = event.output.set;
+				else tool.output = tool.output.slice(event.output.trimStart ?? 0) + (event.output.append ?? "");
+				break;
+			}
+			case "tool_execution_end":
+				state.tools.delete(event.toolCallId);
+				appendEntry(state, event.entry);
+				break;
+			case "inbox_update":
+				state.inbox = [...event.items];
+				break;
+			case "agent_changed":
+				state.agent = event.agent;
+				break;
+			case "usage_changed":
+				state.usage = event.usage;
+				break;
+			case "auto_retry_start":
+				notice(state, "info", `Retrying (attempt ${event.attempt}): ${event.errorMessage}`);
+				break;
+			case "task_failed":
+				notice(state, "error", `${event.kind} failed: ${event.message}`);
+				break;
+			case "submission":
+				if (event.record?.status === "unanswered") notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+				break;
+			case "compaction_start":
+				notice(state, "info", "Compacting older context…");
+				break;
+		}
+	}
+	return state;
+}
+
+/** Plain text of a user message's content (a string or text blocks). */
+export function userText(message) {
+	if (typeof message?.content === "string") return message.content;
+	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+/** Text of a tool result message. */
+export function toolResultText(message) {
+	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+/**
+ * The transcript as display items: user turns, assistant blocks, and tool calls paired with their results.
+ * @param {State} state
+ */
+export function transcript(state) {
+	/** @type {any[]} */
+	const items = [];
+	const toolItems = new Map();
+	for (const entry of state.entries) {
+		const message = entry.model?.[0];
+		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message) });
+		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false);
+		else if (entry.kind === "pi.tool-result" && message) {
+			const item = toolItems.get(message.toolCallId);
+			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
+		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
+		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
+	}
+	if (state.live) pushAssistant(items, toolItems, state.live, "live", true);
+	for (const tool of state.tools.values()) {
+		const item = toolItems.get(tool.callId);
+		if (item) Object.assign(item, { output: tool.output, status: tool.status });
+	}
+	return items;
+}
+
+function pushAssistant(items, toolItems, message, id, live) {
+	message.content.forEach((block, index) => {
+		if (!block) return;
+		const key = `${id}:${index}`;
+		if (block.type === "text" && block.text) items.push({ kind: "assistant", id: key, text: block.text, live });
+		else if (block.type === "thinking" && block.thinking) items.push({ kind: "thinking", id: key, text: block.thinking, live });
+		else if (block.type === "toolCall") {
+			const item = { kind: "tool", id: key, callId: block.id, name: block.name, args: block.arguments, status: live ? "pending" : "running", output: "" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
+	});
+	if (message.stopReason === "error" && message.errorMessage) items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage });
+}
+
+/** One-line summary of a tool call's arguments. */
+export function toolSummary(name, args) {
+	if (!args || typeof args !== "object") return name;
+	if (name === "bash" && typeof args.command === "string") return args.command;
+	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
+	if (name === "date" && Number.isInteger(args.id)) return `message ${args.id}`;
+	if (typeof args.path === "string") return args.path;
+	const first = Object.values(args).find((v) => typeof v === "string");
+	return typeof first === "string" ? first : name;
+}
+
+/** Total spend across models, in dollars. */
+export function totalCost(usage) {
+	let total = 0;
+	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
+	return total;
+}

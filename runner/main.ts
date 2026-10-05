@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+/**
+ * pi-term runner: keeps an outbound WebSocket to the AgentDO and executes its tool calls on this machine.
+ *
+ *   PI_TERM_URL     Worker URL (default https://pi-term.atik-aiub.workers.dev)
+ *   PI_TERM_RUNNER  runner id (default "mac")
+ *   PI_TERM_AGENT   agent name (default "root")
+ *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai-codex,zai"; "" for none)
+ *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token` and the single-instance lock
+ *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
+ */
+import { readFileSync, rmSync } from "node:fs";
+import { connect as connectSocket, createServer } from "node:net";
+import { homedir, hostname, platform } from "node:os";
+import { join } from "node:path";
+import { type FromRunner, parseFrame, type RunnerHello, type ToRunner } from "../src/runner/protocol.ts";
+import { RunnerServer, relayableModels } from "./server.ts";
+
+const VERSION = "0.1.0";
+const HEARTBEAT_MS = 25_000;
+/** No pong for this long means the socket is dead (typically after the Mac slept); reconnect. */
+const DEAD_AFTER_MS = 70_000;
+/** Node's WebSocket has no handshake timeout; a stalled connect (e.g. right after wake) would otherwise hang forever. */
+const CONNECT_TIMEOUT_MS = 15_000;
+const BACKOFF_MIN_MS = 1_000;
+const BACKOFF_MAX_MS = 30_000;
+/** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
+const REPLACED_RETRY_MS = 5 * 60_000;
+
+const baseUrl = (process.env.PI_TERM_URL ?? "https://pi-term.atik-aiub.workers.dev").replace(/\/$/, "");
+const runnerId = process.env.PI_TERM_RUNNER ?? "mac";
+const agent = process.env.PI_TERM_AGENT ?? "root";
+const relayProviders = (process.env.PI_TERM_RELAY ?? "openai-codex,zai").split(",").filter(Boolean);
+const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
+const token = (process.env.PI_TERM_RUNNER_TOKEN ?? readFileSync(join(stateDir, "runner-token"), "utf8")).trim();
+
+/** The Access service token, if setup-access saved one: lets the runner through Access even without a /runner bypass. */
+function accessHeaders(): Record<string, string> {
+	try {
+		const saved = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8"));
+		return saved.clientId && saved.clientSecret ? { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret } : {};
+	} catch {
+		return {};
+	}
+}
+
+const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
+
+function log(message: string): void {
+	console.log(`${new Date().toISOString()} ${message}`);
+}
+
+/**
+ * One runner per machine: a Unix socket acts as the lock. A stale socket file left by a crash is detected (nothing
+ * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart.
+ */
+function acquireLock(path: string): Promise<void> {
+	return new Promise((resolve) => {
+		const server = createServer((peer) => peer.end());
+		server.once("error", () => {
+			const probe = connectSocket(path);
+			probe.once("connect", () => {
+				log(`another runner is already running (lock ${path}); exiting`);
+				process.exit(0);
+			});
+			probe.once("error", () => {
+				rmSync(path, { force: true });
+				server.listen(path, () => resolve());
+			});
+		});
+		server.listen(path, () => resolve());
+		server.unref();
+	});
+}
+
+let backoff = BACKOFF_MIN_MS;
+
+function connect(): void {
+	log(`connecting to ${baseUrl}`);
+	const socket = new WebSocket(socketUrl, { headers: { ...accessHeaders(), authorization: `Bearer ${token}` } } as never);
+	const send = (frame: FromRunner) => {
+		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
+	};
+	const server = new RunnerServer(send);
+	let lastPong = Date.now();
+	let heartbeat: ReturnType<typeof setInterval> | undefined;
+	const connectTimer = setTimeout(() => {
+		log(`connect timed out after ${CONNECT_TIMEOUT_MS}ms`);
+		socket.close();
+	}, CONNECT_TIMEOUT_MS);
+
+	socket.addEventListener("open", async () => {
+		clearTimeout(connectTimer);
+		backoff = BACKOFF_MIN_MS;
+		lastPong = Date.now();
+		const models = await relayableModels(relayProviders, log).catch((error) => {
+			log(`could not list relay models: ${String(error)}`);
+			return [];
+		});
+		if (socket.readyState !== WebSocket.OPEN) return; // closed while listing; "close" already scheduled a retry
+		const hello: RunnerHello = {
+			type: "hello",
+			runnerId,
+			hostname: hostname(),
+			platform: platform(),
+			home: homedir(),
+			version: VERSION,
+			models,
+		};
+		send(hello);
+		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${models.length} models)`);
+		heartbeat = setInterval(() => {
+			if (Date.now() - lastPong > DEAD_AFTER_MS) {
+				log("heartbeat lost; reconnecting");
+				socket.close(4001, "heartbeat lost");
+				return;
+			}
+			socket.send("ping");
+		}, HEARTBEAT_MS);
+	});
+
+	socket.addEventListener("message", (event) => {
+		lastPong = Date.now(); // any traffic proves the socket is alive
+		if (event.data === "pong") return;
+		const frame = parseFrame<ToRunner>(event.data as string);
+		if (frame === undefined) return;
+		if (frame.type === "call") log(`call ${frame.id} ${frame.method}`);
+		void server.handle(frame);
+	});
+
+	socket.addEventListener("close", (event) => {
+		clearTimeout(connectTimer);
+		if (heartbeat !== undefined) clearInterval(heartbeat);
+		server.close();
+		if (event.code === 4003) {
+			log("this runner's credential was revoked; mint a new one with `pt runner-token` and restart");
+			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
+		}
+		const replaced = event.code === 4000;
+		const delay = replaced ? REPLACED_RETRY_MS : Math.round(backoff * (0.5 + Math.random() / 2));
+		log(`disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""}); retrying in ${delay}ms`);
+		if (replaced) log(`another machine connected as "${runnerId}"; give each machine its own PI_TERM_RUNNER`);
+		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+		setTimeout(connect, delay);
+	});
+
+	socket.addEventListener("error", () => {
+		// "close" follows and schedules the reconnect.
+	});
+}
+
+await acquireLock(join(stateDir, "runner.sock"));
+connect();

@@ -1,0 +1,65 @@
+import type { EntryRecord } from "@earendil-works/pi-durable";
+
+/**
+ * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
+ * `talk` and each tool call → `tool`; a tool result → `echo`. Thinking, system prompt changes, resets, and compaction
+ * markers are never logged (spec §2: thoughts make the compactor refuse and add little).
+ */
+
+export type LogKind = "user" | "talk" | "tool" | "echo" | "note";
+export type LogMessage = { readonly kind: LogKind; readonly text: string };
+
+/** Max characters of one tool result in the log; head and tail are kept (spec §1 CAP). */
+export const CAP = 30_000;
+
+export function capText(text: string, cap = CAP): string {
+	if (text.length <= cap) return text;
+	const half = Math.floor(cap / 2);
+	return `${text.slice(0, half)}\n[… ${text.length - cap} characters cut …]\n${text.slice(-half)}`;
+}
+
+type Block = { type: string; text?: string; name?: string; arguments?: unknown };
+
+function textOf(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return (content as Block[])
+		.map((block) => (block.type === "text" ? (block.text ?? "") : block.type === "image" ? "[image]" : ""))
+		.filter(Boolean)
+		.join("\n");
+}
+
+export function entryToMessages(entry: EntryRecord): LogMessage[] {
+	const message = entry.model?.[0] as { role?: string; content?: unknown; toolName?: string; isError?: boolean } | undefined;
+	if (message === undefined) return [];
+	if (entry.kind === "pi.user") {
+		const text = textOf(message.content).trim();
+		return text ? [{ kind: "user", text }] : [];
+	}
+	if (entry.kind === "pi.assistant") {
+		const out: LogMessage[] = [];
+		let talk: string[] = [];
+		const flush = () => {
+			const text = talk.join("\n\n").trim();
+			if (text) out.push({ kind: "talk", text });
+			talk = [];
+		};
+		for (const block of (message.content ?? []) as Block[]) {
+			if (block.type === "text" && block.text) talk.push(block.text);
+			else if (block.type === "toolCall") {
+				flush();
+				out.push({ kind: "tool", text: `${block.name} ${JSON.stringify(block.arguments ?? {})}` });
+			}
+		}
+		flush();
+		return out;
+	}
+	if (entry.kind === "pi.tool-result") {
+		// A zoom result is a copy of what memory already holds; summarizing it again would duplicate (and, because it
+		// quotes the user, misattribute) old text as new. Record only that a line was opened.
+		if (message.toolName === "zoom") return [{ kind: "echo", text: "(zoom output: lines already in memory)" }];
+		const text = capText(textOf(message.content));
+		return [{ kind: "echo", text: message.isError ? `(failed) ${text}` : text }];
+	}
+	return [];
+}

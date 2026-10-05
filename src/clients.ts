@@ -1,0 +1,163 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
+
+/**
+ * Live clients (web app, `pt` CLI) on hibernatable WebSockets. Each socket gets its own pi-durable event stream:
+ * a snapshot of the conversation, then batches of events derived from each commit.
+ *
+ * Streams live in memory, so they are lost when the object hibernates. Nothing changes while it sleeps, though, and
+ * whatever wakes it calls `reattach()`, which gives every open socket a fresh snapshot (clients replace their state).
+ */
+
+export type ClientToServer =
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean }
+	| { readonly type: "abort" }
+	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
+	| { readonly type: "status" }
+	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string };
+
+export type RunnerStatus = {
+	readonly runnerId: string;
+	readonly hostname: string;
+	readonly online: boolean;
+	readonly models: readonly string[];
+};
+
+export type ServerToClient =
+	| { readonly type: "snapshot"; readonly snapshot: AgentEvent & { type: "snapshot" }; readonly truncated: number; readonly runners: readonly RunnerStatus[] }
+	| { readonly type: "events"; readonly events: readonly AgentEvent[] }
+	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[] }
+	| { readonly type: "ack"; readonly requestId?: string; readonly submissionId?: number }
+	| { readonly type: "error"; readonly requestId?: string; readonly message: string };
+
+export const CLIENT_TAG = "client";
+/** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
+export const CLIENT_SUBPROTOCOL = "pi-term";
+
+/** Snapshots above this are trimmed from the oldest entries; WebSocket frames have a size limit. */
+const MAX_SNAPSHOT_BYTES = 768 * 1024;
+
+const context = BACKGROUND_CONTEXT;
+
+function send(socket: WebSocket, message: ServerToClient): void {
+	try {
+		socket.send(JSON.stringify(message));
+	} catch {
+		// The socket closed; its close event cleans up.
+	}
+}
+
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+/** Drop the oldest entries until the snapshot fits, and report how many went. */
+function fitSnapshot(snapshot: AgentEvent & { type: "snapshot" }): { snapshot: AgentEvent & { type: "snapshot" }; truncated: number } {
+	let entries = snapshot.entries;
+	let size = bytes(snapshot);
+	if (size <= MAX_SNAPSHOT_BYTES) return { snapshot, truncated: 0 };
+	const sizes = entries.map(bytes);
+	let drop = 0;
+	while (drop < entries.length - 1 && size > MAX_SNAPSHOT_BYTES) size -= sizes[drop++];
+	entries = entries.slice(drop);
+	return { snapshot: { ...snapshot, entries }, truncated: drop };
+}
+
+export class ClientHub {
+	private readonly streams = new Map<WebSocket, AgentEventStream>();
+
+	constructor(
+		private readonly ctx: DurableObjectState,
+		private readonly harness: () => Harness,
+		private readonly conversation: () => Conversation,
+		private readonly runners: () => RunnerStatus[],
+	) {}
+
+	accept(request: Request): Response {
+		const [client, server] = Object.values(new WebSocketPair());
+		this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
+		void this.attach(server);
+		// Browsers fail the handshake unless the server picks one of the subprotocols they offered.
+		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
+		const headers = offered.includes(CLIENT_SUBPROTOCOL) ? { "sec-websocket-protocol": CLIENT_SUBPROTOCOL } : undefined;
+		return new Response(null, { status: 101, webSocket: client, headers });
+	}
+
+	/** Give every open client socket a fresh stream; call after the object wakes. */
+	reattach(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (!this.streams.has(socket)) void this.attach(socket);
+		}
+	}
+
+	isClient(socket: WebSocket): boolean {
+		return this.ctx.getTags(socket).includes(CLIENT_TAG);
+	}
+
+	broadcastRunners(): void {
+		const runners = this.runners();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "runners", runners });
+	}
+
+	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+		let message: ClientToServer;
+		try {
+			message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
+		} catch {
+			return send(socket, { type: "error", message: "malformed message" });
+		}
+		const requestId = "requestId" in message ? message.requestId : undefined;
+		try {
+			const conversation = this.conversation();
+			if (message.type === "submit") {
+				if (typeof message.text !== "string" || message.text.trim() === "") throw new Error("empty message");
+				const submission = await conversation.submit(
+					{ type: "input", content: message.text, requestId, whenBusy: message.steer ? "steer" : undefined },
+					context,
+				);
+				await this.onSubmitted();
+				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
+			}
+			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners() });
+			if (message.type === "abort") {
+				await conversation.abort(context);
+				return send(socket, { type: "ack" });
+			}
+			if (message.type === "configure") {
+				await conversation.configure({ model: message.model, thinkingLevel: message.thinkingLevel as never }, context);
+				return send(socket, { type: "ack" });
+			}
+			send(socket, { type: "error", message: `unknown message type` });
+		} catch (error) {
+			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
+		}
+	}
+
+	/** Set by the AgentDO: keeps the object alive while the run it just admitted is working. */
+	onSubmitted: () => Promise<void> = async () => {};
+
+	closed(socket: WebSocket): void {
+		const stream = this.streams.get(socket);
+		this.streams.delete(socket);
+		void stream?.stop();
+	}
+
+	private async attach(socket: WebSocket): Promise<void> {
+		try {
+			const stream = await watchEvents(this.harness(), this.conversation().id, context);
+			this.streams.set(socket, stream);
+			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
+			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners() });
+			stream.start(async (events) => {
+				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
+				const restart = events.findLastIndex((event) => event.type === "snapshot");
+				if (restart >= 0) {
+					const fitted = fitSnapshot(events[restart] as AgentEvent & { type: "snapshot" });
+					send(socket, { type: "snapshot", snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners() });
+				}
+				const rest = events.slice(restart + 1);
+				if (rest.length > 0) send(socket, { type: "events", events: rest });
+			});
+		} catch (error) {
+			send(socket, { type: "error", message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
+		}
+	}
+}

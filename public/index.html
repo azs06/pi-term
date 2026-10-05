@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+	<title>pi-term</title>
+	<meta name="theme-color" content="#171513" media="(prefers-color-scheme: dark)" />
+	<meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
+	<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+	<link rel="apple-touch-icon" href="/icon.svg" />
+	<meta name="mobile-web-app-capable" content="yes" />
+	<meta name="apple-mobile-web-app-capable" content="yes" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link
+		href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
+		rel="stylesheet"
+	/>
+	<link rel="stylesheet" href="/app/style.css" />
+</head>
+<body>
+	<header class="bar">
+		<div class="mark" aria-label="pi-term"><span class="pi">π</span><span class="name">pi-term</span></div>
+		<div class="status">
+			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
+				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
+			</span>
+			<label class="model" id="model-wrap" hidden>
+				<span class="visually-hidden">Model</span>
+				<select id="model" aria-label="Model"></select>
+			</label>
+		</div>
+	</header>
+
+	<div id="notices" class="notices" role="status" aria-live="polite"></div>
+
+	<main id="scroller" class="scroller">
+		<ol id="log" class="log" aria-live="polite" aria-relevant="additions"></ol>
+		<section id="empty" class="empty" hidden>
+			<p class="empty-title">Nothing here yet.</p>
+			<p>Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.</p>
+		</section>
+	</main>
+
+	<form id="composer" class="composer" autocomplete="off">
+		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span id="working-label">Working</span></div>
+		<label class="visually-hidden" for="input">Message</label>
+		<textarea id="input" rows="1" placeholder="Message your agent" enterkeyhint="send"></textarea>
+		<div class="actions">
+			<button type="button" id="stop" class="ghost" hidden>Stop</button>
+			<button type="button" id="queue" class="ghost" hidden title="Send after the current task finishes">Queue</button>
+			<button type="submit" id="send" class="primary">Send</button>
+		</div>
+	</form>
+
+	<dialog id="token-dialog" class="token">
+		<form method="dialog" id="token-form">
+			<p class="token-title">Connect this browser</p>
+			<p>Paste the access token from <code>~/.config/pi-term/token</code> on your Mac. It's saved only in this browser.</p>
+			<label class="visually-hidden" for="token-input">Access token</label>
+			<input id="token-input" type="password" autocomplete="off" spellcheck="false" required />
+			<p id="token-error" class="token-error" hidden>That token was refused. Check it and try again.</p>
+			<button type="submit" class="primary">Connect</button>
+		</form>
+	</dialog>
+
+	<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+	<script type="module" src="/app/app.js"></script>
+</body>
+</html>

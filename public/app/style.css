@@ -1,0 +1,604 @@
+/*
+ * Two photographic rooms. Dark: the darkroom, warm graphite under an amber safelight. Light: the cyanotype print,
+ * Prussian ink on pale paper. In both, the sodium-amber accent only ever means "working right now".
+ */
+:root {
+	--graphite: #171513;
+	--graphite-up: #221f1c;
+	--line: #4a433d;
+	--paper: #ede6dd;
+	--paper-dim: #a59c91;
+	--sodium: #ffb238;
+	--brick: #ec8468;
+	--bg: var(--graphite);
+	--surface: var(--graphite-up);
+	--text: var(--paper);
+	--muted: var(--paper-dim);
+	--rule: var(--line);
+	--live: var(--sodium);
+	--danger: var(--brick);
+	--on-live: #1c1300;
+
+	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+	--mono: "Martian Mono", ui-monospace, monospace;
+	--gutter: 16px;
+	--rail: 22px;
+	color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme="dark"]) {
+		--bg: #edf1f6;
+		--surface: #f8fafc;
+		--text: #102c4a;
+		--muted: #4d6987;
+		--rule: #9db3c9;
+		--live: #a35f00;
+		--danger: #a83a26;
+		--on-live: #fff;
+		color-scheme: light;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+html,
+body {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--bg);
+	color: var(--text);
+	font: 17px/1.55 var(--body);
+	display: grid;
+	grid-template-rows: auto auto 1fr auto;
+	height: 100dvh;
+	overflow: hidden;
+	-webkit-font-smoothing: antialiased;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+:focus-visible {
+	outline: 2px solid var(--live);
+	outline-offset: 2px;
+}
+
+/* Header */
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: calc(10px + env(safe-area-inset-top)) var(--gutter) 10px;
+	border-bottom: 1px solid var(--rule);
+}
+
+.mark {
+	flex: none;
+	white-space: nowrap;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	font-family: var(--mono);
+	font-variation-settings: "wdth" 75;
+}
+
+.pi {
+	font-size: 26px;
+	font-weight: 300;
+	line-height: 1;
+}
+
+.name {
+	font-size: 13px;
+	letter-spacing: 0.08em;
+	color: var(--muted);
+}
+
+.status {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font: 500 11px/1 var(--mono);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--muted);
+	white-space: nowrap;
+}
+
+.chip .dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+}
+
+.chip[data-state="online"] {
+	color: var(--text);
+}
+.chip[data-state="online"] .dot {
+	background: currentColor;
+}
+.chip[data-state="offline"] {
+	color: var(--danger);
+}
+
+.model select {
+	appearance: none;
+	max-width: 46vw;
+	font: 500 11px/1 var(--mono);
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	padding: 6px 8px;
+	text-overflow: ellipsis;
+}
+
+.model select option {
+	background: var(--surface);
+	color: var(--text);
+}
+
+/* Notices */
+.notices {
+	padding: 0 var(--gutter);
+}
+
+.notice {
+	margin: 8px auto 0;
+	max-width: 720px;
+	font: 12px/1.45 var(--mono);
+	padding: 8px 10px;
+	border-left: 2px solid var(--muted);
+	color: var(--muted);
+}
+
+.notice[data-level="error"] {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+/* Transcript */
+.scroller {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 8px var(--gutter) 24px;
+	scroll-padding-bottom: 24px;
+}
+
+.log {
+	list-style: none;
+	margin: 0 auto;
+	padding: 0 0 0 var(--rail);
+	max-width: 720px;
+	position: relative;
+}
+
+/* The signature: the link line to the Mac. Tool calls hang off it; it goes dashed when the Mac is asleep. */
+.log::before {
+	content: "";
+	position: absolute;
+	left: 5px;
+	top: 0;
+	bottom: 0;
+	width: 0;
+	border-left: 1.5px solid var(--rule);
+}
+
+body[data-mac="offline"] .log::before {
+	border-left-style: dashed;
+	border-left-color: var(--danger);
+	opacity: 0.6;
+}
+
+.item {
+	position: relative;
+	padding: 10px 0;
+}
+
+.item-label {
+	display: block;
+	font: 500 10px/1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--muted);
+	margin-bottom: 6px;
+}
+
+.item.user {
+	padding-top: 22px;
+}
+
+.item.user .body {
+	font-weight: 600;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.item.user::before {
+	content: "";
+	position: absolute;
+	left: calc(-1 * var(--rail) + 1px);
+	top: 25px;
+	width: 9px;
+	height: 9px;
+	background: var(--text);
+	border-radius: 1px;
+}
+
+.item.assistant .body > :first-child {
+	margin-top: 0;
+}
+.item.assistant .body > :last-child {
+	margin-bottom: 0;
+}
+
+.body {
+	overflow-wrap: anywhere;
+}
+
+.body a {
+	color: inherit;
+	text-decoration-color: var(--rule);
+	text-underline-offset: 3px;
+}
+
+.body code {
+	font: 0.82em/1.4 var(--mono);
+	background: var(--surface);
+	padding: 1px 5px;
+	border-radius: 3px;
+}
+
+.body pre {
+	background: var(--surface);
+	padding: 12px;
+	border-radius: 4px;
+	overflow-x: auto;
+}
+
+.body pre code {
+	background: none;
+	padding: 0;
+}
+
+.body table {
+	border-collapse: collapse;
+	display: block;
+	overflow-x: auto;
+}
+
+.body th,
+.body td {
+	border: 1px solid var(--rule);
+	padding: 4px 8px;
+	text-align: left;
+}
+
+.item.thinking details {
+	color: var(--muted);
+	font-size: 15px;
+}
+
+.item.thinking summary {
+	cursor: pointer;
+	font: 500 10px/1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	list-style: none;
+}
+
+.item.thinking summary::-webkit-details-marker {
+	display: none;
+}
+
+.item.thinking summary::after {
+	content: " +";
+}
+.item.thinking details[open] summary::after {
+	content: " −";
+}
+
+.item.thinking .body {
+	white-space: pre-wrap;
+	margin-top: 8px;
+	font-style: italic;
+}
+
+/* Tool calls: a node on the link line, then the command and what the Mac printed. */
+.item.tool::before {
+	content: "";
+	position: absolute;
+	left: calc(-1 * var(--rail) + 1px);
+	top: 18px;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--bg);
+	border: 1.5px solid var(--rule);
+}
+
+.item.tool[data-status="running"]::before,
+.item.tool[data-status="pending"]::before {
+	border-color: var(--live);
+	background: var(--live);
+	animation: beat 1.2s ease-in-out infinite;
+}
+
+.item.tool[data-error="true"]::before {
+	border-color: var(--danger);
+}
+
+.tool-card summary {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	cursor: pointer;
+	list-style: none;
+	min-width: 0;
+}
+
+.tool-card summary::-webkit-details-marker {
+	display: none;
+}
+
+.tool-name {
+	flex: none;
+	font: 600 10px/1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.tool-cmd {
+	font: 13px/1.4 var(--mono);
+	font-variation-settings: "wdth" 87.5;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.tool-state {
+	flex: none;
+	margin-left: auto;
+	font: 10px/1 var(--mono);
+	color: var(--muted);
+}
+
+.item.tool[data-status="running"] .tool-state {
+	color: var(--live);
+}
+.item.tool[data-error="true"] .tool-state {
+	color: var(--danger);
+}
+
+.tool-output {
+	margin: 8px 0 0;
+	max-height: 320px;
+	overflow: auto;
+	font: 12px/1.5 var(--mono);
+	font-variation-settings: "wdth" 87.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--muted);
+	background: var(--surface);
+	border-radius: 4px;
+	padding: 10px 12px;
+}
+
+.item.divider {
+	font: 500 10px/1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--muted);
+	padding: 18px 0;
+}
+
+.item.error .body {
+	color: var(--danger);
+	font: 13px/1.5 var(--mono);
+}
+
+.item[data-live="true"] .body::after {
+	content: "";
+	display: inline-block;
+	width: 0.5em;
+	height: 1em;
+	margin-left: 2px;
+	vertical-align: text-bottom;
+	background: var(--live);
+	animation: blink 1s steps(2) infinite;
+}
+
+.empty {
+	max-width: 720px;
+	margin: 18vh auto 0;
+	padding-left: var(--rail);
+	color: var(--muted);
+}
+
+.empty-title {
+	font: 400 22px/1.3 var(--mono);
+	font-variation-settings: "wdth" 75;
+	color: var(--text);
+	margin: 0 0 8px;
+}
+
+/* Composer */
+.composer {
+	border-top: 1px solid var(--rule);
+	padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom));
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 8px 10px;
+	align-items: end;
+	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
+	width: 100%;
+	margin: 0 auto;
+}
+
+.working {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font: 500 10px/1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--live);
+}
+
+.pulse {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: beat 1.2s ease-in-out infinite;
+}
+
+textarea {
+	resize: none;
+	width: 100%;
+	max-height: 40vh;
+	font: 17px/1.45 var(--body);
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	padding: 10px 12px;
+}
+
+textarea::placeholder {
+	color: var(--muted);
+}
+
+.actions {
+	display: flex;
+	gap: 6px;
+}
+
+button {
+	font: 600 12px/1 var(--mono);
+	letter-spacing: 0.04em;
+	border-radius: 6px;
+	padding: 12px 14px;
+	cursor: pointer;
+	border: 1px solid var(--rule);
+	background: transparent;
+	color: var(--text);
+	min-height: 44px;
+}
+
+button.primary {
+	background: var(--text);
+	color: var(--bg);
+	border-color: var(--text);
+}
+
+body[data-busy="true"] button.primary {
+	background: var(--live);
+	border-color: var(--live);
+	color: var(--on-live);
+}
+
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* Token dialog (only before Cloudflare Access is set up) */
+.token {
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	background: var(--surface);
+	color: var(--text);
+	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
+	padding: 20px;
+}
+
+.token::backdrop {
+	background: rgb(10 8 6 / 0.72);
+}
+
+.token-title {
+	font: 400 20px/1.3 var(--mono);
+	font-variation-settings: "wdth" 75;
+	margin: 0 0 8px;
+}
+
+.token input {
+	width: 100%;
+	font: 14px var(--mono);
+	padding: 10px;
+	margin: 8px 0 12px;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+}
+
+.token-error {
+	color: var(--danger);
+	font-size: 14px;
+}
+
+@keyframes beat {
+	50% {
+		opacity: 0.35;
+	}
+}
+
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		animation: none !important;
+	}
+}
+
+@media (min-width: 720px) {
+	:root {
+		--gutter: 28px;
+		--rail: 30px;
+	}
+}
+
+/* While working, three actions would squeeze the input on a phone; give them their own row. */
+@media (max-width: 540px) {
+	body[data-busy="true"] .actions {
+		grid-column: 1 / -1;
+		justify-content: flex-end;
+	}
+	body[data-busy="true"] .composer {
+		grid-template-columns: 1fr;
+	}
+}

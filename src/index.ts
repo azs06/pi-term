@@ -1,0 +1,43 @@
+import { DurableObject } from "cloudflare:workers";
+import { accessConfigured, authorizeClient } from "./auth.ts";
+
+export interface Env {
+	AGENT: DurableObjectNamespace;
+	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
+	ASSETS: Fetcher;
+	DEEPSEEK_API_KEY?: string;
+	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */
+	ACCESS_TEAM_DOMAIN?: string;
+	ACCESS_AUD?: string;
+	/** Bearer token for clients until Access is configured. */
+	PI_TERM_TOKEN?: string;
+}
+
+/** Empty SQLite-backed object that tests use to open storage inside a real DO. */
+export class StorageProbeDO extends DurableObject<Env> {}
+
+export { AgentDO } from "./agent-do.ts";
+
+/** Paths answered by the AgentDO; everything else is the web app's static files. */
+const AGENT_PATHS = new Set(["/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild"]);
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const agent = () => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(request);
+
+		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path).
+		if (url.pathname === "/runner") return agent();
+
+		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
+		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
+		const isAsset = !AGENT_PATHS.has(url.pathname) && url.pathname !== "/whoami";
+		if (isAsset && !accessConfigured(env)) return env.ASSETS.fetch(request);
+
+		const identity = await authorizeClient(request, env);
+		if (identity === undefined) return new Response("unauthorized", { status: 401 });
+		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
+		if (AGENT_PATHS.has(url.pathname)) return agent();
+		return env.ASSETS.fetch(request);
+	},
+} satisfies ExportedHandler<Env>;
