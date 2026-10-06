@@ -122,6 +122,8 @@ it("confirms the cloud machine's notes are pushed before it may be stopped", asy
 	const flushed = (stub as unknown as Flusher).flushCloudNotes();
 	const [, asked] = await cloud.until(2);
 	expect(asked).toMatchObject({ sync: true, flush: expect.any(Number) });
+	mac.send({ type: "notes-flushed", id: asked.flush, ok: true }); // not the Mac's to answer: ignored
+	await new Promise((resolve) => setTimeout(resolve, 50));
 	cloud.send({ type: "notes-flushed", id: asked.flush, ok: true });
 	expect(await flushed).toEqual({ ok: true });
 

@@ -548,7 +548,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
-		if (frame.type === "notes-flushed") return this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error });
+		// Only the cloud machine answers for its own notes.
+		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
 		link.handle(frame);
 	}
 
