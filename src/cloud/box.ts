@@ -10,6 +10,13 @@ export const IDLE_STOP_MS = 5 * 60_000;
 /** Stopped after this long whatever the agent says, so a wedged run cannot keep a billed container up indefinitely. */
 export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
 
+/**
+ * Without an inactivity timeout, Cloudflare stops a container shortly after its Durable Object goes idle, and the
+ * runner's traffic goes to the AgentDO, not here: a long command would be cut off. Each touch and alarm is activity,
+ * so this only has to outlast the idle stop, which makes the actual decision.
+ */
+const INACTIVITY_TIMEOUT_MS = IDLE_STOP_MS + 2 * 60_000;
+
 export type BoxStart = {
 	/** The AgentDO's name, asked before an idle stop whether a run still needs the machine. */
 	readonly agent: string;
@@ -26,6 +33,12 @@ export type BoxStart = {
  * the Mac does; this object only starts it and stops it after IDLE_STOP_MS without use.
  */
 export class Box extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		// The timeout does not survive a restart of this object.
+		if (ctx.container?.running) ctx.blockConcurrencyWhile(() => ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
+	}
+
 	/** (Re)start the container: a running one holds the revoked credential, so it is replaced. */
 	async start(options: BoxStart): Promise<void> {
 		const container = this.ctx.container;
@@ -47,6 +60,7 @@ export class Box extends DurableObject<Env> {
 				PI_TERM_HOSTNAME: CLOUD_RUNNER,
 			},
 		} as ContainerStartupOptions);
+		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 		await this.touch();
 	}
 
