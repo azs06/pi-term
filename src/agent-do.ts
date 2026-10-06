@@ -9,18 +9,22 @@ import {
 	createRegistry,
 	defineExtension,
 	Harness,
+	hook,
+	LiveDoc,
 	type ModelRef,
 	section,
+	ToolTask,
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { ClientHub, type RunnerStatus } from "./clients.ts";
+import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { type FromRunner, parseFrame, type RunnerHello } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
-import { RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
+import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 
@@ -108,34 +112,67 @@ function currentRunnerSocket(sockets: WebSocket[]): WebSocket | undefined {
 /** Runner silence limits. The runner pings every 25s, so 70s means at least two missed heartbeats. Tests shorten them. */
 export const runnerTiming = { staleMs: 70_000, checkMs: 10_000 };
 
+/** Tools that run on a machine; their results say which. */
+const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
+
 /**
  * Where tools run. Deliberately stable text (no online/offline state): the system prompt heads every cached prefix,
- * and each change is recorded in the transcript. The model learns the Mac is asleep from the tool error instead.
+ * and each change is recorded in the transcript. Each tool result says which machine it ran on instead.
  */
-function machineSection(lastKnown: () => RunnerHello | undefined) {
+function machineExtension(hello: (runnerId: string) => RunnerHello | undefined, pinned: () => string | undefined) {
 	return defineExtension({
 		name: "machine",
-		sections: [
-			section("machine", () => {
-				const hello = lastKnown();
-				const where = hello ? `the user's computer "${hello.hostname}" (${hello.platform}, home ${hello.home})` : "the user's computer";
-				const machine = `Your tools (read, write, edit, bash) run on ${where}. When it is asleep or disconnected, they fail with an "offline" error: then tell the user instead of retrying.`;
-				return `${machine} ${accessText(hello?.access)}`;
+		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER)))],
+		hooks: [
+			hook(ToolTask, {
+				afterTool(call, result) {
+					const runnerId = pinned();
+					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
+					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
+					return { ...result, diagnostics: [...(result.diagnostics ?? []), { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
+				},
 			}),
 		],
 	});
 }
 
-/** What the runner lets the agent touch; the runner enforces it, this only saves the model from guessing. */
-function accessText(access: RunnerHello["access"]): string {
-	const rule = `Everything else on that computer is off limits: other paths fail with "permission_denied". Do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
-	if (access === undefined) return "";
-	if (access.error) return `No folders are accessible right now (${access.error}). ${rule}`;
-	if (access.folders.length === 0) return `No folders are granted. ${rule}`;
-	return `You may use only these folders: ${access.folders.map((f) => `${f.path} (${f.access})`).join(", ")}. ${rule}`;
+function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefined): string {
+	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
+	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
+	const lines = [
+		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Each tool result notes where it ran.`,
+		`On the user's computer: ${accessText(mac?.access)}`,
+	];
+	if (cloud !== undefined) {
+		lines.push(
+			`On the cloud machine (Linux, same home path, only what is listed): ${accessText(cloud.access)} Files you create there stay on the cloud machine; say so when it matters.`,
+		);
+	}
+	lines.push(rule, `If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`);
+	return lines.join("\n");
 }
 
-export type AgentDeps = { models: MutableModels; model: ModelRef; memory?: Partial<MemoryOptions> };
+/** What a runner lets the agent touch; the runner enforces it, this only saves the model from guessing. */
+function accessText(access: RunnerHello["access"]): string {
+	if (access === undefined) return "folder access not reported yet.";
+	if (access.error) return `no folders are accessible right now (${access.error}).`;
+	if (access.folders.length === 0) return "no folders are granted.";
+	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access})`).join(", ")}.`;
+}
+
+/** The machine a run's tools use, and the run (its first input) it was chosen for. */
+type Pin = { readonly runnerId: string; readonly run: number | undefined };
+
+/** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
+export type CloudMachine = {
+	start(options: { token: string; home: string }): Promise<void>;
+	touch(): Promise<void>;
+};
+
+export type AgentDeps = { models: MutableModels; model: ModelRef; memory?: Partial<MemoryOptions>; cloud?: CloudMachine };
+
+/** How long a run waits for the cloud machine to start and say hello before its tools report it offline. */
+export const cloudTiming = { startMs: 90_000 };
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
@@ -161,6 +198,11 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
+	private cloud: CloudMachine | undefined;
+	/** Resolves when the named runner says hello. */
+	private readonly helloWaiters = new Map<string, Set<() => void>>();
+	/** The machine choice in progress, so parallel tool calls of one round share it. */
+	private pinning: Promise<string> | undefined;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -170,7 +212,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
-			const { models, model, memory: memoryOptions } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud } = createAgentDeps(env);
+			this.cloud = cloud ?? this.boxCloud();
 			for (const relayed of RELAYED_PROVIDERS) {
 				models.setProvider(
 					relayProvider({
@@ -187,7 +230,12 @@ export class AgentDO extends DurableObject<Env> {
 			registry.install(CodingTools);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
-			registry.install(machineSection(() => ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)));
+			registry.install(
+				machineExtension(
+					(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
+					() => ctx.storage.kv.get<Pin>("pinned-runner")?.runnerId,
+				),
+			);
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
@@ -195,10 +243,17 @@ export class AgentDO extends DurableObject<Env> {
 					registry,
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript.
 					settings: { compaction: { enabled: false } },
+					// Both machines lay out the same home, so the starting folder is known before the machine is chosen.
 					env: ({ cwd }) => {
-						const runnerId = DEFAULT_RUNNER;
-						const hello = this.link(runnerId)?.hello;
-						return new RemoteExecutionEnv(runnerId, cwd ?? hello?.defaultCwd ?? hello?.home ?? "/", () => this.link(runnerId));
+						const known =
+							this.link(DEFAULT_RUNNER)?.hello ??
+							ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`) ??
+							ctx.storage.kv.get<RunnerHello>(`runner-hello:${CLOUD_RUNNER}`);
+						const start = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
+						return new DeferredExecutionEnv(start, async (signal) => {
+							const runnerId = await this.machineFor(signal);
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
+						});
 					},
 				},
 				context,
@@ -413,6 +468,7 @@ export class AgentDO extends DurableObject<Env> {
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			link.handle(hello);
 			this.clients.broadcastRunners();
+			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			return;
 		}
 		link.handle(frame);
@@ -435,6 +491,90 @@ export class AgentDO extends DurableObject<Env> {
 			}
 		}
 		this.clients.broadcastRunners();
+	}
+
+	/**
+	 * The machine this run's tools use: chosen at the run's first tool call (the Mac when it is reachable, else the cloud
+	 * machine, started on demand) and kept for the rest of the run, so a run never hops machines mid-task. The pin names
+	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run.
+	 */
+	private async machineFor(signal: AbortSignal | undefined): Promise<string> {
+		const run = await this.currentRun();
+		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
+		if (pin !== undefined && pin.run === run) {
+			if (pin.runnerId === CLOUD_RUNNER) void this.cloud?.touch().catch(() => {});
+			return pin.runnerId;
+		}
+		this.pinning ??= this.choose(run, signal).finally(() => {
+			this.pinning = undefined;
+		});
+		return this.pinning;
+	}
+
+	private async choose(run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
+		const useCloud = this.cloud !== undefined && !this.link(DEFAULT_RUNNER)?.alive;
+		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+		this.ctx.storage.kv.put("pinned-runner", { runnerId, run } satisfies Pin);
+		if (useCloud) await this.startCloud(signal);
+		return runnerId;
+	}
+
+	/** The active run of the conversation, by its first input; undefined between runs. */
+	private async currentRun(): Promise<number | undefined> {
+		const live = await this.harness.snapshot(LiveDoc, this.root.id, context);
+		return live?.run?.inputs[0] as number | undefined;
+	}
+
+	/** Start the cloud machine unless it is already connected, and wait for its hello (or give up; tools then say offline). */
+	private async startCloud(signal: AbortSignal | undefined): Promise<void> {
+		const cloud = this.cloud!;
+		if (this.link(CLOUD_RUNNER)?.alive) return cloud.touch();
+		const hello = this.waitForHello(CLOUD_RUNNER, cloudTiming.startMs, signal);
+		try {
+			// A fresh credential per start; the old one (and any connection still using it) is cut off.
+			const token = await this.tokens.mint(CLOUD_RUNNER);
+			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
+			const home = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
+			await cloud.start({ token, home });
+		} catch (error) {
+			console.error(`cloud machine did not start: ${String(error)}`);
+			return;
+		}
+		await hello;
+	}
+
+	private waitForHello(runnerId: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
+		return new Promise((resolve) => {
+			const waiters = this.helloWaiters.get(runnerId) ?? new Set();
+			this.helloWaiters.set(runnerId, waiters);
+			const done = () => {
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", done);
+				waiters.delete(done);
+				resolve();
+			};
+			const timer = setTimeout(done, timeoutMs);
+			signal?.addEventListener("abort", done, { once: true });
+			waiters.add(done);
+		});
+	}
+
+	/** Whether a run is using the cloud machine; the Box asks before stopping it for idleness. */
+	async cloudBusy(): Promise<boolean> {
+		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
+		return pin?.runnerId === CLOUD_RUNNER && pin.run !== undefined && pin.run === (await this.currentRun());
+	}
+
+	/** The Box container behind the cloud machine, when this deployment has one. */
+	private boxCloud(): CloudMachine | undefined {
+		const { BOX, PUBLIC_URL } = this.env;
+		if (BOX === undefined || PUBLIC_URL === undefined) return undefined;
+		const agent = this.ctx.id.name ?? "root";
+		const box = () => BOX.get(BOX.idFromName(agent));
+		return {
+			start: ({ token, home }) => box().start({ agent, token, url: PUBLIC_URL, home }),
+			touch: () => box().touch(),
+		};
 	}
 
 	/**

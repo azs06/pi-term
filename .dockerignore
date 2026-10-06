@@ -1,0 +1,8 @@
+# The cloud image needs only the runner, its protocol, and production dependencies.
+*
+!package.json
+!package-lock.json
+!runner/*.ts
+!src/runner/protocol.ts
+!cloud/entrypoint.sh
+runner/*.test.ts

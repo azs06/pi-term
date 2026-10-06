@@ -1,0 +1,180 @@
+import { env } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, expect, it } from "vitest";
+import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
+import { openRunnerSocket, waitForRunner } from "./helpers.ts";
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+
+/** Each start of the fake cloud machine: the credential it was given, for the test to connect with. */
+let starts: { token: string; home: string }[];
+
+beforeEach(() => {
+	starts = [];
+	cloudTiming.startMs = 5_000;
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return {
+			models,
+			model: { provider: "faux", modelId: "tools" },
+			cloud: {
+				start: async (options) => void starts.push(options),
+				touch: async () => {},
+			},
+		};
+	});
+});
+
+const MAC: RunnerHello = {
+	type: "hello",
+	runnerId: "mac",
+	hostname: "test-mac",
+	platform: "darwin",
+	home: "/Users/test",
+	version: "test",
+	defaultCwd: "/Users/test/notes",
+};
+const CLOUD: RunnerHello = {
+	type: "hello",
+	runnerId: "cloud",
+	hostname: "cloud",
+	platform: "linux",
+	home: "/Users/test",
+	version: "test",
+	access: { folders: [{ path: "~/notes", access: "read-write" }] },
+	defaultCwd: "/Users/test/notes",
+};
+
+type Message = { role: string; content: unknown; isError?: boolean };
+const text = (message: Message | undefined) => JSON.stringify(message?.content ?? "");
+
+/** A fake runner that records each call and answers it, or holds answers until released. */
+async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false) {
+	const socket = await openRunnerSocket(stub, hello.runnerId, token);
+	const calls: CallFrame[] = [];
+	let release!: () => void;
+	let hold: Promise<void> = paused ? new Promise((resolve) => (release = resolve)) : Promise.resolve();
+	socket.addEventListener("message", async (event) => {
+		const frame = JSON.parse(event.data as string);
+		if (frame.type !== "call") return;
+		calls.push(frame);
+		await hold;
+		socket.send(JSON.stringify({ type: "output", id: frame.id, text: `on ${hello.runnerId}\n` }));
+		socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+	});
+	socket.send(JSON.stringify(hello));
+	await waitForRunner(stub, hello.hostname);
+	return {
+		socket,
+		calls,
+		/** Answer the calls held so far, and later ones at once. */
+		resume() {
+			release?.();
+			hold = Promise.resolve();
+		},
+	};
+}
+
+/** The cloud machine the fake start asked for, once the run reaches its first tool call. */
+async function cloudStarted(stub: DurableObjectStub, paused = false) {
+	for (let i = 0; i < 200 && starts.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	if (starts.length === 0) throw new Error("the cloud machine was never started");
+	return runner(stub, CLOUD, starts[0].token, paused);
+}
+
+/** Scripts `count` bash calls, then an answer; returns the tool results the model saw. */
+function scriptBash(count: number) {
+	const results: Message[] = [];
+	faux.setResponses([
+		...Array.from({ length: count }, (_, i) => (context: { messages: unknown[] }) => {
+			const last = (context.messages as Message[]).findLast((m) => m.role === "toolResult");
+			if (i > 0 && last) results.push(last);
+			return fauxAssistantMessage([fauxToolCall("bash", { command: `step ${i}` })], { stopReason: "toolUse" });
+		}),
+		(context: { messages: unknown[] }) => {
+			const last = (context.messages as Message[]).findLast((m) => m.role === "toolResult");
+			if (last) results.push(last);
+			return fauxAssistantMessage("done");
+		},
+	]);
+	return results;
+}
+
+async function submit(stub: DurableObjectStub, text: string) {
+	const response = await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text }) });
+	return ((await response.json()) as { submissionId: number }).submissionId;
+}
+
+async function wait(stub: DurableObjectStub, submissionId: number) {
+	return (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as { status: string };
+}
+
+const busy = (stub: DurableObjectStub) => (stub as unknown as { cloudBusy(): Promise<boolean> }).cloudBusy();
+
+it("runs tools on the cloud machine while the Mac is away, and says where they ran", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-fallback"));
+	const mac = await runner(stub, MAC);
+	mac.socket.close(1001, "lid closed"); // the Mac has been here before, then fell asleep
+	const results = scriptBash(1);
+	const run = submit(stub, "write a note");
+	const cloud = await cloudStarted(stub);
+	const id = await run;
+	expect((await wait(stub, id)).status).toBe("done");
+
+	expect(cloud.calls.map((call) => call.cwd)).toEqual(["/Users/test/notes"]);
+	expect(text(results[0])).toContain("on cloud");
+	expect(text(results[0])).toContain("Ran on the cloud machine.");
+	expect(await busy(stub)).toBe(false); // released when the run ended
+});
+
+it("uses the Mac when it is awake, without starting the cloud machine", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-first"));
+	const mac = await runner(stub, MAC);
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
+
+	expect(mac.calls).toHaveLength(1);
+	expect(starts).toEqual([]);
+	expect(text(results[0])).toContain("Ran on the user's computer.");
+});
+
+it("keeps a run on the cloud machine when the Mac wakes mid-run, and the next run goes back to the Mac", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-pinned"));
+	const results = scriptBash(2);
+	const run = submit(stub, "two steps");
+	const cloud = await cloudStarted(stub, true);
+	for (let i = 0; i < 200 && cloud.calls.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(await busy(stub)).toBe(true); // the Box must not stop the machine mid-run
+
+	const mac = await runner(stub, MAC); // the lid opens while step 0 is still running
+	cloud.resume();
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(2);
+	expect(mac.calls).toHaveLength(0);
+	expect(results.map(text).every((t) => t.includes("Ran on the cloud machine."))).toBe(true);
+
+	scriptBash(1);
+	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
+	expect(mac.calls).toHaveLength(1);
+});
+
+it("reports the cloud machine offline when it does not come up", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-never"));
+	cloudTiming.startMs = 200;
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
+
+	expect(starts).toHaveLength(1);
+	expect(results[0].isError).toBe(true);
+	expect(text(results[0])).toContain('The runner \\"cloud\\" is offline');
+});
+
+it("does not start the cloud machine for a message that needs no tools", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-chat-only"));
+	faux.setResponses([fauxAssistantMessage("hello!")]);
+	expect((await wait(stub, await submit(stub, "hi"))).status).toBe("done");
+	expect(starts).toEqual([]); // containers bill while running; a chat turn must not start one
+});

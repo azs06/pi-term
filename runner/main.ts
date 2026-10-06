@@ -6,6 +6,7 @@
  *   PI_TERM_RUNNER  runner id (default "mac")
  *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai-codex,zai"; "" for none)
+ *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
  *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `access.jsonc` (the folders the
  *                   agent may use; everything else is denied), and the single-instance lock
  *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
@@ -116,7 +117,7 @@ function connect(): void {
 		const hello = (summary: AccessSummary): RunnerHello => ({
 			type: "hello",
 			runnerId,
-			hostname: hostname(),
+			hostname: process.env.PI_TERM_HOSTNAME ?? hostname(),
 			platform: platform(),
 			home: homedir(),
 			version: VERSION,

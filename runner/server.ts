@@ -16,6 +16,7 @@ import {
 	type ToRunner,
 	type WireError,
 } from "../src/runner/protocol.ts";
+import { resolve as resolvePath } from "node:path";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
 
 /** Streamed shell output is coalesced into one frame per call at most this often. */
@@ -168,10 +169,13 @@ export class RunnerServer {
 		const method = frame.method as EnvMethod;
 
 		if (method === "exec") {
-			if (process.platform !== "darwin") {
+			if (process.platform !== "darwin" && this.access.policy().shell !== "container") {
 				return execError(frame.id, "shell_unavailable", "Shell commands need the macOS sandbox; this runner is not on macOS.");
 			}
-			const denied = this.access.check(frame.cwd, "read");
+			// The command may name its own working directory, resolved against the environment's.
+			const options = args[1] as { cwd?: string } | undefined;
+			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;
+			const denied = this.access.check(where, "read");
 			if (denied !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${denied}`);
 			return this.exec(frame.id, env, args, context);
 		}

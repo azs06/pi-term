@@ -111,6 +111,22 @@ Also learned: `createToken` returns `{ id, plaintext, scope, expiresAt }`; token
 `https://<account>.artifacts.cloudflare.net/git/<namespace>/<repo>.git`. Error output can echo pieces of a token a URL
 parser split off, so tool output must redact tokens (the build will pass them only through the header).
 
+## Implementation notes
+
+- **Phase 1 is built.** The cloud machine is pi-term's own runner in the container, connecting back to `/runner` as
+  runner `cloud`, rather than a second `ExecutionEnv` over the Sandbox SDK. That reuses the runner protocol, liveness,
+  streaming, and `access.ts` unchanged; `Box` only starts the container (with a freshly minted runner credential) and
+  stops it after 5 idle minutes, asking the AgentDO first whether a run still uses it.
+- The harness builds an environment for every model turn, not only for tool calls, so the machine is chosen lazily
+  (`DeferredExecutionEnv`) at the first file or command call. A chat turn never starts the container.
+- The pin stores the run it belongs to (the run's first input), so the next run chooses again without depending on
+  event timing.
+- In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
+  the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.
+  `~/notes` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by both.
+- The test pool's bundled wrangler (4.124) rejects DO-managed containers, so `vitest.config.ts` loads `wrangler.jsonc`
+  without `containers` and the `BOX` binding; tests use a fake cloud machine.
+
 ## Build phases (each its own commit on this branch, tests first)
 
 1. **Cloud machine:** `Box` DO + container image, `ExecutionEnv` over it, per-run machine pinning, `[cloud]`/`[mac]`
@@ -120,8 +136,9 @@ parser split off, so tool output must redact tokens (the build will pass them on
 3. **GitHub coding:** PAT secret, clone into the box, branch-only pushes.
 4. **Polish:** the web app and `pt` show which machine a run used; README.
 
-## Open questions
+## Answered
 
-1. Idle timeout for the cloud box before it stops (proposal: 5 minutes)?
-2. Container size: the smallest instance type, unless builds/tests in phase 3 need more?
-3. GitHub: which repos should the PAT cover to start with?
+1. Idle stop after 5 minutes.
+2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
+3. The GitHub PAT covers all of the user's repos, so the default branch must be protected by a ruleset (the PAT
+   cannot express "branches only").
