@@ -170,6 +170,18 @@ function scheduleRender() {
 	});
 }
 
+// Strikethrough only with double tildes: the agent writes paths like ~/notes/a.gif, and single-tilde strikethrough would
+// strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
+window.marked?.use({
+	tokenizer: {
+		del(src) {
+			const cap = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?=[^~]|$)/.exec(src);
+			if (cap) return { type: "del", raw: cap[0], text: cap[1], tokens: this.lexer.inlineTokens(cap[1]) };
+			return undefined;
+		},
+	},
+});
+
 const markdownCache = new Map();
 function markdown(text) {
 	let html = markdownCache.get(text);

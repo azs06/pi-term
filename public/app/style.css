@@ -60,6 +60,8 @@ body {
 	font: 17px/1.55 var(--body);
 	display: grid;
 	grid-template-rows: auto auto 1fr auto;
+	/* One column no wider than the screen: an auto column grows to its widest content (the header), and the page scrolls sideways. */
+	grid-template-columns: minmax(0, 1fr);
 	height: 100dvh;
 	overflow: hidden;
 	-webkit-font-smoothing: antialiased;
@@ -116,6 +118,7 @@ body {
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
+	flex: 0 1 auto;
 }
 
 .chip {
@@ -146,9 +149,17 @@ body {
 	color: var(--danger);
 }
 
+/* The model picker gives way first on a narrow screen: a select is as wide as its longest option unless allowed to shrink. */
+.model {
+	display: flex;
+	min-width: 0;
+}
+
 .model select {
 	appearance: none;
-	max-width: 46vw;
+	min-width: 0;
+	max-width: min(46vw, 100%);
+	overflow: hidden;
 	font: 500 11px/1 var(--mono);
 	color: var(--text);
 	background: transparent;
