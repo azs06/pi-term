@@ -2,7 +2,8 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "pi-term",
 	"main": "src/index.ts",
-	"compatibility_date": "2026-08-15",
+	// env.AI.websearch() needs 2026-10-05 or later. Tests run on an older local workerd (see vitest.config.ts).
+	"compatibility_date": "2026-10-06",
 	"compatibility_flags": ["nodejs_compat"],
 	// Version preview URLs would serve the Worker outside the Access app on the main hostname.
 	"preview_urls": false,
@@ -27,6 +28,10 @@
 	"vars": { "PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev" },
 	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
+	// web_search: Cloudflare's Web Search API through AI Gateway (or Brave, when BRAVE_API_KEY is set).
+	// web_fetch: Browser Run renders pages to Markdown (Kitesurf, else Chromium).
+	"ai": { "binding": "AI" },
+	"browser": { "binding": "BROWSER" },
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["AgentDO", "StorageProbeDO"] },
 		{ "tag": "v2", "new_sqlite_classes": ["Box"] }
