@@ -75,6 +75,20 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		home: plain(hello.home, 128),
 		version: plain(hello.version, 32),
 		models: Array.isArray(hello.models) ? hello.models.filter((m) => typeof m === "string").map((m) => plain(m, 80)).slice(0, 64) : [],
+		access: sanitizeAccess(hello.access, plain),
+		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
+	};
+}
+
+function sanitizeAccess(access: unknown, plain: (value: unknown, max: number) => string): RunnerHello["access"] {
+	if (access === null || typeof access !== "object") return undefined;
+	const { folders, error } = access as { folders?: unknown; error?: unknown };
+	return {
+		folders: (Array.isArray(folders) ? folders : []).slice(0, 32).flatMap((folder) => {
+			const { path, access } = (folder ?? {}) as { path?: unknown; access?: unknown };
+			return access === "read" || access === "read-write" ? [{ path: plain(path, 256), access }] : [];
+		}),
+		error: typeof error === "string" ? plain(error, 200) : undefined,
 	};
 }
 
@@ -105,10 +119,20 @@ function machineSection(lastKnown: () => RunnerHello | undefined) {
 			section("machine", () => {
 				const hello = lastKnown();
 				const where = hello ? `the user's computer "${hello.hostname}" (${hello.platform}, home ${hello.home})` : "the user's computer";
-				return `Your tools (read, write, edit, bash) run on ${where}. When it is asleep or disconnected, they fail with an "offline" error: then tell the user instead of retrying.`;
+				const machine = `Your tools (read, write, edit, bash) run on ${where}. When it is asleep or disconnected, they fail with an "offline" error: then tell the user instead of retrying.`;
+				return `${machine} ${accessText(hello?.access)}`;
 			}),
 		],
 	});
+}
+
+/** What the runner lets the agent touch; the runner enforces it, this only saves the model from guessing. */
+function accessText(access: RunnerHello["access"]): string {
+	const rule = `Everything else on that computer is off limits: other paths fail with "permission_denied". Do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
+	if (access === undefined) return "";
+	if (access.error) return `No folders are accessible right now (${access.error}). ${rule}`;
+	if (access.folders.length === 0) return `No folders are granted. ${rule}`;
+	return `You may use only these folders: ${access.folders.map((f) => `${f.path} (${f.access})`).join(", ")}. ${rule}`;
 }
 
 export type AgentDeps = { models: MutableModels; model: ModelRef; memory?: Partial<MemoryOptions> };
@@ -173,7 +197,8 @@ export class AgentDO extends DurableObject<Env> {
 					settings: { compaction: { enabled: false } },
 					env: ({ cwd }) => {
 						const runnerId = DEFAULT_RUNNER;
-						return new RemoteExecutionEnv(runnerId, cwd ?? this.link(runnerId)?.hello?.home ?? "/", () => this.link(runnerId));
+						const hello = this.link(runnerId)?.hello;
+						return new RemoteExecutionEnv(runnerId, cwd ?? hello?.defaultCwd ?? hello?.home ?? "/", () => this.link(runnerId));
 					},
 				},
 				context,

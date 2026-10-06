@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
+import { AccessControl } from "./access.ts";
 import { RunnerServer } from "./server.ts";
 
 let dir: string;
@@ -13,7 +14,8 @@ let nextId = 1;
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "pi-term-runner-"));
 	frames = [];
-	server = new RunnerServer((frame) => frames.push(frame));
+	await writeFile(join(dir, "access.jsonc"), JSON.stringify({ folders: [{ path: dir, access: "read-write" }] }));
+	server = new RunnerServer((frame) => frames.push(frame), new AccessControl(join(dir, "access.jsonc"), join(dir, "state")));
 });
 
 afterEach(async () => {

@@ -188,3 +188,25 @@ it("keeps a runner's self-description to plain short values", async () => {
 	expect(runners[0].hostname).not.toMatch(/["\n]/);
 	expect(runners[0].hostname.length).toBeLessThanOrEqual(64);
 });
+
+it("tells the model which folders it may use, and starts tools in one", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("runner-access"));
+	const socket = await openRunnerSocket(stub);
+	const cwds: string[] = [];
+	socket.addEventListener("message", (event) => {
+		const frame = JSON.parse(event.data as string);
+		if (frame.type !== "call") return;
+		cwds.push(frame.cwd);
+		socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+	});
+	const access = { folders: [{ path: "~/notes", access: "read-write" }, { path: "~/x", access: "everything" }, "junk"] };
+	socket.send(JSON.stringify({ ...HELLO, access, defaultCwd: "/Users/test/notes" }));
+	await waitForRunner(stub, HELLO.hostname);
+	const seen = scriptBashRun("ls");
+
+	expect((await ask(stub, "list my notes")).status).toBe("done");
+	expect(cwds).toEqual(["/Users/test/notes"]);
+	expect(seen.system).toContain("You may use only these folders: ~/notes (read-write).");
+	expect(seen.system).not.toContain("~/x");
+	expect(seen.system).toContain("permission_denied");
+});

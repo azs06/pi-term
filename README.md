@@ -10,7 +10,7 @@ An always-on personal assistant built on [`@earendil-works/pi-durable`](https://
 - `src/runner/protocol.ts`: the runner wire protocol (JSON frames over one WebSocket), shared by both sides.
 - `src/runner/remote-env.ts`: `RemoteExecutionEnv` (an `ExecutionEnv` whose files and processes live on the runner) and `RunnerLink` (call correlation, plus a liveness watchdog that fails in-flight calls when the Mac goes silent).
 - `src/runner/relay-provider.ts`: a pi-ai provider whose requests stream through the runner.
-- `runner/`: the Mac side. `main.ts` (connection, heartbeat, reconnect, single-instance lock), `server.ts` (serves calls with `NodeExecutionEnv` and model requests with pi's `ModelRuntime`), and `install.sh`/`uninstall.sh` (launchd).
+- `runner/`: the Mac side. `main.ts` (connection, heartbeat, reconnect, single-instance lock), `server.ts` (serves calls with `NodeExecutionEnv` and model requests with pi's `ModelRuntime`), `access.ts` (which folders the agent may use, and the shell sandbox), and `install.sh`/`uninstall.sh` (launchd).
 
 ## Memory (OptChat)
 
@@ -48,6 +48,27 @@ npm run runner            # or run it in the foreground (exits if the launchd on
 ```
 
 The runner connects outbound only, so it needs no open ports. It sends a heartbeat every 25s. If the cloud hears nothing for 70s (typically because the Mac went to sleep), it treats the Mac as offline: in-flight tool calls fail with a clear error, and the system prompt tells the model the Mac is offline. On wake, the runner notices the dead socket and reconnects.
+
+### Folder access
+
+The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. The cloud cannot change this file, and edits apply to the next tool call (no restart).
+
+```jsonc
+{
+  "folders": [
+    { "path": "~/notes", "access": "read-write" },
+    { "path": "~/Documents/reference", "access": "read" }
+  ],
+  "deny": ["~/notes/private"],   // carve-outs inside granted folders
+  "toolPaths": ["~/.deno"]       // extra read-only paths that commands need (toolchains), added to the defaults
+}
+```
+
+- File tools resolve the real path (following symlinks) and refuse anything outside the grants with `permission_denied`.
+- `bash` runs under the macOS sandbox (`sandbox-exec`) with a profile generated from the same file (`~/.config/pi-term/sandbox/shell.sb`). Commands can read only granted folders and tool paths (nvm, cargo, `~/.gitconfig`, …) inside `/Users` and `/Volumes`; system folders stay readable. They can write only in read-write grants and the temp folders. AppleScript, `open`, `launchctl`, `security`, and the keychain service are blocked, and credential-like environment variables are removed.
+- Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`.
+- A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
+- Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login.
 
 The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
 

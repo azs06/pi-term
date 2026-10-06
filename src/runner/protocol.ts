@@ -45,6 +45,13 @@ export type RunnerHello = {
 	readonly version: string;
 	/** Models this runner can relay, as `provider/modelId`, from its own pi configuration. */
 	readonly models?: readonly string[];
+	/** The folders this runner lets the agent use, from its access config. Informational: the runner enforces it. */
+	readonly access?: {
+		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write" }[];
+		readonly error?: string;
+	};
+	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
+	readonly defaultCwd?: string;
 };
 
 export type CallFrame = {

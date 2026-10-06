@@ -16,6 +16,7 @@ import {
 	type ToRunner,
 	type WireError,
 } from "../src/runner/protocol.ts";
+import { type AccessControl, scrubbedEnv } from "./access.ts";
 
 /** Streamed shell output is coalesced into one frame per call at most this often. */
 const OUTPUT_FLUSH_MS = 50;
@@ -61,16 +62,24 @@ export async function relayableModels(
 	return relayable.flat().map((model) => `${model.provider}/${model.id}`);
 }
 
-/** One NodeExecutionEnv per cwd, shared by every connection; the least recently used is dropped past the cap. */
-function envFor(cwd: string): NodeExecutionEnv {
-	let env = envs.get(cwd);
+/** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
+const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists"]);
+const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
+
+/**
+ * One NodeExecutionEnv per cwd, shared by every connection; the least recently used is dropped past the cap. Commands
+ * run through the sandboxed shell, without credential-like environment variables.
+ */
+function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
+	const key = `${access.shellPath}\0${cwd}`;
+	let env = envs.get(key);
 	if (env !== undefined) {
-		envs.delete(cwd);
+		envs.delete(key);
 	} else {
-		env = new NodeExecutionEnv({ cwd });
+		env = new NodeExecutionEnv({ cwd, shellPath: access.shellPath, shellEnv: scrubbedEnv(process.env) as NodeJS.ProcessEnv });
 		if (envs.size >= MAX_CACHED_ENVS) envs.delete(envs.keys().next().value!);
 	}
-	envs.set(cwd, env);
+	envs.set(key, env);
 	return env;
 }
 
@@ -80,6 +89,10 @@ function toWireError(error: unknown): WireError | undefined {
 		return { kind: "exec", code: error.code, message: error.message, spillPath: error.spillPath };
 	}
 	return undefined;
+}
+
+function execError(id: number, code: string, message: string): ResultFrame {
+	return { type: "result", id, ok: false, error: { kind: "exec", code, message } };
 }
 
 function toResultFrame(id: number, result: Result<unknown, unknown>): ResultFrame {
@@ -96,8 +109,11 @@ export class RunnerServer {
 	private nextReader = 1;
 	private closed = false;
 
-	constructor(send: (frame: FromRunner) => void) {
+	private readonly access: AccessControl;
+
+	constructor(send: (frame: FromRunner) => void, access: AccessControl) {
 		this.send = send;
+		this.access = access;
 	}
 
 	async handle(frame: ToRunner): Promise<void> {
@@ -148,10 +164,29 @@ export class RunnerServer {
 		if (!(ENV_METHODS as readonly string[]).includes(frame.method)) {
 			return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
 		}
-		const env = envFor(frame.cwd);
+		const env = envFor(frame.cwd, this.access);
 		const method = frame.method as EnvMethod;
 
-		if (method === "exec") return this.exec(frame.id, env, args, context);
+		if (method === "exec") {
+			if (process.platform !== "darwin") {
+				return execError(frame.id, "shell_unavailable", "Shell commands need the macOS sandbox; this runner is not on macOS.");
+			}
+			const denied = this.access.check(frame.cwd, "read");
+			if (denied !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${denied}`);
+			return this.exec(frame.id, env, args, context);
+		}
+
+		if (READS.has(method) || WRITES.has(method)) {
+			const mode = WRITES.has(method) ? "write" : "read";
+			for (const path of method === "renameFile" ? args.slice(0, 2) : args.slice(0, 1)) {
+				const absolute = await env.absolutePath(path as string, context);
+				if (!absolute.ok) return toResultFrame(frame.id, absolute);
+				const denied = this.access.check(absolute.value, mode);
+				if (denied !== undefined) {
+					return { type: "result", id: frame.id, ok: false, error: { kind: "file", code: "permission_denied", message: denied, path: absolute.value } };
+				}
+			}
+		}
 
 		if (method === "openTextLineReader") {
 			const result = await env.openTextLineReader(args[0] as string, context);

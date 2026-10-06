@@ -6,7 +6,8 @@
  *   PI_TERM_RUNNER  runner id (default "mac")
  *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai-codex,zai"; "" for none)
- *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token` and the single-instance lock
+ *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `access.jsonc` (the folders the
+ *                   agent may use; everything else is denied), and the single-instance lock
  *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
  */
 import { readFileSync, rmSync } from "node:fs";
@@ -14,6 +15,7 @@ import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, parseFrame, type RunnerHello, type ToRunner } from "../src/runner/protocol.ts";
+import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { RunnerServer, relayableModels } from "./server.ts";
 
 const VERSION = "0.1.0";
@@ -42,6 +44,19 @@ function accessHeaders(): Record<string, string> {
 	} catch {
 		return {};
 	}
+}
+
+const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
+
+/** The first read-write folder (else the first folder, else home), so tools start somewhere they may work. */
+function defaultCwd(summary: AccessSummary): string {
+	const folder = summary.folders.find((f) => f.access === "read-write") ?? summary.folders[0];
+	return folder ? expandHome(folder.path) : homedir();
+}
+
+function logAccess(summary: AccessSummary): void {
+	if (summary.error) log(`access: everything denied (${summary.error})`);
+	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
@@ -81,7 +96,7 @@ function connect(): void {
 	const send = (frame: FromRunner) => {
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
 	};
-	const server = new RunnerServer(send);
+	const server = new RunnerServer(send, access);
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
 	const connectTimer = setTimeout(() => {
@@ -98,7 +113,7 @@ function connect(): void {
 			return [];
 		});
 		if (socket.readyState !== WebSocket.OPEN) return; // closed while listing; "close" already scheduled a retry
-		const hello: RunnerHello = {
+		const hello = (summary: AccessSummary): RunnerHello => ({
 			type: "hello",
 			runnerId,
 			hostname: hostname(),
@@ -106,8 +121,15 @@ function connect(): void {
 			home: homedir(),
 			version: VERSION,
 			models,
+			access: summary,
+			defaultCwd: defaultCwd(summary),
+		});
+		send(hello(access.summary));
+		// An edited access config reaches the agent's prompt without a reconnect.
+		access.onChange = (summary) => {
+			logAccess(summary);
+			send(hello(summary));
 		};
-		send(hello);
 		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${models.length} models)`);
 		heartbeat = setInterval(() => {
 			if (Date.now() - lastPong > DEAD_AFTER_MS) {
@@ -150,4 +172,7 @@ function connect(): void {
 }
 
 await acquireLock(join(stateDir, "runner.sock"));
+logAccess(access.summary);
+// Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
+setInterval(() => access.policy(), 30_000).unref();
 connect();

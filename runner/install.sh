@@ -14,6 +14,22 @@ LOG="$HOME/Library/Logs/pi-term-runner.log"
 	|| { echo "node >= 24 required (found $("$NODE" --version))" >&2; exit 1; }
 
 mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
+
+# The folders the agent may use; everything else is denied. Written once, never overwritten.
+ACCESS="$HOME/.config/pi-term/access.jsonc"
+if [ ! -e "$ACCESS" ]; then
+	mkdir -p "$HOME/notes"
+	cat > "$ACCESS" <<ACCESS
+{
+  // Folders the agent may use: "read" or "read-write". Everything else is denied. Edits apply to the next tool call.
+  "folders": [
+    { "path": "~/notes", "access": "read-write" }
+  ]
+}
+ACCESS
+	chmod 600 "$ACCESS"
+	echo "wrote $ACCESS (grants ~/notes only; edit it to grant more)"
+fi
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
