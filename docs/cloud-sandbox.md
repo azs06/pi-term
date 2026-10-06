@@ -1,0 +1,160 @@
+# Cloud sandbox: keep working while the Mac sleeps
+
+Status: **plan, for approval**. Nothing here is built yet except the spike (`spike/cloud-sandbox/`).
+
+## Goal
+
+The brain (AgentDO) is always on, but its tools only run on the Mac, which sleeps with the lid closed. When the Mac is
+asleep, tools should run on a cloud machine instead, so that:
+
+- "write a note" works, and the note shows up in `~/notes` on the Mac when it wakes;
+- coding on a GitHub repo works, and the result lands on a branch for review;
+- nothing the user hasn't granted becomes reachable from the cloud.
+
+## Decisions so far
+
+| Topic | Decision |
+|---|---|
+| Fallback | Automatic: the Mac when it is awake, else the cloud. |
+| Billing | Workers Paid (Containers). |
+| Synced folder | Only `~/notes` for now: Markdown notes, a git repo. |
+| Sync hub | A Cloudflare Artifacts repo. The Mac and the cloud are both clones. |
+| Authorship | Commits are the user's own (their git name and email, plain messages, no pi-term branding). |
+| Conflicts | Merge, never force. Leave conflict markers and tell the user. Rare: the user seldom hand-edits agent notes. |
+| Code while asleep | Clone GitHub repos in the sandbox; push a branch for review, never the default branch. |
+| R2 mount | Dropped for now: notes go through git. |
+| Access | The Mac's `access.jsonc` stays the only authority over the Mac. The cloud machine holds only granted content (the notes repo, plus GitHub repos the user names). |
+
+## Design
+
+### Two machines, one picked per run
+
+- `ExecutionEnv` factory in `AgentDO` picks the machine **when a run starts**: the Mac runner if its link is alive, else
+  the cloud box. The choice is pinned for the whole run (a run never hops machines mid-task), stored with the run, and
+  named in every tool result (`[cloud]` / `[mac]`), so the model and the user always know where a file was written.
+- The system prompt's machine section stays stable text (prompt caching); it describes both machines and the rule, not
+  the current state.
+- A run that started on the cloud keeps the cloud even if the Mac wakes mid-run; the next run goes back to the Mac.
+
+### The cloud machine (`Box`)
+
+- A Durable Object class with a container (`scheduling_policy: "durable_object"`), in the same Worker as `AgentDO`.
+  Sandbox SDK 1.0 means our DO starts the container itself (`ctx.container`); the SDK adds only `Files`, `S3Mount`, and
+  `DirectoryBackup`.
+- Started lazily on the first tool call of a cloud run, stopped after a few idle minutes. Cold start time comes from
+  the spike.
+- Implements the same `ExecutionEnv` surface as the runner (file methods + `exec`), so tools don't care which machine
+  they're on. File methods go through `Files` (or `exec` if simpler); `exec` streams output like the runner does.
+- Same path layout as the Mac: notes live at `/Users/<user>/notes`, so a path in the transcript means the same file on
+  either machine. GitHub clones go under `/Users/<user>/cloud/<owner>/<repo>`.
+- Its own allowlist, enforced in `Box` like the runner's: the notes path (read-write), the cloud clones (read-write),
+  temp. Everything else fails with `permission_denied` and the same wording as on the Mac.
+
+### Notes sync through Artifacts
+
+- One Artifacts repo, `notes`, in namespace `pi-term`. `AgentDO` holds the binding and mints short-lived tokens
+  (`createToken(scope, ttl)`; default 1 day, min 60 s, max 1 year).
+- **Credentials never sit on disk.** The DO passes a fresh token per sync; git gets it through an `http.extraHeader`
+  from the environment, not in the remote URL or a credential store. (Preferred, to verify: the container's outbound
+  HTTPS is intercepted by the Worker, which adds the token, so the container never sees it at all.)
+- **Cloud side:** on box start, clone or pull. After each tool call that changed something under the notes path,
+  commit (as the user) and push. Push again before the box stops.
+- **Mac side (runner):** after each agent write under `~/notes`, commit and push. On every (re)connect: commit anything
+  pending, `git pull --no-rebase`, push. A merge conflict leaves markers, gets committed, and the agent is told so it
+  can tell the user.
+- **Author identity:** the runner sends the user's `git config user.name/user.email` in its hello; the DO keeps it and
+  the cloud commits with it.
+- **Bootstrap:** the first sync turns the existing `~/notes` into a clone of the Artifacts repo (or pushes it as the
+  first commit when the repo is empty).
+
+### Coding on GitHub repos while the Mac sleeps
+
+- A fine-grained GitHub PAT, scoped to the repos the user chooses, as a Worker secret. Same credential rule as Artifacts:
+  injected per command (or by outbound interception), never written to disk.
+- The agent works on a branch (`pi/<topic>`) and pushes it; it never pushes the default branch. Enforced twice: the
+  prompt and the box refuse default-branch pushes, and the user should add a GitHub ruleset protecting the default
+  branch (the PAT alone can't express "no pushes to main").
+- The Mac's clone of the same repo is untouched; the user reviews and merges the branch on GitHub.
+
+### Out of scope here
+
+Self-modification (tiers 1–3), the workspace panel, attachments, and artifacts previews. They build on this but are
+separate PRs.
+
+## Spike
+
+Throwaway Worker in `spike/cloud-sandbox/`, deployed as `pi-term-spike`, deleted afterwards. It answers:
+
+1. Can one Worker hold a SQLite DO, a container DO, and an Artifacts binding? (`wrangler deploy --dry-run` already
+   accepts the config; this checks it at runtime.)
+2. Can the container clone from and push to Artifacts with a minted token, and which credential form works
+   (`x:token@`, `token@`, or a Bearer header)?
+3. Does the commit carry the user's name and email (read back with `repo.log()`)?
+4. Can the Mac clone and pull the same repo with a short-lived token?
+5. How long does a cold container take to answer its first command?
+
+Not covered by the spike, verified during the build: outbound HTTPS interception for credential injection, and idle
+stop behavior.
+
+### Results (2026-10-06, all five pass)
+
+1. **One Worker:** deployed and ran with the SQLite DO, the container DO, and the Artifacts binding together.
+2. **Git auth from the container:** clone and push work with `git -c "http.extraHeader=Authorization: Bearer <token>"`
+   (keeps the token out of the remote URL and git config). A token placed raw in the URL fails, because tokens contain
+   URL-special characters; URL-encoded it works too, but the header is the one to use.
+3. **Authorship:** `repo.log()` shows the commits with the user's name and email as author and committer.
+4. **Mac side:** a 10-minute read token from `wrangler artifacts repos issue-token` cloned and pulled the repo with
+   the same header form.
+5. **Timing:** the first cold start took 7.2 s (image pull); a later cold start took 0.45 s; a warm command 33 ms.
+
+Also learned: `createToken` returns `{ id, plaintext, scope, expiresAt }`; tokens look like `art_v2_…`; the remote is
+`https://<account>.artifacts.cloudflare.net/git/<namespace>/<repo>.git`. Error output can echo pieces of a token a URL
+parser split off, so tool output must redact tokens (the build will pass them only through the header).
+
+## Implementation notes
+
+- **Phase 1 is built.** The cloud machine is pi-term's own runner in the container, connecting back to `/runner` as
+  runner `cloud`, rather than a second `ExecutionEnv` over the Sandbox SDK. That reuses the runner protocol, liveness,
+  streaming, and `access.ts` unchanged; `Box` only starts the container (with a freshly minted runner credential) and
+  stops it after 5 idle minutes, asking the AgentDO first whether a run still uses it.
+- The harness builds an environment for every model turn, not only for tool calls, so the machine is chosen lazily
+  (`DeferredExecutionEnv`) at the first file or command call. A chat turn never starts the container.
+- The pin stores the run it belongs to (the run's first input), so the next run chooses again without depending on
+  event timing.
+- In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
+  the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.
+  `~/notes` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by both.
+- The test pool's bundled wrangler (4.124) rejects DO-managed containers, so `vitest.config.ts` loads `wrangler.jsonc`
+  without `containers` and the `BOX` binding; tests use a fake cloud machine.
+
+- **Phase 2 is built.** Notes sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
+  same code. The AgentDO only hands out credentials (an hour-long Artifacts write token, and the user's git identity
+  from the Mac's hello) and, after a push, asks the other connected machine to pull.
+  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
+    `/var/lib/pi-term/notes.git` in the container), not `~/notes/.git`: the agent can write `~/notes`, and a hook or
+    config it planted there would run with the runner's rights (root, in the container). Hooks are off regardless.
+  - The token reaches git only through its environment (`GIT_CONFIG_*`), never arguments (other users can read those)
+    or disk.
+  - Triggers: on connect and on the agent's nudge (fetch, merge, push); after any write or command, a local check that
+    commits and pushes only if something changed (no network otherwise); every 15 minutes while connected. A tool
+    call waits (up to 30 s) for a sync in progress, so it sees freshly pulled notes.
+  - Conflicts: the merge is finished with both sides between markers, the agent gets a notice in its next tool result,
+    and clients show it.
+  - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
+
+## Build phases (each its own commit on this branch, tests first)
+
+1. **Cloud machine:** `Box` DO + container image, `ExecutionEnv` over it, per-run machine pinning, `[cloud]`/`[mac]`
+   labels, the cloud allowlist. Tests: the workerd suite with a fake container, plus machine selection.
+2. **Notes sync:** Artifacts binding, token minting, cloud-side commit/push, runner-side commit/push/pull, author
+   identity in the hello, conflict reporting.
+3. **GitHub coding:** PAT secret, clone into the box, branch-only pushes.
+4. **Polish:** the web app and `pt` show which machine a run used; README.
+
+## Answered
+
+1. Idle stop after 5 minutes.
+2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
+3. The GitHub PAT covers all of the user's repos. It can't express "branches only", and personal accounts have no
+   account-wide rulesets, so the Worker itself refuses default-branch pushes. Setup:
+   [github-token.md](github-token.md).

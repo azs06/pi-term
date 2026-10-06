@@ -105,6 +105,10 @@ export function reduce(state, message) {
 		notice(state, "error", message.message);
 		return state;
 	}
+	if (message.type === "notice") {
+		notice(state, "info", message.message);
+		return state;
+	}
 	if (message.type !== "events") return state;
 
 	for (const event of message.events) {

@@ -12,6 +12,9 @@ import { dirname, join, resolve } from "node:path";
  *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
  *     "toolPaths": ["~/.deno"]          // extra read-only paths commands need (toolchains); added to the defaults
  *   }
+ *
+ * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
+ * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS.
  */
 
 export type FolderAccess = "read" | "read-write";
@@ -28,6 +31,9 @@ export type AccessPolicy = {
 	readonly toolPaths: readonly string[];
 	/** Read-write scratch every process shares (the temp dirs), canonical. */
 	readonly scratch: readonly string[];
+	/** How commands are confined: the macOS sandbox, or (on Linux, in a container) nothing beyond a separate user. */
+	readonly shell: "sandbox" | "container";
+	readonly shellUser?: string;
 	readonly summary: AccessSummary;
 };
 
@@ -120,6 +126,7 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
 		toolPaths: [],
 		scratch: [],
+		shell: "sandbox",
 		summary: { folders: [], error },
 	};
 }
@@ -127,7 +134,7 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 /** Builds the policy from the config text. Anything malformed denies everything, with the reason. */
 export function policyFrom(text: string | undefined, file: string, stateDir: string): AccessPolicy {
 	if (text === undefined) return denyAll(`no access config: create ${file} to grant folders`, stateDir);
-	let config: { folders?: unknown; deny?: unknown; toolPaths?: unknown };
+	let config: { folders?: unknown; deny?: unknown; toolPaths?: unknown; shell?: unknown; shellUser?: unknown };
 	try {
 		config = parseJsonc(text) as typeof config;
 		if (config === null || typeof config !== "object") throw new Error("expected an object");
@@ -156,11 +163,19 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		};
 		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
 		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute);
+		if (config.shell !== undefined && config.shell !== "sandbox" && config.shell !== "container") {
+			throw new Error(`"shell" must be "sandbox" or "container"`);
+		}
+		if (config.shellUser !== undefined && (typeof config.shellUser !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(config.shellUser))) {
+			throw new Error(`"shellUser" must be a user name`);
+		}
 		return {
 			grants: folders.map((folder) => folder.root),
 			deny,
 			toolPaths,
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
+			shell: config.shell === "container" ? "container" : "sandbox",
+			shellUser: config.shellUser as string | undefined,
 			summary: { folders: folders.map(({ path, access }) => ({ path, access })) },
 		};
 	} catch (error) {
@@ -177,6 +192,9 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const grants = policy.grants.filter((grant) => within(real, grant.path));
 	if (grants.length === 0) {
 		if (policy.summary.error) return `${shown} is not accessible: ${policy.summary.error}`;
+		if (policy.shell === "container") {
+			return `${shown} is outside the folders this cloud machine has (${policy.summary.folders.map((f) => f.path).join(", ")})`;
+		}
 		return `${shown} is outside the folders granted to the agent; the user can add it to ${file}`;
 	}
 	if (mode === "write" && !grants.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
@@ -296,7 +314,14 @@ export class AccessControl {
 		writeFileSync(temp, seatbeltProfile(policy), { mode: 0o600 });
 		renameSync(temp, this.profilePath);
 		const quoted = `'${this.profilePath.replaceAll("'", `'\\''`)}'`;
-		writeFileSync(this.shellPath, `#!/bin/sh\nexec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"\n`, { mode: 0o700 });
+		const user = policy.shellUser;
+		const command =
+			policy.shell === "container" && process.platform !== "darwin"
+				? user
+					? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"`
+					: `exec /bin/bash "$@"`
+				: `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
+		writeFileSync(this.shellPath, `#!/bin/sh\n${command}\n`, { mode: 0o700 });
 		chmodSync(this.shellPath, 0o700);
 	}
 }

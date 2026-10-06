@@ -92,7 +92,7 @@ it("returns a clear error result when no runner is connected", async () => {
 	expect((await ask(stub, "list files")).status).toBe("done");
 	expect(seen.toolResult?.isError).toBe(true);
 	expect(text(seen.toolResult)).toContain("offline");
-	expect(seen.system).toContain('fail with an \\"offline\\" error'); // stable text; the tool error carries the state
+	expect(seen.system).toContain('with an \\"offline\\" error'); // stable text; the tool error carries the state
 });
 
 it("fails the in-flight call when the runner disconnects mid-command", async () => {
@@ -206,7 +206,7 @@ it("tells the model which folders it may use, and starts tools in one", async ()
 
 	expect((await ask(stub, "list my notes")).status).toBe("done");
 	expect(cwds).toEqual(["/Users/test/notes"]);
-	expect(seen.system).toContain("You may use only these folders: ~/notes (read-write).");
+	expect(seen.system).toContain("you may use only ~/notes (read-write).");
 	expect(seen.system).not.toContain("~/x");
 	expect(seen.system).toContain("permission_denied");
 });

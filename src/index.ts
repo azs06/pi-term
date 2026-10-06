@@ -1,8 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { accessConfigured, authorizeClient } from "./auth.ts";
+import type { Box } from "./cloud/box.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
+	/** The cloud machine's container; absent in tests. */
+	BOX?: DurableObjectNamespace<Box>;
+	/** This Worker's public URL, where the cloud machine's runner connects. */
+	PUBLIC_URL?: string;
+	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
+	ARTIFACTS?: Artifacts;
 	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;
@@ -17,6 +24,7 @@ export interface Env {
 export class StorageProbeDO extends DurableObject<Env> {}
 
 export { AgentDO } from "./agent-do.ts";
+export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
 const AGENT_PATHS = new Set(["/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild"]);

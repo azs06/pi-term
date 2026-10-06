@@ -226,6 +226,8 @@ async function attach(): Promise<void> {
 			printer.line(dim(statusLine(state)));
 		} else if (message.type === "error") {
 			printer.line(red(message.message));
+		} else if (message.type === "notice") {
+			printer.line(amber(message.message));
 		}
 		if (!inputClosed) rl.prompt(true);
 	});

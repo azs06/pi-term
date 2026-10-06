@@ -1,0 +1,18 @@
+// Throwaway spike: AgentDO-like brain + container sandbox + Artifacts in one Worker. Delete after the test.
+{
+	"name": "pi-term-spike",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-10-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "BRAIN", "class_name": "Brain" },
+			{ "name": "BOX", "class_name": "Box" }
+		]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Brain", "Box"] }],
+	"containers": [
+		{ "class_name": "Box", "scheduling_policy": "durable_object", "images": { "sandbox": { "dockerfile": "./Dockerfile" } } }
+	],
+	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term-spike" }]
+}

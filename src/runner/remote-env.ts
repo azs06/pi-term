@@ -21,6 +21,8 @@ import {
 	encode,
 	type FromRunner,
 	type ModelFrame,
+	type NotesReport,
+	type NotesRequest,
 	type ReaderHandle,
 	type RunnerHello,
 	type ToRunner,
@@ -128,8 +130,8 @@ export class RunnerLink {
 		}
 	}
 
-	/** Feed one frame from the runner. */
-	handle(frame: FromRunner): void {
+	/** Feed one frame from the runner (notes frames are the AgentDO's, not the link's). */
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;
@@ -348,5 +350,90 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		return toExecResult(settled);
 	}
 
+	async cleanup(_context: Context): Promise<void> {}
+}
+
+/**
+ * An ExecutionEnv whose machine is chosen at its first real use. The harness also builds an environment for every
+ * model turn (prompt sections may read it), and choosing there would start the cloud machine for a plain chat message.
+ */
+export class DeferredExecutionEnv implements ExecutionEnv {
+	/** One namespace for every machine this may resolve to: file-mutation ordering then spans them, which is harmless. */
+	readonly id = "runner:machine";
+	private target: Promise<ExecutionEnv> | undefined;
+
+	constructor(
+		public cwd: string,
+		private readonly resolve: (signal: AbortSignal | undefined) => Promise<ExecutionEnv>,
+	) {}
+
+	private env(context: Context): Promise<ExecutionEnv> {
+		this.target ??= this.resolve(context.abortSignal).then((env) => {
+			env.cwd = this.cwd;
+			return env;
+		});
+		return this.target;
+	}
+
+	async absolutePath(path: string, context: Context) {
+		return (await this.env(context)).absolutePath(path, context);
+	}
+	async joinPath(parts: string[], _context: Context): Promise<Result<string, FileError>> {
+		return ok(join(...parts));
+	}
+	async readTextFile(path: string, context: Context) {
+		return (await this.env(context)).readTextFile(path, context);
+	}
+	async readTextLines(path: string, options: { maxLines?: number } | undefined, context: Context) {
+		return (await this.env(context)).readTextLines(path, options, context);
+	}
+	async readBinaryFile(path: string, context: Context) {
+		return (await this.env(context)).readBinaryFile(path, context);
+	}
+	async openTextLineReader(path: string, context: Context) {
+		return (await this.env(context)).openTextLineReader(path, context);
+	}
+	async writeFile(path: string, content: string | Uint8Array, context: Context) {
+		return (await this.env(context)).writeFile(path, content, context);
+	}
+	async appendFile(path: string, content: string | Uint8Array, context: Context) {
+		return (await this.env(context)).appendFile(path, content, context);
+	}
+	async truncateFile(path: string, size: number, context: Context) {
+		return (await this.env(context)).truncateFile(path, size, context);
+	}
+	async flushFile(path: string, context: Context) {
+		return (await this.env(context)).flushFile(path, context);
+	}
+	async renameFile(sourcePath: string, destinationPath: string, context: Context) {
+		return (await this.env(context)).renameFile(sourcePath, destinationPath, context);
+	}
+	async fileInfo(path: string, context: Context) {
+		return (await this.env(context)).fileInfo(path, context);
+	}
+	async listDir(path: string, context: Context) {
+		return (await this.env(context)).listDir(path, context);
+	}
+	async canonicalPath(path: string, context: Context) {
+		return (await this.env(context)).canonicalPath(path, context);
+	}
+	async exists(path: string, context: Context) {
+		return (await this.env(context)).exists(path, context);
+	}
+	async createDir(path: string, options: { recursive?: boolean } | undefined, context: Context) {
+		return (await this.env(context)).createDir(path, options, context);
+	}
+	async remove(path: string, options: { recursive?: boolean; force?: boolean } | undefined, context: Context) {
+		return (await this.env(context)).remove(path, options, context);
+	}
+	async createTempDir(prefix: string | undefined, context: Context) {
+		return (await this.env(context)).createTempDir(prefix, context);
+	}
+	async createTempFile(options: { prefix?: string; suffix?: string } | undefined, context: Context) {
+		return (await this.env(context)).createTempFile(options, context);
+	}
+	async exec(command: string, options: ShellExecOptions | undefined, context: Context) {
+		return (await this.env(context)).exec(command, options, context);
+	}
 	async cleanup(_context: Context): Promise<void> {}
 }

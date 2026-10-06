@@ -3,9 +3,11 @@
  * WebSocket. Shared by both sides, so it uses no Node or Workers APIs.
  *
  * DO → runner: `call` (one ExecutionEnv method), `model` (stream one model request through the runner's own pi
- * credentials, e.g. a ChatGPT subscription), and `cancel` (abort either).
- * Runner → DO: `hello` (once, right after connecting), `output` (streamed shell output), `model-event` (one stream
- * event), and `result` (settles a call or a model stream).
+ * credentials, e.g. a ChatGPT subscription), `cancel` (abort either), and `notes` (credentials for the notes repo,
+ * optionally asking for a sync now).
+ * Runner → DO: `hello` (right after connecting, and again when its access config changes), `output` (streamed shell
+ * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
+ * credentials), and `notes-report` (the outcome of a notes sync).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -52,6 +54,33 @@ export type RunnerHello = {
 	};
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
+	/** The user's git identity on this machine, so notes commits are theirs on every machine. */
+	readonly git?: GitIdentity;
+};
+
+export type GitIdentity = { readonly name: string; readonly email: string };
+
+/** Credentials for the notes repo (an Artifacts repo), kept in memory only. `sync` asks for a sync now. */
+export type NotesFrame = {
+	readonly type: "notes";
+	readonly remote: string;
+	readonly token: string;
+	/** ISO time the token stops working. */
+	readonly expiresAt: string;
+	readonly author: GitIdentity;
+	readonly sync: boolean;
+};
+
+export type NotesRequest = { readonly type: "notes-request" };
+
+export type NotesReport = {
+	readonly type: "notes-report";
+	readonly ok: boolean;
+	/** Whether this sync pushed new commits (other machines should pull). */
+	readonly pushed: boolean;
+	/** Notes left with conflict markers by a merge. */
+	readonly conflicts: readonly string[];
+	readonly error?: string;
 };
 
 export type CallFrame = {
@@ -100,8 +129,8 @@ export type OutputFrame = { readonly type: "output"; readonly id: number; readon
  */
 export type ModelEventFrame = { readonly type: "model-event"; readonly id: number; readonly event: Record<string, unknown> };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame;
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };
