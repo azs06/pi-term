@@ -39,6 +39,7 @@ export class Box extends DurableObject<Env> {
 		// Find which credential form the remote accepts.
 		const forms: Record<string, string[]> = {
 			"user:token": ["git", "clone", `${host.protocol}//x:${token}@${host.host}${host.pathname}`, "repo"],
+			"user:encoded": ["git", "clone", `${host.protocol}//x:${encodeURIComponent(token)}@${host.host}${host.pathname}`, "repo"],
 			"token@": ["git", "clone", `${host.protocol}//${token}@${host.host}${host.pathname}`, "repo"],
 			bearer: ["git", "-c", `http.extraHeader=Authorization: Bearer ${token}`, "clone", remote, "repo"],
 		};
@@ -47,7 +48,7 @@ export class Box extends DurableObject<Env> {
 		for (const [name, cmd] of Object.entries(forms)) {
 			await this.sh(["rm", "-rf", "/work/repo"]);
 			const r = await this.sh(cmd);
-			results[name] = { exitCode: r.exitCode, stderr: r.stderr.replaceAll(token, "<token>").slice(0, 300) };
+			results[name] = { exitCode: r.exitCode, stderr: redact(r.stderr, token).slice(0, 300) };
 			if (r.exitCode === 0) {
 				used = name;
 				break;
@@ -58,9 +59,10 @@ export class Box extends DurableObject<Env> {
 			"sh",
 			"-c",
 			`cd repo && git checkout -B main && echo "# Spike note" > ${note} && git add ${note} && ` +
-				`git -c user.name="${author.name}" -c user.email="${author.email}" commit -m "Add spike note" && git push -u origin main`,
+				`git -c user.name="${author.name}" -c user.email="${author.email}" commit -m "Add spike note" && ` +
+				`git -c "http.extraHeader=Authorization: Bearer ${token}" push -u origin main`,
 		]);
-		return { cold, startMs, clone: results, used, push: { exitCode: push.exitCode, stderr: push.stderr.replaceAll(token, "<token>").slice(-400) } };
+		return { cold, startMs, clone: results, used, push: { exitCode: push.exitCode, stderr: redact(push.stderr, token).slice(-400) } };
 	}
 
 	private async sh(cmd: string[]): Promise<{ exitCode: number; stderr: string }> {
@@ -69,6 +71,13 @@ export class Box extends DurableObject<Env> {
 		const out = (await process.output()) as { exitCode: number; stderr?: Uint8Array };
 		return { exitCode: out.exitCode, stderr: out.stderr ? new TextDecoder().decode(out.stderr) : "" };
 	}
+}
+
+/** Hide the token and any piece of it a URL parser split off. */
+function redact(text: string, token: string): string {
+	let out = text.replaceAll(token, "<token>").replaceAll(encodeURIComponent(token), "<token>");
+	for (const piece of token.split(/[^A-Za-z0-9_]+/)) if (piece.length >= 8) out = out.replaceAll(piece, "<token-part>");
+	return out;
 }
 
 export default {

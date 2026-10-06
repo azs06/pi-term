@@ -96,6 +96,21 @@ Throwaway Worker in `spike/cloud-sandbox/`, deployed as `pi-term-spike`, deleted
 Not covered by the spike, verified during the build: outbound HTTPS interception for credential injection, and idle
 stop behavior.
 
+### Results (2026-10-06, all five pass)
+
+1. **One Worker:** deployed and ran with the SQLite DO, the container DO, and the Artifacts binding together.
+2. **Git auth from the container:** clone and push work with `git -c "http.extraHeader=Authorization: Bearer <token>"`
+   (keeps the token out of the remote URL and git config). A token placed raw in the URL fails, because tokens contain
+   URL-special characters; URL-encoded it works too, but the header is the one to use.
+3. **Authorship:** `repo.log()` shows the commits with the user's name and email as author and committer.
+4. **Mac side:** a 10-minute read token from `wrangler artifacts repos issue-token` cloned and pulled the repo with
+   the same header form.
+5. **Timing:** the first cold start took 7.2 s (image pull); a later cold start took 0.45 s; a warm command 33 ms.
+
+Also learned: `createToken` returns `{ id, plaintext, scope, expiresAt }`; tokens look like `art_v2_…`; the remote is
+`https://<account>.artifacts.cloudflare.net/git/<namespace>/<repo>.git`. Error output can echo pieces of a token a URL
+parser split off, so tool output must redact tokens (the build will pass them only through the header).
+
 ## Build phases (each its own commit on this branch, tests first)
 
 1. **Cloud machine:** `Box` DO + container image, `ExecutionEnv` over it, per-run machine pinning, `[cloud]`/`[mac]`
