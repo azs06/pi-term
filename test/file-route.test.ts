@@ -3,11 +3,15 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { byteRange, SLICE_BYTES } from "../src/file-route.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const GIF = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0]);
+/** A "video" over two read slices long, so a plain request streams it in pieces. */
+const MP4 = new Uint8Array(SLICE_BYTES * 2 + 1234).map((_, i) => (i * 7) % 256);
+const FILES: Record<string, Uint8Array> = { "/Users/test/notes/a.gif": GIF, "/Users/test/notes/clip.mp4": MP4 };
 
 beforeEach(() => {
 	setAgentDepsFactory(() => {
@@ -19,7 +23,7 @@ beforeEach(() => {
 
 const MAC: RunnerHello = { type: "hello", runnerId: "mac", hostname: "file-mac", platform: "darwin", home: "/Users/test", version: "test" };
 
-/** A Mac with one file, /Users/test/notes/a.gif; every other path is missing, and /Users/test/secret.png is denied. */
+/** A Mac with FILES; every other path is missing, and /Users/test/secret.png is denied. */
 async function mac(stub: DurableObjectStub) {
 	const socket = await openRunnerSocket(stub, "mac");
 	const calls: CallFrame[] = [];
@@ -30,9 +34,16 @@ async function mac(stub: DurableObjectStub) {
 		const [path] = frame.args as string[];
 		const reply = (body: object) => socket.send(JSON.stringify({ type: "result", id: frame.id, ...body }));
 		if (path === "/Users/test/secret.png") return reply({ ok: false, error: { kind: "file", code: "permission_denied", message: "protected" } });
-		if (path !== "/Users/test/notes/a.gif") return reply({ ok: false, error: { kind: "file", code: "not_found", message: "missing" } });
-		if (frame.method === "fileInfo") return reply({ ok: true, value: { name: "a.gif", path, kind: "file", size: GIF.length, mtimeMs: 1000 } });
-		if (frame.method === "readBinaryFile") return reply({ ok: true, value: { $bytes: btoa(String.fromCharCode(...GIF)) } });
+		const bytes = FILES[path];
+		if (bytes === undefined) return reply({ ok: false, error: { kind: "file", code: "not_found", message: "missing" } });
+		if (frame.method === "fileInfo") return reply({ ok: true, value: { name: path.split("/").at(-1), path, kind: "file", size: bytes.length, mtimeMs: 1000 } });
+		if (frame.method === "readRange") {
+			const [, offset, length] = frame.args as [string, number, number];
+			const slice = bytes.subarray(offset, offset + length);
+			let binary = "";
+			for (let i = 0; i < slice.length; i += 8192) binary += String.fromCharCode(...slice.subarray(i, i + 8192));
+			return reply({ ok: true, value: { $bytes: btoa(binary) } });
+		}
 	});
 	socket.send(JSON.stringify(MAC));
 	await waitForRunner(stub, MAC.hostname);
@@ -58,12 +69,49 @@ it("revalidates instead of reading the file again when it has not changed", asyn
 	const stub = env.AGENT.get(env.AGENT.idFromName("file-etag"));
 	const calls = await mac(stub);
 	const etag = (await get(stub, "/Users/test/notes/a.gif")).headers.get("etag")!;
-	const reads = calls.filter((c) => c.method === "readBinaryFile").length;
+	const reads = calls.filter((c) => c.method === "readRange").length;
 	expect((await get(stub, "/Users/test/notes/a.gif", { "if-none-match": etag })).status).toBe(304);
-	expect(calls.filter((c) => c.method === "readBinaryFile").length).toBe(reads);
+	expect(calls.filter((c) => c.method === "readRange").length).toBe(reads);
 });
 
-it("serves only images, and passes on the machine's refusals", async () => {
+/** Large byte arrays compare by hash: a deep equality over millions of elements exhausts the test runtime. */
+const digest = async (bytes: ArrayBuffer | Uint8Array) =>
+	[...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+it("streams video: ranges for the player, and the whole file in slices", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("file-video"));
+	const calls = await mac(stub);
+	const ranged = await get(stub, "~/notes/clip.mp4", { range: "bytes=100-199" });
+	expect(ranged.status).toBe(206);
+	expect(ranged.headers.get("content-type")).toBe("video/mp4");
+	expect(ranged.headers.get("content-range")).toBe(`bytes 100-199/${MP4.length}`);
+	expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(MP4.slice(100, 200));
+
+	// An open-ended range gets one slice; the player asks again from where it ends.
+	const open = await get(stub, "~/notes/clip.mp4", { range: "bytes=0-" });
+	expect(open.headers.get("content-range")).toBe(`bytes 0-${SLICE_BYTES - 1}/${MP4.length}`);
+	await open.arrayBuffer();
+	const tail = await get(stub, "~/notes/clip.mp4", { range: "bytes=-10" });
+	expect(new Uint8Array(await tail.arrayBuffer())).toEqual(MP4.slice(-10));
+	expect((await get(stub, "~/notes/clip.mp4", { range: `bytes=${MP4.length}-` })).status).toBe(416);
+
+	const whole = await get(stub, "~/notes/clip.mp4");
+	expect(whole.status).toBe(200);
+	expect(await digest(await whole.arrayBuffer())).toBe(await digest(MP4));
+	expect(calls.filter((c) => c.method === "readRange").every((c) => (c.args as number[])[2] <= SLICE_BYTES)).toBe(true);
+});
+
+it("parses byte ranges", () => {
+	expect(byteRange("bytes=0-9", 100)).toEqual({ start: 0, end: 9 });
+	expect(byteRange("bytes=90-", 100)).toEqual({ start: 90, end: 99 });
+	expect(byteRange("bytes=-5", 100)).toEqual({ start: 95, end: 99 });
+	expect(byteRange("bytes=50-500", 100)).toEqual({ start: 50, end: 99 });
+	expect(byteRange("bytes=100-", 100)).toBe("unsatisfiable");
+	expect(byteRange("bytes=0-1,5-6", 100)).toBeUndefined();
+	expect(byteRange(null, 100)).toBeUndefined();
+});
+
+it("serves only media, and passes on the machine's refusals", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("file-refuse"));
 	const calls = await mac(stub);
 	expect((await get(stub, "/Users/test/notes/page.html")).status).toBe(415);

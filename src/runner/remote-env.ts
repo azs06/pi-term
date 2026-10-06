@@ -289,6 +289,10 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	fileInfo(path: string, context: Context) {
 		return this.file<FileInfo>("fileInfo", [path], context);
 	}
+	/** Up to `length` bytes of a file from `offset` (see `RunnerMethod`). */
+	readRange(path: string, offset: number, length: number, context: Context) {
+		return this.file<Uint8Array>("readRange", [path, offset, length], context);
+	}
 	/** Send a file on this machine to `url` in parts of `partSize` bytes (see `RunnerMethod`). */
 	uploadFile(path: string, url: string, partSize: number, context: Context) {
 		return this.file<UploadResult>("uploadFile", [path, url, partSize], context);

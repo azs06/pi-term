@@ -297,11 +297,18 @@ body[data-mac="offline"] .log::before {
 	padding: 0;
 }
 
-.body img {
+.body img,
+.body video {
 	display: block;
 	max-width: 100%;
 	height: auto;
 	border-radius: 4px;
+}
+
+.body audio {
+	display: block;
+	width: 100%;
+	max-width: 480px;
 }
 
 .body .image-missing {

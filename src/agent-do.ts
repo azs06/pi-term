@@ -171,7 +171,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	lines.push(
 		rule,
 		`If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`,
-		`To show the user an image you made or found on the machine (png, jpg, gif, webp, svg, up to 16 MB), embed it in your reply as Markdown with its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/notes/chart.png); the chat loads it from the machine. A path alone is not shown as a picture.`,
+		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/notes/chart.png) or ![clip](${mac?.home ?? "/Users/name"}/notes/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
 }

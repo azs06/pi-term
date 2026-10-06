@@ -231,6 +231,19 @@ function enhance(html) {
 		img.setAttribute("loading", "lazy");
 		img.dataset.machinePath = path;
 	}
+	// Video and audio embedded like an image (by the machine path, or a shared file's link) get a player.
+	for (const img of template.content.querySelectorAll("img[src]")) {
+		const kind = mediaKind(img.dataset.machinePath ?? img.getAttribute("src"));
+		if (kind === undefined) continue;
+		const player = document.createElement(kind);
+		player.src = img.getAttribute("src");
+		player.controls = true;
+		player.preload = "metadata";
+		if (kind === "video") player.playsInline = true;
+		if (img.alt) player.title = img.alt;
+		if (img.dataset.machinePath) player.dataset.machinePath = img.dataset.machinePath;
+		img.replaceWith(player);
+	}
 	for (const link of links) {
 		const id = sharedFileId(link.getAttribute("href"));
 		if (id === undefined) continue;
@@ -241,6 +254,14 @@ function enhance(html) {
 		link.after(box);
 	}
 	return template.innerHTML;
+}
+
+/** "video" or "audio" for a media file's path or link, by its extension. */
+function mediaKind(path) {
+	const extension = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(path ?? "")?.[1]?.toLowerCase();
+	if (["mp4", "m4v", "webm", "mov", "ogv"].includes(extension)) return "video";
+	if (["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(extension)) return "audio";
+	return undefined;
 }
 
 function shareButton(action, label) {
@@ -285,16 +306,17 @@ document.addEventListener("click", async (event) => {
 	}
 });
 
-// A machine image that cannot load (the machine is asleep, the file is gone) says so instead of showing a broken icon.
+// Machine media that cannot load (the machine is asleep, the file is gone) says so instead of showing a broken icon.
 document.addEventListener(
 	"error",
 	(event) => {
-		const img = event.target;
-		if (!(img instanceof HTMLImageElement) || img.dataset.machinePath === undefined) return;
+		const media = event.target;
+		if (!(media instanceof HTMLImageElement || media instanceof HTMLMediaElement) || media.dataset.machinePath === undefined) return;
 		const note = document.createElement("span");
 		note.className = "image-missing";
-		note.textContent = `Image not available: ${img.dataset.machinePath} (the machine may be asleep)`;
-		img.replaceWith(note);
+		const what = media instanceof HTMLVideoElement ? "Video" : media instanceof HTMLAudioElement ? "Audio" : "Image";
+		note.textContent = `${what} not available: ${media.dataset.machinePath} (the machine may be asleep)`;
+		media.replaceWith(note);
 	},
 	true,
 );

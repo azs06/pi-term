@@ -38,9 +38,11 @@ export type EnvMethod = (typeof ENV_METHODS)[number];
 export type ReaderMethod = "reader.readLine" | "reader.close";
 /**
  * Runner methods beyond ExecutionEnv. `uploadFile(path, url, partSize)` sends a file to `url` in parts
- * (`PUT url&part=N`, numbered from 1) and settles with an `UploadResult`.
+ * (`PUT url&part=N`, numbered from 1) and settles with an `UploadResult`. `readRange(path, offset, length)` reads up to
+ * `length` bytes from `offset` (fewer at the end of the file).
  */
-export type RunnerMethod = "uploadFile";
+export type RunnerMethod = "uploadFile" | "readRange";
+export const RUNNER_METHODS: readonly RunnerMethod[] = ["uploadFile", "readRange"];
 export type CallMethod = EnvMethod | ReaderMethod | RunnerMethod;
 
 export type UploadResult = { readonly size: number; readonly parts: number };
