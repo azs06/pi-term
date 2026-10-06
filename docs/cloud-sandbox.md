@@ -127,6 +127,21 @@ parser split off, so tool output must redact tokens (the build will pass them on
 - The test pool's bundled wrangler (4.124) rejects DO-managed containers, so `vitest.config.ts` loads `wrangler.jsonc`
   without `containers` and the `BOX` binding; tests use a fake cloud machine.
 
+- **Phase 2 is built.** Notes sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
+  same code. The AgentDO only hands out credentials (an hour-long Artifacts write token, and the user's git identity
+  from the Mac's hello) and, after a push, asks the other connected machine to pull.
+  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
+    `/var/lib/pi-term/notes.git` in the container), not `~/notes/.git`: the agent can write `~/notes`, and a hook or
+    config it planted there would run with the runner's rights (root, in the container). Hooks are off regardless.
+  - The token reaches git only through its environment (`GIT_CONFIG_*`), never arguments (other users can read those)
+    or disk.
+  - Triggers: on connect and on the agent's nudge (fetch, merge, push); after any write or command, a local check that
+    commits and pushes only if something changed (no network otherwise); every 15 minutes while connected. A tool
+    call waits (up to 30 s) for a sync in progress, so it sees freshly pulled notes.
+  - Conflicts: the merge is finished with both sides between markers, the agent gets a notice in its next tool result,
+    and clients show it.
+  - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
+
 ## Build phases (each its own commit on this branch, tests first)
 
 1. **Cloud machine:** `Box` DO + container image, `ExecutionEnv` over it, per-run machine pinning, `[cloud]`/`[mac]`

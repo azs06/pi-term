@@ -11,6 +11,7 @@ import {
 	encode,
 	type FromRunner,
 	type ModelFrame,
+	type NotesFrame,
 	type ReaderHandle,
 	type ResultFrame,
 	type ToRunner,
@@ -102,6 +103,9 @@ function toResultFrame(id: number, result: Result<unknown, unknown>): ResultFram
 	return error ? { type: "result", id, ok: false, error } : { type: "result", id, thrown: String(result.error) };
 }
 
+/** What the notes sync needs from calls: wait for a sync before one, and hear about possible changes after. */
+export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly afterChange?: () => void };
+
 /** Serves one connection's calls. Create a new one per connection and `close()` it when the socket closes. */
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
@@ -111,13 +115,15 @@ export class RunnerServer {
 	private closed = false;
 
 	private readonly access: AccessControl;
+	private readonly hooks: RunnerHooks;
 
-	constructor(send: (frame: FromRunner) => void, access: AccessControl) {
+	constructor(send: (frame: FromRunner) => void, access: AccessControl, hooks: RunnerHooks = {}) {
 		this.send = send;
 		this.access = access;
+		this.hooks = hooks;
 	}
 
-	async handle(frame: ToRunner): Promise<void> {
+	async handle(frame: Exclude<ToRunner, NotesFrame>): Promise<void> {
 		if (frame.type === "cancel") {
 			this.inflight.get(frame.id)?.("cancelled by the agent");
 			return;
@@ -125,7 +131,14 @@ export class RunnerServer {
 		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
 		this.inflight.set(frame.id, cancel);
 		try {
-			this.reply(frame.type === "model" ? await this.model(frame, context) : await this.dispatch(frame, context));
+			if (frame.type === "model") {
+				this.reply(await this.model(frame, context));
+				return;
+			}
+			// A notes sync in progress finishes first, so the call sees the pulled notes.
+			await this.hooks.beforeCall?.();
+			this.reply(await this.dispatch(frame, context));
+			if (frame.method === "exec" || WRITES.has(frame.method)) this.hooks.afterChange?.();
 		} catch (error) {
 			this.reply({ type: "result", id: frame.id, thrown: error instanceof Error ? error.message : String(error) });
 		} finally {

@@ -22,7 +22,7 @@ import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, parseFrame, type RunnerHello } from "./runner/protocol.ts";
+import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
@@ -81,7 +81,18 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		models: Array.isArray(hello.models) ? hello.models.filter((m) => typeof m === "string").map((m) => plain(m, 80)).slice(0, 64) : [],
 		access: sanitizeAccess(hello.access, plain),
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
+		git: sanitizeGit(hello.git),
 	};
+}
+
+/** A git name may hold any letters (it becomes the commit author, nothing else); an email, the usual characters. */
+function sanitizeGit(git: unknown): GitIdentity | undefined {
+	if (git === null || typeof git !== "object") return undefined;
+	const { name, email } = git as { name?: unknown; email?: unknown };
+	if (typeof name !== "string" || typeof email !== "string") return undefined;
+	const cleanName = name.replace(/[^\p{L}\p{N} .'_-]/gu, "").trim().slice(0, 100);
+	const cleanEmail = email.replace(/[^\w.@+-]/g, "").slice(0, 100);
+	return cleanName && /^[^@]+@[^@]+$/.test(cleanEmail) ? { name: cleanName, email: cleanEmail } : undefined;
 }
 
 function sanitizeAccess(access: unknown, plain: (value: unknown, max: number) => string): RunnerHello["access"] {
@@ -119,7 +130,11 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
  * Where tools run. Deliberately stable text (no online/offline state): the system prompt heads every cached prefix,
  * and each change is recorded in the transcript. Each tool result says which machine it ran on instead.
  */
-function machineExtension(hello: (runnerId: string) => RunnerHello | undefined, pinned: () => string | undefined) {
+function machineExtension(
+	hello: (runnerId: string) => RunnerHello | undefined,
+	pinned: () => string | undefined,
+	takeNotices: () => string[],
+) {
 	return defineExtension({
 		name: "machine",
 		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER)))],
@@ -129,7 +144,8 @@ function machineExtension(hello: (runnerId: string) => RunnerHello | undefined, 
 					const runnerId = pinned();
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
-					return { ...result, diagnostics: [...(result.diagnostics ?? []), { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
+					const notices = takeNotices().map((message) => ({ severity: "warn" as const, code: "notes", message }));
+					return { ...result, diagnostics: [...(result.diagnostics ?? []), ...notices, { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
 				},
 			}),
 		],
@@ -163,13 +179,42 @@ function accessText(access: RunnerHello["access"]): string {
 /** The machine a run's tools use, and the run (its first input) it was chosen for. */
 type Pin = { readonly runnerId: string; readonly run: number | undefined };
 
+/** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
+export type NotesHub = { credentials(): Promise<{ remote: string; token: string; expiresAt: string }> };
+
+/** How long a notes token lasts; runners ask again before it runs out. */
+const NOTES_TOKEN_TTL_S = 60 * 60;
+
+function artifactsNotes(artifacts: Artifacts): NotesHub {
+	return {
+		async credentials() {
+			let repo: ArtifactsRepo;
+			try {
+				repo = await artifacts.get("notes");
+			} catch {
+				await artifacts.create("notes", { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
+				repo = await artifacts.get("notes");
+			}
+			const { remote } = await repo.info();
+			const token = await repo.createToken("write", NOTES_TOKEN_TTL_S);
+			return { remote, token: token.plaintext, expiresAt: token.expiresAt };
+		},
+	};
+}
+
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
 	start(options: { token: string; home: string }): Promise<void>;
 	touch(): Promise<void>;
 };
 
-export type AgentDeps = { models: MutableModels; model: ModelRef; memory?: Partial<MemoryOptions>; cloud?: CloudMachine };
+export type AgentDeps = {
+	models: MutableModels;
+	model: ModelRef;
+	memory?: Partial<MemoryOptions>;
+	cloud?: CloudMachine;
+	notes?: NotesHub;
+};
 
 /** How long a run waits for the cloud machine to start and say hello before its tools report it offline. */
 export const cloudTiming = { startMs: 90_000 };
@@ -199,6 +244,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private cloud: CloudMachine | undefined;
+	private notes: NotesHub | undefined;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
@@ -212,8 +258,9 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
-			const { models, model, memory: memoryOptions, cloud } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub } = createAgentDeps(env);
 			this.cloud = cloud ?? this.boxCloud();
+			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
 				models.setProvider(
 					relayProvider({
@@ -234,6 +281,11 @@ export class AgentDO extends DurableObject<Env> {
 				machineExtension(
 					(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 					() => ctx.storage.kv.get<Pin>("pinned-runner")?.runnerId,
+					() => {
+						const notices = ctx.storage.kv.get<string[]>("notes-notices") ?? [];
+						if (notices.length > 0) ctx.storage.kv.delete("notes-notices");
+						return notices;
+					},
 				),
 			);
 			this.harness = await Harness.open(
@@ -465,12 +517,17 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const hello = sanitizeHello(frame);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
+			if (runnerId === DEFAULT_RUNNER && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			link.handle(hello);
+			// Before waking anyone waiting for this runner: its first call then queues behind the sync this starts.
+			await this.sendNotes(socket, true);
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			return;
 		}
+		if (frame.type === "notes-request") return this.sendNotes(socket, false);
+		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		link.handle(frame);
 	}
 
@@ -557,6 +614,36 @@ export class AgentDO extends DurableObject<Env> {
 			signal?.addEventListener("abort", done, { once: true });
 			waiters.add(done);
 		});
+	}
+
+	/**
+	 * Give a runner fresh notes credentials, asking it to sync now or not. Nothing is sent without a notes repo or before
+	 * the user's git identity is known (the Mac reports it), since notes commits must be the user's.
+	 */
+	private async sendNotes(socket: WebSocket, sync: boolean): Promise<void> {
+		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
+		if (this.notes === undefined || author === undefined) return;
+		try {
+			const credentials = await this.notes.credentials();
+			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync } satisfies NotesFrame));
+		} catch (error) {
+			console.error(`notes credentials failed: ${String(error)}`);
+		}
+	}
+
+	/** A runner pushed: the other connected machines pull. A conflict is passed on to the agent and the user. */
+	private async notesReported(runnerId: string, report: NotesReport): Promise<void> {
+		if (report.conflicts.length > 0) {
+			const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
+			const notice = `Notes sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`;
+			this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
+			this.clients.broadcastNotice(notice);
+		}
+		if (!report.pushed) return;
+		for (const other of [DEFAULT_RUNNER, CLOUD_RUNNER]) {
+			const link = other === runnerId ? undefined : this.link(other);
+			if (link?.alive) await this.sendNotes(link.socket as WebSocket, true);
+		}
 	}
 
 	/** Whether a run is using the cloud machine; the Box asks before stopping it for idleness. */

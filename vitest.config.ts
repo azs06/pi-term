@@ -4,8 +4,8 @@ import { defineConfig } from "vitest/config";
 
 /**
  * The test pool bundles an older wrangler that rejects Durable Object-managed containers, so tests load wrangler.jsonc
- * without its `containers` block and the Box binding. Nothing else differs: without a Box there is no cloud machine
- * unless a test supplies a fake one.
+ * without its `containers` block, the Box binding, and (likewise unknown to it) Artifacts. Nothing else differs: tests
+ * supply a fake cloud machine and notes repo where they need one.
  */
 function testConfig(): string {
 	const text = readFileSync("./wrangler.jsonc", "utf8");
@@ -13,6 +13,7 @@ function testConfig(): string {
 	const json = text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*/g, (_match, string) => string ?? "");
 	const config = JSON.parse(json);
 	delete config.containers;
+	delete config.artifacts;
 	config.durable_objects.bindings = config.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
 	delete config.$schema;
 	writeFileSync("./.wrangler.test.json", `${JSON.stringify(config, null, "\t")}\n`);

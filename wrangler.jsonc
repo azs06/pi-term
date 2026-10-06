@@ -25,6 +25,8 @@
 		}
 	],
 	"vars": { "PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev" },
+	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
+	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["AgentDO", "StorageProbeDO"] },
 		{ "tag": "v2", "new_sqlite_classes": ["Box"] }

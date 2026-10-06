@@ -28,7 +28,9 @@ export type ServerToClient =
 	| { readonly type: "events"; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[] }
 	| { readonly type: "ack"; readonly requestId?: string; readonly submissionId?: number }
-	| { readonly type: "error"; readonly requestId?: string; readonly message: string };
+	| { readonly type: "error"; readonly requestId?: string; readonly message: string }
+	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
+	| { readonly type: "notice"; readonly message: string };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -90,6 +92,10 @@ export class ClientHub {
 
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
+	}
+
+	broadcastNotice(message: string): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "notice", message });
 	}
 
 	broadcastRunners(): void {

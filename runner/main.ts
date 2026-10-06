@@ -7,16 +7,19 @@
  *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
+ *   PI_TERM_NOTES   the notes folder kept in sync with the other machines (default ~/notes)
  *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `access.jsonc` (the folders the
  *                   agent may use; everything else is denied), and the single-instance lock
  *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type FromRunner, parseFrame, type RunnerHello, type ToRunner } from "../src/runner/protocol.ts";
+import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type ToRunner } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
+import { NotesSync } from "./notes.ts";
 import { RunnerServer, relayableModels } from "./server.ts";
 
 const VERSION = "0.1.0";
@@ -48,6 +51,23 @@ function accessHeaders(): Record<string, string> {
 }
 
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
+
+/** Frames go to whichever connection is current. */
+let sendCurrent: (frame: FromRunner) => void = () => {};
+const notes = new NotesSync(expandHome(process.env.PI_TERM_NOTES ?? "~/notes"), join(stateDir, "notes.git"), (frame) => sendCurrent(frame), log);
+
+/** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
+function gitIdentity(): GitIdentity | undefined {
+	try {
+		const get = (key: string) => execFileSync("git", ["config", "--global", key], { encoding: "utf8" }).trim();
+		const name = get("user.name");
+		const email = get("user.email");
+		return name && email ? { name, email } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+const git = gitIdentity();
 
 /** The first read-write folder (else the first folder, else home), so tools start somewhere they may work. */
 function defaultCwd(summary: AccessSummary): string {
@@ -97,7 +117,8 @@ function connect(): void {
 	const send = (frame: FromRunner) => {
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
 	};
-	const server = new RunnerServer(send, access);
+	sendCurrent = send;
+	const server = new RunnerServer(send, access, { beforeCall: () => notes.ready(), afterChange: () => notes.touched() });
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
 	const connectTimer = setTimeout(() => {
@@ -124,7 +145,9 @@ function connect(): void {
 			models,
 			access: summary,
 			defaultCwd: defaultCwd(summary),
+			git,
 		});
+		notes.connected();
 		send(hello(access.summary));
 		// An edited access config reaches the agent's prompt without a reconnect.
 		access.onChange = (summary) => {
@@ -147,6 +170,7 @@ function connect(): void {
 		if (event.data === "pong") return;
 		const frame = parseFrame<ToRunner>(event.data as string);
 		if (frame === undefined) return;
+		if (frame.type === "notes") return notes.configure(frame);
 		if (frame.type === "call") log(`call ${frame.id} ${frame.method}`);
 		void server.handle(frame);
 	});
@@ -155,6 +179,7 @@ function connect(): void {
 		clearTimeout(connectTimer);
 		if (heartbeat !== undefined) clearInterval(heartbeat);
 		server.close();
+		notes.disconnected();
 		if (event.code === 4003) {
 			log("this runner's credential was revoked; mint a new one with `pt runner-token` and restart");
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal

@@ -21,6 +21,8 @@ import {
 	encode,
 	type FromRunner,
 	type ModelFrame,
+	type NotesReport,
+	type NotesRequest,
 	type ReaderHandle,
 	type RunnerHello,
 	type ToRunner,
@@ -128,8 +130,8 @@ export class RunnerLink {
 		}
 	}
 
-	/** Feed one frame from the runner. */
-	handle(frame: FromRunner): void {
+	/** Feed one frame from the runner (notes frames are the AgentDO's, not the link's). */
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;

@@ -8,6 +8,8 @@ export interface Env {
 	BOX?: DurableObjectNamespace<Box>;
 	/** This Worker's public URL, where the cloud machine's runner connects. */
 	PUBLIC_URL?: string;
+	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
+	ARTIFACTS?: Artifacts;
 	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;
