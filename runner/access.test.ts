@@ -46,6 +46,12 @@ describe("policy", () => {
 		expect(denial(p, outsideFile, "read", "cfg")).toBeUndefined();
 	});
 
+	it("passes a folder's note on to the agent, and refuses a note that is not short text", () => {
+		const p = policy({ folders: [{ path: repo, access: "read", note: "your own source code" }, { path: dir, access: "read" }] });
+		expect(p.summary.folders).toEqual([{ path: repo, access: "read", note: "your own source code" }, { path: dir, access: "read" }]);
+		expect(policy({ folders: [{ path: repo, access: "read", note: 7 }] }).summary.error).toContain('"note"');
+	});
+
 	it("denies everything when the config is missing or malformed, and says why", () => {
 		expect(denial(policyFrom(undefined, "/cfg/a.jsonc", dir), outsideFile, "read", "cfg")).toContain("create /cfg/a.jsonc");
 		const broken = policyFrom("{ folders: ", "/cfg/a.jsonc", dir);

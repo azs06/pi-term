@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
 import { RunnerServer } from "./server.ts";
-import { uploadFile } from "./upload.ts";
+import { MAX_RANGE_BYTES, readRange, uploadFile } from "./upload.ts";
 
 let dir: string;
 let server: Server;
@@ -85,4 +85,15 @@ it("uploads through the runner only what the agent may read", async () => {
 	expect(parts.get(1)?.toString()).toBe("shared\n");
 	expect(await call(2, "private/secret.md")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 	runner.close();
+});
+
+it("reads a slice of a file, short at the end and capped in size", async () => {
+	await writeFile(join(dir, "clip.mp4"), Buffer.from("0123456789"));
+	expect(await readRange(join(dir, "clip.mp4"), 2, 3)).toEqual({ ok: true, value: new Uint8Array(Buffer.from("234")) });
+	expect(await readRange(join(dir, "clip.mp4"), 8, 100)).toEqual({ ok: true, value: new Uint8Array(Buffer.from("89")) });
+	expect(await readRange(join(dir, "clip.mp4"), 50, 5)).toEqual({ ok: true, value: new Uint8Array() });
+	expect(await readRange(join(dir, "clip.mp4"), -1, 5)).toMatchObject({ ok: false, error: { code: "invalid" } });
+	await writeFile(join(dir, "big.bin"), Buffer.alloc(MAX_RANGE_BYTES + 10));
+	const big = await readRange(join(dir, "big.bin"), 0, MAX_RANGE_BYTES * 2);
+	expect(big.ok && big.value.length).toBe(MAX_RANGE_BYTES);
 });

@@ -54,6 +54,37 @@ export async function uploadFile(path: string, url: string, partSize: number, si
 	}
 }
 
+/** A range is read in one piece, so it is capped; a caller wanting more asks again from where it stopped. */
+export const MAX_RANGE_BYTES = 8 * 1024 * 1024;
+
+/** Up to `length` bytes of the file at `path` from `offset` (fewer at the end of the file; none past it). */
+export async function readRange(path: string, offset: number, length: number): Promise<Result<Uint8Array, FileError>> {
+	if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
+		return err(new FileError("invalid", "the offset and length must be non-negative integers", path));
+	}
+	let handle: FileHandle;
+	try {
+		handle = await open(path, "r");
+	} catch (error) {
+		return err(fileError(error, path));
+	}
+	try {
+		if (!(await handle.stat()).isFile()) return err(new FileError("invalid", `${path} is not a regular file`, path));
+		const buffer = new Uint8Array(Math.min(length, MAX_RANGE_BYTES));
+		let filled = 0;
+		while (filled < buffer.length) {
+			const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, offset + filled);
+			if (bytesRead === 0) break;
+			filled += bytesRead;
+		}
+		return ok(buffer.subarray(0, filled));
+	} catch (error) {
+		return err(fileError(error, path));
+	} finally {
+		await handle.close().catch(() => {});
+	}
+}
+
 /** One part: bytes [start, end) of the open file, streamed with its exact length. */
 function putPart(url: string, part: number, handle: FileHandle, start: number, end: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {

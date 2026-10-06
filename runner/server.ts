@@ -8,6 +8,7 @@ import {
 	decode,
 	ENV_METHODS,
 	encode,
+	RUNNER_METHODS,
 	type FromRunner,
 	type ModelFrame,
 	type NotesFrame,
@@ -65,7 +66,7 @@ export async function relayableModels(
 }
 
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
-const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile"]);
+const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile", "readRange"]);
 const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
 /** Methods that move or delete their path, and with it anything inside. */
 const MOVES = new Set<string>(["remove", "renameFile"]);
@@ -185,7 +186,7 @@ export class RunnerServer {
 			return { ...result, id: frame.id };
 		}
 
-		if (!(ENV_METHODS as readonly string[]).includes(frame.method) && frame.method !== "uploadFile") {
+		if (!(ENV_METHODS as readonly string[]).includes(frame.method) && !(RUNNER_METHODS as readonly string[]).includes(frame.method)) {
 			return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
 		}
 		const env = envFor(frame.cwd, this.access);
