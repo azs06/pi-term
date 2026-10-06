@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { braveSearch, browserFetch, PAGE_CHARS, type WebAccess } from "../src/web/extension.ts";
+import { braveSearch, browserFetch, PAGE_BYTES, PAGE_CHARS, type WebAccess } from "../src/web/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 let starts = 0;
@@ -99,6 +99,31 @@ describe("providers", () => {
 		expect(tried).toEqual(["kitesurf", "chromium"]);
 
 		const plain = (async () => new Response("just text", { headers: { "content-type": "text/plain" } })) as unknown as typeof fetch;
-		expect(await browserFetch(undefined, undefined, plain)("https://example.com/a.txt")).toEqual({ markdown: "just text", via: "fetch" });
+		expect(await browserFetch(undefined, undefined, plain)("https://example.com/a.txt")).toEqual({ markdown: "just text", via: "fetch", cut: false });
+	});
+
+	it("stops reading a page past the size limit instead of buffering all of it", async () => {
+		let pulled = 0;
+		let cancelled = false;
+		const endless = () =>
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					pulled += 64 * 1024;
+					controller.enqueue(new TextEncoder().encode("y".repeat(64 * 1024)));
+				},
+				cancel() {
+					cancelled = true;
+				},
+			});
+		const plain = (async () => new Response(endless(), { headers: { "content-type": "text/plain" } })) as unknown as typeof fetch;
+		const page = await browserFetch(undefined, undefined, plain)("https://example.com/huge");
+		expect(page).toMatchObject({ via: "fetch", cut: true });
+		expect(page.markdown.length).toBe(PAGE_BYTES);
+		expect(cancelled).toBe(true);
+		expect(pulled).toBeLessThan(PAGE_BYTES * 2);
+
+		// A browser backend's answer is held to the same limit, and the next way is tried.
+		const browser = { quickAction: async () => new Response(endless()) } as unknown as BrowserRun;
+		expect(await browserFetch(browser, undefined, plain)("https://example.com/huge")).toMatchObject({ via: "fetch", cut: true });
 	});
 });

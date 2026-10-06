@@ -228,8 +228,11 @@ function webAccess(env: Env): WebAccess {
 	return { search, fetchPage: browserFetch(env.BROWSER, env.AI) };
 }
 
-/** How long a run waits for the cloud machine to start and say hello before its tools report it offline. */
-export const cloudTiming = { startMs: 90_000 };
+/**
+ * How long a run waits for the cloud machine to start and say hello before its tools report it offline, and how long
+ * a notes flush waits for the machine's answer.
+ */
+export const cloudTiming = { startMs: 90_000, flushMs: 60_000 };
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
@@ -261,6 +264,9 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
 	private pinning: Promise<string> | undefined;
+	/** Notes flushes waiting for the cloud machine's answer, by id. */
+	private readonly flushes = new Map<number, (result: { ok: boolean; error?: string }) => void>();
+	private nextFlush = 1;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -308,15 +314,16 @@ export class AgentDO extends DurableObject<Env> {
 					registry,
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript.
 					settings: { compaction: { enabled: false } },
-					// Both machines lay out the same home, so the starting folder is known before the machine is chosen.
+					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
+					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ cwd }) => {
-						const known =
-							this.link(DEFAULT_RUNNER)?.hello ??
-							ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`) ??
-							ctx.storage.kv.get<RunnerHello>(`runner-hello:${CLOUD_RUNNER}`);
-						const start = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
-						return new DeferredExecutionEnv(start, async (signal) => {
+						const helloOf = (runnerId: string) => this.link(runnerId)?.hello ?? ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
+						const known = helloOf(DEFAULT_RUNNER) ?? helloOf(CLOUD_RUNNER);
+						const guess = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
+						return new DeferredExecutionEnv(guess, async (signal) => {
 							const runnerId = await this.machineFor(signal);
+							const chosen = helloOf(runnerId);
+							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
 						});
 					},
@@ -539,8 +546,9 @@ export class AgentDO extends DurableObject<Env> {
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			return;
 		}
-		if (frame.type === "notes-request") return this.sendNotes(socket, false);
+		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
+		if (frame.type === "notes-flushed") return this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error });
 		link.handle(frame);
 	}
 
@@ -630,22 +638,55 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Give a runner fresh notes credentials, asking it to sync now or not. Nothing is sent without a notes repo or before
-	 * the user's git identity is known (the Mac reports it), since notes commits must be the user's.
+	 * Give a runner fresh notes credentials, asking it to sync now (and, with `flush`, to answer once all is pushed) or
+	 * not. Nothing is sent without a notes repo or before the user's git identity is known (the Mac reports it), since
+	 * notes commits must be the user's. Returns why nothing was sent, if it was not.
 	 */
-	private async sendNotes(socket: WebSocket, sync: boolean): Promise<void> {
+	private async sendNotes(socket: WebSocket, sync: boolean, flush?: number): Promise<string | undefined> {
 		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
-		if (this.notes === undefined) return;
+		if (this.notes === undefined) return "no notes repo";
 		if (author === undefined) {
 			console.warn("notes sync waits for the Mac to report the user's git identity");
-			return;
+			return "the user's git identity is not known yet";
 		}
 		try {
 			const credentials = await this.notes.credentials();
-			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync } satisfies NotesFrame));
+			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync, ...(flush !== undefined && { flush }) } satisfies NotesFrame));
+			return undefined;
 		} catch (error) {
 			console.error(`notes credentials failed: ${String(error)}`);
+			return `notes credentials failed: ${String(error)}`;
 		}
+	}
+
+	/**
+	 * Have the cloud machine push its notes and confirm nothing is left unpushed. The Box asks before an idle stop,
+	 * since notes written there exist nowhere else until pushed.
+	 */
+	async flushCloudNotes(): Promise<{ ok: boolean; error?: string }> {
+		if (this.notes === undefined) return { ok: true };
+		const link = this.link(CLOUD_RUNNER);
+		if (!link?.alive) return { ok: false, error: "the cloud machine is not connected" };
+		const id = this.nextFlush++;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const answer = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+			this.flushes.set(id, resolve);
+			timer = setTimeout(() => resolve({ ok: false, error: "the cloud machine did not answer" }), cloudTiming.flushMs);
+		});
+		try {
+			const unsent = await this.sendNotes(link.socket as WebSocket, true, id);
+			return unsent === undefined ? await answer : { ok: false, error: unsent };
+		} finally {
+			clearTimeout(timer);
+			this.flushes.delete(id);
+		}
+	}
+
+	/** The Box stopped the cloud machine without confirming its notes were pushed: the agent and the user hear about it. */
+	async cloudNotesUnsaved(reason: string): Promise<void> {
+		const notice = `The cloud machine was stopped before its notes could be saved (${reason}). Notes written there since its last sync may be lost. Tell the user.`;
+		this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
+		this.clients.broadcastNotice(notice);
 	}
 
 	/** A runner pushed: the other connected machines pull. A conflict is passed on to the agent and the user. */

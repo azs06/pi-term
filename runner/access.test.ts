@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, denial, parseJsonc, policyFrom, scrubbedEnv } from "./access.ts";
+import { AccessControl, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv } from "./access.ts";
+import { confinedFiles } from "./confined-files.ts";
 import { RunnerServer } from "./server.ts";
 
 /** This repo: under the home folder, so it is outside every grant these tests make. */
@@ -54,6 +56,14 @@ describe("policy", () => {
 		expect(wrong.summary.error).toContain('"read" or "read-write"');
 	});
 
+	it("finds protected paths a move or delete would carry along", () => {
+		const p = policy({ folders: [{ path: repo, access: "read-write" }], deny: [join(repo, "src/private")] });
+		expect(protectedInside(p, join(repo, "src"))).toBe(join(repo, "src/private"));
+		expect(protectedInside(p, repo)).toBe(join(repo, "src/private"));
+		expect(protectedInside(p, join(repo, "src/private"))).toBeUndefined(); // the rule itself covers that one
+		expect(protectedInside(p, join(repo, "runner"))).toBeUndefined();
+	});
+
 	it("parses comments and trailing commas, keeping // inside strings", () => {
 		expect(parseJsonc('{\n // a comment\n "url": "https://x/y", /* block */ "list": [1, 2,],\n}')).toEqual({ url: "https://x/y", list: [1, 2] });
 	});
@@ -80,13 +90,18 @@ describe("runner calls", () => {
 	let server: RunnerServer;
 	let nextId = 1;
 
+	let access: AccessControl;
+
 	beforeEach(async () => {
 		frames = [];
 		const granted = join(dir, "granted");
-		await mkdir(granted);
+		await mkdir(join(granted, "project/private"), { recursive: true });
 		await writeFile(join(granted, "note.md"), "hello\n");
-		await writeFile(join(dir, "access.jsonc"), JSON.stringify({ folders: [{ path: granted, access: "read-write" }] }));
-		server = new RunnerServer((frame) => frames.push(frame), new AccessControl(join(dir, "access.jsonc"), join(dir, "state")));
+		await writeFile(join(granted, "project/private/secret.md"), "secret\n");
+		const config = { folders: [{ path: granted, access: "read-write" }], deny: [join(granted, "project/private")] };
+		await writeFile(join(dir, "access.jsonc"), JSON.stringify(config));
+		access = new AccessControl(join(dir, "access.jsonc"), join(dir, "state"));
+		server = new RunnerServer((frame) => frames.push(frame), access);
 	});
 
 	afterEach(() => server.close());
@@ -104,6 +119,39 @@ describe("runner calls", () => {
 		await symlink(outsideFile, join(granted, "escape.json"));
 		expect(await call("readTextFile", granted, "escape.json")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 		expect(await call("writeFile", granted, join(repo, "pwned.txt"), "x")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+	});
+
+	it("refuses to move or delete a folder that holds a protected one", async () => {
+		const granted = join(dir, "granted");
+		const refused = { ok: false, error: { code: "permission_denied", message: expect.stringContaining("cannot be moved or deleted") } };
+		expect(await call("renameFile", granted, "project", "moved")).toMatchObject(refused);
+		expect(await call("remove", granted, "project", { recursive: true })).toMatchObject(refused);
+		expect(await call("renameFile", granted, "note.md", "renamed.md")).toMatchObject({ ok: true });
+	});
+
+	it("keeps temp names inside the temp folder", async () => {
+		const granted = join(dir, "granted");
+		const refused = { ok: false, error: { code: "permission_denied" } };
+		expect(await call("createTempFile", granted, { suffix: "/../../../granted/note.md" })).toMatchObject(refused);
+		expect(await call("createTempFile", granted, { prefix: "../x" })).toMatchObject(refused);
+		expect(await call("createTempDir", granted, "..")).toMatchObject(refused);
+		expect(await call("createTempDir", granted, "")).toMatchObject(refused);
+		const made = await call("createTempFile", granted, { prefix: "out-", suffix: ".log" });
+		expect(made).toMatchObject({ ok: true, value: expect.stringMatching(/out-.*\.log$/) });
+	});
+
+	it.runIf(process.platform === "darwin")("runs file methods confined, so a path swapped after the check stays protected", async () => {
+		// Straight to the helper, skipping the runner's own checks, as a symlink swapped in after them would.
+		const helper = confinedFiles(access).helper();
+		const read = (path: string) => helper.call("readTextFile", dir, encode([path]) as unknown[], BACKGROUND_CONTEXT);
+		expect(await read(join(dir, "granted/note.md"))).toMatchObject({ ok: true, value: "hello\n" });
+		expect(await read(join(dir, "granted/project/private/secret.md"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+		await mkdir(join(dir, "state"), { recursive: true });
+		await writeFile(join(dir, "state/runner-token"), "token\n");
+		await symlink(join(dir, "state/runner-token"), join(dir, "granted/swapped"));
+		expect(await read(join(dir, "granted/swapped"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+		const write = await helper.call("writeFile", dir, encode([join(repo, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
+		expect(write).toMatchObject({ ok: false });
 	});
 
 	it("refuses to run commands from a folder that is not granted", async () => {
@@ -131,5 +179,14 @@ describe("runner calls", () => {
 		expect(keychain.output).not.toContain("password=");
 		expect(await run("node -e 'console.log(1+1)' && git --version")).toMatchObject({ exitCode: 0, output: expect.stringContaining("2") });
 		expect((await run("echo ${PI_TERM_RUNNER_TOKEN:-unset}")).output).toContain("unset");
+		// Nothing outside the grants, the tools, and the system folders commands need.
+		expect((await run("ls '/Library/Application Support'")).output).toContain("Operation not permitted");
+		expect((await run("cat /Library/Preferences/.GlobalPreferences.plist")).output).toContain("Operation not permitted");
+		expect(await run("cat /etc/hosts > /dev/null && ls / > /dev/null && python3 -c 1")).toMatchObject({ exitCode: 0 });
+		// A protected folder cannot be carried out from under its rule.
+		expect((await run("cat project/private/secret.md")).output).toContain("Operation not permitted");
+		expect((await run("mv project moved")).output).toContain("Operation not permitted");
+		expect((await run("rm -rf project")).output).toContain("Operation not permitted");
+		expect(await run("touch project/new.md && rm project/new.md")).toMatchObject({ exitCode: 0 });
 	});
 });

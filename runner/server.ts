@@ -1,13 +1,12 @@
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { ExecutionError, FileError, type Result, type TextLineReader } from "@earendil-works/pi-durable/env";
+import type { Result } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Context as ModelContext, Models } from "@earendil-works/pi-ai";
 import {
 	type CallFrame,
 	decode,
 	ENV_METHODS,
-	type EnvMethod,
 	encode,
 	type FromRunner,
 	type ModelFrame,
@@ -15,10 +14,11 @@ import {
 	type ReaderHandle,
 	type ResultFrame,
 	type ToRunner,
-	type WireError,
 } from "../src/runner/protocol.ts";
 import { resolve as resolvePath } from "node:path";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
+import { type ConfinedFiles, confinedFiles, type FileHelper } from "./confined-files.ts";
+import { callArgs, toResultFrame } from "./results.ts";
 
 /** Streamed shell output is coalesced into one frame per call at most this often. */
 const OUTPUT_FLUSH_MS = 50;
@@ -67,6 +67,16 @@ export async function relayableModels(
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
 const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists"]);
 const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
+/** Methods that move or delete their path, and with it anything inside. */
+const MOVES = new Set<string>(["remove", "renameFile"]);
+/** Methods that compute nothing from the disk, served here; every other file method runs in the confined helper. */
+const PURE = new Set<string>(["absolutePath", "joinPath"]);
+
+/** A temp name part: plain characters, so it cannot reach outside the temp folder (no `/`, and never `.` or `..`). */
+function tempPart(part: unknown, allowEmpty: boolean): boolean {
+	if (part === undefined) return true;
+	return typeof part === "string" && /^[A-Za-z0-9._-]{0,64}$/.test(part) && !/^\.+$/.test(part) && (allowEmpty || part !== "");
+}
 
 /**
  * One NodeExecutionEnv per cwd, shared by every connection; the least recently used is dropped past the cap. Commands
@@ -85,22 +95,8 @@ function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
 	return env;
 }
 
-function toWireError(error: unknown): WireError | undefined {
-	if (error instanceof FileError) return { kind: "file", code: error.code, message: error.message, path: error.path };
-	if (error instanceof ExecutionError) {
-		return { kind: "exec", code: error.code, message: error.message, spillPath: error.spillPath };
-	}
-	return undefined;
-}
-
 function execError(id: number, code: string, message: string): ResultFrame {
 	return { type: "result", id, ok: false, error: { kind: "exec", code, message } };
-}
-
-function toResultFrame(id: number, result: Result<unknown, unknown>): ResultFrame {
-	if (result.ok) return { type: "result", id, ok: true, value: encode(result.value) };
-	const error = toWireError(result.error);
-	return error ? { type: "result", id, ok: false, error } : { type: "result", id, thrown: String(result.error) };
 }
 
 /** What the notes sync needs from calls: wait for a sync before one, and hear about possible changes after. */
@@ -110,16 +106,19 @@ export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly 
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
 	private readonly inflight = new Map<number, (reason: string) => void>();
-	private readonly readers = new Map<number, TextLineReader>();
+	/** This connection's line readers, each open in a file helper under the helper's own handle. */
+	private readonly readers = new Map<number, { helper: FileHelper; handle: ReaderHandle }>();
 	private nextReader = 1;
 	private closed = false;
 
 	private readonly access: AccessControl;
+	private readonly files: ConfinedFiles;
 	private readonly hooks: RunnerHooks;
 
 	constructor(send: (frame: FromRunner) => void, access: AccessControl, hooks: RunnerHooks = {}) {
 		this.send = send;
 		this.access = access;
+		this.files = confinedFiles(access);
 		this.hooks = hooks;
 	}
 
@@ -151,7 +150,12 @@ export class RunnerServer {
 		this.closed = true;
 		for (const cancel of this.inflight.values()) cancel("runner connection closed");
 		this.inflight.clear();
-		for (const reader of this.readers.values()) void reader.close(BACKGROUND_CONTEXT);
+		for (const { helper, handle } of this.readers.values()) {
+			void helper.call("reader.close", "/", encode([handle]) as unknown[], BACKGROUND_CONTEXT).finally(() => {
+				helper.readers--;
+				helper.idle();
+			});
+		}
 		this.readers.clear();
 	}
 
@@ -160,26 +164,32 @@ export class RunnerServer {
 	}
 
 	private async dispatch(frame: CallFrame, context: Context): Promise<ResultFrame> {
-		// Arrays cross the wire with `undefined` encoded as null; methods expect undefined for omitted options.
-		const args = (decode(frame.args) as unknown[]).map((arg) => (arg === null ? undefined : arg));
+		const args = callArgs(decode(frame.args));
+		const denied = (message: string, path?: string): ResultFrame => ({
+			type: "result",
+			id: frame.id,
+			ok: false,
+			error: { kind: "file", code: "permission_denied", message, path },
+		});
 
 		if (frame.method === "reader.readLine" || frame.method === "reader.close") {
 			const handle = (args[0] as ReaderHandle).$reader;
 			const reader = this.readers.get(handle);
 			if (reader === undefined) return { type: "result", id: frame.id, thrown: `unknown reader ${handle}` };
+			if (frame.method === "reader.close") this.readers.delete(handle);
+			const result = await reader.helper.call(frame.method, "/", encode([reader.handle]) as unknown[], context);
 			if (frame.method === "reader.close") {
-				this.readers.delete(handle);
-				await reader.close(context);
-				return { type: "result", id: frame.id, ok: true, value: null };
+				reader.helper.readers--;
+				reader.helper.idle();
 			}
-			return toResultFrame(frame.id, await reader.readLine(context));
+			return { ...result, id: frame.id };
 		}
 
 		if (!(ENV_METHODS as readonly string[]).includes(frame.method)) {
 			return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
 		}
 		const env = envFor(frame.cwd, this.access);
-		const method = frame.method as EnvMethod;
+		const method = frame.method;
 
 		if (method === "exec") {
 			if (process.platform !== "darwin" && this.access.policy().shell !== "container") {
@@ -188,9 +198,13 @@ export class RunnerServer {
 			// The command may name its own working directory, resolved against the environment's.
 			const options = args[1] as { cwd?: string } | undefined;
 			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;
-			const denied = this.access.check(where, "read");
-			if (denied !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${denied}`);
+			const refused = this.access.check(where, "read");
+			if (refused !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${refused}`);
 			return this.exec(frame.id, env, args, context);
+		}
+		if (PURE.has(method)) {
+			const call = env[method] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
+			return toResultFrame(frame.id, await call.call(env, ...args, context));
 		}
 
 		if (READS.has(method) || WRITES.has(method)) {
@@ -198,23 +212,32 @@ export class RunnerServer {
 			for (const path of method === "renameFile" ? args.slice(0, 2) : args.slice(0, 1)) {
 				const absolute = await env.absolutePath(path as string, context);
 				if (!absolute.ok) return toResultFrame(frame.id, absolute);
-				const denied = this.access.check(absolute.value, mode);
-				if (denied !== undefined) {
-					return { type: "result", id: frame.id, ok: false, error: { kind: "file", code: "permission_denied", message: denied, path: absolute.value } };
-				}
+				const refused = this.access.check(absolute.value, mode);
+				if (refused !== undefined) return denied(refused, absolute.value);
+				const inside = MOVES.has(method) ? this.access.protectedInside(absolute.value) : undefined;
+				if (inside !== undefined) return denied(`${absolute.value} holds ${inside}, which is protected, so it cannot be moved or deleted`, absolute.value);
+			}
+		}
+		if (method === "createTempDir" && !tempPart(args[0], false)) {
+			return denied("a temp folder prefix must be a plain name (letters, digits, '.', '_', '-')");
+		}
+		if (method === "createTempFile") {
+			const options = args[0] as { prefix?: unknown; suffix?: unknown } | undefined;
+			if (!tempPart(options?.prefix, true) || !tempPart(options?.suffix, true)) {
+				return denied("a temp file prefix and suffix must be plain names (letters, digits, '.', '_', '-')");
 			}
 		}
 
-		if (method === "openTextLineReader") {
-			const result = await env.openTextLineReader(args[0] as string, context);
-			if (!result.ok) return toResultFrame(frame.id, result);
+		// The checks above give the reasons; the confined helper makes the kernel hold the same line.
+		const helper = this.files.helper();
+		const result = { ...(await helper.call(method, frame.cwd, frame.args, context)), id: frame.id };
+		if (method === "openTextLineReader" && "ok" in result && result.ok) {
 			const handle = this.nextReader++;
-			this.readers.set(handle, result.value);
+			this.readers.set(handle, { helper, handle: result.value as ReaderHandle });
+			helper.readers++;
 			return { type: "result", id: frame.id, ok: true, value: { $reader: handle } satisfies ReaderHandle };
 		}
-
-		const call = env[method] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
-		return toResultFrame(frame.id, await call.call(env, ...args, context));
+		return result;
 	}
 
 	/** Stream one model request; deltas go out without `partial`, everything else whole. */

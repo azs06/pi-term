@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
+import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
+import { AccessControl } from "./access.ts";
 import { commitMessage, NotesSync } from "./notes.ts";
 
 let root: string;
@@ -22,23 +23,38 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-/** One machine: its notes folder, its protected git dir, and the reports it sent. */
-function machine(name: string) {
+/** One machine: its notes folder (granted read-write, minus `deny`), its protected git dir, and the reports it sent. */
+function machine(name: string, deny: string[] = [], readOnly = false) {
 	const reports: NotesReport[] = [];
+	const flushed: NotesFlushed[] = [];
 	const dir = join(root, name, "notes");
-	mkdirSync(join(root, name, "state"), { recursive: true });
-	const sync = new NotesSync(dir, join(root, name, "state", "notes.git"), (frame: FromRunner) => {
+	const state = join(root, name, "state");
+	mkdirSync(state, { recursive: true });
+	const config = join(root, name, "access.jsonc");
+	writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: deny.map((path) => join(dir, path)) }));
+	const control = new AccessControl(config, state);
+	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
+	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
+	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
+		if (frame.type === "notes-flushed") flushed.push(frame);
 	}, () => {});
 	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
 		dir,
 		reports,
+		/** Ask for a flush, as the agent does before the cloud machine is stopped, and wait for the answer. */
+		flush: async (id: number) => {
+			sync.configure({ ...frame, sync: true, flush: id });
+			for (let i = 0; i < 500 && !flushed.some((f) => f.id === id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+			return flushed.find((f) => f.id === id);
+		},
 		write: (file: string, text: string) => {
-			mkdirSync(dir, { recursive: true });
+			mkdirSync(dirname(join(dir, file)), { recursive: true });
 			writeFileSync(join(dir, file), text);
 		},
+		exists: (file: string) => existsSync(join(dir, file)),
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -47,6 +63,9 @@ function machine(name: string) {
 		},
 	};
 }
+
+const tree = () => execFileSync("git", ["--git-dir", remote, "ls-tree", "-r", "--name-only", "main"], { encoding: "utf8" }).trim().split("\n");
+const show = (file: string) => execFileSync("git", ["--git-dir", remote, "show", `main:${file}`], { encoding: "utf8" });
 
 const log = (format: string) => execFileSync("git", ["--git-dir", remote, "log", `--format=${format}`, "main"], { encoding: "utf8" }).trim();
 
@@ -125,6 +144,68 @@ it("checks for changes without the network, and syncs when there are some", asyn
 	expect(await mac.sync("local")).toBeUndefined(); // nothing changed: no fetch, no report
 	mac.write("a.md", "a2\n");
 	expect(await mac.sync("local")).toMatchObject({ ok: true, pushed: true });
+});
+
+it("never uploads a protected folder, and never writes into one when pulling", async () => {
+	const mac = machine("mac", ["private"]);
+	mac.write("a.md", "a\n");
+	mac.write("private/diary.md", "secret\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual(["a.md"]);
+
+	// Another machine without that rule writes there; the Mac takes the rest but leaves its own folder alone.
+	const cloud = machine("cloud");
+	await cloud.sync();
+	cloud.write("private/diary.md", "from the cloud\n");
+	cloud.write("private/new.md", "new\n");
+	cloud.write("b.md", "b\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("b.md")).toBe("b\n");
+	expect(mac.read("private/diary.md")).toBe("secret\n");
+	expect(mac.exists("private/new.md")).toBe(false);
+	// ...and does not delete the other machine's copy by pushing its own merge.
+	expect(tree()).toEqual(["a.md", "b.md", "private/diary.md", "private/new.md"]);
+	expect(show("private/diary.md")).toBe("from the cloud\n");
+
+	// Local edits to protected notes stay local, and do not count as changes to sync.
+	mac.write("private/diary.md", "more secret\n");
+	expect(await mac.sync("local")).toBeUndefined();
+	await mac.sync();
+	expect(show("private/diary.md")).toBe("from the cloud\n");
+});
+
+it("does not sync a notes folder the agent may only read", async () => {
+	const mac = machine("mac", [], true);
+	mac.write("a.md", "a\n");
+	expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("not synced") });
+	expect(await mac.sync("local")).toBeUndefined();
+	expect(existsSync(join(root, "mac", "state", "notes.git"))).toBe(false);
+});
+
+it("pulls notes deleted on another machine", async () => {
+	const mac = machine("mac");
+	mac.write("old/gone.md", "x\n");
+	mac.write("kept.md", "y\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", join(cloud.dir, "old")]);
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.exists("old")).toBe(false);
+	expect(mac.read("kept.md")).toBe("y\n");
+});
+
+it("answers a flush only once every local note is pushed", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "written in the cloud\n");
+	expect(await cloud.flush(1)).toEqual({ type: "notes-flushed", id: 1, ok: true });
+	expect(show("a.md")).toBe("written in the cloud\n");
+
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("b.md", "not pushed\n");
+	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
 });
 
 it("writes plain commit messages", () => {

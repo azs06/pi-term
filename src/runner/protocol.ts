@@ -7,7 +7,7 @@
  * optionally asking for a sync now).
  * Runner → DO: `hello` (right after connecting, and again when its access config changes), `output` (streamed shell
  * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
- * credentials), and `notes-report` (the outcome of a notes sync).
+ * credentials), `notes-report` (the outcome of a notes sync), and `notes-flushed` (whether every local note is pushed).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -69,9 +69,14 @@ export type NotesFrame = {
 	readonly expiresAt: string;
 	readonly author: GitIdentity;
 	readonly sync: boolean;
+	/** Sync now, then answer with a `notes-flushed` of this id saying whether every local note is pushed. */
+	readonly flush?: number;
 };
 
 export type NotesRequest = { readonly type: "notes-request" };
+
+/** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
+export type NotesFlushed = { readonly type: "notes-flushed"; readonly id: number; readonly ok: boolean; readonly error?: string };
 
 export type NotesReport = {
 	readonly type: "notes-report";
@@ -130,7 +135,7 @@ export type OutputFrame = { readonly type: "output"; readonly id: number; readon
 export type ModelEventFrame = { readonly type: "model-event"; readonly id: number; readonly event: Record<string, unknown> };
 
 export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame;
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };

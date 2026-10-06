@@ -64,10 +64,12 @@ The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on
 }
 ```
 
-- File tools resolve the real path (following symlinks) and refuse anything outside the grants with `permission_denied`.
-- `bash` runs under the macOS sandbox (`sandbox-exec`) with a profile generated from the same file (`~/.config/pi-term/sandbox/shell.sb`). Commands can read only granted folders and tool paths (nvm, cargo, `~/.gitconfig`, …) inside `/Users` and `/Volumes`; system folders stay readable. They can write only in read-write grants and the temp folders. AppleScript, `open`, `launchctl`, `security`, and the keychain service are blocked, and credential-like environment variables are removed.
+- File tools resolve the real path (following symlinks) and refuse anything outside the grants with `permission_denied`. The operations themselves then run in a helper process under the same sandbox as `bash` (`runner/file-helper.ts`), so a symlink swapped in after the check still cannot reach a protected file.
+- `bash` runs under the macOS sandbox (`sandbox-exec`) with a profile generated from the same file (`~/.config/pi-term/sandbox/shell.sb`). Reads are denied by default: commands can read granted folders, tool paths (nvm, cargo, `~/.gitconfig`, …), the temp folders, and the system folders programs need (`/usr`, `/bin`, `/System`, `/etc`, Homebrew, the developer tools); nothing else, such as `/Library/Application Support` or `/opt`. Add others to `toolPaths`. Commands can write only in read-write grants and the temp folders, and cannot move or delete a folder that holds a `deny` path. AppleScript, `open`, `launchctl`, `security`, and the keychain service are blocked, and credential-like environment variables are removed.
+- File tools also refuse to move or delete a folder holding a protected path, and temp file names must be plain names.
 - Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`.
 - A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
+- Notes sync follows these rules too: a protected path inside `~/notes` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a notes folder the agent may not write is not synced on that machine.
 - Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login.
 
 The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
@@ -81,7 +83,8 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - It lays out the same home path as the Mac, and grants only `~/notes` and `~/cloud`. Commands run as an unprivileged user, so they cannot read the runner's credentials. Files outside `~/notes` stay on the cloud machine.
 - `~/notes` is synced on every machine through an Artifacts repo (`notes` in namespace `pi-term`): the runner commits changes as you (your git name and email, plain messages), merges the other side (never forcing; a conflict leaves both versions between markers and the agent tells you), and pushes. Its git data lives in the runner's protected state folder, not `~/notes/.git`.
 - Coding on GitHub repos from the cloud machine needs a token you create: [docs/github-token.md](docs/github-token.md).
-- Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running.
+- Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running. Before stopping it, the Box has the machine push its notes and waits for confirmation, asking again each minute up to 5 times; if it never confirms, the machine is stopped and the agent tells you notes may be lost.
+- In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
 ## Web search and reading

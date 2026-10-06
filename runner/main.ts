@@ -54,7 +54,7 @@ const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
 let sendCurrent: (frame: FromRunner) => void = () => {};
-const notes = new NotesSync(expandHome(process.env.PI_TERM_NOTES ?? "~/notes"), join(stateDir, "notes.git"), (frame) => sendCurrent(frame), log);
+const notes = new NotesSync(expandHome(process.env.PI_TERM_NOTES ?? "~/notes"), join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log);
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {

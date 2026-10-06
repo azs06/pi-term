@@ -2,6 +2,9 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync,
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+/** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
+const RUNNER_ROOT = resolve(import.meta.dirname, "..");
+
 /**
  * Which folders the agent may touch on this machine, from a config file the cloud cannot change. Everything not
  * granted is denied: file methods are checked here, and shell commands run under a macOS sandbox built from the same
@@ -72,6 +75,27 @@ const DEFAULT_TOOL_PATHS = [
 	"~/.pyenv",
 	"~/.local/bin",
 ];
+
+/**
+ * System folders commands read: binaries, libraries and the dyld cache (under /System), /etc, time zones, the active
+ * developer tools, and Homebrew. Everything else outside the grants stays unreadable to commands.
+ */
+const SYSTEM_READ = [
+	"/usr",
+	"/bin",
+	"/sbin",
+	"/System",
+	"/private/etc",
+	"/private/var/db/timezone",
+	"/private/var/select",
+	"/dev",
+	"/opt/homebrew",
+	"/Library/Developer/CommandLineTools",
+	"/Applications/Xcode.app",
+];
+
+/** The root's links into /private, so `/etc/hosts` and `/tmp` resolve. */
+const SYSTEM_LINKS = ["/etc", "/var", "/tmp"];
 
 export function expandHome(path: string): string {
 	if (path === "~") return home;
@@ -201,41 +225,60 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	return undefined;
 }
 
+/**
+ * A protected path inside `path`, which moving or deleting `path` would carry out from under its rule (the rules name
+ * paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
+ */
+export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
+	const real = canonical(path);
+	return policy.deny.find((root) => root !== real && within(root, real));
+}
+
 /** SBPL string literal. */
 const sb = (path: string) => JSON.stringify(path);
 
 /**
- * The macOS sandbox profile for shell commands. Later rules override earlier ones: reads of every home folder and
- * external volume are denied, then granted folders and tool paths are opened, then protected paths are closed again.
- * Writes are denied except in read-write grants and the temp dirs. Commands that hand work to a process outside the
- * sandbox (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached:
- * reading it is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords.
+ * The macOS sandbox profile for shell commands (and, with `extraReads`, for the file helper). Later rules override
+ * earlier ones: every read is denied, then system folders, granted folders, tool paths, and the temp dirs are opened,
+ * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, and a folder
+ * holding a protected path cannot itself be moved or deleted. Commands that hand work to a process outside the sandbox
+ * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
+ * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords.
  */
-export function seatbeltProfile(policy: AccessPolicy): string {
-	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths];
-	const ancestors = new Set<string>();
-	for (const path of readable) {
+export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly string[] = []): string {
+	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.scratch, ...extraReads];
+	const ancestors = new Set<string>(SYSTEM_LINKS);
+	for (const path of [...readable, ...SYSTEM_READ]) {
 		for (let dir = dirname(path); ; dir = dirname(dir)) {
 			ancestors.add(dir);
 			if (dir === "/") break;
 		}
 	}
 	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.scratch];
+	// Folders between a writable root and a protected path inside it: entries may be added to them, but they stay put.
+	const holders = new Set<string>();
+	for (const denied of policy.deny) {
+		for (let dir = dirname(denied); dir !== denied && writable.some((root) => within(dir, root)); dir = dirname(dir)) {
+			holders.add(dir);
+			if (dir === "/") break;
+		}
+	}
 	const lines = [
 		"(version 1)",
 		"(allow default)",
 		"(deny appleevent-send)",
 		'(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/bin/security"))',
 		'(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.keychaind"))',
-		'(deny file-read* (subpath "/Users") (subpath "/Volumes"))',
-	];
-	// Directory entries along the way, so `cd`, realpath, and getcwd work; not their contents.
-	if (ancestors.size > 0) lines.push(`(allow file-read-metadata ${[...ancestors].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
-	if (readable.length > 0) lines.push(`(allow file-read* ${readable.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
-	lines.push("(deny file-write*)");
-	lines.push(
+		"(deny file-read*)",
+		`(allow file-read* (literal "/") ${SYSTEM_READ.map((path) => `(subpath ${sb(path)})`).join(" ")})`,
+		// Directory entries along the way, so `cd`, realpath, and getcwd work; not their contents.
+		`(allow file-read-metadata ${[...ancestors].map((dir) => `(literal ${sb(dir)})`).join(" ")})`,
+		// An allow with no filter would allow everything, so an empty list adds no rule.
+		...(readable.length > 0 ? [`(allow file-read* ${readable.map((path) => `(subpath ${sb(path)})`).join(" ")})`] : []),
+		"(deny file-write*)",
 		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
-	);
+	];
+	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
 	if (policy.deny.length > 0) lines.push(`(deny file-read* file-write* ${policy.deny.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	return `${lines.join("\n")}\n`;
 }
@@ -249,13 +292,19 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, undefined> {
 	return removed;
 }
 
+/** How to start a confined process: the command and the arguments before the program's own. */
+export type Confinement = { readonly command: string; readonly args: readonly string[] };
+
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
 export class AccessControl {
 	private current: AccessPolicy;
 	private stamp: string | undefined;
+	/** Counts policy loads, so a process confined under an older policy can be replaced. */
+	generation = 0;
 	/** The shell commands run through: sandbox-exec with the generated profile, then bash. */
 	readonly shellPath: string;
 	private readonly profilePath: string;
+	private readonly helperProfilePath: string;
 	onChange: (summary: AccessSummary) => void = () => {};
 	readonly file: string;
 	private readonly stateDir: string;
@@ -265,6 +314,7 @@ export class AccessControl {
 		this.stateDir = stateDir;
 		const sandboxDir = join(stateDir, "sandbox");
 		this.profilePath = join(sandboxDir, "shell.sb");
+		this.helperProfilePath = join(sandboxDir, "files.sb");
 		this.shellPath = join(sandboxDir, "bash");
 		this.current = this.load();
 	}
@@ -286,6 +336,26 @@ export class AccessControl {
 		return denial(this.policy(), path, mode, this.file);
 	}
 
+	/** A protected path inside `path`, which therefore may not be moved or deleted. */
+	protectedInside(path: string): string | undefined {
+		return protectedInside(this.policy(), path);
+	}
+
+	/**
+	 * How to run a node program under the same confinement as shell commands: the macOS sandbox (this profile also
+	 * lets node and the runner's own code load), or the commands' user in a container. Unconfined elsewhere, where the
+	 * runner refuses shell commands but still serves files.
+	 */
+	nodeConfinement(): Confinement {
+		const policy = this.policy();
+		if (process.platform === "darwin") return { command: "/usr/bin/sandbox-exec", args: ["-f", this.helperProfilePath, process.execPath] };
+		if (policy.shell === "container" && policy.shellUser) {
+			const user = policy.shellUser;
+			return { command: "setpriv", args: [`--reuid=${user}`, `--regid=${user}`, "--init-groups", process.execPath] };
+		}
+		return { command: process.execPath, args: [] };
+	}
+
 	private fileStamp(): string | undefined {
 		try {
 			const stat = statSync(this.file);
@@ -297,6 +367,7 @@ export class AccessControl {
 
 	private load(): AccessPolicy {
 		this.stamp = this.fileStamp();
+		this.generation++;
 		let text: string | undefined;
 		try {
 			text = readFileSync(this.file, "utf8");
@@ -313,6 +384,10 @@ export class AccessControl {
 		const temp = `${this.profilePath}.${process.pid}.tmp`;
 		writeFileSync(temp, seatbeltProfile(policy), { mode: 0o600 });
 		renameSync(temp, this.profilePath);
+		// node itself, and the runner code and packages the helper loads.
+		const runtime = [dirname(dirname(process.execPath)), ...["runner", "src", "node_modules", "package.json"].map((part) => join(RUNNER_ROOT, part))];
+		writeFileSync(temp, seatbeltProfile(policy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
+		renameSync(temp, this.helperProfilePath);
 		const quoted = `'${this.profilePath.replaceAll("'", `'\\''`)}'`;
 		const user = policy.shellUser;
 		const command =
