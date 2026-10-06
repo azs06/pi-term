@@ -155,5 +155,6 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 1. Idle stop after 5 minutes.
 2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
-3. The GitHub PAT covers all of the user's repos, so the default branch must be protected by a ruleset (the PAT
-   cannot express "branches only").
+3. The GitHub PAT covers all of the user's repos. It can't express "branches only", and personal accounts have no
+   account-wide rulesets, so the Worker itself refuses default-branch pushes. Setup:
+   [github-token.md](github-token.md).
