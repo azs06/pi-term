@@ -20,6 +20,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { ClientHub, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
+import { serveFile } from "./file-route.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello } from "./runner/protocol.ts";
@@ -165,7 +166,11 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 			`On the cloud machine (Linux, same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters.`,
 		);
 	}
-	lines.push(rule, `If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`);
+	lines.push(
+		rule,
+		`If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`,
+		`To show the user an image you made or found on the machine (png, jpg, gif, webp, svg, up to 16 MB), embed it in your reply as Markdown with its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/notes/chart.png); the chat loads it from the machine. A path alone is not shown as a picture.`,
+	);
 	return lines.join("\n");
 }
 
@@ -405,6 +410,13 @@ export class AgentDO extends DurableObject<Env> {
 				const stats = this.memory.viewStats();
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
+			}
+			if (request.method === "GET" && url.pathname === "/file") {
+				// The Mac when it is connected, else the cloud machine if it is running; neither is started for this.
+				const runnerId = [DEFAULT_RUNNER, CLOUD_RUNNER].find((id) => this.link(id)?.alive);
+				const home = runnerId === undefined ? undefined : this.link(runnerId)?.hello?.home;
+				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId));
+				return await serveFile(request, url.searchParams.get("path") ?? "", env, home);
 			}
 			if (request.method === "GET" && url.pathname === "/inspect") {
 				return Response.json(await this.harness.inspect(context));

@@ -286,6 +286,19 @@ body[data-mac="offline"] .log::before {
 	padding: 0;
 }
 
+.body img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border-radius: 4px;
+}
+
+.body .image-missing {
+	display: block;
+	font-size: 0.9em;
+	color: var(--muted);
+}
+
 .body table {
 	border-collapse: collapse;
 	display: block;

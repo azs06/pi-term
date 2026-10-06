@@ -174,12 +174,50 @@ const markdownCache = new Map();
 function markdown(text) {
 	let html = markdownCache.get(text);
 	if (html === undefined) {
-		html = window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(text)) : escapeHtml(text);
+		html = window.DOMPurify && window.marked ? machineImages(DOMPurify.sanitize(marked.parse(text))) : escapeHtml(text);
 		if (markdownCache.size > 500) markdownCache.clear();
 		markdownCache.set(text, html);
 	}
 	return html;
 }
+
+/**
+ * Images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/notes/a.gif`, `file://…`) load through
+ * `/file`, which reads them from the machine; web images are left alone.
+ */
+function machineImages(html) {
+	const template = document.createElement("template");
+	template.innerHTML = html;
+	const images = template.content.querySelectorAll("img[src]");
+	if (images.length === 0) return html;
+	for (const img of images) {
+		const src = img.getAttribute("src");
+		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?"));
+		if (!local) continue;
+		let path = src;
+		try {
+			path = decodeURI(src);
+		} catch {}
+		img.setAttribute("src", `/file?path=${encodeURIComponent(path)}`);
+		img.setAttribute("loading", "lazy");
+		img.dataset.machinePath = path;
+	}
+	return template.innerHTML;
+}
+
+// A machine image that cannot load (the machine is asleep, the file is gone) says so instead of showing a broken icon.
+document.addEventListener(
+	"error",
+	(event) => {
+		const img = event.target;
+		if (!(img instanceof HTMLImageElement) || img.dataset.machinePath === undefined) return;
+		const note = document.createElement("span");
+		note.className = "image-missing";
+		note.textContent = `Image not available: ${img.dataset.machinePath} (the machine may be asleep)`;
+		img.replaceWith(note);
+	},
+	true,
+);
 
 function escapeHtml(text) {
 	const div = document.createElement("div");
