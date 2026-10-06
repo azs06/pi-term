@@ -26,6 +26,7 @@ import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, p
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -214,7 +215,18 @@ export type AgentDeps = {
 	memory?: Partial<MemoryOptions>;
 	cloud?: CloudMachine;
 	notes?: NotesHub;
+	web?: WebAccess;
 };
+
+/** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
+function webAccess(env: Env): WebAccess {
+	const search = env.BRAVE_API_KEY
+		? braveSearch(env.BRAVE_API_KEY)
+		: env.AI
+			? cloudflareSearch(env.AI, env.AI_GATEWAY ?? "default")
+			: undefined;
+	return { search, fetchPage: browserFetch(env.BROWSER, env.AI) };
+}
 
 /** How long a run waits for the cloud machine to start and say hello before its tools report it offline. */
 export const cloudTiming = { startMs: 90_000 };
@@ -258,7 +270,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web } = createAgentDeps(env);
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
@@ -275,6 +287,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const registry = createRegistry();
 			registry.install(CodingTools);
+			registry.install(webExtension(web ?? webAccess(env)));
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
 			registry.install(
