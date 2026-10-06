@@ -1,0 +1,78 @@
+/**
+ * Serves the runner's file methods from inside the same confinement as shell commands (the macOS sandbox, or the
+ * commands' user in the cloud container), over the IPC channel the runner starts it with. The runner checks every path
+ * first; running the operation here makes the kernel enforce the rules too, so a symlink a command swaps in between
+ * that check and the operation still cannot reach a protected file.
+ */
+import type { Context } from "@earendil-works/chord";
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import type { Result, TextLineReader } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { type CallFrame, type CancelFrame, decode, type ReaderHandle, type ResultFrame } from "../src/runner/protocol.ts";
+import { callArgs, toResultFrame } from "./results.ts";
+
+const MAX_CACHED_ENVS = 64;
+
+const envs = new Map<string, NodeExecutionEnv>();
+const readers = new Map<number, TextLineReader>();
+const inflight = new Map<number, (reason: string) => void>();
+let nextReader = 1;
+
+function envFor(cwd: string): NodeExecutionEnv {
+	let env = envs.get(cwd);
+	if (env !== undefined) envs.delete(cwd);
+	else {
+		env = new NodeExecutionEnv({ cwd });
+		if (envs.size >= MAX_CACHED_ENVS) envs.delete(envs.keys().next().value!);
+	}
+	envs.set(cwd, env);
+	return env;
+}
+
+async function serve(frame: CallFrame, context: Context): Promise<ResultFrame> {
+	const args = callArgs(decode(frame.args));
+	if (frame.method === "reader.readLine" || frame.method === "reader.close") {
+		const handle = (args[0] as ReaderHandle).$reader;
+		const reader = readers.get(handle);
+		if (reader === undefined) return { type: "result", id: frame.id, thrown: `unknown reader ${handle}` };
+		if (frame.method === "reader.close") {
+			readers.delete(handle);
+			await reader.close(context);
+			return { type: "result", id: frame.id, ok: true, value: null };
+		}
+		return toResultFrame(frame.id, await reader.readLine(context));
+	}
+	const env = envFor(frame.cwd);
+	if (frame.method === "openTextLineReader") {
+		const result = await env.openTextLineReader(args[0] as string, context);
+		if (!result.ok) return toResultFrame(frame.id, result);
+		const handle = nextReader++;
+		readers.set(handle, result.value);
+		return { type: "result", id: frame.id, ok: true, value: { $reader: handle } satisfies ReaderHandle };
+	}
+	if (frame.method === "exec") return { type: "result", id: frame.id, thrown: "the file helper does not run commands" };
+	const method = env[frame.method] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
+	if (typeof method !== "function") return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
+	return toResultFrame(frame.id, await method.call(env, ...args, context));
+}
+
+process.on("message", async (frame: CallFrame | CancelFrame) => {
+	if (frame.type === "cancel") {
+		inflight.get(frame.id)?.("cancelled by the agent");
+		return;
+	}
+	const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
+	inflight.set(frame.id, cancel);
+	let reply: ResultFrame;
+	try {
+		reply = await serve(frame, context);
+	} catch (error) {
+		reply = { type: "result", id: frame.id, thrown: error instanceof Error ? error.message : String(error) };
+	} finally {
+		inflight.delete(frame.id);
+	}
+	process.send?.(reply);
+});
+
+// The runner went away (or replaced this helper): nothing more will be asked.
+process.on("disconnect", () => process.exit(0));

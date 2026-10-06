@@ -21,6 +21,7 @@ import {
 	encode,
 	type FromRunner,
 	type ModelFrame,
+	type NotesFlushed,
 	type NotesReport,
 	type NotesRequest,
 	type ReaderHandle,
@@ -131,7 +132,7 @@ export class RunnerLink {
 	}
 
 	/** Feed one frame from the runner (notes frames are the AgentDO's, not the link's). */
-	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport>): void {
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;
@@ -361,15 +362,24 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	/** One namespace for every machine this may resolve to: file-mutation ordering then spans them, which is harmless. */
 	readonly id = "runner:machine";
 	private target: Promise<ExecutionEnv> | undefined;
+	/** The starting folder before the machine is known: a guess unless the conversation set one. */
+	private readonly guess: string;
 
+	/**
+	 * `cwd` is used until the machine is chosen. The chosen machine's env then decides the starting folder, unless
+	 * `cwd` was changed meanwhile.
+	 */
 	constructor(
 		public cwd: string,
 		private readonly resolve: (signal: AbortSignal | undefined) => Promise<ExecutionEnv>,
-	) {}
+	) {
+		this.guess = cwd;
+	}
 
 	private env(context: Context): Promise<ExecutionEnv> {
 		this.target ??= this.resolve(context.abortSignal).then((env) => {
-			env.cwd = this.cwd;
+			if (this.cwd === this.guess) this.cwd = env.cwd;
+			else env.cwd = this.cwd;
 			return env;
 		});
 		return this.target;

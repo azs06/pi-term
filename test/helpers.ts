@@ -26,3 +26,13 @@ export async function waitForRunner(stub: DurableObjectStub, hostname: string): 
 	}
 	throw new Error(`runner ${hostname} never said hello`);
 }
+
+/** Wait until the AgentDO has noticed a runner's socket closed (it is no longer listed online). */
+export async function waitForRunnerGone(stub: DurableObjectStub, hostname: string): Promise<void> {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		const runners = (await (await stub.fetch("https://agent/runners")).json()) as { hostname?: string; online?: boolean }[];
+		if (!runners.some((runner) => runner.hostname === hostname && runner.online)) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error(`runner ${hostname} never went away`);
+}

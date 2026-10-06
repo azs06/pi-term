@@ -10,6 +10,26 @@ export const IDLE_STOP_MS = 5 * 60_000;
 /** Stopped after this long whatever the agent says, so a wedged run cannot keep a billed container up indefinitely. */
 export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
 
+/** A stop waits for the machine's notes to be pushed, asking again this often, at most FLUSH_ATTEMPTS times. */
+const FLUSH_RETRY_MS = 60_000;
+const FLUSH_ATTEMPTS = 5;
+
+/** The answer of an RPC, or `fallback` if it failed. */
+async function settled<T>(call: () => Promise<T>, fallback: T): Promise<T> {
+	try {
+		return await call();
+	} catch {
+		return fallback;
+	}
+}
+
+/** What the Box asks of the AgentDO. */
+type AgentStub = {
+	cloudBusy(): Promise<boolean>;
+	flushCloudNotes(): Promise<{ ok: boolean; error?: string }>;
+	cloudNotesUnsaved(reason: string): Promise<void>;
+};
+
 /**
  * Without an inactivity timeout, Cloudflare stops a container shortly after its Durable Object goes idle, and the
  * runner's traffic goes to the AgentDO, not here: a long command would be cut off. Each touch and alarm is activity,
@@ -66,6 +86,7 @@ export class Box extends DurableObject<Env> {
 
 	/** Record use: the idle stop moves to IDLE_STOP_MS from now. */
 	async touch(): Promise<void> {
+		this.ctx.storage.kv.delete("flush-attempts");
 		await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
 	}
 
@@ -74,20 +95,27 @@ export class Box extends DurableObject<Env> {
 		if (container === undefined || !container.running) return;
 		const startedAt = this.ctx.storage.kv.get<number>("started-at") ?? 0;
 		// A long command sends no tool calls; the agent knows whether a run is still using the machine.
-		const agent = this.ctx.storage.kv.get<string>("agent");
-		if (Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await this.agentBusy(agent))) {
+		const name = this.ctx.storage.kv.get<string>("agent");
+		const agent = name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
+		// An unreachable agent cannot be using the machine.
+		if (Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await settled(() => agent.cloudBusy(), false))) {
 			await this.touch();
 			return;
 		}
-		await container.destroy();
-	}
-
-	private async agentBusy(agent: string): Promise<boolean> {
-		try {
-			const stub = this.env.AGENT.get(this.env.AGENT.idFromName(agent)) as unknown as { cloudBusy(): Promise<boolean> };
-			return await stub.cloudBusy();
-		} catch {
-			return false; // an unreachable agent cannot be using the machine
+		// Notes written on this machine exist only here until pushed: stop once they are, or after a few tries.
+		if (agent !== undefined) {
+			const flushed = await settled(() => agent.flushCloudNotes(), { ok: false, error: "the agent did not answer" });
+			if (!flushed.ok) {
+				const attempts = (this.ctx.storage.kv.get<number>("flush-attempts") ?? 0) + 1;
+				if (attempts < FLUSH_ATTEMPTS) {
+					this.ctx.storage.kv.put("flush-attempts", attempts);
+					await this.ctx.storage.setAlarm(Date.now() + FLUSH_RETRY_MS);
+					return;
+				}
+				await settled(() => agent.cloudNotesUnsaved(flushed.error ?? "unknown"), undefined);
+			}
 		}
+		this.ctx.storage.kv.delete("flush-attempts");
+		await container.destroy();
 	}
 }

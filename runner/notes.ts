@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
+import { type AccessControl, canonical, within } from "./access.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -11,8 +12,16 @@ const PERIODIC_MS = 15 * 60_000;
 const RENEW_BEFORE_MS = 5 * 60_000;
 /** A tool call waits at most this long for a sync in progress (so it sees pulled notes). */
 const SYNC_WAIT_MS = 30_000;
+/** A failed sync is retried after this long, doubling up to RETRY_MAX_MS: unpushed notes should not wait for the next pull. */
+const RETRY_MIN_MS = 30_000;
+const RETRY_MAX_MS = 5 * 60_000;
 
 type Credentials = Omit<NotesFrame, "type" | "sync">;
+
+/** What the sync needs from the access policy: the same rules the agent's tools follow. */
+export type NotesAccess = Pick<AccessControl, "check" | "policy">;
+
+type Git = (args: string[], options?: { codes?: number[] }) => Promise<string>;
 
 /**
  * Keeps the notes folder in step with the notes repo (an Artifacts repo every machine syncs through): commits local
@@ -21,6 +30,10 @@ type Credentials = Omit<NotesFrame, "type" | "sync">;
  * The git directory lives in the runner's own protected state folder, not in the notes folder: the agent can write
  * the notes folder, and a hook or config it planted in `.git` would run with the runner's rights. Credentials stay in
  * memory and reach git only through its environment (other users can read a process's arguments, not its environment).
+ *
+ * The sync follows the agent's access rules on this machine: a folder the agent may not write is skipped entirely, and
+ * inside it, a protected path is neither uploaded nor written by a pull. The repo keeps whatever it already has there,
+ * so another machine's copy is not deleted; the local files simply stay as they are.
  */
 export class NotesSync {
 	private credentials: Credentials | undefined;
@@ -29,9 +42,12 @@ export class NotesSync {
 	private running: Promise<void> | undefined;
 	/** The mode of a sync requested while one ran; "remote" wins. */
 	private again: "local" | "remote" | undefined;
-	/** The last network sync failed, so local commits may be unpushed. */
+	/** The last network sync failed (and why), so local commits may be unpushed. */
 	private behind = false;
+	private lastError: string | undefined;
 	private periodic: ReturnType<typeof setInterval> | undefined;
+	private retry: ReturnType<typeof setTimeout> | undefined;
+	private retryMs = RETRY_MIN_MS;
 
 	/** The notes folder (the work tree). */
 	readonly dir: string;
@@ -39,10 +55,12 @@ export class NotesSync {
 	readonly gitDir: string;
 	private readonly send: (frame: FromRunner) => void;
 	private readonly log: (message: string) => void;
+	private readonly access: NotesAccess;
 
-	constructor(dir: string, gitDir: string, send: (frame: FromRunner) => void, log: (message: string) => void) {
+	constructor(dir: string, gitDir: string, access: NotesAccess, send: (frame: FromRunner) => void, log: (message: string) => void) {
 		this.dir = dir;
 		this.gitDir = gitDir;
+		this.access = access;
 		this.send = send;
 		this.log = log;
 	}
@@ -57,6 +75,7 @@ export class NotesSync {
 	disconnected(): void {
 		clearInterval(this.periodic);
 		this.periodic = undefined;
+		clearTimeout(this.retry);
 	}
 
 	/** Resolves when no sync is running (or after a bounded wait), so a tool call sees freshly pulled notes. */
@@ -67,10 +86,19 @@ export class NotesSync {
 
 	/** Credentials from the agent. `sync` starts a sync at once, so a tool call right behind it waits for it. */
 	configure(frame: NotesFrame): void {
-		const { type: _type, sync, ...credentials } = frame;
+		const { type: _type, sync, flush, ...credentials } = frame;
 		this.credentials = credentials;
 		for (const wake of this.waiting.splice(0)) wake();
-		if (sync) void this.sync("remote");
+		if (flush !== undefined) void this.flush(flush);
+		else if (sync) void this.sync("remote");
+	}
+
+	/** Sync now, then tell the agent whether every local note is in the repo (the cloud machine is stopped only then). */
+	private async flush(id: number): Promise<void> {
+		await this.sync("remote");
+		let error = this.behind ? (this.lastError ?? "the last sync failed") : undefined;
+		if (error === undefined && (await this.hasChanges(this.excluded()).catch(() => true))) error = "notes changed during the sync";
+		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }) });
 	}
 
 	/** Something may have changed in the notes folder: commit and push it soon (no network if nothing changed). */
@@ -96,9 +124,11 @@ export class NotesSync {
 				const report = await this.syncOnce(next);
 				if (report !== undefined) {
 					this.behind = !report.ok;
+					this.lastError = report.error;
 					this.send(report);
 					if (!report.ok) this.log(`notes sync failed: ${report.error}`);
 					else if (report.conflicts.length > 0) this.log(`notes sync: conflicts in ${report.conflicts.join(", ")}`);
+					this.retryLater(!report.ok);
 				}
 				next = this.again;
 			}
@@ -106,6 +136,19 @@ export class NotesSync {
 			this.running = undefined;
 		});
 		return this.running;
+	}
+
+	/** After a failure, try again soon (backing off); a success resets the delay. A folder never synced here is not retried. */
+	private retryLater(failed: boolean): void {
+		clearTimeout(this.retry);
+		if (!failed) {
+			this.retryMs = RETRY_MIN_MS;
+			return;
+		}
+		if (this.access.check(this.dir, "write") !== undefined) return;
+		this.retry = setTimeout(() => void this.sync("remote"), this.retryMs);
+		this.retry.unref?.();
+		this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
 	}
 
 	private async credentialsNow(): Promise<Credentials | undefined> {
@@ -122,7 +165,10 @@ export class NotesSync {
 	private async syncOnce(mode: "local" | "remote"): Promise<NotesReport | undefined> {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
 		try {
-			if (mode === "local" && !this.behind && !(await this.hasChanges())) return undefined;
+			const blocked = this.access.check(this.dir, "write");
+			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `notes are not synced on this machine: ${blocked}` }) : undefined;
+			const excluded = this.excluded();
+			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded))) return undefined;
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no notes credentials from the agent" });
 			const git = this.git(credentials);
@@ -134,33 +180,30 @@ export class NotesSync {
 				await git(["remote", "set-url", "origin", credentials.remote]);
 			}
 
-			await git(["add", "--all"]);
+			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
+			// keeps the repo's version).
+			await git(["add", "--all", "--", ".", ...excluded]);
 			const staged = (await git(["diff", "--cached", "--name-status"])).trim();
 			if (staged) await git(["commit", "--quiet", "--message", commitMessage(staged)]);
 
 			await git(["fetch", "--quiet", "origin"]);
-			const remoteHead = await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).catch(() => "");
-			const localHead = await git(["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "");
+			const remoteHead = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1] })).trim();
+			const localHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			let conflicts: string[] = [];
-			if (remoteHead && !localHead) {
-				// Nothing here yet: take the remote as is.
-				await git(["reset", "--quiet", "--hard", "refs/remotes/origin/main"]);
-			} else if (remoteHead && localHead) {
-				const merged = await git(["merge", "--no-edit", "--allow-unrelated-histories", "refs/remotes/origin/main"]).then(
-					() => true,
-					() => false,
-				);
-				if (!merged) {
-					conflicts = (await git(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
-					if (conflicts.length === 0) throw new Error("merge failed without conflicts");
-					// Keep both sides in the file, between markers, and finish the merge; the user resolves it.
-					await git(["add", "--all"]);
-					await git(["commit", "--quiet", "--no-edit"]);
+			if (remoteHead && remoteHead !== localHead && !(localHead && (await this.isAncestor(git, remoteHead, localHead)))) {
+				let target = remoteHead;
+				if (localHead && !(await this.isAncestor(git, localHead, remoteHead))) {
+					// Merged without touching the folder; conflicting notes get both sides between markers, for the user.
+					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
+					const [tree, ...conflicted] = out.split("\n").filter(Boolean);
+					conflicts = [...new Set(conflicted)];
+					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge notes"])).trim();
 				}
+				await this.checkout(git, localHead, target);
 			}
 
-			const head = await git(["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "");
-			const pushed = head !== "" && head.trim() !== remoteHead.trim();
+			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
+			const pushed = head !== "" && head !== remoteHead;
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
 			return report({ pushed, conflicts });
 		} catch (error) {
@@ -168,15 +211,63 @@ export class NotesSync {
 		}
 	}
 
+	/** Pathspecs leaving out the protected paths inside the notes folder. */
+	private excluded(): string[] {
+		const dir = canonical(this.dir);
+		return this.access
+			.policy()
+			.deny.filter((root) => root !== dir && within(root, dir))
+			.map((root) => `:(top,literal,exclude)${relative(dir, root)}`);
+	}
+
+	/** Exit code 1 means "no"; any other failure surfaces in the merge that follows. */
+	private isAncestor(git: Git, ancestor: string, of: string): Promise<boolean> {
+		return git(["merge-base", "--is-ancestor", ancestor, of]).then(
+			() => true,
+			() => false,
+		);
+	}
+
+	/**
+	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
+	 * write: those files stay as they are. All local changes were committed first, so nothing of the user's is lost.
+	 */
+	private async checkout(git: Git, from: string, to: string): Promise<void> {
+		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
+		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-status", base, to])).split("\0");
+		const update: string[] = [];
+		const removed: string[] = [];
+		for (let i = 0; i + 1 < fields.length; i += 2) {
+			const [status, path] = [fields[i], fields[i + 1]];
+			if (this.access.check(join(this.dir, path), "write") !== undefined) continue;
+			(status === "D" ? removed : update).push(path);
+		}
+		for (let i = 0; i < update.length; i += 200) await git(["checkout", "--quiet", to, "--", ...update.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		for (const path of removed) {
+			rmSync(join(this.dir, path), { force: true });
+			// Like git, drop folders the deletion left empty.
+			for (let parent = dirname(join(this.dir, path)); within(parent, this.dir) && parent !== this.dir; parent = dirname(parent)) {
+				try {
+					rmdirSync(parent);
+				} catch {
+					break;
+				}
+			}
+		}
+		await git(["update-ref", "HEAD", to]);
+		await git(["read-tree", to]);
+		await git(["update-index", "-q", "--refresh"], { codes: [1] });
+	}
+
 	/** Whether the notes folder differs from the last commit; a cheap local check, no credentials needed. */
-	private async hasChanges(): Promise<boolean> {
+	private async hasChanges(excluded: string[]): Promise<boolean> {
 		if (!existsSync(this.gitDir)) return existsSync(this.dir);
-		const status = await this.git(undefined)(["status", "--porcelain", "--untracked-files=all"]);
+		const status = await this.git(undefined)(["status", "--porcelain", "--untracked-files=all", "--", ".", ...excluded]);
 		return status.trim() !== "";
 	}
 
 	/** git against the notes work tree and the protected git dir, authenticated and authored through the environment. */
-	private git(credentials: Credentials | undefined): (args: string[]) => Promise<string> {
+	private git(credentials: Credentials | undefined): Git {
 		const token = credentials?.token ?? "";
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
@@ -201,11 +292,13 @@ export class NotesSync {
 			GIT_CONFIG_KEY_3: "http.extraHeader",
 			GIT_CONFIG_VALUE_3: credentials ? `Authorization: Bearer ${credentials.token}` : "",
 		};
-		return (args) =>
+		return (args, options) =>
 			new Promise((resolve, reject) => {
 				execFile("git", args, { cwd: this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-					if (error) reject(new Error(`git ${args[0]}: ${(token ? redact(stderr || error.message, token) : stderr || error.message).trim()}`));
-					else resolve(stdout);
+					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
+					if (error && !(typeof error.code === "number" && options?.codes?.includes(error.code))) {
+						reject(new Error(`git ${args[0]}: ${(token ? redact(stderr || error.message, token) : stderr || error.message).trim()}`));
+					} else resolve(stdout);
 				});
 			});
 	}

@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, reduce, toolSummary, transcript } from "../public/app/state.js";
+import { submissionOutcome } from "./outcome.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi-term.atik-aiub.workers.dev").replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
@@ -266,8 +267,8 @@ async function attach(): Promise<void> {
 async function sendOnce(text: string): Promise<void> {
 	const printer = new LivePrinter();
 	const requestId = crypto.randomUUID();
-	// Other clients' runs stream on the same socket; only the run that answers our submission ends this command. The
-	// ack can arrive after that run's events, so outcomes are remembered by submission until the ack names ours.
+	// Other clients' runs stream on the same socket; only our submission's final status ends this command. The ack can
+	// arrive after that status, so outcomes are remembered by submission until the ack names ours.
 	let submissionId: number | undefined;
 	const outcomes = new Map<number, number>();
 	const settle = (id: number, code: number) => {
@@ -287,8 +288,8 @@ async function sendOnce(text: string): Promise<void> {
 		if (message.type !== "events") return;
 		for (const event of message.events) {
 			current.state = printer.event(current.state, event);
-			if (event.type === "submission" && event.record?.status === "unanswered") settle(event.record.id, 1);
-			if (event.type === "run_end") for (const id of event.inputs ?? []) settle(id, 0);
+			const outcome = submissionOutcome(event);
+			if (outcome !== undefined) settle(outcome.id, outcome.code);
 		}
 	});
 	await session.ready;

@@ -140,6 +140,12 @@ parser split off, so tool output must redact tokens (the build will pass them on
     call waits (up to 30 s) for a sync in progress, so it sees freshly pulled notes.
   - Conflicts: the merge is finished with both sides between markers, the agent gets a notice in its next tool result,
     and clients show it.
+  - Merges run without touching the folder (`git merge-tree`, then only the changed notes are checked out), so the
+    access rules hold: a path the agent may not write on that machine is neither uploaded nor written by a pull, and
+    the repo keeps its copy there. A notes folder the agent may not write is not synced on that machine.
+  - Before an idle stop, the Box asks the cloud machine to push its notes and waits for its confirmation (asking again
+    each minute, up to 5 times); if it never confirms, the machine is stopped and the agent tells the user notes may be
+    lost. A failed sync is retried after 30 s, backing off to 5 minutes.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)
@@ -153,7 +159,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 ## Answered
 
-1. Idle stop after 5 minutes.
+1. Idle stop after 5 minutes, once the cloud machine's notes are pushed.
 2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
 3. The GitHub PAT covers all of the user's repos. It can't express "branches only", and personal accounts have no
    account-wide rulesets, so the Worker itself refuses default-branch pushes. Setup:

@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
-import { openRunnerSocket, waitForRunner } from "./helpers.ts";
+import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
@@ -118,6 +118,7 @@ it("runs tools on the cloud machine while the Mac is away, and says where they r
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-fallback"));
 	const mac = await runner(stub, MAC);
 	mac.socket.close(1001, "lid closed"); // the Mac has been here before, then fell asleep
+	await waitForRunnerGone(stub, MAC.hostname);
 	const results = scriptBash(1);
 	const run = submit(stub, "write a note");
 	const cloud = await cloudStarted(stub);
@@ -177,4 +178,26 @@ it("does not start the cloud machine for a message that needs no tools", async (
 	faux.setResponses([fauxAssistantMessage("hello!")]);
 	expect((await wait(stub, await submit(stub, "hi"))).status).toBe("done");
 	expect(starts).toEqual([]); // containers bill while running; a chat turn must not start one
+});
+
+it("starts a cloud run in the cloud machine's own folder, not one only the Mac grants", async () => {
+	// Never seen any machine: nothing to guess from but "/".
+	const fresh = env.AGENT.get(env.AGENT.idFromName("cloud-cwd-fresh"));
+	scriptBash(1);
+	const first = submit(fresh, "write a note");
+	const cloud = await cloudStarted(fresh);
+	expect((await wait(fresh, await first)).status).toBe("done");
+	expect(cloud.calls.map((call) => call.cwd)).toEqual(["/Users/test/notes"]);
+
+	// The Mac starts somewhere the cloud machine does not have.
+	starts.length = 0;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-cwd-mac"));
+	const mac = await runner(stub, { ...MAC, defaultCwd: "/Users/test/code/project" });
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, MAC.hostname);
+	scriptBash(1);
+	const run = submit(stub, "write a note");
+	const other = await cloudStarted(stub);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(other.calls.map((call) => call.cwd)).toEqual(["/Users/test/notes"]);
 });

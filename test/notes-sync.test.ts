@@ -109,3 +109,31 @@ it("tells the agent about a conflict in its next tool result", async () => {
 	await stub.fetch(`https://agent/wait?submission=${submitted.submissionId}`);
 	expect(seen).toContain("conflicting edits in todo.md");
 });
+
+type Flusher = { flushCloudNotes(): Promise<{ ok: boolean; error?: string }> };
+
+it("confirms the cloud machine's notes are pushed before it may be stopped", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-flush"));
+	const mac = await runner(stub, hello("mac", { git }));
+	const cloud = await runner(stub, hello("cloud", { platform: "linux" }));
+	await mac.until(1);
+	await cloud.until(1);
+
+	const flushed = (stub as unknown as Flusher).flushCloudNotes();
+	const [, asked] = await cloud.until(2);
+	expect(asked).toMatchObject({ sync: true, flush: expect.any(Number) });
+	mac.send({ type: "notes-flushed", id: asked.flush, ok: true }); // not the Mac's to answer: ignored
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	cloud.send({ type: "notes-flushed", id: asked.flush, ok: true });
+	expect(await flushed).toEqual({ ok: true });
+
+	const failing = (stub as unknown as Flusher).flushCloudNotes();
+	const [, , again] = await cloud.until(3);
+	cloud.send({ type: "notes-flushed", id: again.flush, ok: false, error: "git push: rejected" });
+	expect(await failing).toEqual({ ok: false, error: "git push: rejected" });
+});
+
+it("does not confirm a flush without a connected cloud machine", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-flush-offline"));
+	expect(await (stub as unknown as Flusher).flushCloudNotes()).toMatchObject({ ok: false, error: expect.stringContaining("not connected") });
+});
