@@ -22,6 +22,7 @@ if [ ! -e "$ACCESS" ]; then
 	cat > "$ACCESS" <<ACCESS
 {
   // Folders the agent may use: "read" or "read-write". Everything else is denied. Edits apply to the next tool call.
+  // "note" (optional) tells the agent what a folder is, e.g. "note": "your own source code".
   "folders": [
     { "path": "~/notes", "access": "read-write" }
   ]

@@ -104,8 +104,11 @@ function sanitizeAccess(access: unknown, plain: (value: unknown, max: number) =>
 	const { folders, error } = access as { folders?: unknown; error?: unknown };
 	return {
 		folders: (Array.isArray(folders) ? folders : []).slice(0, 32).flatMap((folder) => {
-			const { path, access } = (folder ?? {}) as { path?: unknown; access?: unknown };
-			return access === "read" || access === "read-write" ? [{ path: plain(path, 256), access }] : [];
+			const { path, access, note } = (folder ?? {}) as { path?: unknown; access?: unknown; note?: unknown };
+			if (access !== "read" && access !== "read-write") return [];
+			// A note is prose from the user's config: punctuation is kept, but never quotes, angle brackets, or line breaks.
+			const prose = typeof note === "string" ? note.replace(/[^\p{L}\p{N} .,:;()'@~/+-]/gu, "").slice(0, 200) : "";
+			return [{ path: plain(path, 256), access, ...(prose !== "" && { note: prose }) }];
 		}),
 		error: typeof error === "string" ? plain(error, 200) : undefined,
 	};
@@ -181,7 +184,7 @@ function accessText(access: RunnerHello["access"]): string {
 	if (access === undefined) return "folder access not reported yet.";
 	if (access.error) return `no folders are accessible right now (${access.error}).`;
 	if (access.folders.length === 0) return "no folders are granted.";
-	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access})`).join(", ")}.`;
+	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access}${f.note ? `: ${f.note}` : ""})`).join(", ")}.`;
 }
 
 /** The machine a run's tools use, and the run (its first input) it was chosen for. */

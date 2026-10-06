@@ -58,7 +58,8 @@ export type RunnerHello = {
 	readonly models?: readonly string[];
 	/** The folders this runner lets the agent use, from its access config. Informational: the runner enforces it. */
 	readonly access?: {
-		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write" }[];
+		/** `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. */
+		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
 		readonly error?: string;
 	};
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */

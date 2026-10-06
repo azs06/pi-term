@@ -11,7 +11,11 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  * policy. The file is re-read when it changes, so an edit applies to the next tool call.
  *
  *   {
- *     "folders": [{ "path": "~/notes", "access": "read-write" }, { "path": "~/Documents/ref", "access": "read" }],
+ *     "folders": [
+ *       { "path": "~/notes", "access": "read-write" },
+ *       { "path": "~/code/pi-term", "access": "read-write", "note": "your own source code" },  // the note goes to the agent
+ *       { "path": "~/Documents/ref", "access": "read" }
+ *     ],
  *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
  *     "toolPaths": ["~/.deno"]          // extra read-only paths commands need (toolchains); added to the defaults
  *   }
@@ -21,7 +25,7 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  */
 
 export type FolderAccess = "read" | "read-write";
-export type AccessSummary = { readonly folders: readonly { path: string; access: FolderAccess }[]; readonly error?: string };
+export type AccessSummary = { readonly folders: readonly { path: string; access: FolderAccess; note?: string }[]; readonly error?: string };
 
 type Root = { readonly path: string; readonly write: boolean };
 
@@ -173,12 +177,13 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 	try {
 		if (!Array.isArray(config.folders)) throw new Error(`"folders" must be a list`);
 		const folders = config.folders.map((entry) => {
-			const { path, access } = (entry ?? {}) as { path?: unknown; access?: unknown };
+			const { path, access, note } = (entry ?? {}) as { path?: unknown; access?: unknown; note?: unknown };
 			if (typeof path !== "string" || !path) throw new Error(`every folder needs a "path"`);
 			if (access !== "read" && access !== "read-write") throw new Error(`folder "${path}": "access" must be "read" or "read-write"`);
+			if (note !== undefined && (typeof note !== "string" || note.length > 200)) throw new Error(`folder "${path}": "note" must be text of at most 200 characters`);
 			const absolute = expandHome(path);
 			if (!absolute.startsWith("/")) throw new Error(`folder "${path}" must be absolute or start with ~/`);
-			return { path, access: access as FolderAccess, root: { path: canonical(absolute), write: access === "read-write" } };
+			return { path, access: access as FolderAccess, note: note || undefined, root: { path: canonical(absolute), write: access === "read-write" } };
 		});
 		const absolute = (path: string) => {
 			const expanded = expandHome(path);
@@ -200,7 +205,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
-			summary: { folders: folders.map(({ path, access }) => ({ path, access })) },
+			summary: { folders: folders.map(({ path, access, note }) => ({ path, access, ...(note !== undefined && { note }) })) },
 		};
 	} catch (error) {
 		return denyAll(`${file}: ${error instanceof Error ? error.message : error}`, stateDir);

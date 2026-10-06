@@ -57,7 +57,8 @@ The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on
 {
   "folders": [
     { "path": "~/notes", "access": "read-write" },
-    { "path": "~/Documents/reference", "access": "read" }
+    { "path": "~/Documents/reference", "access": "read" },
+    { "path": "~/code/pi-term", "access": "read-write", "note": "your own source code" }   // the note goes to the agent
   ],
   "deny": ["~/notes/private"],   // carve-outs inside granted folders
   "toolPaths": ["~/.deno"]       // extra read-only paths that commands need (toolchains), added to the defaults
