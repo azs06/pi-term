@@ -4,8 +4,9 @@ import { defineConfig } from "vitest/config";
 
 /**
  * The test pool bundles an older wrangler that rejects Durable Object-managed containers, so tests load wrangler.jsonc
- * without its `containers` block, the Box binding, and (likewise unknown to it) Artifacts. Nothing else differs: tests
- * supply a fake cloud machine and notes repo where they need one.
+ * without its `containers` block, the Box binding, and (likewise unknown to it) Artifacts; the remote-only AI and
+ * Browser Run bindings are dropped too, and the compatibility date is the one the local workerd supports. Tests supply
+ * a fake cloud machine, notes repo, and web access where they need one.
  */
 function testConfig(): string {
 	const text = readFileSync("./wrangler.jsonc", "utf8");
@@ -14,6 +15,10 @@ function testConfig(): string {
 	const config = JSON.parse(json);
 	delete config.containers;
 	delete config.artifacts;
+	// Remote-only services; tests supply fakes. The local workerd predates the deployed compatibility date.
+	delete config.ai;
+	delete config.browser;
+	config.compatibility_date = "2026-08-15";
 	config.durable_objects.bindings = config.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
 	delete config.$schema;
 	writeFileSync("./.wrangler.test.json", `${JSON.stringify(config, null, "\t")}\n`);

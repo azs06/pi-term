@@ -10,6 +10,14 @@ export interface Env {
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
 	ARTIFACTS?: Artifacts;
+	/** Workers AI: Web Search API (through AI Gateway) and HTML-to-Markdown. Absent in tests. */
+	AI?: Ai;
+	/** Browser Run: renders pages for web_fetch (Kitesurf, else Chromium). Absent in tests. */
+	BROWSER?: BrowserRun;
+	/** The AI Gateway web search is billed through (default "default"). */
+	AI_GATEWAY?: string;
+	/** When set, web_search uses Brave Search instead of Cloudflare's Web Search API. */
+	BRAVE_API_KEY?: string;
 	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;

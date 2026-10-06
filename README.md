@@ -84,6 +84,15 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
+## Web search and reading
+
+Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
+
+- `web_search`: Cloudflare's [Web Search API](https://developers.cloudflare.com/web-search/) through AI Gateway (gateway `AI_GATEWAY`, default `default`; billed to AI Gateway credits). With a `BRAVE_API_KEY` secret it uses Brave Search instead.
+- `web_fetch`: renders a page to Markdown with Browser Run, trying [Kitesurf](https://blog.cloudflare.com/kitesurf/) first and Chromium when Kitesurf can't (bot challenges, heavy pages); without a browser it falls back to a plain fetch. Long pages come in 40,000-character parts.
+
+Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
+
 ## HTTP API
 
 Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
