@@ -79,7 +79,7 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - The machine is chosen at a run's first tool call: the Mac if it is reachable, else the cloud machine, started on demand (a fresh runner credential each start). The whole run stays on that machine, even if the Mac wakes mid-run; the next run chooses again. A chat turn that uses no tools starts nothing.
 - Every tool result notes where it ran ("Ran on the cloud machine.").
 - It lays out the same home path as the Mac, and grants only `~/notes` and `~/cloud`. Commands run as an unprivileged user, so they cannot read the runner's credentials. Files written there stay there for now (notes sync is phase 2).
-- Smallest instance (`lite`), stopped after 5 minutes without use; containers bill per 10ms while running.
+- Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
 ## HTTP API

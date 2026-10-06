@@ -7,6 +7,9 @@ export const CLOUD_RUNNER = "cloud";
 /** A cloud machine nobody has used for this long is stopped; containers bill for every 10ms they run. */
 export const IDLE_STOP_MS = 5 * 60_000;
 
+/** Stopped after this long whatever the agent says, so a wedged run cannot keep a billed container up indefinitely. */
+export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
+
 export type BoxStart = {
 	/** The AgentDO's name, asked before an idle stop whether a run still needs the machine. */
 	readonly agent: string;
@@ -29,6 +32,7 @@ export class Box extends DurableObject<Env> {
 		if (container === undefined) throw new Error("the Box binding has no container configured");
 		if (container.running) await container.destroy();
 		this.ctx.storage.kv.put("agent", options.agent);
+		this.ctx.storage.kv.put("started-at", Date.now());
 		container.start({
 			image: container.images.runner,
 			enableInternet: true,
@@ -46,23 +50,19 @@ export class Box extends DurableObject<Env> {
 		await this.touch();
 	}
 
-	/** Record use; the idle stop counts from the last call. */
+	/** Record use: the idle stop moves to IDLE_STOP_MS from now. */
 	async touch(): Promise<void> {
-		this.ctx.storage.kv.put("last-used", Date.now());
-		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
+		await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
 	}
 
 	async alarm(): Promise<void> {
 		const container = this.ctx.container;
 		if (container === undefined || !container.running) return;
+		const startedAt = this.ctx.storage.kv.get<number>("started-at") ?? 0;
 		// A long command sends no tool calls; the agent knows whether a run is still using the machine.
 		const agent = this.ctx.storage.kv.get<string>("agent");
-		const busy = agent !== undefined && (await this.agentBusy(agent));
-		const idleSince = this.ctx.storage.kv.get<number>("last-used") ?? 0;
-		if (busy || Date.now() - idleSince < IDLE_STOP_MS) {
-			if (busy) this.ctx.storage.kv.put("last-used", Date.now());
-			const last = this.ctx.storage.kv.get<number>("last-used") ?? Date.now();
-			await this.ctx.storage.setAlarm(Math.max(last + IDLE_STOP_MS, Date.now() + 60_000));
+		if (Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await this.agentBusy(agent))) {
+			await this.touch();
 			return;
 		}
 		await container.destroy();

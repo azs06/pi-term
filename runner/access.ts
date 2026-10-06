@@ -192,6 +192,9 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const grants = policy.grants.filter((grant) => within(real, grant.path));
 	if (grants.length === 0) {
 		if (policy.summary.error) return `${shown} is not accessible: ${policy.summary.error}`;
+		if (policy.shell === "container") {
+			return `${shown} is outside the folders this cloud machine has (${policy.summary.folders.map((f) => f.path).join(", ")})`;
+		}
 		return `${shown} is outside the folders granted to the agent; the user can add it to ${file}`;
 	}
 	if (mode === "write" && !grants.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
