@@ -161,7 +161,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, same home path, only what is listed): ${accessText(cloud.access)} Files you create there stay on the cloud machine; say so when it matters.`,
+			`On the cloud machine (Linux, same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters.`,
 		);
 	}
 	lines.push(rule, `If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`);

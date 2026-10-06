@@ -189,12 +189,17 @@ export class NotesSync {
 				GIT_COMMITTER_NAME: credentials.author.name,
 				GIT_COMMITTER_EMAIL: credentials.author.email,
 			}),
-			// Config through the environment: the token never appears in arguments or on disk.
-			GIT_CONFIG_COUNT: "2",
+			// Config through the environment: the token never appears in arguments or on disk. The user's own git config
+			// still applies, minus what would break or slow unattended commits (signing, fsmonitor) or run hooks.
+			GIT_CONFIG_COUNT: "4",
 			GIT_CONFIG_KEY_0: "core.hooksPath",
 			GIT_CONFIG_VALUE_0: "/dev/null",
-			GIT_CONFIG_KEY_1: "http.extraHeader",
-			GIT_CONFIG_VALUE_1: credentials ? `Authorization: Bearer ${credentials.token}` : "",
+			GIT_CONFIG_KEY_1: "commit.gpgSign",
+			GIT_CONFIG_VALUE_1: "false",
+			GIT_CONFIG_KEY_2: "core.fsmonitor",
+			GIT_CONFIG_VALUE_2: "false",
+			GIT_CONFIG_KEY_3: "http.extraHeader",
+			GIT_CONFIG_VALUE_3: credentials ? `Authorization: Bearer ${credentials.token}` : "",
 		};
 		return (args) =>
 			new Promise((resolve, reject) => {
