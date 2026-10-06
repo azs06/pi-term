@@ -622,7 +622,11 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async sendNotes(socket: WebSocket, sync: boolean): Promise<void> {
 		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
-		if (this.notes === undefined || author === undefined) return;
+		if (this.notes === undefined) return;
+		if (author === undefined) {
+			console.warn("notes sync waits for the Mac to report the user's git identity");
+			return;
+		}
 		try {
 			const credentials = await this.notes.credentials();
 			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync } satisfies NotesFrame));
@@ -633,6 +637,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A runner pushed: the other connected machines pull. A conflict is passed on to the agent and the user. */
 	private async notesReported(runnerId: string, report: NotesReport): Promise<void> {
+		if (!report.ok) console.warn(`notes sync failed on ${runnerId}: ${report.error}`);
+		else console.log(`notes sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}`);
 		if (report.conflicts.length > 0) {
 			const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 			const notice = `Notes sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`;
