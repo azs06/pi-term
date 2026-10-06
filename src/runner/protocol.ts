@@ -36,7 +36,14 @@ export const ENV_METHODS = [
 
 export type EnvMethod = (typeof ENV_METHODS)[number];
 export type ReaderMethod = "reader.readLine" | "reader.close";
-export type CallMethod = EnvMethod | ReaderMethod;
+/**
+ * Runner methods beyond ExecutionEnv. `uploadFile(path, url, partSize)` sends a file to `url` in parts
+ * (`PUT url&part=N`, numbered from 1) and settles with an `UploadResult`.
+ */
+export type RunnerMethod = "uploadFile";
+export type CallMethod = EnvMethod | ReaderMethod | RunnerMethod;
+
+export type UploadResult = { readonly size: number; readonly parts: number };
 
 export type RunnerHello = {
 	readonly type: "hello";

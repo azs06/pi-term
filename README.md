@@ -96,6 +96,14 @@ Two tools run in the Worker itself, so they work whether the Mac is awake or not
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
 
+## Sharing files
+
+The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
+- Next to the link in the chat, **Get public link** makes `/s/<id>/<name>`, which anyone can open (and copies it); **Stop sharing** turns it off. Only you can do this; the agent cannot.
+- The machine checks the path against its access rules and streams the file in parts of 64 MB or more, straight from one open file, to a one-time upload URL; the Worker writes each part into an R2 multipart upload. Uploads are limited by R2's 10,000 parts and the Worker's 100 MB request limit, so to about 950 GB.
+- Files are kept until deleted (an R2 rule only clears unfinished uploads after a day). Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
+- Public links need the Access bypass for `/s` (`scripts/setup-access.ts`, step 6).
+
 ## HTTP API
 
 Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
@@ -108,6 +116,9 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /inspect` | Unfinished tasks and submissions. |
 | `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai-codex","modelId":"gpt-6-sol"}`. |
 | `GET /file?path=<path>` | An image (gif, png, jpg, webp, avif, svg; up to 16 MB) from the connected machine: the Mac, else a running cloud machine. The runner's access rules apply. |
+| `GET /files/<id>/<name>` | A file the agent shared (supports `Range`). |
+| `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
+| `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /runners` | Connected runners, the models they relay, and their last heartbeat. |
 | `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
 | `GET /client` | WebSocket upgrade for a live client. |

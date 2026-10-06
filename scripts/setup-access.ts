@@ -6,7 +6,8 @@
  *   2. makes sure email one-time PIN login exists
  *   3. creates the Access app for the Worker's hostname: only ALLOW_EMAIL may sign in; the `pt` service token may too
  *   4. creates a bypass app for /runner (runners authenticate with their own per-runner credential)
- *   5. stores ACCESS_TEAM_DOMAIN and ACCESS_AUD as Worker secrets, which switches the Worker to Access mode
+ *   5. creates a bypass app for /s (public links to files the user chose to share; anyone with the link)
+ *   6. stores ACCESS_TEAM_DOMAIN and ACCESS_AUD as Worker secrets, which switches the Worker to Access mode
  *
  * Needs an API token with Account permissions: Access: Apps and Policies (Edit), Access: Service Tokens (Edit),
  * Access: Organizations, Identity Providers, and Groups (Edit). Read from ~/.config/pi-term/cf-api-token.
@@ -27,6 +28,7 @@ if (!allowEmail) throw new Error("set ALLOW_EMAIL to the address allowed to sign
 
 const APP_NAME = "pi-term";
 const BYPASS_NAME = "pi-term runners";
+const SHARED_NAME = "pi-term shared files";
 const SERVICE_TOKEN_NAME = "pi-term cli";
 const serviceTokenPath = join(stateDir, "access-service-token.json");
 
@@ -179,7 +181,16 @@ async function main(): Promise<void> {
 		console.log(`bypass: not created (${error instanceof Error ? error.message : error}); runners will use the service token`);
 	}
 
-	// 6. Switch the Worker to Access mode.
+	// 6. Public file links (/s/<id>/<name>) open for anyone; the Worker serves one only while the user has made it public.
+	try {
+		const everyone = await ensurePolicy("pi-term runners bypass", { decision: "bypass", include: [{ everyone: {} }] });
+		const shared = await ensureApp(SHARED_NAME, `${hostname}/s`, { session_duration: "24h", policies: [{ id: everyone, precedence: 1 }] });
+		console.log(`public file links: ${shared.domain}`);
+	} catch (error) {
+		console.log(`public file links: bypass not created (${error instanceof Error ? error.message : error}); public links will ask for sign-in`);
+	}
+
+	// 7. Switch the Worker to Access mode.
 	for (const [name, value] of [
 		["ACCESS_TEAM_DOMAIN", teamDomain],
 		["ACCESS_AUD", app.aud],
@@ -187,7 +198,7 @@ async function main(): Promise<void> {
 		execFileSync("npx", ["wrangler", "secret", "put", name], { input: value, stdio: ["pipe", "inherit", "inherit"] });
 	}
 
-	// 7. Prove it works through Access before trusting it; the bearer token is already dead at this point.
+	// 8. Prove it works through Access before trusting it; the bearer token is already dead at this point.
 	const saved = JSON.parse(readFileSync(serviceTokenPath, "utf8"));
 	const headers = { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret };
 	let identity: unknown;

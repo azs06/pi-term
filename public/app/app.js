@@ -174,25 +174,42 @@ const markdownCache = new Map();
 function markdown(text) {
 	let html = markdownCache.get(text);
 	if (html === undefined) {
-		html = window.DOMPurify && window.marked ? machineImages(DOMPurify.sanitize(marked.parse(text))) : escapeHtml(text);
+		html = window.DOMPurify && window.marked ? enhance(DOMPurify.sanitize(marked.parse(text))) : escapeHtml(text);
 		if (markdownCache.size > 500) markdownCache.clear();
 		markdownCache.set(text, html);
 	}
 	return html;
 }
 
+/** A shared file's link (`/files/<id>/<name>`, on this site), giving its id. */
+const FILE_LINK = /^\/files\/([A-Za-z0-9_-]{22})\//;
+
+function sharedFileId(href) {
+	try {
+		const url = new URL(href, location.href);
+		return url.origin === location.origin ? FILE_LINK.exec(url.pathname)?.[1] : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
- * Images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/notes/a.gif`, `file://…`) load through
- * `/file`, which reads them from the machine; web images are left alone.
+ * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/notes/a.gif`, `file://…`)
+ * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
+ * shared get a control to make a public link.
  */
-function machineImages(html) {
+function enhance(html) {
 	const template = document.createElement("template");
 	template.innerHTML = html;
 	const images = template.content.querySelectorAll("img[src]");
-	if (images.length === 0) return html;
+	const links = template.content.querySelectorAll("a[href]");
+	if (images.length === 0 && links.length === 0) return html;
 	for (const img of images) {
 		const src = img.getAttribute("src");
-		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?"));
+		const local =
+			src.startsWith("~/") ||
+			src.startsWith("file://") ||
+			(src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));
 		if (!local) continue;
 		let path = src;
 		try {
@@ -202,8 +219,59 @@ function machineImages(html) {
 		img.setAttribute("loading", "lazy");
 		img.dataset.machinePath = path;
 	}
+	for (const link of links) {
+		const id = sharedFileId(link.getAttribute("href"));
+		if (id === undefined) continue;
+		const box = document.createElement("span");
+		box.className = "file-share";
+		box.dataset.fileId = id;
+		box.append(shareButton("share", "Get public link"));
+		link.after(box);
+	}
 	return template.innerHTML;
 }
+
+function shareButton(action, label) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "share-button";
+	button.dataset.shareAction = action;
+	button.textContent = label;
+	return button;
+}
+
+/** The share control: a public link is made (and copied) or removed only when the user asks. */
+document.addEventListener("click", async (event) => {
+	const button = event.target instanceof Element ? event.target.closest("button[data-share-action]") : null;
+	const box = button?.closest(".file-share");
+	if (!button || !box) return;
+	button.disabled = true;
+	try {
+		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+		const method = button.dataset.shareAction === "share" ? "POST" : "DELETE";
+		const response = await fetch(`/share/${box.dataset.fileId}`, { method, headers });
+		const state = await response.json();
+		if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
+		box.replaceChildren();
+		if (state.public) {
+			const link = document.createElement("a");
+			link.href = state.url;
+			link.textContent = "Public link";
+			link.target = "_blank";
+			link.rel = "noopener";
+			const copied = await navigator.clipboard?.writeText(state.url).then(
+				() => true,
+				() => false,
+			);
+			box.append(link, copied ? " (copied) " : " ", shareButton("unshare", "Stop sharing"));
+		} else {
+			box.append(shareButton("share", "Get public link"));
+		}
+	} catch (error) {
+		button.textContent = `Failed: ${error instanceof Error ? error.message : error}. Try again`;
+		button.disabled = false;
+	}
+});
 
 // A machine image that cannot load (the machine is asleep, the file is gone) says so instead of showing a broken icon.
 document.addEventListener(

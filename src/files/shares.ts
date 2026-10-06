@@ -1,0 +1,154 @@
+import type { Context } from "@earendil-works/chord";
+import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
+import type { UploadResult } from "../runner/protocol.ts";
+
+/**
+ * Files the agent shares with the user: uploaded from a machine into R2 (`files/<id>/<name>`), kept until deleted, and
+ * reachable at a private link (behind Access). The user can also make a public link (`public/<id>` marks it), which only
+ * the user can turn on or off; the agent cannot.
+ *
+ * The machine sends the file itself, in parts, to a one-time upload URL (`/runner/upload/<token>`), so a large file
+ * never passes through the runner's WebSocket or sits in memory; each part streams into an R2 multipart upload.
+ */
+
+/** Parts are this size, or larger for a file that would otherwise need more than MAX_PARTS of them. */
+export const PART_BYTES = 64 * 1024 * 1024;
+/** A part is one request to the Worker, whose body limit is 100 MB. */
+export const MAX_PART_BYTES = 95 * 1024 * 1024;
+/** R2's limit on parts per upload. */
+export const MAX_PARTS = 10_000;
+/** An upload URL stops working after this long. */
+const UPLOAD_TTL_MS = 24 * 60 * 60_000;
+
+/** The part size for a file, or undefined when it is too large to upload (about 950 GB). */
+export function partSizeFor(size: number): number | undefined {
+	const part = Math.max(PART_BYTES, Math.ceil(size / MAX_PARTS));
+	return part > MAX_PART_BYTES ? undefined : part;
+}
+
+const TYPES: Record<string, string> = {
+	gif: "image/gif",
+	png: "image/png",
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	webp: "image/webp",
+	avif: "image/avif",
+	svg: "image/svg+xml",
+	mp4: "video/mp4",
+	m4v: "video/mp4",
+	mov: "video/quicktime",
+	webm: "video/webm",
+	mp3: "audio/mpeg",
+	m4a: "audio/mp4",
+	wav: "audio/wav",
+	ogg: "audio/ogg",
+	pdf: "application/pdf",
+	txt: "text/plain; charset=utf-8",
+	md: "text/plain; charset=utf-8",
+	csv: "text/plain; charset=utf-8",
+	log: "text/plain; charset=utf-8",
+	json: "application/json",
+	html: "text/html; charset=utf-8",
+	zip: "application/zip",
+};
+
+export function contentTypeFor(name: string): string {
+	const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
+	return TYPES[extension] ?? "application/octet-stream";
+}
+
+/** A random URL-safe id: 16 bytes (22 characters) for a file, more for an upload token. */
+export function randomId(bytes = 16): string {
+	const raw = crypto.getRandomValues(new Uint8Array(bytes));
+	return btoa(String.fromCharCode(...raw)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export const FILE_ID = /^[A-Za-z0-9_-]{22}$/;
+
+/** The file's own name, kept readable but without characters that would confuse a URL or a download. */
+export function fileName(path: string): string {
+	const base = path.split("/").filter(Boolean).at(-1) ?? "file";
+	const clean = base.replace(/[\u0000-\u001f\u007f"\\]/g, "_").slice(0, 200);
+	return clean === "" || clean === "." || clean === ".." ? "file" : clean;
+}
+
+/** The machine a file comes from: the run's chosen machine. */
+export type Uploader = {
+	absolutePath(path: string, context: Context): Promise<Result<string, FileError>>;
+	fileInfo(path: string, context: Context): Promise<Result<FileInfo, FileError>>;
+	uploadFile(path: string, url: string, partSize: number, context: Context): Promise<{ runnerId: string; result: Result<UploadResult, FileError> }>;
+};
+
+export type Shared = { readonly url: string; readonly name: string; readonly size: number; readonly runnerId?: string };
+
+type Upload = { readonly key: string; readonly uploadId: string; readonly parts: Map<number, R2UploadedPart>; readonly expires: number };
+
+export class FileShares {
+	/** Uploads in progress, by their one-time token. */
+	private readonly uploads = new Map<string, Upload>();
+	private readonly bucket: R2Bucket;
+	private readonly baseUrl: string;
+	private readonly agent: string;
+
+	constructor(bucket: R2Bucket, baseUrl: string, agent: string) {
+		this.bucket = bucket;
+		this.baseUrl = baseUrl.replace(/\/$/, "");
+		this.agent = agent;
+	}
+
+	/** Upload a file from the machine; returns its private link. Throws with a message for the agent. */
+	async share(machine: Uploader, path: string, context: Context): Promise<Shared> {
+		const absolute = await machine.absolutePath(path, context);
+		if (!absolute.ok) throw new Error(absolute.error.message);
+		const info = await machine.fileInfo(absolute.value, context);
+		if (!info.ok) throw new Error(info.error.message);
+		if (info.value.kind !== "file") throw new Error(`${absolute.value} is not a file`);
+		const size = info.value.size;
+		const partSize = partSizeFor(size);
+		if (partSize === undefined) throw new Error(`${absolute.value} is too large to upload (${size} bytes)`);
+
+		const id = randomId();
+		const name = fileName(absolute.value);
+		const key = `files/${id}/${name}`;
+		const options = { httpMetadata: { contentType: contentTypeFor(name) }, customMetadata: { path: absolute.value, sharedAt: new Date().toISOString() } };
+		const url = `${this.baseUrl}/files/${id}/${encodeURIComponent(name)}`;
+		if (size === 0) {
+			await this.bucket.put(key, new Uint8Array(), options);
+			return { url, name, size };
+		}
+
+		const upload = await this.bucket.createMultipartUpload(key, options);
+		const token = randomId(32);
+		const entry: Upload = { key, uploadId: upload.uploadId, parts: new Map(), expires: Date.now() + UPLOAD_TTL_MS };
+		this.uploads.set(token, entry);
+		try {
+			const target = `${this.baseUrl}/runner/upload/${token}?agent=${encodeURIComponent(this.agent)}`;
+			const { runnerId, result } = await machine.uploadFile(absolute.value, target, partSize, context);
+			if (!result.ok) throw new Error(result.error.message);
+			const parts = [...entry.parts.values()].sort((a, b) => a.partNumber - b.partNumber);
+			if (parts.length !== result.value.parts) throw new Error(`the machine sent ${result.value.parts} parts, but ${parts.length} arrived`);
+			await upload.complete(parts);
+			return { url, name, size: result.value.size, runnerId };
+		} catch (error) {
+			await upload.abort().catch(() => {});
+			throw error;
+		} finally {
+			this.uploads.delete(token);
+		}
+	}
+
+	/** One part from the machine: `PUT /runner/upload/<token>?part=N`, streamed into R2. */
+	async receive(request: Request, token: string): Promise<Response> {
+		const entry = this.uploads.get(token);
+		if (entry === undefined || entry.expires < Date.now()) return new Response("unknown or finished upload", { status: 404 });
+		if (request.method !== "PUT") return new Response("expected PUT", { status: 405 });
+		const part = Number(new URL(request.url).searchParams.get("part"));
+		if (!Number.isInteger(part) || part < 1 || part > MAX_PARTS) return new Response("bad part number", { status: 400 });
+		const length = Number(request.headers.get("content-length"));
+		if (!Number.isSafeInteger(length) || length < 0 || length > MAX_PART_BYTES) return new Response("a part needs its length", { status: 411 });
+		const body = request.body === null || length === 0 ? new Uint8Array() : request.body.pipeThrough(new FixedLengthStream(length));
+		const uploaded = await this.bucket.resumeMultipartUpload(entry.key, entry.uploadId).uploadPart(part, body);
+		entry.parts.set(part, uploaded);
+		return new Response(null, { status: 200 });
+	}
+}
