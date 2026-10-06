@@ -27,6 +27,7 @@ import {
 	type ReaderHandle,
 	type RunnerHello,
 	type ToRunner,
+	type UploadResult,
 	type WireError,
 } from "./protocol.ts";
 
@@ -288,6 +289,10 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	fileInfo(path: string, context: Context) {
 		return this.file<FileInfo>("fileInfo", [path], context);
 	}
+	/** Send a file on this machine to `url` in parts of `partSize` bytes (see `RunnerMethod`). */
+	uploadFile(path: string, url: string, partSize: number, context: Context) {
+		return this.file<UploadResult>("uploadFile", [path, url, partSize], context);
+	}
 	listDir(path: string, context: Context) {
 		return this.file<FileInfo[]>("listDir", [path], context);
 	}
@@ -420,6 +425,11 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	}
 	async fileInfo(path: string, context: Context) {
 		return (await this.env(context)).fileInfo(path, context);
+	}
+	/** Upload a file from the chosen machine (see `RemoteExecutionEnv.uploadFile`); also names that machine. */
+	async uploadFile(path: string, url: string, partSize: number, context: Context) {
+		const env = (await this.env(context)) as RemoteExecutionEnv;
+		return { runnerId: env.runnerId, result: await env.uploadFile(path, url, partSize, context) };
 	}
 	async listDir(path: string, context: Context) {
 		return (await this.env(context)).listDir(path, context);

@@ -21,6 +21,8 @@ import { ClientHub, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { filesExtension } from "./files/extension.ts";
+import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello } from "./runner/protocol.ts";
@@ -269,6 +271,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
 	private pinning: Promise<string> | undefined;
+	/** Files the agent shares with the user; undefined without a bucket. */
+	private readonly shares: FileShares | undefined;
 	/** Notes flushes waiting for the cloud machine's answer, by id. */
 	private readonly flushes = new Map<number, (result: { ok: boolean; error?: string }) => void>();
 	private nextFlush = 1;
@@ -276,6 +280,7 @@ export class AgentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
+		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses());
 		this.clients.onSubmitted = () => this.keepAlive();
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
@@ -299,6 +304,7 @@ export class AgentDO extends DurableObject<Env> {
 			const registry = createRegistry();
 			registry.install(CodingTools);
 			registry.install(webExtension(web ?? webAccess(env)));
+			registry.install(filesExtension(() => this.shares));
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
 			registry.install(
@@ -351,6 +357,10 @@ export class AgentDO extends DurableObject<Env> {
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
+		if (url.pathname.startsWith("/runner/upload/")) {
+			if (this.shares === undefined) return new Response("file sharing is not configured", { status: 404 });
+			return this.shares.receive(request, url.pathname.slice("/runner/upload/".length));
+		}
 		if (url.pathname === "/client") {
 			if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
 				return new Response("expected a WebSocket upgrade", { status: 426 });

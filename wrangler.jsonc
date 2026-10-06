@@ -28,6 +28,8 @@
 	"vars": { "PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev" },
 	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
+	// Files the agent shares with the user (share_file), kept until deleted; see src/files/.
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],
 	// web_search: Cloudflare's Web Search API through AI Gateway (or Brave, when BRAVE_API_KEY is set).
 	// web_fetch: Browser Run renders pages to Markdown (Kitesurf, else Chromium).
 	"ai": { "binding": "AI" },

@@ -10,6 +10,7 @@ import type { Result, TextLineReader } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type CallFrame, type CancelFrame, decode, type ReaderHandle, type ResultFrame } from "../src/runner/protocol.ts";
 import { callArgs, toResultFrame } from "./results.ts";
+import { uploadFile } from "./upload.ts";
 
 const MAX_CACHED_ENVS = 64;
 
@@ -51,6 +52,12 @@ async function serve(frame: CallFrame, context: Context): Promise<ResultFrame> {
 		return { type: "result", id: frame.id, ok: true, value: { $reader: handle } satisfies ReaderHandle };
 	}
 	if (frame.method === "exec") return { type: "result", id: frame.id, thrown: "the file helper does not run commands" };
+	if (frame.method === "uploadFile") {
+		const [path, url, partSize] = args as [string, string, number];
+		const absolute = await env.absolutePath(path, context);
+		if (!absolute.ok) return toResultFrame(frame.id, absolute);
+		return toResultFrame(frame.id, await uploadFile(absolute.value, url, partSize, context.abortSignal));
+	}
 	const method = env[frame.method] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
 	if (typeof method !== "function") return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
 	return toResultFrame(frame.id, await method.call(env, ...args, context));

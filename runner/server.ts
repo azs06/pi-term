@@ -65,7 +65,7 @@ export async function relayableModels(
 }
 
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
-const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists"]);
+const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile"]);
 const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
 /** Methods that move or delete their path, and with it anything inside. */
 const MOVES = new Set<string>(["remove", "renameFile"]);
@@ -185,7 +185,7 @@ export class RunnerServer {
 			return { ...result, id: frame.id };
 		}
 
-		if (!(ENV_METHODS as readonly string[]).includes(frame.method)) {
+		if (!(ENV_METHODS as readonly string[]).includes(frame.method) && frame.method !== "uploadFile") {
 			return { type: "result", id: frame.id, thrown: `unknown method ${frame.method}` };
 		}
 		const env = envFor(frame.cwd, this.access);
@@ -203,7 +203,7 @@ export class RunnerServer {
 			return this.exec(frame.id, env, args, context);
 		}
 		if (PURE.has(method)) {
-			const call = env[method] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
+			const call = env[method as "absolutePath" | "joinPath"] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
 			return toResultFrame(frame.id, await call.call(env, ...args, context));
 		}
 
