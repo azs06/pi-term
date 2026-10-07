@@ -39,7 +39,14 @@ export class GitProxy {
 	}
 
 	async start(): Promise<void> {
-		const server = createServer((request, response) => void this.handle(request, response));
+		// Anything any local process sends arrives here: a failure must end that request, never the runner.
+		const server = createServer((request, response) => {
+			this.handle(request, response).catch((error) => {
+				this.log(`git proxy: ${error instanceof Error ? error.message : String(error)}`);
+				if (!response.headersSent) response.writeHead(500);
+				response.end();
+			});
+		});
 		await new Promise<void>((resolve, reject) => {
 			server.once("error", reject);
 			server.listen(0, "127.0.0.1", () => resolve());
@@ -59,7 +66,13 @@ export class GitProxy {
 	}
 
 	private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-		const url = new URL(request.url ?? "/", "http://127.0.0.1");
+		let url: URL;
+		try {
+			url = new URL(request.url ?? "/", "http://127.0.0.1");
+		} catch {
+			response.writeHead(400).end();
+			return;
+		}
 		const [, given, ...rest] = url.pathname.split("/");
 		if (!sameSecret(given ?? "", this.secret)) {
 			response.writeHead(404).end();

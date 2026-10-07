@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { connect } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,10 +39,16 @@ function fakeGitHub() {
 		const request = new Request(input, { ...init, duplex: "half" } as RequestInit);
 		const body = request.body ? Buffer.from(await request.arrayBuffer()) : Buffer.alloc(0);
 		seen.push({ method: request.method, url: request.url, authorization: request.headers.get("authorization"), bytes: body.length });
+		// A renamed repo: GitHub redirects every request to the new name.
+		if (request.url.startsWith("https://github.com/me/old.git/")) {
+			return new Response(null, { status: 301, headers: { location: request.url.replace("/me/old.git/", "/me/source.git/") } });
+		}
+		if (request.url.startsWith("https://github.com/me/hijack.git/")) return new Response(null, { status: 301, headers: { location: "https://evil.example/me/source.git/info/refs" } });
+		if (request.url === "https://api.github.com/repos/me/ci/actions/workflows?per_page=100") return Response.json({ total_count: 1, workflows: [{ state: "active" }] });
 		if (request.url.startsWith("https://github.com/me/source.git/") && /info\/refs\?service=git-upload-pack$|\/git-upload-pack$/.test(request.url)) {
 			return uploadPack(join(dir, "source.git"), request, body);
 		}
-		if (request.url.endsWith("/info/refs?service=git-receive-pack")) {
+		if (request.url.endsWith("/info/refs?service=git-receive-pack") && !request.url.startsWith("https://github.com/me/source.git/")) {
 			const advertisement = Buffer.concat([
 				pkt("# service=git-receive-pack\n"),
 				FLUSH,
@@ -65,6 +72,7 @@ function fakeGitHub() {
 let dir: string;
 let proxy: GitProxy;
 let github: ReturnType<typeof fakeGitHub>;
+let checkedCi = new Set<string>();
 const workerSeen: { url: string; authorization: string | undefined }[] = [];
 
 /** The Worker's side: checks the runner's credential, then the real proxy with the App's token. */
@@ -75,7 +83,7 @@ const worker = (async (input: RequestInfo | URL, init?: RequestInit) => {
 	if (request.headers.get("authorization") !== "Bearer runner-token") return new Response("unauthorized runner", { status: 403 });
 	const route = gitRoute(url.pathname.slice("/runner/github/".length));
 	if (route === undefined) return new Response("not a repo", { status: 404 });
-	return proxyGit(request, route, "ghs_app", github.fetcher);
+	return proxyGit(request, route, "ghs_app", github.fetcher, checkedCi);
 }) as typeof fetch;
 
 function git(args: string[], cwd = join(dir, "repo")) {
@@ -149,6 +157,28 @@ describe("the agent's git through the runner and the Worker", () => {
 		await run("git", ["-c", "protocol.version=0", "fetch", "-q"], { cwd: join(dir, "clone"), env: { ...process.env, ...gitConfigEnv(proxy.base) } });
 	});
 
+	it("follows GitHub's redirect for a renamed repo, but only to a git path on github.com", async () => {
+		await git(["clone", "-q", "https://github.com/me/old", join(dir, "renamed")], dir);
+		expect((await git(["log", "--format=%s"], join(dir, "renamed"))).stdout.trim()).toBe("first");
+		const hijack = git(["clone", "https://github.com/me/hijack", join(dir, "hijack")], dir);
+		await expect(hijack).rejects.toMatchObject({ stderr: expect.stringContaining("somewhere pi-term does not follow (https://evil.example") });
+		expect(github.seen.some((request) => request.url.startsWith("https://evil.example"))).toBe(false);
+	});
+
+	it("takes pushes to a repo with GitHub Actions only once the user has checked its CI", async () => {
+		github.seen.length = 0;
+		const push = git(["push", "https://github.com/me/ci.git", "pi/fix"]);
+		await expect(push).rejects.toMatchObject({ stderr: expect.stringContaining("me/ci runs GitHub Actions; the user must check its CI") });
+		expect(github.seen.some((request) => request.method === "POST")).toBe(false);
+		checkedCi = new Set(["me/ci"]);
+		try {
+			await git(["push", "https://github.com/me/ci.git", "pi/fix"]);
+			expect(github.seen.some((request) => request.url === "https://github.com/me/ci.git/git-receive-pack")).toBe(true);
+		} finally {
+			checkedCi = new Set();
+		}
+	});
+
 	it("shows GitHub's refusal instead of asking for a password", async () => {
 		const clone = git(["clone", "https://github.com/me/missing.git", join(dir, "missing")], dir);
 		await expect(clone).rejects.toMatchObject({ stderr: expect.stringContaining("the pi-term GitHub App is not installed on it") });
@@ -166,6 +196,19 @@ describe("the agent's git through the runner and the Worker", () => {
 		const response = await proxyGit(request, gitRoute("me/source.git/git-upload-pack")!, "ghs_app", echo);
 		expect(response.status).toBe(200);
 		expect(received).toEqual({ body: "0032want abc\n", encoding: null });
+	});
+
+	it("survives a request git would never send", async () => {
+		const port = Number(new URL(proxy.base).port);
+		const answer = await new Promise<string>((resolve) => {
+			const socket = connect(port, "127.0.0.1", () => socket.end("GET http://[ HTTP/1.1\r\nHost: x\r\n\r\n"));
+			let text = "";
+			socket.on("data", (chunk) => (text += chunk));
+			socket.on("close", () => resolve(text));
+		});
+		expect(answer).toMatch(/^HTTP\/1\.1 400/);
+		// Still serving.
+		expect((await fetch(`http://127.0.0.1:${port}/wrong/x`)).status).toBe(404);
 	});
 
 	it("answers nothing without the secret prefix", async () => {

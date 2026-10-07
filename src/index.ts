@@ -33,6 +33,8 @@ export interface Env {
 	/** The GitHub App the agent works on GitHub as (docs/github-app.md): its Client ID and PKCS#8 private key. */
 	GITHUB_APP_CLIENT_ID?: string;
 	GITHUB_APP_PRIVATE_KEY?: string;
+	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
+	GITHUB_CI_REPOS?: string;
 }
 
 /** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
@@ -65,7 +67,8 @@ export default {
 			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as GitHubLender;
 			const lent = await stub.githubToken(url.searchParams.get("runner") ?? "", runnerToken ?? "");
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
-			return proxyGit(request, route, lent.token);
+			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
+			return proxyGit(request, route, lent.token, fetch, checkedCi);
 		}
 
 		// A file the user made public: anyone with the link (Access bypasses /s).

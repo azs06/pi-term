@@ -35,8 +35,9 @@ It does this as a **GitHub App** that you create and install on your account, no
    | Actions | Read-only | read CI logs when a run fails |
    | Metadata | Read-only | added by GitHub automatically |
 
-   Leave everything else at **No access**, including **Workflows**: without it the agent can't change files under
-   `.github/workflows/`, so it can't change what your CI runs or which secrets it sees.
+   Leave everything else at **No access**, including **Workflows**: without it the agent can't add or change files
+   under `.github/workflows/`. That alone doesn't make CI safe: an existing workflow can still run code the agent wrote
+   (tests, build scripts). See [Repos with GitHub Actions](#repos-with-github-actions).
 6. **Where can this GitHub App be installed?** **Only on this account.**
 7. **Create GitHub App.**
 8. On the App's page, copy the **Client ID** (it starts with `Iv`). It isn't secret, but you'll store it next to the key.
@@ -93,8 +94,10 @@ wouldn't be covered. pi-term enforces it itself, and the token never leaves the 
 - **No machine holds a token.** The runner (on the Mac and on the cloud machine) listens on `127.0.0.1` and points git
   in the agent's shell at it, so `https://github.com/…` (and `git@github.com:…`) URLs go there. It forwards each request
   to the Worker with the runner's own credential. The Worker adds an hour-long installation token and passes the request
-  on to github.com. Each request must carry a random path prefix that only the agent's environment knows, so other
+  on to github.com, following GitHub's own redirects (a renamed repo) only to the same kind of git request on github.com.
+  Each request must carry a random path prefix that only the agent's environment knows, so other
   local programs can't use the port.
+- **A repo with GitHub Actions takes no pushes until you've checked its CI** (see below).
 - **The Worker reads every push before passing it on.** If any branch in it is outside `pi/`, nothing reaches GitHub,
   and git prints `[remote rejected] main -> main (pi-term pushes only branches named pi/<topic>)`. This covers every
   repo, including future ones. Pushes over 32 MB are refused (the Worker holds a push in memory to check it).
@@ -104,9 +107,34 @@ wouldn't be covered. pi-term enforces it itself, and the token never leaves the 
 Commits keep your name, as on the Mac: on the cloud machine they use the git identity your Mac reports. The push and the
 pull request show as the App.
 
-## Optional: protect a repo with a ruleset anyway
+## Repos with GitHub Actions
 
-For repos you care most about, a ruleset is a second layer that GitHub enforces no matter what:
+A workflow that runs on the agent's `pi/` branch or its pull request runs code the agent wrote: tests, build scripts,
+`package.json` scripts. If that workflow has a token that can write to the repo, or your secrets, the agent's code could
+push to your default branch from inside CI, past pi-term's check, or send the secrets elsewhere.
+
+So **the Worker refuses pushes to any repo with active workflows until you list it.** git shows
+`[remote rejected] … runs GitHub Actions; the user must check its CI …`. Repos without workflows need nothing: the App
+can't add one. Before listing a repo, make sure of three things:
+
+1. **Its default branch has the ruleset below.** A ruleset with only you on the bypass list also stops pushes made by
+   CI's own token.
+2. **Workflow tokens are read-only:** repo → **Settings** → **Actions** → **General** → **Workflow permissions** →
+   **Read repository contents and packages permissions**. A workflow that asks for more in its own `permissions:` still
+   gets it, so read the workflows that run on `push` or `pull_request` for `contents: write` or similar.
+3. **No secrets reach the agent's branches.** Either the workflows that use secrets skip them (`branches-ignore: ['pi/**']`
+   under `push`, and no `pull_request` trigger), or the secrets live in an **Environment** with **Required reviewers**,
+   so a run that uses them waits for you.
+
+Then list it in `wrangler.jsonc` under `vars`, comma-separated, and deploy:
+
+```jsonc
+"GITHUB_CI_REPOS": "azs06/staticly,azs06/my-pi"
+```
+
+## Protect a repo with a ruleset
+
+Required for a repo with GitHub Actions (above); for others, a second layer that GitHub enforces no matter what:
 
 Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **New branch ruleset** →
 - **Enforcement status:** Active
@@ -114,7 +142,7 @@ Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **N
 - **Rules:** **Restrict updates**, **Restrict deletions**, **Block force pushes**
 
   "Restrict updates" also blocks your own direct pushes to the default branch. Add yourself under **Bypass list** if
-  you push to main yourself. Don't add the App.
+  you push to main yourself. Don't add the App or GitHub Actions.
 
 ## Later: webhooks
 

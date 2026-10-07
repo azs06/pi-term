@@ -25,7 +25,12 @@
 			"images": { "runner": { "dockerfile": "./cloud/Dockerfile", "build_context": "." } }
 		}
 	],
-	"vars": { "PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev" },
+	"vars": {
+		"PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev",
+		// Repos with GitHub Actions whose CI you checked (owner/name, comma-separated): only these take the agent's pushes.
+		// See docs/github-app.md, "Repos with GitHub Actions".
+		"GITHUB_CI_REPOS": ""
+	},
 	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
 	// Files the agent shares with the user (share_file), kept until deleted; see src/files/.
