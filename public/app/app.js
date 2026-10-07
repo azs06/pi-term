@@ -523,7 +523,7 @@ function renderGit({ machine, repos }) {
 			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 			const count = repo.changes.length + (repo.more ? "+" : "");
 			summary.append(
-				span("git-name", `⎇ ${repo.path.split("/").at(-1)}`),
+				span("git-name", repo.path.split("/").at(-1)),
 				span("git-branch", repo.branch ?? "detached"),
 				...(sync ? [span("git-sync", sync)] : []),
 				span(repo.changes.length ? "git-dirty" : "git-clean", repo.changes.length ? `${count} changed` : "clean"),
