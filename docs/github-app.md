@@ -97,7 +97,7 @@ wouldn't be covered. pi-term enforces it itself, and the token never leaves the 
   local programs can't use the port.
 - **The Worker reads every push before passing it on.** If any branch in it is outside `pi/`, nothing reaches GitHub,
   and git prints `[remote rejected] main -> main (pi-term pushes only branches named pi/<topic>)`. This covers every
-  repo, including future ones. Pushes over 64 MB are refused (the Worker holds a push in memory to check it).
+  repo, including future ones. Pushes over 32 MB are refused (the Worker holds a push in memory to check it).
 - **API access goes through two tools that run in the Worker:** `github_pr` opens a pull request from a `pi/` branch,
   and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change settings.
 

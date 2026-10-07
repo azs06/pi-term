@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,13 +15,32 @@ function pkt(text: string | Buffer): Buffer {
 }
 const FLUSH = Buffer.from("0000");
 
-/** github.com as far as a push needs it: an empty repo that accepts whatever reaches it. */
+/** Real `git upload-pack` on a local bare repo, answering as GitHub's smart HTTP does (protocol v2 when asked). */
+async function uploadPack(repo: string, request: Request, body: Buffer): Promise<Response> {
+	const protocol = request.headers.get("git-protocol") ?? "";
+	const advertise = request.method === "GET";
+	const child = spawn("git", ["upload-pack", "--stateless-rpc", ...(advertise ? ["--advertise-refs"] : []), repo], { env: { ...process.env, GIT_PROTOCOL: protocol } });
+	const out: Buffer[] = [];
+	child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+	child.stdin.end(body);
+	await new Promise((resolve) => child.on("close", resolve));
+	const v2 = protocol.includes("version=2");
+	const prefix = advertise && !v2 ? Buffer.concat([pkt("# service=git-upload-pack\n"), FLUSH]) : Buffer.alloc(0);
+	const type = advertise ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result";
+	return new Response(Buffer.concat([prefix, ...out]), { headers: { "content-type": type } });
+}
+
+/** github.com as far as the tests need it: me/repo is an empty repo that accepts any push; me/source can be cloned. */
 function fakeGitHub() {
 	const seen: { method: string; url: string; authorization: string | null; bytes: number }[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-		const request = new Request(input, init);
+		// Node wants `duplex` for a streamed body; the Workers runtime the proxy runs in does not.
+		const request = new Request(input, { ...init, duplex: "half" } as RequestInit);
 		const body = request.body ? Buffer.from(await request.arrayBuffer()) : Buffer.alloc(0);
 		seen.push({ method: request.method, url: request.url, authorization: request.headers.get("authorization"), bytes: body.length });
+		if (request.url.startsWith("https://github.com/me/source.git/") && /info\/refs\?service=git-upload-pack$|\/git-upload-pack$/.test(request.url)) {
+			return uploadPack(join(dir, "source.git"), request, body);
+		}
 		if (request.url.endsWith("/info/refs?service=git-receive-pack")) {
 			const advertisement = Buffer.concat([
 				pkt("# service=git-receive-pack\n"),
@@ -76,6 +95,7 @@ beforeAll(async () => {
 	await git(["add", "a.txt"]);
 	await git(["commit", "-q", "-m", "first"]);
 	await git(["branch", "pi/fix"]);
+	await run("git", ["clone", "-q", "--bare", join(dir, "repo"), join(dir, "source.git")]);
 });
 
 afterAll(() => {
@@ -117,9 +137,35 @@ describe("the agent's git through the runner and the Worker", () => {
 		expect(github.seen.some((request) => request.url === "https://github.com/me/repo.git/git-receive-pack")).toBe(true);
 	});
 
+	it("clones and fetches with the App's token (protocol v2 and v0)", async () => {
+		github.seen.length = 0;
+		await git(["clone", "-q", "https://github.com/me/source", join(dir, "clone")], dir);
+		expect((await git(["log", "--format=%s"], join(dir, "clone"))).stdout.trim()).toBe("first");
+		const posts = github.seen.filter((request) => request.method === "POST");
+		expect(posts.length).toBeGreaterThan(0);
+		expect(posts.every((request) => request.authorization === `Basic ${btoa("x-access-token:ghs_app")}`)).toBe(true);
+		// The repo keeps GitHub's own URL, not the forwarder's port and prefix, which change when the runner restarts.
+		expect((await git(["config", "remote.origin.url"], join(dir, "clone"))).stdout.trim()).toBe("https://github.com/me/source");
+		await run("git", ["-c", "protocol.version=0", "fetch", "-q"], { cwd: join(dir, "clone"), env: { ...process.env, ...gitConfigEnv(proxy.base) } });
+	});
+
 	it("shows GitHub's refusal instead of asking for a password", async () => {
 		const clone = git(["clone", "https://github.com/me/missing.git", join(dir, "missing")], dir);
 		await expect(clone).rejects.toMatchObject({ stderr: expect.stringContaining("the pi-term GitHub App is not installed on it") });
+	});
+
+	it("passes a compressed fetch request on uncompressed", async () => {
+		let received: { body: string; encoding: string | null } | undefined;
+		const echo = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, { ...init, duplex: "half" } as RequestInit);
+			received = { body: await request.text(), encoding: request.headers.get("content-encoding") };
+			return new Response("ok", { headers: { "content-type": "application/x-git-upload-pack-result" } });
+		}) as typeof fetch;
+		const gzipped = await new Response(new Blob(["0032want abc\n"]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+		const request = new Request("https://worker.example/runner/github/me/source.git/git-upload-pack", { method: "POST", headers: { "content-encoding": "gzip" }, body: gzipped });
+		const response = await proxyGit(request, gitRoute("me/source.git/git-upload-pack")!, "ghs_app", echo);
+		expect(response.status).toBe(200);
+		expect(received).toEqual({ body: "0032want abc\n", encoding: null });
 	});
 
 	it("answers nothing without the secret prefix", async () => {

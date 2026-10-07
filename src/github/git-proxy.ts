@@ -10,8 +10,8 @@
 /** The only branches the agent may push. */
 export const AGENT_BRANCH_PREFIX = "refs/heads/pi/";
 
-/** A push larger than this is refused (the request is held in memory to be checked). */
-export const MAX_PUSH_BYTES = 64 * 1024 * 1024;
+/** A push larger than this is refused: it is held in memory to be checked (twice over, briefly, as it is joined). */
+export const MAX_PUSH_BYTES = 32 * 1024 * 1024;
 
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const SERVICES = new Set(["git-upload-pack", "git-receive-pack"]);
