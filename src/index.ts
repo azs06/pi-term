@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
+import { gitRoute, proxyGit } from "./github/git-proxy.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
@@ -29,7 +30,13 @@ export interface Env {
 	ACCESS_AUD?: string;
 	/** Bearer token for clients until Access is configured. */
 	PI_TERM_TOKEN?: string;
+	/** The GitHub App the agent works on GitHub as (docs/github-app.md): its Client ID and PKCS#8 private key. */
+	GITHUB_APP_CLIENT_ID?: string;
+	GITHUB_APP_PRIVATE_KEY?: string;
 }
+
+/** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
+type GitHubLender = { githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> };
 
 /** Empty SQLite-backed object that tests use to open storage inside a real DO. */
 export class StorageProbeDO extends DurableObject<Env> {}
@@ -38,7 +45,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/file", "/git"]);
+const AGENT_PATHS = new Set(["/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/file", "/git", "/github"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -48,6 +55,18 @@ export default {
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
 		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/")) return agent();
+
+		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
+		// runner's credential and lends the App's token, which stays here.
+		if (url.pathname.startsWith("/runner/github/")) {
+			const route = gitRoute(url.pathname.slice("/runner/github/".length));
+			if (route === undefined) return new Response("pi-term: not a GitHub repository path\n", { status: 404 });
+			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as GitHubLender;
+			const lent = await stub.githubToken(url.searchParams.get("runner") ?? "", runnerToken ?? "");
+			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
+			return proxyGit(request, route, lent.token);
+		}
 
 		// A file the user made public: anyone with the link (Access bypasses /s).
 		if (url.pathname.startsWith("/s/")) {

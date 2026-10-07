@@ -30,6 +30,8 @@ import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, p
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { githubExtension } from "./github/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 
@@ -216,7 +218,7 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
-	start(options: { token: string; home: string }): Promise<void>;
+	start(options: { token: string; home: string; author?: GitIdentity }): Promise<void>;
 	touch(): Promise<void>;
 };
 
@@ -227,6 +229,8 @@ export type AgentDeps = {
 	cloud?: CloudMachine;
 	notes?: NotesHub;
 	web?: WebAccess;
+	/** The GitHub App; tests supply one with a fake GitHub. */
+	github?: GitHubApp;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -271,6 +275,8 @@ export class AgentDO extends DurableObject<Env> {
 	private memory!: Memory;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
+	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
+	private github: GitHubApp | undefined;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
@@ -290,7 +296,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github } = createAgentDeps(env);
+			this.github = github ?? gitHubAppFrom(env);
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
@@ -322,6 +329,8 @@ export class AgentDO extends DurableObject<Env> {
 					},
 				),
 			);
+			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
+			if (this.github !== undefined) registry.install(githubExtension(() => this.github));
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
@@ -434,6 +443,11 @@ export class AgentDO extends DurableObject<Env> {
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
 				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos });
 			}
+			if (request.method === "GET" && url.pathname === "/github") {
+				// Checks the GitHub App setup: which account it is installed on and how many repos it reaches.
+				if (this.github === undefined) return Response.json({ configured: false });
+				return Response.json({ configured: true, ...(await this.github.status()) });
+			}
 			if (request.method === "GET" && url.pathname === "/file") {
 				// The Mac when it is connected, else the cloud machine if it is running; neither is started for this.
 				const runnerId = [DEFAULT_RUNNER, CLOUD_RUNNER].find((id) => this.link(id)?.alive);
@@ -447,6 +461,20 @@ export class AgentDO extends DurableObject<Env> {
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
+		}
+	}
+
+	/**
+	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
+	 * runner with a valid credential gets it; the token goes no further than the Worker.
+	 */
+	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
+		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
+		try {
+			return { token: await this.github.installationToken() };
+		} catch (error) {
+			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
 	}
 
@@ -649,7 +677,8 @@ export class AgentDO extends DurableObject<Env> {
 			const token = await this.tokens.mint(CLOUD_RUNNER);
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
 			const home = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
-			await cloud.start({ token, home });
+			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
+			await cloud.start({ token, home, author: this.ctx.storage.kv.get<GitIdentity>("git-identity") });
 		} catch (error) {
 			console.error(`cloud machine did not start: ${String(error)}`);
 			return;
@@ -755,7 +784,7 @@ export class AgentDO extends DurableObject<Env> {
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home }) => box().start({ agent, token, url: PUBLIC_URL, home }),
+			start: ({ token, home, author }) => box().start({ agent, token, url: PUBLIC_URL, home, author }),
 			touch: () => box().touch(),
 		};
 	}

@@ -157,6 +157,8 @@ parser split off, so tool output must redact tokens (the build will pass them on
 2. **Notes sync:** Artifacts binding, token minting, cloud-side commit/push, runner-side commit/push/pull, author
    identity in the hello, conflict reporting.
 3. **GitHub coding:** GitHub App key secret and installation tokens, clone into the box, branch-only pushes, pull requests.
+   Built as a git forwarder in every runner plus a Worker proxy that adds the token and allows only `pi/` branches
+   (no HTTPS interception needed, and the Mac uses the same path); see [github-app.md](github-app.md).
 4. **Polish:** the web app and `pt` show which machine a run used; README.
 
 ## Answered

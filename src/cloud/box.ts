@@ -46,6 +46,8 @@ export type BoxStart = {
 	readonly url: string;
 	/** The Mac's home path, so paths mean the same file on both machines. */
 	readonly home: string;
+	/** The user's git identity, for commits the agent makes on the machine (the Mac's, from its hello). */
+	readonly author?: { readonly name: string; readonly email: string };
 };
 
 /**
@@ -78,6 +80,12 @@ export class Box extends DurableObject<Env> {
 				PI_TERM_RUNNER_TOKEN: options.token,
 				PI_TERM_RELAY: "",
 				PI_TERM_HOSTNAME: CLOUD_RUNNER,
+				...(options.author && {
+					GIT_AUTHOR_NAME: options.author.name,
+					GIT_AUTHOR_EMAIL: options.author.email,
+					GIT_COMMITTER_NAME: options.author.name,
+					GIT_COMMITTER_EMAIL: options.author.email,
+				}),
 			},
 		} as ContainerStartupOptions);
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);

@@ -1,8 +1,9 @@
 # Setting up GitHub access for the agent
 
-The agent can work on your GitHub repos, including from the cloud machine while the Mac is asleep (phase 3 of
-[cloud-sandbox.md](cloud-sandbox.md)). It clones a repo, works on a branch, pushes that branch, and opens a pull request
-for you to review. It never pushes your default branch.
+The agent can work on your GitHub repos, on the Mac or on the cloud machine while the Mac is asleep (phase 3 of
+[cloud-sandbox.md](cloud-sandbox.md)). It clones a repo, works on a branch named `pi/<topic>`, pushes that branch, and
+opens a pull request for you to review. It can push no other branch: not your default branch, not your own branches,
+not tags.
 
 It does this as a **GitHub App** that you create and install on your account, not with a personal access token:
 
@@ -83,21 +84,25 @@ npx wrangler secret list
 - **Remove it for good:** uninstall the App there, then delete it under **Developer settings** → **GitHub Apps**, and run
   `npx wrangler secret delete GITHUB_APP_PRIVATE_KEY` and `npx wrangler secret delete GITHUB_APP_CLIENT_ID`.
 
-## How your default branch stays safe
+## How your branches stay safe
 
-No GitHub permission can mean "push to any branch except main", for an App or a token. Account-wide rulesets that could
+No GitHub permission can mean "push only these branches", for an App or a token. Account-wide rulesets that could
 enforce it exist only for organizations; on a personal account they are set per repository, so repos created later
-wouldn't be covered. pi-term enforces it itself:
+wouldn't be covered. pi-term enforces it itself, and the token never leaves the Worker:
 
-- **The cloud machine never holds a token.** Its HTTPS traffic to GitHub goes through the Worker, which adds a token to
-  each request.
-- **The Worker refuses any push that updates a repo's default branch.** This covers every repo, including future ones.
+- **No machine holds a token.** The runner (on the Mac and on the cloud machine) listens on `127.0.0.1` and points git
+  in the agent's shell at it, so `https://github.com/…` (and `git@github.com:…`) URLs go there. It forwards each request
+  to the Worker with the runner's own credential. The Worker adds an hour-long installation token and passes the request
+  on to github.com. Each request must carry a random path prefix that only the agent's environment knows, so other
+  local programs can't use the port.
+- **The Worker reads every push before passing it on.** If any branch in it is outside `pi/`, nothing reaches GitHub,
+  and git prints `[remote rejected] main -> main (pi-term pushes only branches named pi/<topic>)`. This covers every
+  repo, including future ones. Pushes over 64 MB are refused (the Worker holds a push in memory to check it).
+- **API access goes through two tools that run in the Worker:** `github_pr` opens a pull request from a `pi/` branch,
+  and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change settings.
 
-This depends on the container trusting the certificate Cloudflare uses to intercept its HTTPS, which phase 3 checks
-first. If that doesn't work, the fallback is:
-- pass an hour-long token to each git command through its environment, the same way notes sync does, so it's never on
-  disk or in a command line;
-- add a ruleset to each existing repo with a script that protects the default branch.
+Commits keep your name, as on the Mac: on the cloud machine they use the git identity your Mac reports. The push and the
+pull request show as the App.
 
 ## Optional: protect a repo with a ruleset anyway
 

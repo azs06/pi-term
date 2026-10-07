@@ -71,7 +71,7 @@ The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on
 - Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`.
 - A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
 - Notes sync follows these rules too: a protected path inside `~/notes` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a notes folder the agent may not write is not synced on that machine.
-- Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login.
+- Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login; GitHub goes through the pi-term App instead (pi/ branches only).
 
 The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
 
@@ -83,7 +83,7 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - Every tool result notes where it ran ("Ran on the cloud machine.").
 - It lays out the same home path as the Mac, and grants only `~/notes` and `~/cloud`. Commands run as an unprivileged user, so they cannot read the runner's credentials. Files outside `~/notes` stay on the cloud machine.
 - `~/notes` is synced on every machine through an Artifacts repo (`notes` in namespace `pi-term`): the runner commits changes as you (your git name and email, plain messages), merges the other side (never forcing; a conflict leaves both versions between markers and the agent tells you), and pushes. Its git data lives in the runner's protected state folder, not `~/notes/.git`.
-- Coding on GitHub repos from the cloud machine needs a GitHub App you create and install: [docs/github-app.md](docs/github-app.md).
+- Coding on GitHub repos needs a GitHub App you create and install: [docs/github-app.md](docs/github-app.md). git in the agent's shell reaches GitHub through the runner and the Worker (`src/github/`, `runner/git-proxy.ts`), which add the App's token and allow pushes only to `pi/` branches; `github_pr` opens pull requests and `github_api` reads the API.
 - Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running. Before stopping it, the Box has the machine push its notes and waits for confirmation, asking again each minute up to 5 times; if it never confirms, the machine is stopped and the agent tells you notes may be lost.
 - In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
