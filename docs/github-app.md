@@ -21,6 +21,8 @@ It does this as a **GitHub App** that you create and install on your account, no
    **GitHub Apps** → **New GitHub App**.
 2. **GitHub App name:** `pi-term-<your username>`. Names are unique across GitHub, so plain `pi-term` is likely taken.
 3. **Homepage URL:** your repo, e.g. `https://github.com/<you>/pi-term`. GitHub requires one; nothing uses it.
+   **Callback URL**, **Setup URL**, **Request user authorization (OAuth) during installation**, and **Enable Device
+   Flow:** leave empty or unticked. They are for apps that act as a signed-in user; this one acts only as itself.
 4. **Webhook:** untick **Active**. (Leave the URL empty.)
 5. **Permissions** → **Repository permissions:**
 
