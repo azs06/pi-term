@@ -61,10 +61,16 @@ it("reports the repos in the agent's folders on the connected machine, each once
 	socket.addEventListener("message", (event) => {
 		const frame = JSON.parse(event.data as string) as CallFrame;
 		if (frame.type !== "call" || frame.method !== "exec") return;
-		const command = (frame.args as string[])[0];
+		const [command, options] = frame.args as [string, { cwd?: string }];
 		commands.push(command);
+		// Like the real runner: a command must start in a granted folder, never the home folder.
+		const where = options?.cwd ?? frame.cwd;
+		if (!["/Users/test/notes", "/Users/test/code/pi-term", "/Users/test/code/pi-term/docs"].includes(where)) {
+			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { kind: "exec", code: "spawn_error", message: `not granted: ${where}` } }));
+			return;
+		}
 		// ~/notes is not a repo; both code folders are in the same one.
-		const inRepo = command.includes("/Users/test/code/pi-term");
+		const inRepo = where.startsWith("/Users/test/code/pi-term");
 		if (inRepo) socket.send(JSON.stringify({ type: "output", id: frame.id, text: STATUS }));
 		socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: inRepo ? 0 : 1 } }));
 	});

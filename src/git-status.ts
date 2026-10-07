@@ -57,8 +57,6 @@ export function parseStatus(text: string, path: string): RepoStatus {
 	return { path, branch: branch === "(detached)" ? undefined : branch, upstream, ahead, behind, changes, more };
 }
 
-const quote = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
-
 /**
  * The status of every repo the folders lie in (each repo once). A folder that is not in a repo, is missing, or cannot
  * be read is left out.
@@ -74,10 +72,12 @@ export async function repoStatuses(
 	const repos: RepoStatus[] = [];
 	for (const folder of folders.slice(0, 32)) {
 		let output = "";
-		const command = `cd ${quote(absolute(folder.path))} 2>/dev/null && top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
+		const command = `top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
 		const result = await env.exec(
 			command,
 			{
+				// The runner runs commands only from a granted folder, so each starts in its own.
+				cwd: absolute(folder.path),
 				timeout: 10,
 				onOutput: (text) => {
 					if (output.length < 256 * 1024) output += text;
