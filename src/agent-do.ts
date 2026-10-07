@@ -21,6 +21,7 @@ import { ClientHub, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -423,6 +424,15 @@ export class AgentDO extends DurableObject<Env> {
 				const stats = this.memory.viewStats();
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
+			}
+			if (request.method === "GET" && url.pathname === "/git") {
+				// The repos in the agent's folders on the machine it would use now; neither machine is started for this.
+				const runnerId = [DEFAULT_RUNNER, CLOUD_RUNNER].find((id) => this.link(id)?.alive);
+				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
+				if (runnerId === undefined || hello === undefined) return Response.json({ machine: null, repos: [] });
+				const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
+				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
+				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos });
 			}
 			if (request.method === "GET" && url.pathname === "/file") {
 				// The Mac when it is connected, else the cloud machine if it is running; neither is started for this.

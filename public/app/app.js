@@ -90,6 +90,7 @@ function connect() {
 		backoff = 500;
 		for (const message of outbox.values()) socket.send(JSON.stringify(message));
 		render();
+		refreshGitSoon();
 	});
 	socket.addEventListener("message", (event) => {
 		const message = JSON.parse(event.data);
@@ -97,6 +98,16 @@ function connect() {
 		if (message.type === "error" && message.requestId) outbox.delete(message.requestId);
 		state = reduce(state, message);
 		scheduleRender();
+		// The agent may have changed its repos: after a run, a file write, or a command.
+		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)))) {
+			refreshGitSoon();
+		}
+		// A machine came online or went away: its repos appear or go.
+		if (message.type === "runners") {
+			const online = (message.runners ?? []).filter((r) => r.online).map((r) => r.runnerId).join(",");
+			if (online !== gitMachines) refreshGitSoon();
+			gitMachines = online;
+		}
 	});
 	socket.addEventListener("close", () => {
 		const wasConnected = connected;
@@ -461,11 +472,85 @@ function render() {
 
 setInterval(renderNotices, 5000);
 
+/* ---------- Git bar ---------- */
+
+/** Tools whose end may have changed a repo. */
+const GIT_TOOLS = new Set(["bash", "write", "edit"]);
+const gitBar = document.getElementById("git");
+let gitTimer;
+let gitLoading = false;
+/** The online runners when the bar was last refreshed for them. */
+let gitMachines = "";
+/** Which repos' file lists are open, kept across refreshes. */
+const gitOpen = new Set();
+
+function refreshGitSoon() {
+	clearTimeout(gitTimer);
+	gitTimer = setTimeout(refreshGit, 800);
+}
+
+async function refreshGit() {
+	if (gitLoading || document.visibilityState !== "visible") return;
+	gitLoading = true;
+	try {
+		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+		const response = await fetch("/git", { headers });
+		if (response.ok) renderGit(await response.json());
+	} catch {
+		// Offline: the bar keeps its last state.
+	} finally {
+		gitLoading = false;
+	}
+}
+
+function renderGit({ machine, repos }) {
+	gitBar.hidden = !repos?.length;
+	if (gitBar.hidden) return gitBar.replaceChildren();
+	gitBar.replaceChildren(
+		...repos.map((repo) => {
+			const details = document.createElement("details");
+			details.className = "git-repo";
+			details.open = gitOpen.has(repo.path);
+			details.addEventListener("toggle", () => (details.open ? gitOpen.add(repo.path) : gitOpen.delete(repo.path)));
+			const summary = document.createElement("summary");
+			summary.title = `${repo.path} on ${machine}`;
+			const span = (className, text) => {
+				const el = document.createElement("span");
+				el.className = className;
+				el.textContent = text;
+				return el;
+			};
+			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
+			const count = repo.changes.length + (repo.more ? "+" : "");
+			summary.append(
+				span("git-name", `⎇ ${repo.path.split("/").at(-1)}`),
+				span("git-branch", repo.branch ?? "detached"),
+				...(sync ? [span("git-sync", sync)] : []),
+				span(repo.changes.length ? "git-dirty" : "git-clean", repo.changes.length ? `${count} changed` : "clean"),
+			);
+			details.append(summary);
+			if (repo.changes.length) {
+				const list = document.createElement("ul");
+				list.className = "git-files";
+				for (const change of repo.changes) {
+					const li = document.createElement("li");
+					li.append(span("code", change.code), span("file", change.path));
+					list.append(li);
+				}
+				if (repo.more) list.append(Object.assign(document.createElement("li"), { textContent: "… more not shown" }));
+				details.append(list);
+			}
+			return details;
+		}),
+	);
+}
+
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
 function refreshStatus() {
 	if (connected && document.visibilityState === "visible") socket.send(JSON.stringify({ type: "status" }));
 }
 setInterval(refreshStatus, 30000);
 document.addEventListener("visibilitychange", refreshStatus);
+document.addEventListener("visibilitychange", refreshGitSoon);
 
 start();
