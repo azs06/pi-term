@@ -8,12 +8,14 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type Conversation,
+	type ConversationId,
 	createRegistry,
 	defineExtension,
 	Harness,
 	hook,
 	LiveDoc,
 	type ModelRef,
+	ROOT_CONVERSATION_ID,
 	section,
 	ToolTask,
 	watchEvents,
@@ -158,7 +160,7 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
  */
 function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
-	pinned: () => string | undefined,
+	pinned: (conversationId: ConversationId) => string | undefined,
 	takeNotices: () => string[],
 ) {
 	return defineExtension({
@@ -166,8 +168,8 @@ function machineExtension(
 		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER)))],
 		hooks: [
 			hook(ToolTask, {
-				afterTool(call, result) {
-					const runnerId = pinned();
+				afterTool(call, result, api) {
+					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 					const notices = takeNotices().map((message) => ({ severity: "warn" as const, code: "notes", message }));
@@ -208,6 +210,10 @@ function accessText(access: RunnerHello["access"]): string {
 
 /** The machine a run's tools use, and the run (its first input) it was chosen for. */
 type Pin = { readonly runnerId: string; readonly run: number | undefined };
+
+/** Where a conversation's pin is kept; the root's key predates other conversations. */
+const PIN_PREFIX = "pinned-runner";
+const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
 
 /** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
 export type NotesHub = { credentials(): Promise<{ remote: string; token: string; expiresAt: string }> };
@@ -336,8 +342,8 @@ export class AgentDO extends DurableObject<Env> {
 	private registry: MutableModels | undefined;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
-	/** The machine choice in progress, so parallel tool calls of one round share it. */
-	private pinning: Promise<string> | undefined;
+	/** The machine choice in progress per conversation, so parallel tool calls of one round share it. */
+	private readonly pinning = new Map<ConversationId, Promise<string>>();
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes flushes waiting for the cloud machine's answer, by id. */
@@ -396,7 +402,7 @@ export class AgentDO extends DurableObject<Env> {
 			registry.install(
 				machineExtension(
 					(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
-					() => ctx.storage.kv.get<Pin>("pinned-runner")?.runnerId,
+					(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
 					() => {
 						const notices = ctx.storage.kv.get<string[]>("notes-notices") ?? [];
 						if (notices.length > 0) ctx.storage.kv.delete("notes-notices");
@@ -415,12 +421,12 @@ export class AgentDO extends DurableObject<Env> {
 					settings: { compaction: { enabled: false } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
-					env: ({ cwd }) => {
+					env: ({ conversationId, cwd }) => {
 						const helloOf = (runnerId: string) => this.link(runnerId)?.hello ?? ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
 						const known = helloOf(DEFAULT_RUNNER) ?? helloOf(CLOUD_RUNNER);
 						const guess = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
 						return new DeferredExecutionEnv(guess, async (signal) => {
-							const runnerId = await this.machineFor(signal);
+							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
 							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
@@ -742,25 +748,27 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * The machine this run's tools use: chosen at the run's first tool call (the Mac when it is reachable, else the cloud
 	 * machine, started on demand) and kept for the rest of the run, so a run never hops machines mid-task. The pin names
-	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run.
+	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run. Each conversation
+	 * has its own pin: a side conversation's run must not move the main chat's.
 	 */
-	private async machineFor(signal: AbortSignal | undefined): Promise<string> {
-		const run = await this.currentRun();
-		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
+	private async machineFor(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
+		const run = await this.currentRun(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) void this.cloud?.touch().catch(() => {});
 			return pin.runnerId;
 		}
-		this.pinning ??= this.choose(run, signal).finally(() => {
-			this.pinning = undefined;
-		});
-		return this.pinning;
+		const pending = this.pinning.get(conversationId);
+		if (pending !== undefined) return pending;
+		const choice = this.choose(conversationId, run, signal).finally(() => this.pinning.delete(conversationId));
+		this.pinning.set(conversationId, choice);
+		return choice;
 	}
 
-	private async choose(run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
+	private async choose(conversationId: ConversationId, run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
 		const useCloud = this.cloud !== undefined && !this.link(DEFAULT_RUNNER)?.alive;
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
-		this.ctx.storage.kv.put("pinned-runner", { runnerId, run } satisfies Pin);
+		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
 		if (useCloud) await this.startCloud(signal);
 		return runnerId;
 	}
@@ -888,9 +896,9 @@ export class AgentDO extends DurableObject<Env> {
 		}));
 	}
 
-	/** The active run of the conversation, by its first input; undefined between runs. */
-	private async currentRun(): Promise<number | undefined> {
-		const live = await this.harness.snapshot(LiveDoc, this.root.id, context);
+	/** The active run of a conversation, by its first input; undefined between runs. */
+	private async currentRun(conversationId: ConversationId): Promise<number | undefined> {
+		const live = await this.harness.snapshot(LiveDoc, conversationId, context);
 		return live?.run?.inputs[0] as number | undefined;
 	}
 
@@ -998,10 +1006,14 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** Whether a run is using the cloud machine; the Box asks before stopping it for idleness. */
+	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
 	async cloudBusy(): Promise<boolean> {
-		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
-		return pin?.runnerId === CLOUD_RUNNER && pin.run !== undefined && pin.run === (await this.currentRun());
+		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
+			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
+			const conversationId = (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : key.slice(PIN_PREFIX.length + 1)) as ConversationId;
+			if (pin.run === (await this.currentRun(conversationId))) return true;
+		}
+		return false;
 	}
 
 	/** The Box container behind the cloud machine, when this deployment has one. */
@@ -1065,6 +1077,15 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async keepAlive(): Promise<void> {
-		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+		await this.alarmBy(Date.now());
+	}
+
+	/**
+	 * Make the alarm fire by `at`. The object has one alarm for keep-alive and scheduled jobs alike, so an earlier one
+	 * already set is kept, and a later one is brought forward (never pushed back).
+	 */
+	private async alarmBy(at: number): Promise<void> {
+		const current = await this.ctx.storage.getAlarm();
+		if (current === null || current > at) await this.ctx.storage.setAlarm(at);
 	}
 }
