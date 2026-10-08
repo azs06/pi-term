@@ -23,10 +23,25 @@ export type RunnerStatus = {
 	readonly models: readonly string[];
 };
 
+/** A model offered in the app's picker. */
+export type ModelChoice = {
+	/** `provider/modelId`. */
+	readonly value: string;
+	readonly label: string;
+	/** Runs through the Mac's own login (a ChatGPT subscription), with a fallback while it sleeps. */
+	readonly viaMac: boolean;
+};
+
 export type ServerToClient =
-	| { readonly type: "snapshot"; readonly snapshot: AgentEvent & { type: "snapshot" }; readonly truncated: number; readonly runners: readonly RunnerStatus[] }
+	| {
+			readonly type: "snapshot";
+			readonly snapshot: AgentEvent & { type: "snapshot" };
+			readonly truncated: number;
+			readonly runners: readonly RunnerStatus[];
+			readonly choices: readonly ModelChoice[];
+	  }
 	| { readonly type: "events"; readonly events: readonly AgentEvent[] }
-	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[] }
+	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
 	| { readonly type: "ack"; readonly requestId?: string; readonly submissionId?: number }
 	| { readonly type: "error"; readonly requestId?: string; readonly message: string }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
@@ -71,6 +86,7 @@ export class ClientHub {
 		private readonly harness: () => Harness,
 		private readonly conversation: () => Conversation,
 		private readonly runners: () => RunnerStatus[],
+		private readonly choices: () => ModelChoice[] = () => [],
 	) {}
 
 	accept(request: Request): Response {
@@ -100,7 +116,8 @@ export class ClientHub {
 
 	broadcastRunners(): void {
 		const runners = this.runners();
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "runners", runners });
+		const choices = this.choices();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "runners", runners, choices });
 	}
 
 	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
@@ -123,7 +140,7 @@ export class ClientHub {
 				await this.afterSubmit(message.text);
 				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
 			}
-			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners() });
+			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners(), choices: this.choices() });
 			if (message.type === "abort") {
 				await conversation.abort(context);
 				return send(socket, { type: "ack" });
@@ -158,14 +175,14 @@ export class ClientHub {
 			const stream = await watchEvents(this.harness(), this.conversation().id, context);
 			this.streams.set(socket, stream);
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners() });
+			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners(), choices: this.choices() });
 			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");
 				if (restart >= 0) {
 					const fitted = fitSnapshot(events[restart] as AgentEvent & { type: "snapshot" });
-					send(socket, { type: "snapshot", snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners() });
+					send(socket, { type: "snapshot", snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices() });
 				}
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0) send(socket, { type: "events", events: rest });

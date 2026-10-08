@@ -15,6 +15,7 @@
  *   agent: any,
  *   usage: any,
  *   runners: Runner[],
+ *   choices: { value: string, label: string, viaMac: boolean }[],
  *   truncated: number,
  *   notices: { level: "info" | "error", text: string, at: number }[],
  * }} State
@@ -22,7 +23,7 @@
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], truncated: 0, notices: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], truncated: 0, notices: [] };
 }
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
@@ -93,12 +94,14 @@ export function reduce(state, message) {
 		next.agent = s.agent ?? {};
 		next.usage = s.usage ?? next.usage;
 		next.runners = message.runners ?? [];
+		next.choices = message.choices ?? state.choices;
 		next.truncated = message.truncated ?? 0;
 		next.notices = state.notices;
 		return Object.assign(state, next);
 	}
 	if (message.type === "runners") {
 		state.runners = message.runners;
+		if (message.choices) state.choices = message.choices;
 		return state;
 	}
 	if (message.type === "error") {
