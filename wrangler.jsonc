@@ -27,6 +27,9 @@
 	],
 	"vars": {
 		"PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev",
+		// Scheduled jobs: times are in this zone, and all jobs together spend at most this much a day (src/jobs/).
+		"TIMEZONE": "Asia/Dhaka",
+		"JOBS_DAILY_CAP_USD": "0.25",
 		// Repos with GitHub Actions whose CI you checked (owner/name, comma-separated): only these take the agent's pushes.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
 		// agent's branches or PRs (main-branch deploys, releases, manual runs); the last four do, with a read-only token

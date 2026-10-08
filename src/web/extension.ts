@@ -35,7 +35,7 @@ const FetchParameters = Type.Object({
 });
 
 /** Marks text as coming from outside; an embedded closing tag cannot end the frame early. */
-function framed(source: string, body: string): string {
+export function framed(source: string, body: string): string {
 	const safe = body.replaceAll("</web_content>", "</web_content_>");
 	return `<web_content source="${source.replaceAll('"', "%22")}">\n${safe}\n</web_content>\n${UNTRUSTED}`;
 }

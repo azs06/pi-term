@@ -205,6 +205,7 @@ export function transcript(state) {
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
+		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering);
 	for (const tool of state.tools.values()) {

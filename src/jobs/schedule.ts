@@ -1,0 +1,115 @@
+/**
+ * When scheduled jobs run: every N minutes, or daily at a local time on chosen weekdays. Times are wall-clock in the
+ * deployment's time zone (wrangler var TIMEZONE), turned into UTC instants with Intl, so a DST change shifts nothing.
+ */
+
+/** Every `every` minutes from the last run, or daily at `daily` ("HH:MM") on `days` (0 = Sunday; absent: every day). */
+export type Schedule = { readonly every: number } | { readonly daily: string; readonly days?: readonly number[] };
+
+/** The shortest interval for a job whose gate keeps most runs from calling a model, and for one without a gate. */
+export const MIN_GATED_MINUTES = 15;
+export const MIN_UNGATED_MINUTES = 60;
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+type Local = { readonly year: number; readonly month: number; readonly day: number; readonly hour: number; readonly minute: number };
+
+function localParts(at: number, timeZone: string): Local {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		hourCycle: "h23",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit",
+	}).formatToParts(at);
+	const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+	return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute") };
+}
+
+/** How far the zone's wall clock is ahead of UTC at `at` (zone offsets are whole minutes). */
+function offsetMs(at: number, timeZone: string): number {
+	const local = localParts(at, timeZone);
+	return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute) - Math.floor(at / 60_000) * 60_000;
+}
+
+/** The UTC instant of a wall-clock time in the zone: in a DST overlap the earlier one; in a gap, just after it. */
+export function zonedTime(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
+	const asUtc = Date.UTC(year, month - 1, day, hour, minute);
+	const first = asUtc - offsetMs(asUtc, timeZone);
+	const candidates = [first, asUtc - offsetMs(first, timeZone)];
+	const exact = candidates.filter((at) => {
+		const local = localParts(at, timeZone);
+		return local.year === year && local.month === month && local.day === day && local.hour === hour && local.minute === minute;
+	});
+	return exact.length > 0 ? Math.min(...exact) : Math.max(...candidates);
+}
+
+/** The zone's calendar day of `at`, as YYYY-MM-DD: the key of a day's spend. */
+export function localDay(at: number, timeZone: string): string {
+	const { year, month, day } = localParts(at, timeZone);
+	return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** `at` as the zone's wall clock, for messages: "2026-10-10 09:00". */
+export function localTime(at: number, timeZone: string): string {
+	const { hour, minute } = localParts(at, timeZone);
+	return `${localDay(at, timeZone)} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+/** The start of the zone's next calendar day after `at`. */
+export function nextMidnight(at: number, timeZone: string): number {
+	const { year, month, day } = localParts(at, timeZone);
+	const next = new Date(Date.UTC(year, month - 1, day + 1));
+	return zonedTime(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 0, 0, timeZone);
+}
+
+function parseTime(daily: string): { hour: number; minute: number } | undefined {
+	const match = daily.match(/^(\d{1,2}):(\d{2})$/);
+	if (match === null) return undefined;
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	return hour < 24 && minute < 60 ? { hour, minute } : undefined;
+}
+
+/** The first run strictly after `after`. */
+export function nextRun(schedule: Schedule, after: number, timeZone: string): number {
+	if ("every" in schedule) return after + schedule.every * 60_000;
+	const time = parseTime(schedule.daily);
+	if (time === undefined) throw new Error(`bad time ${schedule.daily}`);
+	const today = localParts(after, timeZone);
+	for (let offset = 0; offset <= 8; offset++) {
+		const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
+		if (schedule.days !== undefined && !schedule.days.includes(date.getUTCDay())) continue;
+		const at = zonedTime(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), time.hour, time.minute, timeZone);
+		if (at > after) return at;
+	}
+	throw new Error("no weekday selected");
+}
+
+/** Why a schedule is refused, or undefined when it is fine. */
+export function scheduleProblem(schedule: Schedule, gated: boolean): string | undefined {
+	if ("every" in schedule) {
+		const least = gated ? MIN_GATED_MINUTES : MIN_UNGATED_MINUTES;
+		if (!Number.isInteger(schedule.every) || schedule.every < least) {
+			return `every_minutes must be a whole number of at least ${least}${gated ? "" : " for a job without watch_url or watch_github"}`;
+		}
+		if (schedule.every > 7 * 24 * 60) return "every_minutes can be at most a week (10080)";
+		return undefined;
+	}
+	if (parseTime(schedule.daily) === undefined) return 'daily_at must be a 24-hour time like "09:00"';
+	if (schedule.days !== undefined) {
+		if (schedule.days.length === 0) return "days must name at least one weekday";
+		if (schedule.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) return "days are 0 (Sunday) to 6 (Saturday)";
+	}
+	return undefined;
+}
+
+/** "every 30 min" or "daily at 09:00 (Mon, Tue)". */
+export function describeSchedule(schedule: Schedule): string {
+	if ("every" in schedule) return schedule.every % 60 === 0 ? `every ${schedule.every / 60} h` : `every ${schedule.every} min`;
+	const days = schedule.days === undefined || schedule.days.length === 7 ? "" : ` (${[...schedule.days].sort().map((day) => WEEKDAYS[day]).join(", ")})`;
+	return `daily at ${schedule.daily}${days}`;
+}

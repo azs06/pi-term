@@ -37,6 +37,10 @@ export interface Env {
 	GITHUB_APP_PRIVATE_KEY?: string;
 	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
 	GITHUB_CI_REPOS?: string;
+	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */
+	TIMEZONE?: string;
+	/** What all scheduled jobs together may spend a day, in US dollars. Default 0.25. */
+	JOBS_DAILY_CAP_USD?: string;
 }
 
 /** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
@@ -49,7 +53,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/git", "/github"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/git", "/github"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -82,13 +86,14 @@ export default {
 
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
-		const isData = AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/");
+		const isData =
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname.startsWith("/jobs/");
 		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
-		if (AGENT_PATHS.has(url.pathname)) return agent();
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/")) return agent();
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
 			if (route === undefined || env.FILES === undefined) return new Response("not found", { status: 404 });
