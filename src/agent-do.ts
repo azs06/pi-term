@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
@@ -19,6 +18,7 @@ import {
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { claudeProvider } from "./claude-models.ts";
 import { ClientHub, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
@@ -274,7 +274,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	});
 	models.setProvider(deepseekProvider());
 	// Claude with the user's API key (Worker secret), billed to their Anthropic credit; offered only once the key is set.
-	if (env.ANTHROPIC_API_KEY) models.setProvider(anthropicProvider());
+	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider());
 	return { models, model: DEFAULT_MODEL, fallback: env.ANTHROPIC_API_KEY ? CLAUDE_FALLBACK_MODEL : FALLBACK_MODEL };
 };
 
