@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
+import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type Conversation,
@@ -53,7 +54,9 @@ const runnerTag = (runnerId: string) => `runner:${runnerId}`;
  * transcripts and reasoning signatures look the same as when pi talks to it directly.
  */
 const RELAYED_PROVIDERS = [
-	// ChatGPT subscription: the OAuth tokens never leave the Mac.
+	// ChatGPT subscription ("Sign in with ChatGPT" in pi's /login openai): the OAuth tokens never leave the Mac.
+	{ providerId: "openai", name: "OpenAI (via your Mac)", models: Object.values(OPENAI_MODELS) },
+	// pi's older ChatGPT login, which "Sign in with ChatGPT" supersedes; still relayed if the Mac has it.
 	{ providerId: "openai-codex", name: "OpenAI Codex (via your Mac)", models: Object.values(OPENAI_CODEX_MODELS) },
 	{ providerId: "zai", name: "Z.ai (via your Mac)", models: Object.values(ZAI_MODELS) },
 ];
