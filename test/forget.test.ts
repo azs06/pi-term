@@ -123,3 +123,32 @@ it("replaces a summary line and refuses what is not a line", async () => {
 	expect((await post(stub, "/memory/correct", { id: 1, n: 2, text: "x" })).body.error).toContain("not a line");
 	expect((await post(stub, "/memory/forget", { id: 0, n: 99 })).body.error).toContain("memory holds messages");
 });
+
+it("keeps summarizing after forgetting a message under a coarse line", async () => {
+	const compactor = fauxProvider({ provider: `forget-c-${++compactorCount}`, models: [{ id: "c" }] });
+	// A small view budget folds older messages into coarse lines (levels 2 and up), as in a long-lived chat.
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(main.provider);
+		models.setProvider(compactor.provider);
+		return { models, model: { provider: "faux", modelId: "main" }, memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100, view: 120 } };
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("forget-coarse"));
+	for (let k = 0; k < 8; k++) {
+		main.setResponses([fauxAssistantMessage(`reply ${k}`)]);
+		await ask(stub, k === 2 ? SECRET : `note ${k}`);
+	}
+	const before = await settledView(stub);
+	expect(before).toMatch(/^0\+(4|8|16)\|/m); // the forgotten message sits under a coarse line
+	expect(before).toContain(SECRET);
+
+	expect((await post(stub, "/memory/forget", { id: 4, n: 1 })).body.messages).toBe(1);
+	const after = await settledView(stub); // would never settle if a coarse unbuilt line held the compactor back
+	expect(after).not.toContain(SECRET);
+
+	main.setResponses([fauxAssistantMessage("still here")]);
+	await ask(stub, "a message after the forget");
+	expect(await settledView(stub)).toContain("still here");
+	const memory = (await (await stub.fetch("https://agent/memory")).json()) as { unbuilt: number };
+	expect(memory.unbuilt).toBe(0);
+});

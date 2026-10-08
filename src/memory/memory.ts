@@ -6,7 +6,7 @@ import { entryToMessages } from "./log.ts";
 import { entryStrings, eraseEntries, FORGOTTEN } from "./erase.ts";
 import { COMPACT, SCALE } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
-import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, start, viewBefore } from "./view.ts";
+import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
 export type MemoryOptions = {
 	/** Target bytes of one summary line (spec NODE). */
@@ -368,6 +368,7 @@ export class Memory {
 		for (const i of messages) this.unbuildUp(0, i);
 		for (const text of allStrings) for (const { l, i } of this.store.nodesQuoting(text)) this.unbuildUp(l, i);
 		this.store.clearRunViews();
+		this.view = splitUnbuilt(this.view, this.store);
 		const result: ForgetResult = {
 			entries: all.length,
 			messages: messages.length,
@@ -400,6 +401,7 @@ export class Memory {
 		this.store.putNode(l, i, line);
 		this.unbuildUp(l + 1, i >> 1);
 		this.store.clearRunViews();
+		this.view = splitUnbuilt(this.view, this.store);
 		this.store.audit("correct", by, { id, n });
 		this.viewChanged();
 		this.resume();
