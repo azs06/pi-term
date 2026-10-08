@@ -28,8 +28,10 @@
 	"vars": {
 		"PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev",
 		// Repos with GitHub Actions whose CI you checked (owner/name, comma-separated): only these take the agent's pushes.
-		// See docs/github-app.md, "Repos with GitHub Actions".
-		"GITHUB_CI_REPOS": ""
+		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
+		// agent's branches or PRs (main-branch deploys, releases, manual runs); the last four do, with a read-only token
+		// and no secrets. Not listed: 11ty-starter-kit and frappe_docker (their PR workflows get a write token).
+		"GITHUB_CI_REPOS": "azs06/azs06.github.io,azs06/blog-template,azs06/copilot-bar,azs06/learning-notes,azs06/LuminaBar,azs06/my-pi,azs06/pi-menubar-app,azs06/svelte-lightbox,azs06/vibrant,azs06/staticly,azs06/staticly-evals,azs06/copilot-cowork,azs06/og-aws"
 	},
 	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],

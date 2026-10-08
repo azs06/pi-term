@@ -115,26 +115,34 @@ push to your default branch from inside CI, past pi-term's check, or send the se
 
 So **the Worker refuses pushes to any repo with active workflows until you list it.** git shows
 `[remote rejected] … runs GitHub Actions; the user must check its CI …`. Repos without workflows need nothing: the App
-can't add one. Before listing a repo, make sure of three things:
+can't add one. A repo is safe to list when either:
 
-1. **Its default branch has the ruleset below.** A ruleset with only you on the bypass list also stops pushes made by
-   CI's own token.
-2. **Workflow tokens are read-only:** repo → **Settings** → **Actions** → **General** → **Workflow permissions** →
-   **Read repository contents and packages permissions**. A workflow that asks for more in its own `permissions:` still
-   gets it, so read the workflows that run on `push` or `pull_request` for `contents: write` or similar.
-3. **No secrets reach the agent's branches.** Either the workflows that use secrets skip them (`branches-ignore: ['pi/**']`
-   under `push`, and no `pull_request` trigger), or the secrets live in an **Environment** with **Required reviewers**,
-   so a run that uses them waits for you.
+- **no workflow runs on the agent's branches or pull requests.** Look at each workflow's `on:`. `push` limited to your
+  default branch or to tags, `release`, `schedule`, and `workflow_dispatch` all run code you merged, and the agent can't
+  trigger them (it can't push tags, make releases, or start runs). `pull_request`, `pull_request_target` that checks
+  out the PR's code, and `push` without a branch filter (or one that matches `pi/…`) run the agent's code. Or:
+- **those workflows run with a read-only token and no secrets.**
+  - **Token:** repo → **Settings** → **Actions** → **General** → **Workflow permissions** must be **Read repository
+    contents and packages permissions**, and no such workflow may ask for more in its own `permissions:` (e.g.
+    `contents: write`).
+  - **Secrets:** the workflow uses no `secrets.…` other than `GITHUB_TOKEN`. Otherwise, move those secrets into an
+    **Environment** with **Required reviewers**, so a run that uses them waits for you.
 
-Then list it in `wrangler.jsonc` under `vars`, comma-separated, and deploy:
+With a write token, the agent's code could push to your default branch from inside CI. A ruleset protecting the
+default branch (below) would stop that, but rulesets need a public repo or GitHub Pro.
+
+Then list the repo in `wrangler.jsonc` under `vars`, comma-separated, and deploy:
 
 ```jsonc
 "GITHUB_CI_REPOS": "azs06/staticly,azs06/my-pi"
 ```
 
+Check again before you add a workflow, or change one's triggers or permissions, in a listed repo.
+
 ## Protect a repo with a ruleset
 
-Required for a repo with GitHub Actions (above); for others, a second layer that GitHub enforces no matter what:
+A second layer that GitHub enforces no matter what, including against CI's own token. Rulesets need a public repo or
+GitHub Pro:
 
 Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **New branch ruleset** →
 - **Enforcement status:** Active
