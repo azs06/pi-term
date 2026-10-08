@@ -25,6 +25,8 @@ export interface Env {
 	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;
+	/** The user's Anthropic API key: Claude models, and the fallback while the Mac sleeps (else DeepSeek Flash). */
+	ANTHROPIC_API_KEY?: string;
 	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */
 	ACCESS_TEAM_DOMAIN?: string;
 	ACCESS_AUD?: string;

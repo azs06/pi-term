@@ -1,6 +1,6 @@
 # pi-term
 
-An always-on personal assistant built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). The agent runs in a Cloudflare Durable Object and keeps its state in the object's SQLite. Your Mac connects to it as a **runner**: the agent's `read`/`write`/`edit`/`bash` tools execute there, and ChatGPT-subscription models (`openai-codex/*`) are relayed through the Mac's own `pi` login, so those OAuth tokens never leave it.
+An always-on personal assistant built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). The agent runs in a Cloudflare Durable Object and keeps its state in the object's SQLite. Your Mac connects to it as a **runner**: the agent's `read`/`write`/`edit`/`bash` tools execute there, and ChatGPT-subscription models (`openai/*` from pi's "Sign in with ChatGPT", or the older `openai-codex/*`) are relayed through the Mac's own `pi` login, so those OAuth tokens never leave it. The agent's default model is `openai/gpt-6.1-sol` through that relay; while the Mac is asleep (or doesn't relay the chosen model), requests go down a chain of models the Worker calls with its own keys: `anthropic/claude-sonnet-5-5` when the `ANTHROPIC_API_KEY` secret is set (Claude models, including `claude-haiku-5-5`, are then selectable too), then `deepseek/deepseek-flash`. A model that fails before any of its answer arrives (out of credit, a usage limit, an outage) hands over to the next; one that fails partway through doesn't. The chat marks where the answering model changes.
 
 ## Layout
 
@@ -119,7 +119,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /wait?submission=<id>` | Resolves when the submission settles. |
 | `GET /context` | The model context of the next request. |
 | `GET /inspect` | Unfinished tasks and submissions. |
-| `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai-codex","modelId":"gpt-6-sol"}`. |
+| `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai","modelId":"gpt-6.1-sol"}`. |
 | `GET /file?path=<path>` | An image, video, or audio file from the connected machine: the Mac, else a running cloud machine. The runner's access rules apply. Read in 4 MB slices: a `Range` request gets one slice (players seek this way), a plain request streams the whole file. |
 | `GET /files/<id>/<name>` | A file the agent shared (supports `Range`). |
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |

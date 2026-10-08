@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
+import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type Conversation,
@@ -17,6 +18,7 @@ import {
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { claudeProvider } from "./claude-models.ts";
 import { ClientHub, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
@@ -41,7 +43,15 @@ const context = BACKGROUND_CONTEXT;
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
 
-export const DEFAULT_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
+/** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
+export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
+
+/**
+ * Answer, in order, for a relayed model the Mac can't serve (asleep, or the request failed before answering), with the
+ * Worker's own keys: Claude Sonnet 5.5 when ANTHROPIC_API_KEY is set (the user's API credit), then DeepSeek Flash.
+ */
+export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
+export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
 
 /** The runner tool calls go to until conversations can pick their own. */
 export const DEFAULT_RUNNER = "mac";
@@ -53,7 +63,9 @@ const runnerTag = (runnerId: string) => `runner:${runnerId}`;
  * transcripts and reasoning signatures look the same as when pi talks to it directly.
  */
 const RELAYED_PROVIDERS = [
-	// ChatGPT subscription: the OAuth tokens never leave the Mac.
+	// ChatGPT subscription ("Sign in with ChatGPT" in pi's /login openai): the OAuth tokens never leave the Mac.
+	{ providerId: "openai", name: "OpenAI (via your Mac)", models: Object.values(OPENAI_MODELS) },
+	// pi's older ChatGPT login, which "Sign in with ChatGPT" supersedes; still relayed if the Mac has it.
 	{ providerId: "openai-codex", name: "OpenAI Codex (via your Mac)", models: Object.values(OPENAI_CODEX_MODELS) },
 	{ providerId: "zai", name: "Z.ai (via your Mac)", models: Object.values(ZAI_MODELS) },
 ];
@@ -232,6 +244,8 @@ export type AgentDeps = {
 	web?: WebAccess;
 	/** The GitHub App; tests supply one with a fake GitHub. */
 	github?: GitHubApp;
+	/** The models that answer, in order, while a relayed model can't (default: FALLBACK_MODEL alone). */
+	fallbacks?: readonly ModelRef[];
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -259,7 +273,9 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		},
 	});
 	models.setProvider(deepseekProvider());
-	return { models, model: DEFAULT_MODEL };
+	// Claude with the user's API key (Worker secret), billed to their Anthropic credit; offered only once the key is set.
+	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider());
+	return { models, model: DEFAULT_MODEL, fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL] };
 };
 
 export function setAgentDepsFactory(factory: (env: Env) => AgentDeps): void {
@@ -297,7 +313,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL] } = createAgentDeps(env);
 			this.github = github ?? gitHubAppFrom(env);
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
@@ -310,6 +326,13 @@ export class AgentDO extends DurableObject<Env> {
 							const advertised = link?.alive ? link.hello?.models : undefined;
 							return advertised?.includes(`${model.provider}/${model.id}`) ? link : undefined;
 						},
+						fallbacks: fallbacks.map((fallback) => (context, options) => {
+							const model = models.getModel(fallback.provider, fallback.modelId);
+							if (model === undefined) return undefined;
+							// The relay's placeholder key must not reach the fallback provider, which resolves its own.
+							const { apiKey: _relay, ...rest } = options ?? {};
+							return models.streamSimple(model, context as never, rest);
+						}),
 					}),
 				);
 			}

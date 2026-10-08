@@ -192,17 +192,18 @@ export function transcript(state) {
 	/** @type {any[]} */
 	const items = [];
 	const toolItems = new Map();
+	const answering = { model: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
 		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message) });
-		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false);
+		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 	}
-	if (state.live) pushAssistant(items, toolItems, state.live, "live", true);
+	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering);
 	for (const tool of state.tools.values()) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
@@ -210,7 +211,13 @@ export function transcript(state) {
 	return items;
 }
 
-function pushAssistant(items, toolItems, message, id, live) {
+function pushAssistant(items, toolItems, message, id, live, answering) {
+	// Mark where the answering model changes, e.g. to a fallback while the Mac sleeps.
+	const model = message.provider && message.model ? `${message.provider}/${message.model}` : undefined;
+	if (model !== undefined) {
+		if (answering.model !== undefined && model !== answering.model) items.push({ kind: "divider", id: `${id}:model`, text: `Now answering: ${model}` });
+		answering.model = model;
+	}
 	message.content.forEach((block, index) => {
 		if (!block) return;
 		const key = `${id}:${index}`;

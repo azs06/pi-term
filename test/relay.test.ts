@@ -90,3 +90,76 @@ it("fails a Codex request cleanly when no runner relays it", async () => {
 	expect(settled).toMatchObject({ status: "unanswered", reason: "model_error" });
 	expect(settled.detail).toContain("Mac may be asleep");
 });
+
+/** Deps with Claude and DeepSeek fakes as the ordered fallbacks; returns their handles. */
+function withFallbacks() {
+	const claude = fauxProvider({ provider: "anthropic", models: [{ id: "claude-sonnet-5-5" }] });
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(claude.provider);
+		models.setProvider(deepseek.provider);
+		return {
+			models,
+			model: { provider: "faux", modelId: "base" },
+			fallbacks: [
+				{ provider: "anthropic", modelId: "claude-sonnet-5-5" },
+				{ provider: "deepseek", modelId: "deepseek-flash" },
+			],
+		};
+	});
+	return { claude, deepseek };
+}
+
+/** Ask once on the Codex model and return the settled submission and the last assistant message. */
+async function askCodex(stub: DurableObjectStub) {
+	await post(stub, "/configure", { model: CODEX });
+	const { submissionId } = await post(stub, "/submit", { text: "hi" });
+	const settled = (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as any;
+	const messages = (await (await stub.fetch("https://agent/context")).json()) as { role: string; provider?: string; content: unknown }[];
+	return { settled, reply: messages.findLast((m) => m.role === "assistant") };
+}
+
+it("answers with Claude while no runner relays the chosen model", async () => {
+	const { claude } = withFallbacks();
+	claude.setResponses([fauxAssistantMessage("Claude, while the Mac sleeps")]);
+	const { settled, reply } = await askCodex(env.AGENT.get(env.AGENT.idFromName("relay-fallback-claude")));
+	expect(settled.status).toBe("done");
+	expect(reply?.provider).toBe("anthropic");
+	expect(JSON.stringify(reply?.content)).toContain("Claude, while the Mac sleeps");
+});
+
+it("moves on to DeepSeek when Claude fails before answering (e.g. out of credit)", async () => {
+	const { claude, deepseek } = withFallbacks();
+	claude.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "credit balance is too low" })]);
+	deepseek.setResponses([fauxAssistantMessage("DeepSeek, last in line")]);
+	const { settled, reply } = await askCodex(env.AGENT.get(env.AGENT.idFromName("relay-fallback-deepseek")));
+	expect(settled.status).toBe("done");
+	expect(reply?.provider).toBe("deepseek");
+});
+
+it("falls back when the relayed model fails before answering, but not after part of the answer", async () => {
+	const { claude } = withFallbacks();
+	claude.setResponses([fauxAssistantMessage("Claude took over")]);
+	const early = env.AGENT.get(env.AGENT.idFromName("relay-fails-early"));
+	await connectRelay(early, (frame, send) => {
+		send({ type: "model-event", id: frame.id, event: { type: "error", reason: "error", error: { ...codexMessage(""), stopReason: "error", errorMessage: "usage limit reached" } } });
+		send({ type: "result", id: frame.id, ok: true, value: null });
+	});
+	expect((await askCodex(early)).reply?.provider).toBe("anthropic");
+
+	const late = env.AGENT.get(env.AGENT.idFromName("relay-fails-late"));
+	await connectRelay(late, (frame, send) => {
+		const empty = { ...codexMessage(""), content: [] };
+		const event = (e: Record<string, unknown>) => send({ type: "model-event", id: frame.id, event: e });
+		event({ type: "start", partial: empty });
+		event({ type: "text_start", contentIndex: 0, partial: { ...empty, content: [{ type: "text", text: "" }] } });
+		event({ type: "text_delta", contentIndex: 0, delta: "Half an ans" });
+		event({ type: "error", reason: "error", error: { ...codexMessage("Half an ans"), stopReason: "error", errorMessage: "connection reset" } });
+		send({ type: "result", id: frame.id, ok: true, value: null });
+	});
+	const { settled } = await askCodex(late);
+	expect(settled).toMatchObject({ status: "unanswered", reason: "model_error" });
+	expect(settled.detail).toContain("connection reset");
+});
