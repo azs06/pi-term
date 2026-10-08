@@ -1,6 +1,6 @@
 # pi-term
 
-An always-on personal assistant built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). The agent runs in a Cloudflare Durable Object and keeps its state in the object's SQLite. Your Mac connects to it as a **runner**: the agent's `read`/`write`/`edit`/`bash` tools execute there, and ChatGPT-subscription models (`openai/*` from pi's "Sign in with ChatGPT", or the older `openai-codex/*`) are relayed through the Mac's own `pi` login, so those OAuth tokens never leave it.
+An always-on personal assistant built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). The agent runs in a Cloudflare Durable Object and keeps its state in the object's SQLite. Your Mac connects to it as a **runner**: the agent's `read`/`write`/`edit`/`bash` tools execute there, and ChatGPT-subscription models (`openai/*` from pi's "Sign in with ChatGPT", or the older `openai-codex/*`) are relayed through the Mac's own `pi` login, so those OAuth tokens never leave it. The agent's default model is `openai/gpt-6.1-sol` through that relay; while the Mac is asleep (or doesn't relay the chosen model), requests go to `deepseek/deepseek-flash` with the Worker's own key instead of failing.
 
 ## Layout
 

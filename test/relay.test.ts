@@ -90,3 +90,23 @@ it("fails a Codex request cleanly when no runner relays it", async () => {
 	expect(settled).toMatchObject({ status: "unanswered", reason: "model_error" });
 	expect(settled.detail).toContain("Mac may be asleep");
 });
+
+it("answers with the fallback model while no runner relays the chosen one", async () => {
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(deepseek.provider);
+		return { models, model: { provider: "faux", modelId: "base" } };
+	});
+	deepseek.setResponses([fauxAssistantMessage("answered while the Mac sleeps")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("relay-fallback"));
+	await post(stub, "/configure", { model: CODEX });
+	const { submissionId } = await post(stub, "/submit", { text: "hi" });
+	const settled = (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as any;
+	expect(settled.status).toBe("done");
+	const messages = (await (await stub.fetch("https://agent/context")).json()) as { role: string; provider?: string; content: unknown }[];
+	const reply = messages.findLast((m) => m.role === "assistant");
+	expect(reply?.provider).toBe("deepseek");
+	expect(JSON.stringify(reply?.content)).toContain("answered while the Mac sleeps");
+});

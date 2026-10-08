@@ -74,6 +74,11 @@ export type RelayTarget = {
 	readonly models: readonly Model<Api>[];
 	/** The runner that relays this provider, if one is connected and advertises it. */
 	readonly link: (model: Model<Api>) => RunnerLink | undefined;
+	/**
+	 * Answers instead when no runner can (the Mac is asleep), so the agent keeps working on another model rather than
+	 * failing. Undefined when there is nothing to fall back to.
+	 */
+	readonly fallback?: (context: TranscriptContext, options?: SimpleStreamOptions) => AssistantMessageEventStream | undefined;
 };
 
 /** A provider whose requests run on a runner, with the runner's own credentials (e.g. a ChatGPT subscription). */
@@ -87,6 +92,8 @@ export function relayProvider(target: RelayTarget): Provider {
 		};
 		const link = target.link(model);
 		if (link === undefined) {
+			const instead = target.fallback?.(context, options);
+			if (instead !== undefined) return instead;
 			fail(`${target.name} is unavailable: no connected runner relays ${model.provider}/${model.id} (the Mac may be asleep).`);
 			return stream;
 		}

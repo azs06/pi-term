@@ -42,7 +42,11 @@ const context = BACKGROUND_CONTEXT;
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
 
-export const DEFAULT_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
+/** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
+export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
+
+/** Answers for a relayed model while the Mac is asleep (or not relaying it); its key is the Worker's own. */
+export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
 
 /** The runner tool calls go to until conversations can pick their own. */
 export const DEFAULT_RUNNER = "mac";
@@ -312,6 +316,13 @@ export class AgentDO extends DurableObject<Env> {
 							const link = this.link(DEFAULT_RUNNER);
 							const advertised = link?.alive ? link.hello?.models : undefined;
 							return advertised?.includes(`${model.provider}/${model.id}`) ? link : undefined;
+						},
+						fallback: (context, options) => {
+							const model = models.getModel(FALLBACK_MODEL.provider, FALLBACK_MODEL.modelId);
+							if (model === undefined) return undefined;
+							// The relay's placeholder key must not reach the fallback provider, which resolves its own.
+							const { apiKey: _relay, ...rest } = options ?? {};
+							return models.streamSimple(model, context as never, rest);
 						},
 					}),
 				);
