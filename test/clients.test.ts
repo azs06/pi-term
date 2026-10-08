@@ -127,3 +127,22 @@ it("answers a status request with current runner status", async () => {
 	client.send({ type: "status" });
 	expect(await client.next((m) => m.type === "runners")).toEqual({ type: "runners", runners: [] });
 });
+
+it("marks where the answering model changes", () => {
+	const reply = (id: string, provider: string, model: string) => ({
+		id,
+		kind: "pi.assistant",
+		model: [{ role: "assistant", provider, model, content: [{ type: "text", text: `from ${model}` }], stopReason: "stop" }],
+	});
+	const state = {
+		...emptyState(),
+		entries: [reply("a", "openai", "gpt-6.1-sol"), reply("b", "openai", "gpt-6.1-sol"), reply("c", "anthropic", "claude-sonnet-5-5")],
+	};
+	const items = transcript(state as never);
+	expect(items.map((item: { kind: string; text?: string }) => (item.kind === "divider" ? item.text : item.kind))).toEqual([
+		"assistant",
+		"assistant",
+		"Now answering: anthropic/claude-sonnet-5-5",
+		"assistant",
+	]);
+});

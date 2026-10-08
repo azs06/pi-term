@@ -75,28 +75,84 @@ export type RelayTarget = {
 	/** The runner that relays this provider, if one is connected and advertises it. */
 	readonly link: (model: Model<Api>) => RunnerLink | undefined;
 	/**
-	 * Answers instead when no runner can (the Mac is asleep), so the agent keeps working on another model rather than
-	 * failing. Undefined when there is nothing to fall back to.
+	 * Models that answer, in order, when the runner can't: it isn't connected (the Mac is asleep), or the request failed
+	 * before any of the answer arrived. Each returns undefined when it isn't available here.
 	 */
-	readonly fallback?: (context: TranscriptContext, options?: SimpleStreamOptions) => AssistantMessageEventStream | undefined;
+	readonly fallbacks?: readonly ((context: TranscriptContext, options?: SimpleStreamOptions) => AssistantMessageEventStream | undefined)[];
 };
+
+/** An attempt at answering: a stream, or why there is none. */
+type Attempt = () => AssistantMessageEventStream | string;
+
+/**
+ * Runs the attempts in order until one answers. An attempt that fails before any of the answer (text, thinking, or a
+ * tool call) has been passed on is dropped silently and the next one runs; once something has been passed on, a later
+ * failure is the answer's. An aborted request never moves on. If every attempt fails, the last error is reported along
+ * with why the earlier ones didn't answer.
+ */
+export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], signal?: AbortSignal): AssistantMessageEventStream {
+	const out = createAssistantMessageEventStream();
+	void (async () => {
+		const skipped: string[] = [];
+		let last: AssistantMessage | undefined;
+		for (const [index, attempt] of attempts.entries()) {
+			const isLast = index === attempts.length - 1;
+			const started = attempt();
+			if (typeof started === "string") {
+				skipped.push(started);
+				continue;
+			}
+			const held: AssistantMessageEvent[] = [];
+			let committed = false;
+			let failed: AssistantMessage | undefined;
+			for await (const event of started) {
+				if (!committed) {
+					if (event.type === "start") {
+						held.push(event);
+						continue;
+					}
+					if (event.type === "error" && !isLast && !signal?.aborted) {
+						failed = event.error;
+						break;
+					}
+					committed = true;
+					for (const early of held.splice(0)) out.push(early);
+				}
+				if (event.type === "error" && skipped.length > 0) event.error.errorMessage = `${event.error.errorMessage ?? "failed"} (also tried: ${skipped.join("; ")})`;
+				out.push(event);
+				if (event.type === "done" || event.type === "error") {
+					out.end(event.type === "done" ? event.message : event.error);
+					return;
+				}
+			}
+			if (failed !== undefined) {
+				last = failed;
+				skipped.push(`${failed.provider}/${failed.model}: ${failed.errorMessage ?? "failed"}`);
+				continue;
+			}
+			// A stream that ended without done or error: treat it as a failure of this attempt.
+			skipped.push(`${model.provider}/${model.id}: the stream ended without an answer`);
+		}
+		const message = last ?? errorMessage(model, "No model could answer.");
+		message.errorMessage = `No model could answer: ${skipped.join("; ")}`;
+		out.push({ type: "error", reason: "error", error: message });
+		out.end(message);
+	})();
+	return out;
+}
 
 /** A provider whose requests run on a runner, with the runner's own credentials (e.g. a ChatGPT subscription). */
 export function relayProvider(target: RelayTarget): Provider {
-	const streamSimple = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream => {
+	/** The answer through the runner, or undefined when no connected runner relays the model. */
+	const relayed = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream | undefined => {
+		const link = target.link(model);
+		if (link === undefined) return undefined;
 		const stream = createAssistantMessageEventStream();
 		const fail = (message: string, reason: "error" | "aborted" = "error") => {
 			const error = errorMessage(model, message, reason);
 			stream.push({ type: "error", reason, error });
 			stream.end(error);
 		};
-		const link = target.link(model);
-		if (link === undefined) {
-			const instead = target.fallback?.(context, options);
-			if (instead !== undefined) return instead;
-			fail(`${target.name} is unavailable: no connected runner relays ${model.provider}/${model.id} (the Mac may be asleep).`);
-			return stream;
-		}
 		const tracker = new PartialTracker();
 		let ended = false;
 		void link
@@ -122,6 +178,14 @@ export function relayProvider(target: RelayTarget): Provider {
 				else fail("The runner ended the model stream without a final message.");
 			});
 		return stream;
+	};
+
+	const streamSimple = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream => {
+		const attempts: Attempt[] = [
+			() => relayed(model, context, options) ?? `${model.provider}/${model.id}: ${target.name} is unavailable: no connected runner relays it (the Mac may be asleep)`,
+			...(target.fallbacks ?? []).map((fallback) => () => fallback(context, options) ?? "a fallback model is not available"),
+		];
+		return firstAnswer(model, attempts, options?.signal);
 	};
 
 	return createProvider({
