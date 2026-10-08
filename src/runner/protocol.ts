@@ -7,7 +7,8 @@
  * optionally asking for a sync now).
  * Runner → DO: `hello` (right after connecting, and again when its access config changes), `output` (streamed shell
  * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
- * credentials), `notes-report` (the outcome of a notes sync), and `notes-flushed` (whether every local note is pushed).
+ * credentials), `notes-report` (the outcome of a notes sync), `notes-flushed` (whether every local note is pushed), and
+ * `instructions` (the user's standing instructions file).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -85,6 +86,18 @@ export type NotesFrame = {
 
 export type NotesRequest = { readonly type: "notes-request" };
 
+/** Where the user's standing instructions live, relative to the notes folder (so they are synced to every machine). */
+export const INSTRUCTIONS_FILE = "pi-term/USER.md";
+
+/** Instructions beyond this many characters are cut: they go into every request. */
+export const MAX_INSTRUCTIONS_CHARS = 16_000;
+
+/**
+ * The user's standing instructions (INSTRUCTIONS_FILE), sent after the hello and whenever the file changes. `mtime` is
+ * the file's modification time: of two machines' copies, the newer one wins.
+ */
+export type InstructionsFrame = { readonly type: "instructions"; readonly text: string; readonly mtime: number };
+
 /** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
 export type NotesFlushed = { readonly type: "notes-flushed"; readonly id: number; readonly ok: boolean; readonly error?: string };
 
@@ -145,7 +158,7 @@ export type OutputFrame = { readonly type: "output"; readonly id: number; readon
 export type ModelEventFrame = { readonly type: "model-event"; readonly id: number; readonly event: Record<string, unknown> };
 
 export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame;
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };

@@ -21,6 +21,7 @@ import {
 	encode,
 	type FromRunner,
 	type ModelFrame,
+	type InstructionsFrame,
 	type NotesFlushed,
 	type NotesReport,
 	type NotesRequest,
@@ -132,8 +133,8 @@ export class RunnerLink {
 		}
 	}
 
-	/** Feed one frame from the runner (notes frames are the AgentDO's, not the link's). */
-	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed>): void {
+	/** Feed one frame from the runner (notes and instructions frames are the AgentDO's, not the link's). */
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed | InstructionsFrame>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;

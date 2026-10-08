@@ -32,6 +32,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
+import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 
@@ -318,6 +319,7 @@ export class AgentDO extends DurableObject<Env> {
 			registry.install(filesExtension(() => this.shares));
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
+			registry.install(instructionsExtension(ctx.storage.kv));
 			registry.install(
 				machineExtension(
 					(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
@@ -611,6 +613,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
+		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
 		link.handle(frame);

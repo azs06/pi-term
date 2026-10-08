@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type ToRunner } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
+import { InstructionsWatch } from "./instructions.ts";
 import { NotesSync } from "./notes.ts";
 import { RunnerServer, relayableModels, setShellEnv } from "./server.ts";
 
@@ -55,7 +56,9 @@ const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
 let sendCurrent: (frame: FromRunner) => void = () => {};
-const notes = new NotesSync(expandHome(process.env.PI_TERM_NOTES ?? "~/notes"), join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log);
+const notesDir = expandHome(process.env.PI_TERM_NOTES ?? "~/notes");
+const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log);
+const instructions = new InstructionsWatch(notesDir, access, log);
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {
@@ -119,7 +122,13 @@ function connect(): void {
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
 	};
 	sendCurrent = send;
-	const server = new RunnerServer(send, access, { beforeCall: () => notes.ready(), afterChange: () => notes.touched() });
+	const server = new RunnerServer(send, access, {
+		beforeCall: () => notes.ready(),
+		afterChange: () => {
+			notes.touched();
+			instructions.check(send);
+		},
+	});
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
 	let ended = false;
@@ -173,6 +182,8 @@ function connect(): void {
 		});
 		notes.connected();
 		send(hello(access.summary));
+		instructions.reset();
+		instructions.check(send);
 		// An edited access config reaches the agent's prompt without a reconnect.
 		access.onChange = (summary) => {
 			logAccess(summary);
@@ -224,4 +235,6 @@ await gitProxy.start();
 setShellEnv(gitConfigEnv(gitProxy.base));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.policy(), 30_000).unref();
+// Edits from the user's editor, or a notes pull, reach the agent within this long.
+setInterval(() => instructions.check(sendCurrent), 15_000).unref();
 connect();
