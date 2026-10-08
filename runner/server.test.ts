@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { RunnerServer } from "./server.ts";
+import { RunnerServer, setShellEnv } from "./server.ts";
 
 let dir: string;
 let frames: FromRunner[];
@@ -40,6 +40,20 @@ it("runs a command in the call's cwd and streams output before the result", asyn
 	expect(outputs.join("")).toContain("second line");
 	expect(outputs.join("")).toContain(dir.split("/").at(-1));
 	expect(frames.at(-1)?.type).toBe("result"); // output never trails the result
+});
+
+it("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
+	process.env.PI_TERM_TEST_TOKEN = "secret";
+	setShellEnv({ GIT_CONFIG_COUNT: "1" });
+	try {
+		const { done } = call("exec", 'echo "count=$GIT_CONFIG_COUNT token=$PI_TERM_TEST_TOKEN"', { streamOutput: true });
+		await done;
+		const output = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
+		expect(output).toContain("count=1 token=\n");
+	} finally {
+		setShellEnv({});
+		delete process.env.PI_TERM_TEST_TOKEN;
+	}
 });
 
 it("reports a non-zero exit code as a successful result", async () => {

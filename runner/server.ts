@@ -26,6 +26,14 @@ const OUTPUT_FLUSH_MS = 50;
 const MAX_CACHED_ENVS = 64;
 
 const envs = new Map<string, NodeExecutionEnv>();
+/** Variables added to every command's environment (the git settings that route GitHub through the runner). */
+let shellExtras: Record<string, string> = {};
+
+/** Set the variables added to every command's environment; commands started afterwards get them. */
+export function setShellEnv(extras: Record<string, string>): void {
+	shellExtras = extras;
+	envs.clear();
+}
 
 let runtime: Promise<Models> | undefined;
 
@@ -81,7 +89,7 @@ function tempPart(part: unknown, allowEmpty: boolean): boolean {
 
 /**
  * One NodeExecutionEnv per cwd, shared by every connection; the least recently used is dropped past the cap. Commands
- * run through the sandboxed shell, without credential-like environment variables.
+ * run through the sandboxed shell, without credential-like environment variables, plus `setShellEnv`'s.
  */
 function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
 	const key = `${access.shellPath}\0${cwd}`;
@@ -89,7 +97,7 @@ function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
 	if (env !== undefined) {
 		envs.delete(key);
 	} else {
-		env = new NodeExecutionEnv({ cwd, shellPath: access.shellPath, shellEnv: scrubbedEnv(process.env) as NodeJS.ProcessEnv });
+		env = new NodeExecutionEnv({ cwd, shellPath: access.shellPath, shellEnv: { ...scrubbedEnv(process.env), ...shellExtras } as NodeJS.ProcessEnv });
 		if (envs.size >= MAX_CACHED_ENVS) envs.delete(envs.keys().next().value!);
 	}
 	envs.set(key, env);
