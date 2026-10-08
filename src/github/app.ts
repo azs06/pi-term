@@ -68,7 +68,8 @@ export class GitHubApp {
 
 	constructor(
 		private readonly config: GitHubAppConfig,
-		private readonly fetcher: typeof fetch = fetch,
+		// Called through a wrapper: the Workers runtime refuses fetch called as a method of another object.
+		private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
 		private readonly now: () => number = Date.now,
 	) {}
 
