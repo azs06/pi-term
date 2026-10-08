@@ -90,6 +90,15 @@ export class ClientHub {
 		}
 	}
 
+	/** Give every open client a fresh snapshot (after history was rewritten, e.g. by a forget). */
+	refresh(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			void this.streams.get(socket)?.stop();
+			this.streams.delete(socket);
+			void this.attach(socket);
+		}
+	}
+
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
 	}

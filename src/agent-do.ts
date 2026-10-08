@@ -341,7 +341,9 @@ export class AgentDO extends DurableObject<Env> {
 			registry.install(webExtension(web ?? webAccess(env)));
 			registry.install(filesExtension(() => this.shares));
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
-			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
+			registry.install(
+				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, forget: (from, n) => this.forget(from, n, "agent") }),
+			);
 			registry.install(instructionsExtension(ctx.storage.kv));
 			registry.install(
 				machineExtension(
@@ -452,6 +454,26 @@ export class AgentDO extends DurableObject<Env> {
 				await this.memory.rebuild();
 				await this.keepAlive();
 				return Response.json(this.memory.viewStats());
+			}
+			if (request.method === "POST" && url.pathname === "/memory/forget") {
+				const body = (await request.json()) as { id?: number; n?: number };
+				try {
+					return Response.json(await this.forget(Number(body.id), Number(body.n ?? 1), "user"));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
+			if (request.method === "POST" && url.pathname === "/memory/correct") {
+				const body = (await request.json()) as { id?: number; n?: number; text?: string };
+				try {
+					this.memory.correct(Number(body.id), Number(body.n ?? 1), String(body.text ?? ""), "user");
+					return Response.json({ ok: true });
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
+			if (request.method === "GET" && url.pathname === "/memory/forgotten") {
+				return Response.json(this.memory.auditLog());
 			}
 			if (request.method === "GET" && url.pathname === "/memory") {
 				await this.memory.index();
@@ -685,6 +707,25 @@ export class AgentDO extends DurableObject<Env> {
 		this.ctx.storage.kv.put("pinned-runner", { runnerId, run } satisfies Pin);
 		if (useCloud) await this.startCloud(signal);
 		return runnerId;
+	}
+
+	/** The first transcript entry of the run in progress (the model sees it raw, so it can't be forgotten yet). */
+	private async liveRunEntry(): Promise<number | undefined> {
+		const run = await this.currentRun();
+		if (run === undefined) return undefined;
+		const submission = await this.harness.submission(run as never, context);
+		const record = submission ? await submission.status(context) : undefined;
+		return record && "entry" in record ? (record.entry as unknown as number) : undefined;
+	}
+
+	/**
+	 * Forget memory messages from..from+n-1 everywhere pi-term keeps them (src/memory/erase.ts), then give open clients a
+	 * fresh snapshot: they still hold the old entries.
+	 */
+	private async forget(from: number, n: number, by: "user" | "agent") {
+		const result = await this.memory.forget(from, n, by, await this.liveRunEntry());
+		this.clients.refresh();
+		return result;
 	}
 
 	/** The active run of the conversation, by its first input; undefined between runs. */

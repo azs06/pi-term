@@ -3,7 +3,9 @@ import { bytes, type Part, type TreeReader } from "./view.ts";
 
 /**
  * OptChat storage in the AgentDO's SQLite, beside (not inside) pi-durable's tables. The log and tree are append-only
- * (spec §2: never edit or delete). Writes are synchronous DO SQL, so each batch commits atomically with its bookkeeping.
+ * (spec §2: never edit or delete), with one deliberate exception: what the user asks to forget is blanked in the log,
+ * and the summaries over it are dropped to be rebuilt (memory.ts `forget`). Writes are synchronous DO SQL, so each
+ * batch commits atomically with its bookkeeping.
  */
 
 export type StoredMessage = { readonly i: number; readonly kind: LogKind; readonly text: string; readonly date: number; readonly entry: number };
@@ -13,6 +15,7 @@ CREATE TABLE IF NOT EXISTS optchat_messages (i INTEGER PRIMARY KEY, kind TEXT NO
 CREATE TABLE IF NOT EXISTS optchat_nodes (l INTEGER NOT NULL, i INTEGER NOT NULL, text TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (l, i));
 CREATE TABLE IF NOT EXISTS optchat_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS optchat_runs (run INTEGER PRIMARY KEY, view TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS optchat_forgotten (at INTEGER NOT NULL, action TEXT NOT NULL, by TEXT NOT NULL, detail TEXT NOT NULL CHECK (json_valid(detail)));
 `;
 
 /** Node texts kept in memory at most; the view and the nodes the compactor is merging are the hot set. */
@@ -33,6 +36,10 @@ class Bits {
 			this.bits = grown;
 		}
 		this.bits[i >> 3] |= 1 << (i & 7);
+	}
+
+	clear(i: number): void {
+		if (i >> 3 < this.bits.length) this.bits[i >> 3] &= ~(1 << (i & 7));
 	}
 }
 
@@ -136,6 +143,62 @@ export class MemoryStore implements TreeReader {
 		this.lowest = [];
 		this.cache.clear();
 		this.messageCount = 0;
+	}
+
+	/** Drop node (l, i), so the compactor builds it again from its sources. */
+	unbuild(l: number, i: number): void {
+		if (!this.has(l, i)) return;
+		this.storage.sql.exec("DELETE FROM optchat_nodes WHERE l = ? AND i = ?", l, i);
+		this.built[l].clear(i);
+		this.lowest[l] = Math.min(this.lowest[l], i);
+		this.cache.delete(`${l}:${i}`);
+	}
+
+	/** Log indexes of the messages that came from these transcript entries. */
+	messagesOfEntries(entries: readonly number[]): number[] {
+		if (entries.length === 0) return [];
+		const marks = entries.map(() => "?").join(", ");
+		return [...this.storage.sql.exec<{ i: number }>(`SELECT i FROM optchat_messages WHERE entry IN (${marks}) ORDER BY i`, ...entries)].map((row) => row.i);
+	}
+
+	/** Transcript entries of log messages from..to-1. */
+	entriesInRange(from: number, to: number): number[] {
+		return [...this.storage.sql.exec<{ entry: number }>("SELECT DISTINCT entry FROM optchat_messages WHERE i >= ? AND i < ? ORDER BY entry", from, to)].map(
+			(row) => row.entry,
+		);
+	}
+
+	/** Entries of log messages whose text contains `text` (later messages that quoted something forgotten). */
+	entriesQuoting(text: string): number[] {
+		return [...this.storage.sql.exec<{ entry: number }>("SELECT DISTINCT entry FROM optchat_messages WHERE instr(text, ?) > 0", text)].map((row) => row.entry);
+	}
+
+	/** Nodes whose text contains `text`. */
+	nodesQuoting(text: string): { l: number; i: number }[] {
+		return [...this.storage.sql.exec<{ l: number; i: number }>("SELECT l, i FROM optchat_nodes WHERE instr(text, ?) > 0", text)].map(({ l, i }) => ({ l, i }));
+	}
+
+	/** Replace these log messages' text with `text` (their kind and date stay). */
+	blankMessages(indexes: readonly number[], text: string): void {
+		for (const i of indexes) {
+			this.storage.sql.exec("UPDATE optchat_messages SET text = ?, size = ? WHERE i = ?", text, bytes(`${this.message(i)?.kind ?? "note"}: ${text}`), i);
+		}
+	}
+
+	/** Forget every view a past run was shown: they hold rendered summaries. */
+	clearRunViews(): void {
+		this.storage.sql.exec("DELETE FROM optchat_runs");
+	}
+
+	/** Record a forget or a correction (what and when, never the content). */
+	audit(action: "forget" | "correct", by: "user" | "agent", detail: Record<string, unknown>): void {
+		this.storage.sql.exec("INSERT INTO optchat_forgotten (at, action, by, detail) VALUES (?, ?, ?, ?)", Date.now(), action, by, JSON.stringify(detail));
+	}
+
+	auditLog(): { at: number; action: string; by: string; detail: unknown }[] {
+		return [...this.storage.sql.exec<{ at: number; action: string; by: string; detail: string }>("SELECT at, action, by, detail FROM optchat_forgotten ORDER BY at")].map(
+			(row) => ({ ...row, detail: JSON.parse(row.detail) }),
+		);
 	}
 
 	putNode(l: number, i: number, text: string): void {

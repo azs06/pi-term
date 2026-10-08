@@ -24,6 +24,15 @@ The root conversation is one endless chat with the memory design from [OptChat](
 
 Inspect it with `GET /memory?view`. `POST /memory/rebuild` re-derives the log from the transcript and summarizes it again (after changing the log mapping or the compactor prompt).
 
+### Forget and correct
+
+The log is append-only, with one deliberate exception (`src/memory/erase.ts`, `Memory.forget`):
+
+- **Forget** (`POST /memory/forget {id, n}`, or the agent's `forget` tool, which it may use only when you ask) erases messages `id`..`id+n-1` everywhere pi-term keeps them. Whole transcript entries go, so a reply goes with its tool calls. pi-durable has no delete, so their rows are rewritten in place: messages become "(forgotten at the user's request)", thinking blocks are dropped, tool arguments are emptied. Every content string of 24 characters or more is then replaced wherever pi-durable keeps a copy (submissions, tasks, document history), and a later message that quoted one word for word is forgotten too (at most 50). Shorter strings are erased only inside the forgotten entries. The summaries over the forgotten messages are dropped, and the compactor rebuilds them (a few minutes for long chains); run views are cleared, and open web app windows get a fresh snapshot.
+- This is safe to do under pi-durable because entries are plain JSON rows with no hash chain, it reads entries from storage rather than caching them, and its tables check `json_valid`, so a bad rewrite fails the transaction. The turn in progress can't be forgotten until it ends (the model sees it raw). Text already sent to a model provider can't be recalled: forget erases pi-term's own copies.
+- **Correct** (`POST /memory/correct {id, n, text}`) replaces summary line `id+n` with your text; the lines above it are rebuilt. `POST /memory/rebuild` re-summarizes from the (redacted) transcript and drops corrections.
+- `GET /memory/forgotten` lists every forget and correction: when, by whom (you or the agent), and how much, never the content.
+
 ### Standing instructions
 
 `~/notes/pi-term/USER.md` holds rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). You edit it like any note, and the agent adds to it when you ask it to remember something; the notes repo keeps its history. Each runner sends the file on connect and within 15 s of a change (at once after the agent's own edits); the AgentDO keeps the newest copy, so it applies while every machine sleeps. The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters.
@@ -125,6 +134,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
+| `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
+| `POST /memory/forget` `{id, n}` | Erase memory messages `id`..`id+n-1` everywhere (see Forget and correct). Returns counts and dates. |
+| `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |
+| `GET /memory/forgotten` | The forget and correction log (no content). |
 | `GET /runners` | Connected runners, the models they relay, and their last heartbeat. |
 | `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
 | `GET /client` | WebSocket upgrade for a live client. |
