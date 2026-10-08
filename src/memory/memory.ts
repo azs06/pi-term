@@ -242,11 +242,11 @@ export class Memory {
 		}
 	}
 
-	private async build(l: number, i: number): Promise<void> {
-		const generation = this.generation;
-		const put = (text: string) => {
-			if (generation === this.generation) this.store.putNode(l, i, text);
-		};
+	/**
+	 * The compactor request for node (l, i): its source, and the messages sent for it; no messages when the source
+	 * already fits and is its own node, verbatim.
+	 */
+	private request(l: number, i: number): { source: string; messages?: Message[] } {
 		const limit = this.options.node;
 		let source: string;
 		let step: string;
@@ -262,10 +262,7 @@ export class Memory {
 			step = `Merge these two lines into one, in at most ${limit} bytes:\n${a.replace(/\s*\n\s*/g, " ")}\n${b.replace(/\s*\n\s*/g, " ")}`;
 		}
 		// A source that already fits is its own node, verbatim: short user messages stay word for word.
-		if (bytes(source) <= limit) {
-			put(source);
-			return;
-		}
+		if (bytes(source) <= limit) return { source };
 		// Context: the view up to the node (level 0: messages before it; merge: up to its last message). No ids.
 		const contextEnd = l === 0 ? i : (i + 1) * 2 ** l;
 		const chat = renderBare(viewBefore(this.view, contextEnd), this.store);
@@ -279,27 +276,89 @@ export class Memory {
 				timestamp: Date.now(),
 			},
 		];
-		const model = this.compactorModel();
+		return { source, messages };
+	}
+
+	/** Ask `model` for a node's line, retrying over the byte limit as the spec says; `spent` hears each reply's cost. */
+	private async summarize(model: Model<Api>, reasoning: ThinkingLevel | undefined, messages: Message[], spent: (cost: number) => void): Promise<string[]> {
+		const limit = this.options.node;
 		const tries: string[] = [];
+		const conversation = [...messages];
 		for (;;) {
-			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
-				reasoning: this.options.compactorReasoning,
-			});
+			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages: conversation } satisfies Context, { reasoning });
 			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
-			this.addSpend(reply);
+			spent(reply.usage?.cost?.total ?? 0);
 			const line = assistantText(reply);
 			if (!line) throw new Error("empty summary");
 			tries.push(line);
 			const size = bytes(line);
 			if (size <= limit || tries.length >= this.options.tries) break;
-			messages.push(reply, {
+			conversation.push(reply, {
 				role: "user",
 				content: `That line is ${size} bytes; the limit is ${limit}. It must end where it is cut here:\n${cutBytes(line, limit)}| ← LIMIT`,
 				timestamp: Date.now(),
 			});
 		}
+		return tries;
+	}
+
+	private async build(l: number, i: number): Promise<void> {
+		const generation = this.generation;
+		const put = (text: string) => {
+			if (generation === this.generation) this.store.putNode(l, i, text);
+		};
+		const { source, messages } = this.request(l, i);
+		if (messages === undefined) {
+			put(source);
+			return;
+		}
+		const tries = await this.summarize(this.compactorModel(), this.options.compactorReasoning, messages, (cost) => this.addSpend(cost));
 		const shortest = tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
 		put(shortest);
+	}
+
+	/**
+	 * Re-run the `count` most recent compactor jobs (nodes a model wrote) on each of `candidates`, with the requests
+	 * they would send now, and report every line beside the stored one. Writes nothing; for choosing the compactor.
+	 */
+	async compare(candidates: readonly { model: ModelRef; reasoning?: ThinkingLevel }[], count: number, parallel = 6) {
+		await this.index();
+		const limit = this.options.node;
+		const jobs: { l: number; i: number; end: number }[] = [];
+		for (let l = 0; 2 ** l <= this.store.total; l++) {
+			for (let i = Math.floor(this.store.total / 2 ** l) - 1; i >= 0; i--) {
+				if (!this.store.has(l, i) || this.request(l, i).messages === undefined) continue;
+				jobs.push({ l, i, end: (i + 1) * 2 ** l });
+			}
+		}
+		jobs.sort((a, b) => b.end - a.end || a.l - b.l);
+		const chosen = jobs.slice(0, count);
+		const results: unknown[] = new Array(chosen.length);
+		let next = 0;
+		const worker = async () => {
+			for (let k = next++; k < chosen.length; k = next++) {
+				const { l, i } = chosen[k];
+				const { source, messages } = this.request(l, i);
+				const runs = await Promise.all(
+					candidates.map(async ({ model: ref, reasoning }) => {
+						const model = this.models().getModel(ref.provider, ref.modelId);
+						const started = Date.now();
+						let cost = 0;
+						try {
+							if (model === undefined) throw new Error(`${ref.provider}/${ref.modelId} is not available`);
+							const tries = await this.summarize(model, reasoning, messages!, (spent) => (cost += spent));
+							const line = tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
+							return { model: `${ref.provider}/${ref.modelId}`, reasoning, line, bytes: bytes(line), tries: tries.length, cost, ms: Date.now() - started, fits: bytes(line) <= limit };
+						} catch (error) {
+							return { model: `${ref.provider}/${ref.modelId}`, reasoning, error: error instanceof Error ? error.message : String(error), cost, ms: Date.now() - started };
+						}
+					}),
+				);
+				results[k] = { l, i, kind: l === 0 ? "compress" : "merge", source, stored: this.store.text(l, i), runs };
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(parallel, chosen.length) }, worker));
+		return { limit, jobs: results };
 	}
 
 	private compactorModel(): Model<Api> {
@@ -309,8 +368,8 @@ export class Memory {
 		return model;
 	}
 
-	private addSpend(reply: AssistantMessage): void {
-		this.spend += reply.usage?.cost?.total ?? 0;
+	private addSpend(cost: number): void {
+		this.spend += cost;
 		this.store.setMeta("compactor_spend", String(this.spend));
 	}
 

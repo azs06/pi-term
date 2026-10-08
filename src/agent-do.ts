@@ -453,6 +453,11 @@ export class AgentDO extends DurableObject<Env> {
 				await this.keepAlive();
 				return Response.json(this.memory.viewStats());
 			}
+			if (request.method === "POST" && url.pathname === "/memory/compare") {
+				// Re-runs recent compactor jobs on other models, writing nothing, to choose the compactor.
+				const body = (await request.json()) as { candidates: { model: ModelRef; reasoning?: string }[]; count?: number };
+				return Response.json(await this.memory.compare(body.candidates as never, Math.min(body.count ?? 20, 100)));
+			}
 			if (request.method === "GET" && url.pathname === "/memory") {
 				await this.memory.index();
 				const stats = this.memory.viewStats();
