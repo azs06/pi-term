@@ -110,3 +110,20 @@ it("answers with the fallback model while no runner relays the chosen one", asyn
 	expect(reply?.provider).toBe("deepseek");
 	expect(JSON.stringify(reply?.content)).toContain("answered while the Mac sleeps");
 });
+
+it("falls back to the model the deployment chooses (Claude when its key is set)", async () => {
+	const claude = fauxProvider({ provider: "anthropic", models: [{ id: "claude-sonnet-5-5" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(claude.provider);
+		return { models, model: { provider: "faux", modelId: "base" }, fallback: { provider: "anthropic", modelId: "claude-sonnet-5-5" } };
+	});
+	claude.setResponses([fauxAssistantMessage("Claude, while the Mac sleeps")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("relay-fallback-claude"));
+	await post(stub, "/configure", { model: CODEX });
+	const { submissionId } = await post(stub, "/submit", { text: "hi" });
+	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+	const messages = (await (await stub.fetch("https://agent/context")).json()) as { role: string; provider?: string; content: unknown }[];
+	expect(messages.findLast((m) => m.role === "assistant")?.provider).toBe("anthropic");
+});
