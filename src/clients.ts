@@ -115,12 +115,12 @@ export class ClientHub {
 			const conversation = this.conversation();
 			if (message.type === "submit") {
 				if (typeof message.text !== "string" || message.text.trim() === "") throw new Error("empty message");
-				await this.beforeSubmit(message.text);
 				const submission = await conversation.submit(
 					{ type: "input", content: message.text, requestId, whenBusy: message.steer ? "steer" : undefined },
 					context,
 				);
 				await this.onSubmitted();
+				await this.afterSubmit(message.text);
 				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
 			}
 			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners() });
@@ -138,8 +138,11 @@ export class ClientHub {
 		}
 	}
 
-	/** Set by the AgentDO: sees each message the user sends before it is admitted (a forget confirmation). */
-	beforeSubmit: (text: string) => Promise<unknown> | undefined = () => undefined;
+	/** Set by the AgentDO: sees each message the user sent, once admitted (a forget confirmation). */
+	afterSubmit: (text: string) => Promise<unknown> | undefined = () => undefined;
+
+	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
+	takeNotices: () => string[] = () => [];
 
 	/** Set by the AgentDO: keeps the object alive while the run it just admitted is working. */
 	onSubmitted: () => Promise<void> = async () => {};
@@ -156,6 +159,7 @@ export class ClientHub {
 			this.streams.set(socket, stream);
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
 			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners() });
+			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");

@@ -138,10 +138,13 @@ it("lets the agent only propose a forget, which the user's code confirms", async
 
 	main.setResponses([fauxAssistantMessage("Hm.")]);
 	await ask(stub, "confirm forget zzzzzz"); // a wrong code does nothing
-	main.setResponses([fauxAssistantMessage("Forgetting it.")]);
-	await ask(stub, `confirm forget ${code}`);
+	// A real model takes a while: the restart must wait for this answer, not cut it off.
+	main.setResponses([async () => (await new Promise((resolve) => setTimeout(resolve, 600)), fauxAssistantMessage("Forgetting it."))]);
+	expect((await ask(stub, `confirm forget ${code}`)).status).toBe("done");
 	const audit = await applied(stub, 1);
 	expect(audit.map((row) => [row.action, row.by])).toEqual([["forget", "agent"]]);
+	const tries = await runInDurableObject(real(stub), (_instance, state) => state.storage.kv.get("forget-tries") ?? 0);
+	expect(tries).toBe(0); // applied on the first idle restart
 	expect(await everything(stub)).not.toContain(SECRET);
 	expect(await settledView(stub)).not.toContain(SECRET);
 });

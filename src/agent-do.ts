@@ -335,7 +335,12 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses());
 		this.clients.onSubmitted = () => this.keepAlive();
-		this.clients.beforeSubmit = (text) => this.confirmForget(text);
+		this.clients.afterSubmit = (text) => this.confirmForget(text);
+		this.clients.takeNotices = () => {
+			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
+			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
+			return notices;
+		};
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
@@ -448,7 +453,6 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (request.method === "POST" && url.pathname === "/submit") {
 				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
-				await this.confirmForget(body.text);
 				const submission = await this.root.submit(
 					{
 						type: "input",
@@ -459,6 +463,7 @@ export class AgentDO extends DurableObject<Env> {
 					context,
 				);
 				await this.keepAlive();
+				await this.confirmForget(body.text);
 				return Response.json({ submissionId: submission.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
@@ -767,11 +772,20 @@ export class AgentDO extends DurableObject<Env> {
 		};
 	}
 
-	/** Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. */
+	/**
+	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
+	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
+	 */
 	private restartWhenIdle(): void {
 		if (this.restarting) return;
 		this.restarting = true;
-		void this.harness.waitForIdle(context).then(() => setTimeout(() => this.ctx.abort("applying a forget"), 100));
+		const attempt = async (): Promise<void> => {
+			await this.harness.waitForIdle(context);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			if (workInFlight(this.ctx.storage)) return attempt();
+			this.ctx.abort("applying a forget");
+		};
+		void attempt();
 	}
 
 	/**
@@ -789,6 +803,7 @@ export class AgentDO extends DurableObject<Env> {
 			const tries = (kv.get<number>("forget-tries") ?? 0) + 1;
 			if (tries < MAX_FORGET_TRIES) return void kv.put("forget-tries", tries);
 			for (const request of pending) store.audit("forget-failed", request.by, { from: request.from, n: request.n, error: "work never finished; ask again" });
+			kv.put("forget-notices", ["A forget could not be done: the agent never became idle. Ask again."]);
 			kv.delete("forget-pending");
 			kv.delete("forget-tries");
 			return;
@@ -814,6 +829,14 @@ export class AgentDO extends DurableObject<Env> {
 		kv.delete("forget-pending");
 		kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
 		cleanupSessionResources();
+		// Clients reconnect after the restart; they hear the outcome then.
+		const outcome = store.auditLog().slice(-pending.length);
+		const notices = outcome.map((row) =>
+			row.action === "forget"
+				? `Forgot ${(row.detail as { messages: number }).messages} message(s) as asked.`
+				: `A forget could not be done: ${(row.detail as { error?: string }).error ?? "unknown error"}`,
+		);
+		kv.put("forget-notices", notices);
 	}
 
 	/** A proposed forget waiting for the user to confirm it by sending "confirm forget <code>". */
@@ -824,7 +847,10 @@ export class AgentDO extends DurableObject<Env> {
 		const proposal = proposals.find((p) => p.code === code);
 		this.ctx.storage.kv.put("forget-proposals", proposals.filter((p) => p !== proposal));
 		if (proposal === undefined) return undefined;
-		return this.scheduleForget(proposal.from, proposal.n, "agent");
+		// A refused plan must not keep the user's message from the agent, which can explain.
+		return this.scheduleForget(proposal.from, proposal.n, "agent").catch((error) =>
+			this.clients.broadcastNotice(`Could not forget: ${error instanceof Error ? error.message : String(error)}`),
+		);
 	}
 
 	/** Record a forget the agent proposes; only the user's "confirm forget <code>" carries it out. */
