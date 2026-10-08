@@ -148,6 +148,11 @@ export class Jobs {
 		return this.deps.kv.get<ActiveRun>(runKey(id)) !== undefined;
 	}
 
+	/** Runs in progress, each counted at its full allowance until it finishes, so jobs due together can't pass the cap. */
+	private reserved(): number {
+		return Array.from(this.deps.kv.list({ prefix: "job-run:" })).length * PER_RUN_CAP_USD;
+	}
+
 	/** Whether a run is still being followed here: the object must stay awake until its outcome is recorded. */
 	get busy(): boolean {
 		return this.following.size > 0;
@@ -298,6 +303,7 @@ export class Jobs {
 	async fireDue(): Promise<void> {
 		const now = this.now();
 		const checks: Promise<void>[] = [];
+		const reserved = this.reserved();
 		for (let job of this.list()) {
 			if (job.status !== "active") continue;
 			if (job.waitingSince !== undefined) {
@@ -313,7 +319,7 @@ export class Jobs {
 			if (job.nextAt > now) continue;
 			job = this.put({ ...job, nextAt: nextRun(job.schedule, now, this.deps.timeZone) });
 			if (this.running(job.id)) continue; // the last run is still going; this one is skipped
-			if (this.spentToday() >= this.deps.dailyCapUsd) {
+			if (this.spentToday() + reserved + checks.length * PER_RUN_CAP_USD >= this.deps.dailyCapUsd) {
 				checks.push(this.capReached());
 				continue;
 			}
@@ -454,7 +460,8 @@ export class Jobs {
 		stream.start(async (events) => {
 			if (!events.some((event) => event.type === "message_end")) return;
 			const spent = (await this.spentBy(run.conversationId)) - run.usageAtStart;
-			if (spent >= PER_RUN_CAP_USD || this.spentToday() + spent >= this.deps.dailyCapUsd) stop("over-budget");
+			const others = this.reserved() - PER_RUN_CAP_USD;
+			if (spent >= PER_RUN_CAP_USD || this.spentToday() + others + spent >= this.deps.dailyCapUsd) stop("over-budget");
 		});
 		let submitted: () => void = () => {};
 		const isSubmitted = new Promise<void>((resolve) => {

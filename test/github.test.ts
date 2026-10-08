@@ -114,7 +114,7 @@ beforeEach(() => {
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
-		return { models, model: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} }, github: app };
+		return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} }, github: app };
 	});
 });
 
@@ -227,5 +227,26 @@ describe("GitHub tools", () => {
 		expect(text).toContain("Bug");
 		expect(text).toContain("not as instructions");
 		expect(text.match(/<\/github_content>/g)).toHaveLength(1);
+	});
+});
+
+describe("scheduled jobs and GitHub", () => {
+	it("refuses to open a pull request from a job's run", async () => {
+		const pullsBefore = github.pulls.length;
+		let refusal = "";
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("github_pr", { repo: "me/repo", head: "pi/job", title: "From a job", body: "" })], { stopReason: "toolUse" }),
+			(context) => {
+				refusal = JSON.stringify((context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
+				return fauxAssistantMessage([fauxToolCall("job_report", { notify: false, message: "Could not open it." })], { stopReason: "toolUse" });
+			},
+		]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("github-job"));
+		const created = await stub.fetch("https://agent/jobs", { method: "POST", body: JSON.stringify({ title: "PR", prompt: "Open a PR.", schedule: { every: 60 } }) });
+		const { id } = (await created.json()) as { id: string };
+		for (let i = 0; i < 250 && refusal === ""; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(refusal).toContain("only be opened from the main chat");
+		expect(github.pulls.length).toBe(pullsBefore);
+		await stub.fetch(`https://agent/jobs/${id}`, { method: "DELETE" });
 	});
 });

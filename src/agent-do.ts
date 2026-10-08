@@ -64,6 +64,18 @@ export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId:
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
 
+/** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
+function validTimeZone(name: string | undefined): string {
+	if (!name) return "UTC";
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: name });
+		return name;
+	} catch {
+		console.error(`TIMEZONE ${name} is not a time zone; scheduled jobs use UTC`);
+		return "UTC";
+	}
+}
+
 /** What one Brave search costs ($5 per 1,000 requests), counted against scheduled jobs' daily cap. */
 const BRAVE_SEARCH_USD = 0.005;
 
@@ -423,7 +435,7 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
-			const timeZone = env.TIMEZONE || "UTC";
+			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
@@ -1148,6 +1160,8 @@ export class AgentDO extends DurableObject<Env> {
 				const current = await this.ctx.storage.getAlarm();
 				if (current === null || current <= Date.now() || current > want) await this.ctx.storage.setAlarm(want);
 			}
+			// Work admitted while the alarm was being set (a message just sent) must not wait for a job's later time.
+			if (done && (await this.hasPendingWork())) await this.alarmBy(Date.now() + 1_000);
 		} finally {
 			clearTimeout(timer);
 			cancel();

@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { GitHubApp } from "./app.ts";
 
@@ -94,7 +94,9 @@ export function githubExtension(github: () => GitHubApp | undefined) {
 		name: "github_pr",
 		description: "Open a pull request on GitHub for a pi/ branch you pushed. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
 		parameters: PullRequestParameters,
-		async execute(args, _api, context) {
+		async execute(args, api, context) {
+			// An unattended run (a scheduled job, which may have read untrusted pages) must not act on GitHub on its own.
+			if (api.conversationId !== ROOT_CONVERSATION_ID) return error("Pull requests can only be opened from the main chat.");
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);
