@@ -288,6 +288,9 @@ export function setAgentDepsFactory(factory: (env: Env) => AgentDeps): void {
 /** A forget the agent proposed, waiting for the user's confirmation code. */
 type Proposal = { readonly code: string; readonly from: number; readonly n: number; readonly at: number };
 
+/** Idle restarts a queued forget waits through before it is given up. */
+const MAX_FORGET_TRIES = 3;
+
 /** How long a proposed forget can be confirmed. */
 const PROPOSAL_TTL_MS = 60 * 60_000;
 
@@ -779,8 +782,18 @@ export class AgentDO extends DurableObject<Env> {
 	private applyPendingForgets(): void {
 		const kv = this.ctx.storage.kv;
 		const pending = kv.get<ForgetRequest[]>("forget-pending") ?? [];
-		if (pending.length === 0 || workInFlight(this.ctx.storage)) return;
+		if (pending.length === 0) return;
 		const store = new MemoryStore(this.ctx.storage);
+		if (workInFlight(this.ctx.storage)) {
+			// Restarted while idle, yet work shows up again: a few tries, then give up rather than restart forever.
+			const tries = (kv.get<number>("forget-tries") ?? 0) + 1;
+			if (tries < MAX_FORGET_TRIES) return void kv.put("forget-tries", tries);
+			for (const request of pending) store.audit("forget-failed", request.by, { from: request.from, n: request.n, error: "work never finished; ask again" });
+			kv.delete("forget-pending");
+			kv.delete("forget-tries");
+			return;
+		}
+		kv.delete("forget-tries");
 		for (const request of pending) {
 			try {
 				const plan = planForget(this.ctx.storage, store, request.from, request.n);
