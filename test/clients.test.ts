@@ -125,7 +125,7 @@ it("answers a status request with current runner status", async () => {
 	const client = await openClient(stub);
 	await client.next((m) => m.type === "snapshot");
 	client.send({ type: "status" });
-	expect(await client.next((m) => m.type === "runners")).toEqual({ type: "runners", runners: [] });
+	expect(await client.next((m) => m.type === "runners")).toMatchObject({ type: "runners", runners: [] });
 });
 
 it("marks where the answering model changes", () => {
@@ -145,4 +145,26 @@ it("marks where the answering model changes", () => {
 		"Now answering: anthropic/claude-sonnet-5-5",
 		"assistant",
 	]);
+});
+
+it("offers the short model list this deployment can serve, keeping the current model selectable", async () => {
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }, { id: "deepseek-other" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(deepseek.provider);
+		return { models, model: { provider: "faux", modelId: "tools" } };
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-choices"));
+	const client = await openClient(stub);
+	const snapshot = (await client.next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
+	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude.
+	expect(snapshot.choices).toEqual([
+		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true },
+		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true },
+		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", viaMac: false },
+		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", viaMac: false },
+	]);
+	const state = reduce(emptyState(), snapshot);
+	expect(state.choices).toHaveLength(4);
 });

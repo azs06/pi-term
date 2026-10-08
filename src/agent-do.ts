@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
-import { ClientHub, type RunnerStatus } from "./clients.ts";
+import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -305,6 +305,19 @@ function workInFlight(storage: DurableObjectStorage): boolean {
 	}
 }
 
+/**
+ * The models the app offers, in order: a short list rather than every model a provider lists. One that needs a key
+ * the deployment lacks (Claude without ANTHROPIC_API_KEY) is left out.
+ */
+export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] = [
+	{ provider: "openai", modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
+	{ provider: "openai", modelId: "gpt-6-luna", label: "GPT-6 Luna" },
+	{ provider: "anthropic", modelId: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
+];
+
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
 	private root!: Conversation;
@@ -319,6 +332,8 @@ export class AgentDO extends DurableObject<Env> {
 	private github: GitHubApp | undefined;
 	/** A restart is scheduled to apply queued forgets. */
 	private restarting = false;
+	/** The model registry, for the app's model choices. */
+	private registry: MutableModels | undefined;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
@@ -333,7 +348,7 @@ export class AgentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
-		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses());
+		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text) => this.confirmForget(text);
 		this.clients.takeNotices = () => {
@@ -347,6 +362,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL] } = createAgentDeps(env);
 			this.github = github ?? gitHubAppFrom(env);
+			this.registry = models;
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
@@ -860,6 +876,16 @@ export class AgentDO extends DurableObject<Env> {
 		const proposals = (this.ctx.storage.kv.get<Proposal[]>("forget-proposals") ?? []).filter((p) => Date.now() - p.at < PROPOSAL_TTL_MS);
 		this.ctx.storage.kv.put("forget-proposals", [...proposals, { code, from, n, at: Date.now() }]);
 		return { code, messages: plan.messages.length, repeating: plan.repeating.length, first: plan.first, last: plan.last };
+	}
+
+	/** The app's model picker: MODEL_CHOICES this deployment can serve. */
+	private modelChoices(): ModelChoice[] {
+		const relayed = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
+		return MODEL_CHOICES.filter((choice) => this.registry?.getModel(choice.provider, choice.modelId) !== undefined).map((choice) => ({
+			value: `${choice.provider}/${choice.modelId}`,
+			label: choice.label,
+			viaMac: relayed.has(choice.provider),
+		}));
 	}
 
 	/** The active run of the conversation, by its first input; undefined between runs. */

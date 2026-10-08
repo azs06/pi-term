@@ -1,8 +1,6 @@
 import { emptyState, reduce, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
-const CLOUD_MODELS = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"];
-
 const $ = (id) => document.getElementById(id);
 const els = {
 	log: $("log"),
@@ -413,18 +411,17 @@ function renderStatus() {
 	document.body.dataset.mac = macState;
 
 	const current = state.agent?.model ? `${state.agent.model.provider}/${state.agent.model.modelId}` : "";
-	const relayed = state.runners.filter((r) => r.online).flatMap((r) => r.models);
-	const options = [...new Set([...CLOUD_MODELS, ...relayed, ...(current ? [current] : [])])];
-	const signature = options.join("|") + "#" + current;
+	// The server's short list; the current model stays selectable even when it isn't on it.
+	const choices = [...state.choices];
+	if (current && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: current.slice(current.indexOf("/") + 1), viaMac: false });
+	const signature = choices.map((choice) => choice.value).join("|") + "#" + current;
 	if (els.model.dataset.signature !== signature) {
 		els.model.replaceChildren(
-			...options.map((value) => {
+			...choices.map((choice) => {
 				const option = document.createElement("option");
-				option.value = value;
-				const viaMac = relayed.includes(value) && !CLOUD_MODELS.includes(value);
-				const modelId = value.slice(value.indexOf("/") + 1);
-				option.textContent = viaMac ? `${modelId} · via Mac` : modelId;
-				option.title = value;
+				option.value = choice.value;
+				option.textContent = choice.viaMac ? `${choice.label} · via Mac` : choice.label;
+				option.title = choice.viaMac ? `${choice.value}: your ChatGPT login on the Mac; while it sleeps, Claude or DeepSeek answers` : choice.value;
 				return option;
 			}),
 		);
