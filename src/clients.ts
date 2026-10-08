@@ -90,15 +90,6 @@ export class ClientHub {
 		}
 	}
 
-	/** Give every open client a fresh snapshot (after history was rewritten, e.g. by a forget). */
-	refresh(): void {
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
-			void this.streams.get(socket)?.stop();
-			this.streams.delete(socket);
-			void this.attach(socket);
-		}
-	}
-
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
 	}
@@ -124,6 +115,7 @@ export class ClientHub {
 			const conversation = this.conversation();
 			if (message.type === "submit") {
 				if (typeof message.text !== "string" || message.text.trim() === "") throw new Error("empty message");
+				await this.beforeSubmit(message.text);
 				const submission = await conversation.submit(
 					{ type: "input", content: message.text, requestId, whenBusy: message.steer ? "steer" : undefined },
 					context,
@@ -145,6 +137,9 @@ export class ClientHub {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
 		}
 	}
+
+	/** Set by the AgentDO: sees each message the user sends before it is admitted (a forget confirmation). */
+	beforeSubmit: (text: string) => Promise<unknown> | undefined = () => undefined;
 
 	/** Set by the AgentDO: keeps the object alive while the run it just admitted is working. */
 	onSubmitted: () => Promise<void> = async () => {};

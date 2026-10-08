@@ -1,23 +1,58 @@
+import type { MemoryStore } from "./store.ts";
+import { splitUnbuilt } from "./view.ts";
+
 /**
- * Erasing what the user asked pi-term to forget from pi-durable's own tables, beside OptChat's. pi-durable treats
- * transcript entries as immutable and has no delete, so this rewrites its rows in place. That is safe here: entries
- * are plain JSON rows (`JSON.stringify`) with no hash chain linking them, pi-durable caches documents but reads entries
- * from storage, and every table checks `json_valid`, so a bad rewrite fails the transaction instead of corrupting a row.
+ * Forgetting: erasing conversation content the user asked pi-term to forget from its storage, pi-durable's tables
+ * beside OptChat's. pi-durable treats transcript entries as immutable and has no delete, so their rows are rewritten.
  *
- * Text already sent to a model provider cannot be recalled; this erases pi-term's own copies.
+ * This runs only while pi-durable is not loaded (the AgentDO applies a planned forget at startup, before opening the
+ * harness, and restarts itself to get there): no cached conversation view, document tracker, run, or transaction of
+ * pi-durable's can see the old content or interleave with the rewrite. Rows are parsed and rewritten value by value,
+ * never edited as text, so identifiers, numbers, and structure are left alone, and every table checks `json_valid`.
+ *
+ * It covers the conversation's storage. Files are separate: notes (including the standing instructions), shared R2
+ * files, and anything a tool wrote on a machine. Text already sent to a model provider cannot be recalled.
  */
 
 /** What a forgotten message reads as, everywhere. */
 export const FORGOTTEN = "(forgotten at the user's request)";
 
 /**
- * Strings shorter than this are erased only inside the forgotten entries themselves: elsewhere they could be anything
- * ("ok", a common path), and replacing them everywhere would damage unrelated rows.
+ * Content strings shorter than this are erased only inside the forgotten entries themselves: elsewhere they could be
+ * anything ("ok", a common path), and erasing them everywhere would damage unrelated content.
  */
 export const MIN_SCRUB = 24;
 
-/** Keys whose values are identifiers or metadata, never the user's content. */
-const NOT_CONTENT = new Set(["id", "toolCallId", "type", "role", "name", "toolName", "model", "provider", "api", "signature", "thinkingSignature", "stopReason", "responseId"]);
+/** A forget that would also take more entries that repeat the text than this is refused, so a common text cannot sweep memory. */
+export const MAX_CASCADE = 50;
+
+/** Keys whose values are identifiers, enums, or bookkeeping, never the user's content: kept as they are. */
+const METADATA = new Set([
+	"id",
+	"conversationId",
+	"toolCallId",
+	"byTaskId",
+	"head",
+	"type",
+	"role",
+	"name",
+	"toolName",
+	"kind",
+	"model",
+	"provider",
+	"api",
+	"signature",
+	"thinkingSignature",
+	"stopReason",
+	"responseId",
+	"severity",
+	"code",
+	"status",
+	"level",
+	"reason",
+	"mimeType",
+	"timestamp",
+]);
 
 type Message = { role?: string; content?: unknown; details?: unknown; [key: string]: unknown };
 
@@ -41,62 +76,156 @@ export function redactMessage(message: Message): Message {
 	return message;
 }
 
+const isMessage = (value: unknown): value is Message =>
+	value !== null && typeof value === "object" && !Array.isArray(value) && ["user", "assistant", "toolResult"].includes((value as Message).role ?? "");
+
+/** Every message in `value` redacted and every other content string replaced by FORGOTTEN, metadata kept. */
+export function redactDeep(value: unknown, key?: string): unknown {
+	if (typeof value === "string") return key !== undefined && METADATA.has(key) ? value : FORGOTTEN;
+	if (Array.isArray(value)) return value.map((item) => redactDeep(item, key));
+	if (isMessage(value)) return redactMessage(value);
+	if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, redactDeep(item, k)]));
+	return value;
+}
+
+/** A transcript entry with all its content forgotten: messages, payload, and context edits; its identity kept. */
+export function redactEntry(record: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = { ...record };
+	if (Array.isArray(record.model)) out.model = (record.model as Message[]).map(redactMessage);
+	if (record.data !== undefined) out.data = redactDeep(record.data, "data");
+	if (record.edits !== undefined) out.edits = redactDeep(record.edits, "edits");
+	return out;
+}
+
 /** The content strings of `value` long enough to erase everywhere they appear. */
-export function contentStrings(value: unknown, out = new Set<string>()): Set<string> {
+export function contentStrings(value: unknown, out = new Set<string>(), key?: string): Set<string> {
 	if (typeof value === "string") {
-		if (value.length >= MIN_SCRUB && value !== FORGOTTEN) out.add(value);
+		if (value.length >= MIN_SCRUB && value !== FORGOTTEN && !(key !== undefined && METADATA.has(key))) out.add(value);
 	} else if (Array.isArray(value)) {
-		for (const item of value) contentStrings(item, out);
+		for (const item of value) contentStrings(item, out, key);
 	} else if (value !== null && typeof value === "object") {
-		for (const [key, item] of Object.entries(value)) if (!NOT_CONTENT.has(key)) contentStrings(item, out);
+		for (const [k, item] of Object.entries(value)) contentStrings(item, out, k);
 	}
 	return out;
 }
 
-/** How `text` appears inside a JSON-encoded row. */
+/** Whether a content string of `value` contains any of `strings`. */
+export function quotes(value: unknown, strings: readonly string[], key?: string): boolean {
+	if (typeof value === "string") return !(key !== undefined && METADATA.has(key)) && strings.some((text) => value.includes(text));
+	if (Array.isArray(value)) return value.some((item) => quotes(item, strings, key));
+	if (value !== null && typeof value === "object") return Object.entries(value).some(([k, item]) => quotes(item, strings, k));
+	return false;
+}
+
+/** `value` with each of `strings` replaced by FORGOTTEN inside its content strings; identifiers and numbers untouched. */
+export function scrub(value: unknown, strings: readonly string[], key?: string): unknown {
+	if (typeof value === "string") {
+		if (key !== undefined && METADATA.has(key)) return value;
+		let out = value;
+		for (const text of strings) out = out.split(text).join(FORGOTTEN);
+		return out;
+	}
+	if (Array.isArray(value)) return value.map((item) => scrub(item, strings, key));
+	if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, scrub(item, strings, k)]));
+	return value;
+}
+
+/** How `text` appears inside a JSON-encoded row: a cheap prefilter before a row is parsed and checked properly. */
 export function needle(text: string): string {
 	return JSON.stringify(text).slice(1, -1);
 }
 
-/** Columns that hold JSON copies of conversation content, and their row keys. */
+/** Rows beside the transcript that hold JSON copies of conversation content. */
 const COPIES = [
-	{ table: "entries", column: "record" },
 	{ table: "submissions", column: "record" },
 	{ table: "tasks", column: "record" },
 	{ table: "document_revisions", column: "content" },
+	{ table: "conversations", column: "record" },
 ] as const;
 
-/** The long content strings transcript entries `entryIds` hold (what erasing them must also remove elsewhere). */
-export function entryStrings(storage: DurableObjectStorage, entryIds: readonly number[]): string[] {
-	const strings = new Set<string>();
-	for (const id of entryIds) {
-		const row = storage.sql.exec<{ record: string }>("SELECT record FROM entries WHERE id = ?", id).next();
-		if (!row.done) contentStrings((JSON.parse(row.value.record) as { model?: unknown }).model, strings);
+export type ForgetRequest = { readonly from: number; readonly n: number; readonly by: "user" | "agent"; readonly at: number };
+
+export type ForgetPlan = {
+	/** Transcript entries of the requested messages. */
+	readonly entries: readonly number[];
+	/** Other entries whose content repeats the forgotten text word for word: forgotten too, whole. */
+	readonly repeating: readonly number[];
+	/** Content strings erased wherever else they appear. */
+	readonly strings: readonly string[];
+	/** Log messages blanked. */
+	readonly messages: readonly number[];
+	/** Dates of the first and last message forgotten (ms). */
+	readonly first: number;
+	readonly last: number;
+};
+
+function entryRecord(storage: DurableObjectStorage, id: number): Record<string, unknown> | undefined {
+	const row = storage.sql.exec<{ record: string }>("SELECT record FROM entries WHERE id = ?", id).next();
+	return row.done ? undefined : (JSON.parse(row.value.record) as Record<string, unknown>);
+}
+
+/** What forgetting log messages from..from+n-1 would erase. Reads only; throws when the request can't be done. */
+export function planForget(storage: DurableObjectStorage, store: MemoryStore, from: number, n: number): ForgetPlan {
+	if (!Number.isInteger(from) || !Number.isInteger(n) || from < 0 || n < 1 || from + n > store.total) {
+		throw new Error(`no messages ${from}..${from + n - 1}: memory holds messages 0..${store.total - 1}`);
 	}
-	return [...strings];
+	const entries = store.entriesInRange(from, from + n);
+	const strings = new Set<string>();
+	for (const id of entries) contentStrings(entryRecord(storage, id), strings);
+	const selected = new Set(entries);
+	const repeating = new Set<number>();
+	for (const text of strings) {
+		for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", needle(text))) {
+			if (selected.has(row.id) || repeating.has(row.id)) continue;
+			if (quotes(JSON.parse(row.record), [text])) repeating.add(row.id);
+			if (repeating.size > MAX_CASCADE) throw new Error(`that text is repeated in more than ${MAX_CASCADE} other messages; forget a narrower stretch, or those first`);
+		}
+	}
+	const all = [...selected, ...repeating];
+	const messages = all.flatMap((id) => store.messagesOfEntries([id])).sort((a, b) => a - b);
+	const dates = messages.map((i) => store.message(i)?.date ?? 0);
+	return {
+		entries,
+		repeating: [...repeating].sort((a, b) => a - b),
+		strings: [...strings],
+		messages,
+		first: dates.length > 0 ? Math.min(...dates) : 0,
+		last: dates.length > 0 ? Math.max(...dates) : 0,
+	};
 }
 
 /**
- * Rewrite transcript entries `entryIds` (their messages redacted), then replace each of `strings` wherever pi-durable
- * keeps another copy. One transaction. Returns how many rows changed.
+ * Carry out a plan, in one transaction: rewrite the entries (all their content forgotten), erase the strings from every
+ * other JSON copy, blank the log messages, drop the summaries over them (and any that quote the strings) so the
+ * compactor rebuilds them, open the view over what was dropped, and forget the views shown to past runs. Returns how
+ * many rows of pi-durable's tables changed.
  */
-export function eraseEntries(storage: DurableObjectStorage, entryIds: readonly number[], strings: readonly string[]): number {
+export function applyForget(storage: DurableObjectStorage, store: MemoryStore, plan: ForgetPlan): number {
 	let rows = 0;
 	storage.transactionSync(() => {
-		for (const id of entryIds) {
-			const row = storage.sql.exec<{ record: string }>("SELECT record FROM entries WHERE id = ?", id).next();
-			if (row.done) continue;
-			const record = JSON.parse(row.value.record) as { model?: Message[] };
-			if (!Array.isArray(record.model)) continue;
-			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", JSON.stringify({ ...record, model: record.model.map(redactMessage) }), id);
+		for (const id of [...plan.entries, ...plan.repeating]) {
+			const record = entryRecord(storage, id);
+			if (record === undefined) continue;
+			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", JSON.stringify(redactEntry(record)), id);
 			rows++;
 		}
-		for (const text of strings) {
-			const found = needle(text);
-			for (const { table, column } of COPIES) {
-				rows += storage.sql.exec(`UPDATE ${table} SET ${column} = replace(${column}, ?, ?) WHERE instr(${column}, ?) > 0`, found, FORGOTTEN, found).rowsWritten;
+		for (const { table, column } of COPIES) {
+			const changed = new Map<number, string>();
+			for (const text of plan.strings) {
+				for (const row of storage.sql.exec<{ rowid: number; value: string }>(`SELECT rowid, ${column} AS value FROM ${table} WHERE instr(${column}, ?) > 0`, needle(text))) {
+					const current = changed.get(row.rowid) ?? row.value;
+					const scrubbed = JSON.stringify(scrub(JSON.parse(current), plan.strings));
+					if (scrubbed !== current) changed.set(row.rowid, scrubbed);
+				}
 			}
+			for (const [rowid, value] of changed) storage.sql.exec(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`, value, rowid);
+			rows += changed.size;
 		}
+		store.blankMessages(plan.messages, FORGOTTEN);
+		for (const i of plan.messages) store.unbuildUp(0, i);
+		for (const text of plan.strings) for (const { l, i } of store.nodesQuoting(text)) store.unbuildUp(l, i);
+		store.clearRunViews();
+		store.setView(splitUnbuilt(store.view() ?? [], store));
 	});
 	return rows;
 }

@@ -3,7 +3,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages } from "./log.ts";
-import { entryStrings, eraseEntries, FORGOTTEN } from "./erase.ts";
 import { COMPACT, SCALE } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, splitUnbuilt, start, viewBefore } from "./view.ts";
@@ -58,23 +57,6 @@ function assistantText(message: AssistantMessage): string {
 		.trim();
 }
 
-/** A forget that would also take more quoting messages than this is refused, so a common text cannot sweep memory. */
-const MAX_CASCADE = 50;
-
-export type ForgetResult = {
-	/** Transcript entries erased, including those that quoted the forgotten text. */
-	readonly entries: number;
-	/** Log messages blanked. */
-	readonly messages: number;
-	/** Of the entries, how many were later messages quoting the forgotten text. */
-	readonly quoting: number;
-	/** Dates of the first and last message forgotten (ms). */
-	readonly first: number;
-	readonly last: number;
-	/** Rows rewritten in pi-durable's tables. */
-	readonly rows: number;
-};
-
 export class Memory {
 	readonly store: MemoryStore;
 	private view: Part[];
@@ -89,7 +71,7 @@ export class Memory {
 	private lastProgressAt = Date.now();
 
 	constructor(
-		private readonly storage: DurableObjectStorage,
+		storage: DurableObjectStorage,
 		private readonly conversation: () => Conversation,
 		private readonly models: () => Models,
 		private readonly options: MemoryOptions = DEFAULT_MEMORY_OPTIONS,
@@ -332,56 +314,7 @@ export class Memory {
 		this.store.setMeta("compactor_spend", String(this.spend));
 	}
 
-	/* ---------- Forgetting and correcting (a deliberate exception to spec §2's append-only log) ---------- */
-
-	/**
-	 * Forget log messages from..from+n-1, everywhere pi-term keeps them: the transcript entries they came from are
-	 * redacted in place (erase.ts), their long content strings are replaced wherever pi-durable holds another copy, their
-	 * log messages are blanked, and the summaries over them are dropped and rebuilt by the compactor. A later message
-	 * that quoted the forgotten text is forgotten with it. Whole entries go: an assistant entry's reply and tool calls
-	 * together. Entries at or after `liveFrom` (the run in progress, which the model sees raw) are refused.
-	 */
-	async forget(from: number, n: number, by: "user" | "agent", liveFrom?: number): Promise<ForgetResult> {
-		await this.index();
-		if (!Number.isInteger(from) || !Number.isInteger(n) || from < 0 || n < 1 || from + n > this.store.total) {
-			throw new Error(`no messages ${from}..${from + n - 1}: memory holds messages 0..${this.store.total - 1}`);
-		}
-		const live = (entry: number) => liveFrom !== undefined && entry >= liveFrom;
-		const entries = this.store.entriesInRange(from, from + n);
-		if (entries.some(live)) throw new Error("those messages belong to the turn in progress; they can be forgotten once it ends");
-		const strings = entryStrings(this.storage, entries);
-		const quoting = new Set<number>();
-		for (const text of strings) for (const entry of this.store.entriesQuoting(text)) if (!entries.includes(entry) && !live(entry)) quoting.add(entry);
-		if (quoting.size > MAX_CASCADE) {
-			throw new Error(`that text is quoted in ${quoting.size} other messages; forget a narrower stretch, or those lines first`);
-		}
-		const all = [...entries, ...quoting].sort((a, b) => a - b);
-		const allStrings = [...new Set([...strings, ...entryStrings(this.storage, [...quoting])])];
-		const rows = eraseEntries(this.storage, all, allStrings);
-		const messages = this.store.messagesOfEntries(all);
-		// Jobs in flight may be summarizing what is being forgotten: their results must not land.
-		this.generation++;
-		this.busy.clear();
-		this.reported.clear();
-		const dates = messages.map((i) => this.store.message(i)?.date ?? 0);
-		this.store.blankMessages(messages, FORGOTTEN);
-		for (const i of messages) this.unbuildUp(0, i);
-		for (const text of allStrings) for (const { l, i } of this.store.nodesQuoting(text)) this.unbuildUp(l, i);
-		this.store.clearRunViews();
-		this.view = splitUnbuilt(this.view, this.store);
-		const result: ForgetResult = {
-			entries: all.length,
-			messages: messages.length,
-			quoting: quoting.size,
-			first: Math.min(...dates),
-			last: Math.max(...dates),
-			rows,
-		};
-		this.store.audit("forget", by, { from, n, ...result });
-		this.viewChanged();
-		this.resume();
-		return result;
-	}
+	/* ---------- Correcting (forgetting is erase.ts, applied at startup by the AgentDO) ---------- */
 
 	/**
 	 * Replace the summary line id+n (n a power of 2, id a multiple of n) with `text`; the lines above it are rebuilt from
@@ -399,7 +332,7 @@ export class Memory {
 		this.busy.clear();
 		this.reported.clear();
 		this.store.putNode(l, i, line);
-		this.unbuildUp(l + 1, i >> 1);
+		this.store.unbuildUp(l + 1, i >> 1);
 		this.store.clearRunViews();
 		this.view = splitUnbuilt(this.view, this.store);
 		this.store.audit("correct", by, { id, n });
@@ -410,11 +343,6 @@ export class Memory {
 	/** What was forgotten or corrected, and when (never the content). */
 	auditLog() {
 		return this.store.auditLog();
-	}
-
-	/** Drop node (l, i) and every node above it. */
-	private unbuildUp(l: number, i: number): void {
-		for (let level = l, index = i; 2 ** level <= Math.max(this.store.total, 1); level++, index >>= 1) this.store.unbuild(level, index);
 	}
 
 	/* ---------- Turns (spec §6, §7) ---------- */

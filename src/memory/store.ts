@@ -154,6 +154,11 @@ export class MemoryStore implements TreeReader {
 		this.cache.delete(`${l}:${i}`);
 	}
 
+	/** Drop node (l, i) and every node above it. */
+	unbuildUp(l: number, i: number): void {
+		for (let level = l, index = i; 2 ** level <= Math.max(this.messageCount, 1); level++, index >>= 1) this.unbuild(level, index);
+	}
+
 	/** Log indexes of the messages that came from these transcript entries. */
 	messagesOfEntries(entries: readonly number[]): number[] {
 		if (entries.length === 0) return [];
@@ -191,7 +196,7 @@ export class MemoryStore implements TreeReader {
 	}
 
 	/** Record a forget or a correction (what and when, never the content). */
-	audit(action: "forget" | "correct", by: "user" | "agent", detail: Record<string, unknown>): void {
+	audit(action: "forget" | "forget-failed" | "correct", by: "user" | "agent", detail: Record<string, unknown>): void {
 		this.storage.sql.exec("INSERT INTO optchat_forgotten (at, action, by, detail) VALUES (?, ?, ?, ?)", Date.now(), action, by, JSON.stringify(detail));
 	}
 

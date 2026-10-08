@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { contentStrings, FORGOTTEN, MIN_SCRUB, needle, redactMessage } from "../../src/memory/erase.ts";
+import { contentStrings, FORGOTTEN, MIN_SCRUB, needle, quotes, redactEntry, redactMessage, scrub } from "../../src/memory/erase.ts";
 
 it("redacts each kind of message, keeping what ties it to the rest", () => {
 	expect(redactMessage({ role: "user", content: [{ type: "text", text: "secret" }], timestamp: 5 })).toEqual({ role: "user", content: FORGOTTEN, timestamp: 5 });
@@ -36,4 +36,31 @@ it("collects long content strings, not identifiers or short words", () => {
 	]);
 	expect([...strings]).toEqual([long]);
 	expect(needle('say "hi"\n')).toBe('say \\"hi\\"\\n');
+});
+
+it("redacts a whole entry, payload and context edits included, keeping its identity", () => {
+	const entry = redactEntry({
+		id: 7,
+		conversationId: 1,
+		kind: "pi.tool-result",
+		model: [{ role: "toolResult", toolCallId: "c", content: [{ type: "text", text: "secret output" }] }],
+		data: { diagnostics: [{ severity: "info", code: "machine", message: "Ran on the secret machine" }] },
+		edits: [{ entryId: 3, message: { role: "user", content: "secret again" } }],
+	});
+	expect(entry).toMatchObject({ id: 7, conversationId: 1, kind: "pi.tool-result" });
+	expect(JSON.stringify(entry)).not.toContain("secret");
+	expect(JSON.stringify(entry)).toContain('"severity":"info"');
+});
+
+it("scrubs content strings only, never identifiers or numbers", () => {
+	const long = "a forgotten sentence that is long enough";
+	const row = { id: long, toolCallId: `${long}-call`, n: 123456789012345678901234, text: `before ${long} after`, nested: [{ content: long }] };
+	const out = scrub(row, [long]) as typeof row;
+	expect(out.id).toBe(long);
+	expect(out.toolCallId).toBe(`${long}-call`);
+	expect(out.n).toBe(row.n);
+	expect(out.text).toBe(`before ${FORGOTTEN} after`);
+	expect(out.nested[0].content).toBe(FORGOTTEN);
+	expect(quotes({ id: long }, [long])).toBe(false);
+	expect(quotes({ args: { command: `echo "${long}"` } }, [long])).toBe(true);
 });

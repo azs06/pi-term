@@ -157,7 +157,10 @@ export type OutputFrame = { readonly type: "output"; readonly id: number; readon
  */
 export type ModelEventFrame = { readonly type: "model-event"; readonly id: number; readonly event: Record<string, unknown> };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame;
+/** Drop the model providers' per-session caches: after a forget, they may hold forgotten prompts. */
+export type ResetSessionsFrame = { readonly type: "reset-sessions" };
+
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame | ResetSessionsFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

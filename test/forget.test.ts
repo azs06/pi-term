@@ -4,6 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { openRunnerSocket } from "./helpers.ts";
 import { FORGOTTEN } from "../src/memory/erase.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
@@ -19,6 +20,17 @@ beforeEach(() => {
 		return { models, model: { provider: "faux", modelId: "main" }, memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100 } };
 	});
 });
+
+/**
+ * A handle that reaches the object afresh on every call: a forget restarts the object, and a stub that pointed at the
+ * old instance stays broken (the Worker gets a new stub per request, so production is unaffected).
+ */
+function agent(name: string): DurableObjectStub {
+	return { name, fetch: (input: RequestInfo | URL, init?: RequestInit) => env.AGENT.get(env.AGENT.idFromName(name)).fetch(input, init) } as unknown as DurableObjectStub;
+}
+
+/** The current instance, for inspecting its storage. */
+const real = (stub: DurableObjectStub) => env.AGENT.get(env.AGENT.idFromName((stub as unknown as { name: string }).name));
 
 const SECRET = "the vault code is 4-8-15-16-23-42, keep it safe";
 
@@ -42,9 +54,23 @@ async function settledView(stub: DurableObjectStub): Promise<string> {
 	throw new Error("memory never settled");
 }
 
+/** Wait until `count` forgets are in the audit log: each is applied after the object restarts while idle. */
+async function applied(stub: DurableObjectStub, count: number): Promise<{ action: string; by: string; detail: Record<string, unknown> }[]> {
+	for (let attempt = 0; attempt < 200; attempt++) {
+		try {
+			const audit = (await (await stub.fetch("https://agent/memory/forgotten")).json()) as { action: string; by: string; detail: Record<string, unknown> }[];
+			if (audit.filter((row) => row.action.startsWith("forget")).length >= count) return audit;
+		} catch {
+			// the object is restarting
+		}
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	throw new Error("the forget was never applied");
+}
+
 /** Every row of pi-durable's and OptChat's tables, as one string. */
 function everything(stub: DurableObjectStub): Promise<string> {
-	return runInDurableObject(stub, (_instance, state) => {
+	return runInDurableObject(real(stub), (_instance, state) => {
 		const tables = [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf%'")].map((row) => row.name);
 		return tables.map((table) => JSON.stringify([...state.storage.sql.exec(`SELECT * FROM ${table}`)])).join("\n");
 	});
@@ -52,7 +78,7 @@ function everything(stub: DurableObjectStub): Promise<string> {
 
 it("erases a message and a later reply that quoted it, from the transcript, records, and memory", async () => {
 	main.setResponses([fauxAssistantMessage(`Saved: "${SECRET}".`), fauxAssistantMessage("Thanks!"), fauxAssistantMessage("Sunny.")]);
-	const stub = env.AGENT.get(env.AGENT.idFromName("forget-erase"));
+	const stub = agent("forget-erase");
 	await ask(stub, SECRET);
 	await ask(stub, "Thanks!");
 	await ask(stub, "Weather?");
@@ -61,7 +87,8 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 
 	const forgot = await post(stub, "/memory/forget", { id: 0, n: 1 });
 	expect(forgot.status).toBe(200);
-	expect(forgot.body).toMatchObject({ entries: 2, messages: 2, quoting: 1 }); // the user message, and the reply quoting it
+	expect(forgot.body).toMatchObject({ scheduled: true, messages: 2, repeating: 1 }); // the user message, and the reply repeating it
+	await applied(stub, 1);
 
 	expect(await everything(stub)).not.toContain(SECRET); // transcript, submissions, tasks, revisions, memory: all gone
 	const view = await settledView(stub);
@@ -72,6 +99,7 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 
 	// Short texts are erased only in the forgotten entries: the other "Thanks!" stays.
 	await post(stub, "/memory/forget", { id: 2, n: 1 });
+	await applied(stub, 2);
 	const after = await settledView(stub);
 	expect(after).toContain(`2+1|user: ${FORGOTTEN}`);
 	expect(after).toContain("3+1|talk: Thanks!");
@@ -87,34 +115,40 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 	]);
 	expect(JSON.stringify(audit)).not.toContain("vault");
 
-	const runViews = await runInDurableObject(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM optchat_runs").one().n);
+	const runViews = await runInDurableObject(real(stub), (_instance, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM optchat_runs").one().n);
 	expect(runViews).toBe(0);
 });
 
-it("lets the agent forget earlier messages but not the turn in progress", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("forget-agent"));
+it("lets the agent only propose a forget, which the user's code confirms", async () => {
+	const stub = agent("forget-agent");
 	main.setResponses([fauxAssistantMessage("Noted.")]);
 	await ask(stub, `Remember ${SECRET}.`);
-	let results: string[] = [];
+	let proposal = "";
 	main.setResponses([
-		fauxAssistantMessage([fauxToolCall("forget", { id: 2, n: 1 })], { stopReason: "toolUse" }), // this turn's own message
 		fauxAssistantMessage([fauxToolCall("forget", { id: 0, n: 2 })], { stopReason: "toolUse" }),
 		(context) => {
-			results = (context.messages as { role: string; content: { text?: string }[] }[]).filter((m) => m.role === "toolResult").map((m) => m.content[0]?.text ?? "");
-			return fauxAssistantMessage("Done.");
+			proposal = (context.messages as { role: string; content: { text?: string }[] }[]).findLast((m) => m.role === "toolResult")?.content[0]?.text ?? "";
+			return fauxAssistantMessage("Send the code to confirm.");
 		},
 	]);
-	expect((await ask(stub, "Forget the code I gave you.")).status).toBe("done");
-	expect(results[0]).toContain("turn in progress");
-	expect(results[1]).toContain("Forgot 2 messages");
+	await ask(stub, "Forget the code I gave you.");
+	const code = proposal.match(/confirm forget ([a-z0-9]{6})/)?.[1];
+	expect(code).toBeDefined();
+	expect(await everything(stub)).toContain(SECRET); // proposed only
+
+	main.setResponses([fauxAssistantMessage("Hm.")]);
+	await ask(stub, "confirm forget zzzzzz"); // a wrong code does nothing
+	main.setResponses([fauxAssistantMessage("Forgetting it.")]);
+	await ask(stub, `confirm forget ${code}`);
+	const audit = await applied(stub, 1);
+	expect(audit.map((row) => [row.action, row.by])).toEqual([["forget", "agent"]]);
+	expect(await everything(stub)).not.toContain(SECRET);
 	expect(await settledView(stub)).not.toContain(SECRET);
-	const audit = (await (await stub.fetch("https://agent/memory/forgotten")).json()) as { by: string }[];
-	expect(audit.map((row) => row.by)).toEqual(["agent"]);
 });
 
 it("replaces a summary line and refuses what is not a line", async () => {
 	main.setResponses([fauxAssistantMessage("Hello."), fauxAssistantMessage("Hi again.")]);
-	const stub = env.AGENT.get(env.AGENT.idFromName("forget-correct"));
+	const stub = agent("forget-correct");
 	await ask(stub, "Hi");
 	await ask(stub, "Hey");
 	await settledView(stub);
@@ -133,7 +167,7 @@ it("keeps summarizing after forgetting a message under a coarse line", async () 
 		models.setProvider(compactor.provider);
 		return { models, model: { provider: "faux", modelId: "main" }, memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100, view: 120 } };
 	});
-	const stub = env.AGENT.get(env.AGENT.idFromName("forget-coarse"));
+	const stub = agent("forget-coarse");
 	for (let k = 0; k < 8; k++) {
 		main.setResponses([fauxAssistantMessage(`reply ${k}`)]);
 		await ask(stub, k === 2 ? SECRET : `note ${k}`);
@@ -143,6 +177,7 @@ it("keeps summarizing after forgetting a message under a coarse line", async () 
 	expect(before).toContain(SECRET);
 
 	expect((await post(stub, "/memory/forget", { id: 4, n: 1 })).body.messages).toBe(1);
+	await applied(stub, 1);
 	const after = await settledView(stub); // would never settle if a coarse unbuilt line held the compactor back
 	expect(after).not.toContain(SECRET);
 
@@ -151,4 +186,44 @@ it("keeps summarizing after forgetting a message under a coarse line", async () 
 	expect(await settledView(stub)).toContain("still here");
 	const memory = (await (await stub.fetch("https://agent/memory")).json()) as { unbuilt: number };
 	expect(memory.unbuilt).toBe(0);
+});
+
+it("forgets over a hundred entries at once, a repeat inside tool arguments, and tells clients and runners", async () => {
+	const stub = agent("forget-many");
+	const quoted = 'say "hi" to C:\\temp\\notes please, the long way';
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: `echo "${quoted}"` })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await ask(stub, quoted); // the tool call repeats it, escaped, inside its arguments (the bash call fails: no machine)
+	for (let k = 0; k < 55; k++) {
+		main.setResponses([fauxAssistantMessage(`reply ${k}`)]);
+		await ask(stub, `filler ${k}`);
+	}
+	const { messages } = (await (await stub.fetch("https://agent/memory")).json()) as { messages: number };
+	expect(messages).toBeGreaterThan(110);
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: messages });
+	expect(forgot.status).toBe(200);
+	await applied(stub, 1);
+	expect(await everything(stub)).not.toContain("C:\\\\temp"); // nothing left, escaped or not
+	expect(await everything(stub)).not.toContain("filler 54");
+	expect(await everything(stub)).not.toContain("the long way");
+
+	// A client that connects now sees the redacted transcript.
+	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+	const socket = response.webSocket!;
+	socket.accept();
+	const snapshot = await new Promise<string>((resolve) => socket.addEventListener("message", (event) => resolve(event.data as string), { once: true }));
+	expect(snapshot).toContain("snapshot");
+	expect(snapshot).not.toContain("filler");
+	socket.close();
+
+	// The runner is told to drop its model session caches when it next connects.
+	const runner = await openRunnerSocket(real(stub));
+	const frames: string[] = [];
+	runner.addEventListener("message", (event) => frames.push(event.data as string));
+	runner.send(JSON.stringify({ type: "hello", runnerId: "mac", hostname: "m", platform: "darwin", home: "/Users/t", version: "t" }));
+	for (let k = 0; k < 100 && !frames.some((f) => f.includes("reset-sessions")); k++) await new Promise((r) => setTimeout(r, 20));
+	expect(frames.some((f) => f.includes("reset-sessions"))).toBe(true);
+	runner.close();
 });
