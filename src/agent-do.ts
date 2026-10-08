@@ -7,13 +7,16 @@ import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-code
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
+	type AgentChange,
 	type Conversation,
+	type ConversationId,
 	createRegistry,
 	defineExtension,
 	Harness,
 	hook,
 	LiveDoc,
 	type ModelRef,
+	ROOT_CONVERSATION_ID,
 	section,
 	ToolTask,
 	watchEvents,
@@ -40,6 +43,8 @@ import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
+import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
+import { type JobDraft, Jobs } from "./jobs/jobs.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -55,6 +60,24 @@ export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-s
  */
 export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
+
+/** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
+export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+
+/** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
+function validTimeZone(name: string | undefined): string {
+	if (!name) return "UTC";
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: name });
+		return name;
+	} catch {
+		console.error(`TIMEZONE ${name} is not a time zone; scheduled jobs use UTC`);
+		return "UTC";
+	}
+}
+
+/** What one Brave search costs ($5 per 1,000 requests), counted against scheduled jobs' daily cap. */
+const BRAVE_SEARCH_USD = 0.005;
 
 /** The runner tool calls go to until conversations can pick their own. */
 export const DEFAULT_RUNNER = "mac";
@@ -158,7 +181,7 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
  */
 function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
-	pinned: () => string | undefined,
+	pinned: (conversationId: ConversationId) => string | undefined,
 	takeNotices: () => string[],
 ) {
 	return defineExtension({
@@ -166,8 +189,8 @@ function machineExtension(
 		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER)))],
 		hooks: [
 			hook(ToolTask, {
-				afterTool(call, result) {
-					const runnerId = pinned();
+				afterTool(call, result, api) {
+					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 					const notices = takeNotices().map((message) => ({ severity: "warn" as const, code: "notes", message }));
@@ -209,6 +232,10 @@ function accessText(access: RunnerHello["access"]): string {
 /** The machine a run's tools use, and the run (its first input) it was chosen for. */
 type Pin = { readonly runnerId: string; readonly run: number | undefined };
 
+/** Where a conversation's pin is kept; the root's key predates other conversations. */
+const PIN_PREFIX = "pinned-runner";
+const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
+
 /** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
 export type NotesHub = { credentials(): Promise<{ remote: string; token: string; expiresAt: string }> };
 
@@ -249,6 +276,10 @@ export type AgentDeps = {
 	github?: GitHubApp;
 	/** The models that answer, in order, while a relayed model can't (default: FALLBACK_MODEL alone). */
 	fallbacks?: readonly ModelRef[];
+	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
+	jobModel?: ModelRef;
+	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
+	gateFetch?: typeof fetch;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -278,7 +309,12 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	models.setProvider(deepseekProvider());
 	// Claude with the user's API key (Worker secret), billed to their Anthropic credit; offered only once the key is set.
 	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider());
-	return { models, model: DEFAULT_MODEL, fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL] };
+	return {
+		models,
+		model: DEFAULT_MODEL,
+		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL],
+		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : FALLBACK_MODEL,
+	};
 };
 
 export function setAgentDepsFactory(factory: (env: Env) => AgentDeps): void {
@@ -326,6 +362,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
+	private jobs!: Jobs;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -336,8 +373,8 @@ export class AgentDO extends DurableObject<Env> {
 	private registry: MutableModels | undefined;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
-	/** The machine choice in progress, so parallel tool calls of one round share it. */
-	private pinning: Promise<string> | undefined;
+	/** The machine choice in progress per conversation, so parallel tool calls of one round share it. */
+	private readonly pinning = new Map<ConversationId, Promise<string>>();
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes flushes waiting for the cloud machine's answer, by id. */
@@ -350,7 +387,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
-		this.clients.afterSubmit = (text) => this.confirmForget(text);
+		this.clients.afterSubmit = (text) => this.confirmProposals(text);
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
 			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
@@ -360,7 +397,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL] } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch } = createAgentDeps(env);
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.cloud = cloud ?? this.boxCloud();
@@ -385,42 +422,63 @@ export class AgentDO extends DurableObject<Env> {
 				);
 			}
 			const registry = createRegistry();
-			registry.install(CodingTools);
-			registry.install(webExtension(web ?? webAccess(env)));
-			registry.install(filesExtension(() => this.shares));
-			// Install order is prompt order: MASTER (memory) first, then where tools run.
-			registry.install(
-				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
-			);
-			registry.install(instructionsExtension(ctx.storage.kv));
-			registry.install(
-				machineExtension(
-					(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
-					() => ctx.storage.kv.get<Pin>("pinned-runner")?.runnerId,
-					() => {
-						const notices = ctx.storage.kv.get<string[]>("notes-notices") ?? [];
-						if (notices.length > 0) ctx.storage.kv.delete("notes-notices");
-						return notices;
-					},
-				),
+			const webTools = webExtension(web ?? webAccess(env));
+			const instructions = instructionsExtension(ctx.storage.kv);
+			const machine = machineExtension(
+				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
+				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
+				() => {
+					const notices = ctx.storage.kv.get<string[]>("notes-notices") ?? [];
+					if (notices.length > 0) ctx.storage.kv.delete("notes-notices");
+					return notices;
+				},
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
-			if (this.github !== undefined) registry.install(githubExtension(() => this.github));
+			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
+			const timeZone = validTimeZone(env.TIMEZONE);
+			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
+			// Install order is prompt order: MASTER (memory) first, then where tools run.
+			const mainChat = [
+				CodingTools,
+				webTools,
+				filesExtension(() => this.shares),
+				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
+				instructions,
+				machine,
+				...(githubTools === undefined ? [] : [githubTools]),
+				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+			];
+			const jobRun = jobRunExtension(() => this.jobs);
+			for (const extension of [...mainChat, jobRun]) registry.install(extension);
+			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.
+			const jobAgent = (job: { machine: string }): AgentChange => ({
+				model: jobModel,
+				thinkingLevel: "low",
+				extensions: [
+					...(job.machine === "none" ? [] : [CodingTools]),
+					webTools,
+					instructions,
+					...(job.machine === "none" ? [] : [machine]),
+					...(githubTools === undefined ? [] : [githubTools]),
+					jobRun,
+				],
+			});
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
 					models,
 					registry,
-					// OptChat's view replaces compaction: each turn sends the view, not the transcript.
-					settings: { compaction: { enabled: false } },
+					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
+						// don't choose their own extensions (the main chat) get everything but a job run's.
+						settings: { compaction: { enabled: false }, extensions: mainChat },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
-					env: ({ cwd }) => {
+					env: ({ conversationId, cwd }) => {
 						const helloOf = (runnerId: string) => this.link(runnerId)?.hello ?? ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
 						const known = helloOf(DEFAULT_RUNNER) ?? helloOf(CLOUD_RUNNER);
 						const guess = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
 						return new DeferredExecutionEnv(guess, async (signal) => {
-							const runnerId = await this.machineFor(signal);
+							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
 							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
@@ -431,6 +489,18 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			this.jobs = new Jobs({
+				kv: ctx.storage.kv,
+				harness: () => this.harness,
+				root: () => this.root,
+				agentFor: jobAgent,
+				macOnline: () => this.link(DEFAULT_RUNNER)?.alive ?? false,
+				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github },
+				timeZone,
+				dailyCapUsd: Number.isFinite(dailyCapUsd) && dailyCapUsd >= 0 ? dailyCapUsd : 0.25,
+				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
+				alarmBy: (at) => this.alarmBy(at),
+			});
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
@@ -440,6 +510,9 @@ export class AgentDO extends DurableObject<Env> {
 				this.harness.resume();
 				await this.keepAlive();
 			}
+			await this.jobs.reattach();
+			const due = this.jobs.nextDue();
+			if (due !== undefined) await this.alarmBy(due);
 		});
 	}
 
@@ -479,7 +552,7 @@ export class AgentDO extends DurableObject<Env> {
 					context,
 				);
 				await this.keepAlive();
-				await this.confirmForget(body.text);
+				await this.confirmProposals(body.text);
 				return Response.json({ submissionId: submission.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
@@ -555,6 +628,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "GET" && url.pathname === "/inspect") {
 				return Response.json(await this.harness.inspect(context));
 			}
+			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
@@ -710,6 +784,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
+			if (runnerId === DEFAULT_RUNNER) await this.jobs.macConnected();
 			return;
 		}
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
@@ -742,25 +817,29 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * The machine this run's tools use: chosen at the run's first tool call (the Mac when it is reachable, else the cloud
 	 * machine, started on demand) and kept for the rest of the run, so a run never hops machines mid-task. The pin names
-	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run.
+	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run. Each conversation
+	 * has its own pin: a side conversation's run must not move the main chat's.
 	 */
-	private async machineFor(signal: AbortSignal | undefined): Promise<string> {
-		const run = await this.currentRun();
-		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
+	private async machineFor(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
+		const run = await this.currentRun(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) void this.cloud?.touch().catch(() => {});
 			return pin.runnerId;
 		}
-		this.pinning ??= this.choose(run, signal).finally(() => {
-			this.pinning = undefined;
-		});
-		return this.pinning;
+		const pending = this.pinning.get(conversationId);
+		if (pending !== undefined) return pending;
+		const choice = this.choose(conversationId, run, signal).finally(() => this.pinning.delete(conversationId));
+		this.pinning.set(conversationId, choice);
+		return choice;
 	}
 
-	private async choose(run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
-		const useCloud = this.cloud !== undefined && !this.link(DEFAULT_RUNNER)?.alive;
+	private async choose(conversationId: ConversationId, run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
+		// A job that runs only on the Mac never falls back to the cloud machine; its tools report the Mac offline instead.
+		const macOnly = this.jobs.ofConversation(conversationId)?.machine === "mac";
+		const useCloud = this.cloud !== undefined && !macOnly && !this.link(DEFAULT_RUNNER)?.alive;
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
-		this.ctx.storage.kv.put("pinned-runner", { runnerId, run } satisfies Pin);
+		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
 		if (useCloud) await this.startCloud(signal);
 		return runnerId;
 	}
@@ -855,6 +934,38 @@ export class AgentDO extends DurableObject<Env> {
 		kv.put("forget-notices", notices);
 	}
 
+	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */
+	private async confirmProposals(text: string): Promise<void> {
+		await this.confirmForget(text);
+		const confirmed = await this.jobs.confirm(text, () => this.github);
+		if (confirmed?.job !== undefined) this.clients.broadcastNotice(`Scheduled: ${this.jobs.summary(confirmed.job)}`);
+		else if (confirmed?.error !== undefined) this.clients.broadcastNotice(`Could not schedule that: ${confirmed.error}`);
+	}
+
+	/**
+	 * Scheduled jobs for the user: `GET /jobs` lists them with today's spend; `POST /jobs` creates one (or, with `id`,
+	 * changes one) at once, since the user needs no confirmation; `POST /jobs/{id}/pause|resume|run`; `DELETE /jobs/{id}`.
+	 */
+	private async jobsRoute(request: Request, url: URL): Promise<Response> {
+		const [, , id, action] = url.pathname.split("/");
+		const fail = (error: unknown, status = 400) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
+		try {
+			if (id === undefined) {
+				if (request.method === "GET") return Response.json(this.jobs.status());
+				if (request.method !== "POST") return fail("method not allowed", 405);
+				return Response.json(await this.jobs.save((await request.json()) as JobDraft, "user", () => this.github));
+			}
+			if (request.method === "DELETE" && action === undefined) return Response.json({ deleted: await this.jobs.remove(id) });
+			if (request.method !== "POST") return fail("method not allowed", 405);
+			const job =
+				action === "pause" ? await this.jobs.pause(id) : action === "resume" ? await this.jobs.resume(id) : action === "run" ? await this.jobs.runNow(id) : null;
+			if (job === null) return fail("unknown action", 404);
+			return job === undefined ? fail(`no job ${id}`, 404) : Response.json(job);
+		} catch (error) {
+			return fail(error);
+		}
+	}
+
 	/** A proposed forget waiting for the user to confirm it by sending "confirm forget <code>". */
 	private confirmForget(text: string): Promise<unknown> | undefined {
 		const code = text.trim().match(/^confirm forget ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
@@ -888,9 +999,9 @@ export class AgentDO extends DurableObject<Env> {
 		}));
 	}
 
-	/** The active run of the conversation, by its first input; undefined between runs. */
-	private async currentRun(): Promise<number | undefined> {
-		const live = await this.harness.snapshot(LiveDoc, this.root.id, context);
+	/** The active run of a conversation, by its first input; undefined between runs. */
+	private async currentRun(conversationId: ConversationId): Promise<number | undefined> {
+		const live = await this.harness.snapshot(LiveDoc, conversationId, context);
 		return live?.run?.inputs[0] as number | undefined;
 	}
 
@@ -998,10 +1109,14 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** Whether a run is using the cloud machine; the Box asks before stopping it for idleness. */
+	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
 	async cloudBusy(): Promise<boolean> {
-		const pin = this.ctx.storage.kv.get<Pin>("pinned-runner");
-		return pin?.runnerId === CLOUD_RUNNER && pin.run !== undefined && pin.run === (await this.currentRun());
+		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
+			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
+			const conversationId = (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : key.slice(PIN_PREFIX.length + 1)) as ConversationId;
+			if (pin.run === (await this.currentRun(conversationId))) return true;
+		}
+		return false;
 	}
 
 	/** The Box container behind the cloud machine, when this deployment has one. */
@@ -1017,25 +1132,36 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Each alarm invocation waits a bounded slice for idle; if work remains, the next alarm takes over. Whichever side
-	 * of the race loses is cancelled, and no timer survives it: a pending timer would keep the object from hibernating.
+	 * Start the scheduled jobs that are due, then wait a bounded slice for idle; if work remains, the next alarm takes
+	 * over. The slice ends early when another job comes due, so a long run never delays one. Whichever side of the race
+	 * loses is cancelled, and no timer survives it: a pending timer would keep the object from hibernating.
 	 */
 	async alarm(): Promise<void> {
 		this.harness.resume();
 		this.memory.pump();
+		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const idle = this.harness
 				.waitForIdle(waiting)
+				.then(() => this.jobs.idle())
 				.then(() => this.memory.waitForIdle(ALARM_SLICE_MS, stop.signal))
 				.catch(() => false);
+			const untilDue = (this.jobs.nextDue() ?? Number.POSITIVE_INFINITY) - Date.now();
 			const slice = new Promise<false>((resolve) => {
-				timer = setTimeout(() => resolve(false), ALARM_SLICE_MS);
+				timer = setTimeout(() => resolve(false), Math.max(1_000, Math.min(ALARM_SLICE_MS, untilDue)));
 			});
 			const done = await Promise.race([idle, slice]);
-			if (!done || (await this.hasPendingWork())) await this.ctx.storage.setAlarm(Date.now() + 1_000);
+			const want = !done || (await this.hasPendingWork()) ? Date.now() + 1_000 : this.jobs.nextDue();
+			if (want !== undefined) {
+				// Not alarmBy: inside the handler the running alarm may still read as set, and must not count as one.
+				const current = await this.ctx.storage.getAlarm();
+				if (current === null || current <= Date.now() || current > want) await this.ctx.storage.setAlarm(want);
+			}
+			// Work admitted while the alarm was being set (a message just sent) must not wait for a job's later time.
+			if (done && (await this.hasPendingWork())) await this.alarmBy(Date.now() + 1_000);
 		} finally {
 			clearTimeout(timer);
 			cancel();
@@ -1044,7 +1170,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
-		if (this.memory?.needsKeepAlive) return true;
+		if (this.memory?.needsKeepAlive || this.jobs?.busy) return true;
 		const inspection = await this.harness.inspect(context);
 		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
 	}
@@ -1058,13 +1184,23 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.memory.needsKeepAlive) await this.keepAlive();
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
-			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end")) return;
+			// entry_appended: entries written without a run, such as a scheduled job's report.
+			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
 	}
 
 	private async keepAlive(): Promise<void> {
-		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+		await this.alarmBy(Date.now());
+	}
+
+	/**
+	 * Make the alarm fire by `at`. The object has one alarm for keep-alive and scheduled jobs alike, so an earlier one
+	 * already set is kept, and a later one is brought forward (never pushed back).
+	 */
+	private async alarmBy(at: number): Promise<void> {
+		const current = await this.ctx.storage.getAlarm();
+		if (current === null || current > at) await this.ctx.storage.setAlarm(at);
 	}
 }

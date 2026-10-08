@@ -365,6 +365,10 @@ function renderItem(item) {
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
 	} else if (item.kind === "divider") {
 		li.textContent = item.text;
+	} else if (item.kind === "job") {
+		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
+		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
 	} else if (item.kind === "error") {
 		li.innerHTML = `<div class="body"></div>`;
 		li.querySelector(".body").textContent = item.text;

@@ -10,6 +10,7 @@ An always-on personal assistant built on [`@earendil-works/pi-durable`](https://
 - `src/runner/protocol.ts`: the runner wire protocol (JSON frames over one WebSocket), shared by both sides.
 - `src/runner/remote-env.ts`: `RemoteExecutionEnv` (an `ExecutionEnv` whose files and processes live on the runner) and `RunnerLink` (call correlation, plus a liveness watchdog that fails in-flight calls when the Mac goes silent).
 - `src/runner/relay-provider.ts`: a pi-ai provider whose requests stream through the runner.
+- `src/jobs/`: scheduled jobs: their schedules (`schedule.ts`), the free check before a run (`gate.ts`), runs and reports (`jobs.ts`), and the agent's tools (`extension.ts`).
 - `runner/`: the Mac side. `main.ts` (connection, heartbeat, reconnect, single-instance lock), `server.ts` (serves calls with `NodeExecutionEnv` and model requests with pi's `ModelRuntime`), `access.ts` (which folders the agent may use, and the shell sandbox), and `install.sh`/`uninstall.sh` (launchd).
 
 ## Memory (OptChat)
@@ -112,6 +113,16 @@ Two tools run in the Worker itself, so they work whether the Mac is awake or not
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
 
+## Scheduled jobs
+
+A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily at a time (on chosen weekdays), in `TIMEZONE` (wrangler var; `Asia/Dhaka`).
+
+- **Asking for one.** Tell the agent what you want ("tell me when the status page changes", "a brief at 8 every weekday"). Its `schedule` tool only proposes a job and gives you a code; nothing runs until you send `confirm schedule <code>` (valid for an hour). The agent can list, pause, resume, run now, and delete jobs. You can also create jobs directly with `POST /jobs`.
+- **Where it runs.** Each job has its own side conversation, reset before every run, on Claude Haiku 5.5 (DeepSeek Flash without `ANTHROPIC_API_KEY`): never the main chat, whose memory view would make every run costly, and never a model relayed through the Mac, so jobs run while it sleeps. A run gets the web and GitHub tools and the standing instructions, not memory or scheduling. Files and shell only if the job's `machine` asks: `none` (default), `any` (the Mac, or the cloud machine while it sleeps), or `mac` (waits for the Mac; skipped after 6 h).
+- **Gates.** A job may watch a page (`watch_url`, a plain fetch whose text is hashed) or a GitHub GET path (`watch_github`). The model runs only when that changed, and sees the text before and after. Gated jobs may run every 15 min, others every 60 min at least.
+- **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
+- **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -136,6 +147,9 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
+| `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
+| `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
+| `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
 | `POST /memory/forget` `{id, n}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates. |
 | `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |

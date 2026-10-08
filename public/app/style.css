@@ -537,6 +537,18 @@ body[data-mac="offline"] .log::before {
 	font: 13px/1.5 var(--mono);
 }
 
+/* A scheduled job's report: pi-term speaking on its own, set off with a rule in the live color. */
+.item.job {
+	border-left: 2px solid var(--live);
+	padding-left: 12px;
+}
+
+.item.job .item-label {
+	color: var(--live);
+	text-transform: none;
+	letter-spacing: 0.02em;
+}
+
 .item[data-live="true"] .body::after {
 	content: "";
 	display: inline-block;

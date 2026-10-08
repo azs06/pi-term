@@ -1,9 +1,11 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
 
 /**
  * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
- * `talk` and each tool call → `tool`; a tool result → `echo`. Thinking, system prompt changes, resets, and compaction
- * markers are never logged (spec §2: thoughts make the compactor refuse and add little).
+ * `talk` and each tool call → `tool`; a tool result → `echo`; a scheduled job's report → `talk` (pi-term said it, from
+ * a run of its own). Thinking, system prompt changes, resets, and compaction markers are never logged (spec §2:
+ * thoughts make the compactor refuse and add little).
  */
 
 export type LogKind = "user" | "talk" | "tool" | "echo" | "note";
@@ -30,6 +32,10 @@ function textOf(content: unknown): string {
 }
 
 export function entryToMessages(entry: EntryRecord): LogMessage[] {
+	if (entry.kind === JOB_REPORT_KIND) {
+		const { title, text } = (entry.data ?? {}) as Partial<JobReportData>;
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(scheduled job "${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
+	}
 	const message = entry.model?.[0] as { role?: string; content?: unknown; toolName?: string; isError?: boolean } | undefined;
 	if (message === undefined) return [];
 	if (entry.kind === "pi.user") {
