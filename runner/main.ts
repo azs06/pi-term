@@ -121,10 +121,33 @@ function connect(): void {
 	const server = new RunnerServer(send, access, { beforeCall: () => notes.ready(), afterChange: () => notes.touched() });
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
-	const connectTimer = setTimeout(() => {
-		log(`connect timed out after ${CONNECT_TIMEOUT_MS}ms`);
-		socket.close();
-	}, CONNECT_TIMEOUT_MS);
+	let ended = false;
+	/** This connection is over: stop its work and connect again after `delay`. Runs once per connection. */
+	const end = (delay: number) => {
+		if (ended) return;
+		ended = true;
+		clearTimeout(connectTimer);
+		if (heartbeat !== undefined) clearInterval(heartbeat);
+		server.close();
+		notes.disconnected();
+		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+		setTimeout(connect, delay);
+	};
+	/**
+	 * Give up on a socket that has gone quiet. Its close event cannot be waited for: on a dead connection (after the Mac
+	 * slept, or the network changed) it can take many minutes to arrive, and the runner would stay offline until then.
+	 */
+	const abandon = (reason: string) => {
+		const delay = Math.round(backoff * (0.5 + Math.random() / 2));
+		log(`${reason}; reconnecting in ${delay}ms`);
+		try {
+			socket.close(4001, reason);
+		} catch {
+			// Already closing.
+		}
+		end(delay);
+	};
+	const connectTimer = setTimeout(() => abandon(`connect timed out after ${CONNECT_TIMEOUT_MS}ms`), CONNECT_TIMEOUT_MS);
 
 	socket.addEventListener("open", async () => {
 		clearTimeout(connectTimer);
@@ -134,7 +157,7 @@ function connect(): void {
 			log(`could not list relay models: ${String(error)}`);
 			return [];
 		});
-		if (socket.readyState !== WebSocket.OPEN) return; // closed while listing; "close" already scheduled a retry
+		if (ended || socket.readyState !== WebSocket.OPEN) return; // closed while listing; a retry is already scheduled
 		const hello = (summary: AccessSummary): RunnerHello => ({
 			type: "hello",
 			runnerId,
@@ -157,8 +180,7 @@ function connect(): void {
 		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${models.length} models)`);
 		heartbeat = setInterval(() => {
 			if (Date.now() - lastPong > DEAD_AFTER_MS) {
-				log("heartbeat lost; reconnecting");
-				socket.close(4001, "heartbeat lost");
+				abandon("heartbeat lost");
 				return;
 			}
 			socket.send("ping");
@@ -176,10 +198,7 @@ function connect(): void {
 	});
 
 	socket.addEventListener("close", (event) => {
-		clearTimeout(connectTimer);
-		if (heartbeat !== undefined) clearInterval(heartbeat);
-		server.close();
-		notes.disconnected();
+		if (ended) return; // an abandoned socket closing late: its replacement is already on the way
 		if (event.code === 4003) {
 			log("this runner's credential was revoked; mint a new one with `pt runner-token` and restart");
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
@@ -188,12 +207,11 @@ function connect(): void {
 		const delay = replaced ? REPLACED_RETRY_MS : Math.round(backoff * (0.5 + Math.random() / 2));
 		log(`disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""}); retrying in ${delay}ms`);
 		if (replaced) log(`another machine connected as "${runnerId}"; give each machine its own PI_TERM_RUNNER`);
-		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
-		setTimeout(connect, delay);
+		end(delay);
 	});
 
 	socket.addEventListener("error", () => {
-		// "close" follows and schedules the reconnect.
+		// "close" follows and schedules the reconnect (or the heartbeat gives up on the socket first).
 	});
 }
 

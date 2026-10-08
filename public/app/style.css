@@ -59,7 +59,7 @@ body {
 	color: var(--text);
 	font: 17px/1.55 var(--body);
 	display: grid;
-	grid-template-rows: auto auto 1fr auto;
+	grid-template-rows: auto auto auto 1fr auto;
 	/* One column no wider than the screen: an auto column grows to its widest content (the header), and the page scrolls sideways. */
 	grid-template-columns: minmax(0, 1fr);
 	height: 100dvh;
@@ -171,6 +171,73 @@ body {
 
 .model select option {
 	background: var(--surface);
+	color: var(--text);
+}
+
+/* Git bar: the repos in the agent's folders */
+.git {
+	padding: 6px var(--gutter);
+	border-bottom: 1px solid var(--rule);
+	font: 500 11px/1.4 var(--mono);
+	color: var(--muted);
+}
+
+.git-repo {
+	max-width: 720px;
+	margin: 0 auto;
+}
+
+.git-repo summary {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	min-width: 0;
+	cursor: pointer;
+	list-style: none;
+}
+
+.git-repo summary::-webkit-details-marker {
+	display: none;
+}
+
+.git-repo summary > * {
+	white-space: nowrap;
+}
+
+.git-name {
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.git-branch {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.git-dirty {
+	color: var(--text);
+}
+
+.git-files {
+	list-style: none;
+	margin: 6px 0 4px;
+	padding: 0;
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
+.git-files li {
+	display: flex;
+	gap: 8px;
+	overflow-wrap: anywhere;
+}
+
+.git-files .code {
+	flex: none;
+	width: 2.5em;
 	color: var(--text);
 }
 

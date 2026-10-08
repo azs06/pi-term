@@ -26,7 +26,7 @@ Inspect it with `GET /memory?view`. `POST /memory/rebuild` re-derives the log fr
 
 ## Clients
 
-- **Web app**: open the Worker URL on any device (on a phone, "Add to Home Screen"). It shows the conversation live: answers stream in, commands running on your Mac stream their output, and while the agent works you can **Steer** (fold a message into the current task), **Queue** (send after it), or **Stop**. The header shows whether your Mac is online and lets you switch model. Messages sent while disconnected are delivered on reconnect, exactly once. Images, video, and audio the agent embeds by a path on its machine (`![chart](~/notes/chart.png)`, `![clip](~/notes/clip.mp4)`) are loaded from that machine through `/file`, so a chart, GIF, or clip it made shows in the chat (video and audio as players) while the machine is connected.
+- **Web app**: open the Worker URL on any device (on a phone, "Add to Home Screen"). It shows the conversation live: answers stream in, commands running on your Mac stream their output, and while the agent works you can **Steer** (fold a message into the current task), **Queue** (send after it), or **Stop**. The header shows whether your Mac is online and lets you switch model. Messages sent while disconnected are delivered on reconnect, exactly once. Images, video, and audio the agent embeds by a path on its machine (`![chart](~/notes/chart.png)`, `![clip](~/notes/clip.mp4)`) are loaded from that machine through `/file`, so a chart, GIF, or clip it made shows in the chat (video and audio as players) while the machine is connected. A git bar under the header shows each repo in the agent's folders on the connected machine: branch, commits ahead/behind, and changed files (tap to list them). It refreshes after each run and whenever a command or file edit finishes.
 - **`pt` CLI** (`npm run pt --`, or `npm link` for a global `pt`):
   - `pt`: attach. Prints recent history, streams new activity as plain append-only text (scrollback stays usable), and sends what you type. Plain lines steer while the agent works. Also `/queue`, `/stop`, `/model <provider/id>`, `/status`, `/quit`.
   - `pt send <message>`: one message; streams the run, exits when it ends.
@@ -120,6 +120,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /files/<id>/<name>` | A file the agent shared (supports `Range`). |
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
+| `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
 | `GET /runners` | Connected runners, the models they relay, and their last heartbeat. |
 | `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
 | `GET /client` | WebSocket upgrade for a live client. |
