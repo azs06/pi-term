@@ -32,8 +32,9 @@ export function mergeSystemMessages(messages: readonly SystemMessage[]): SystemM
 			if (value === null) delete sections[name];
 			else sections[name] = value;
 		}
-		for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
+		// Removals first: a message that removes and adds the same tool is replacing its definition, not dropping it.
 		for (const removed of message.toolsRemoved ?? []) tools.delete(removed.name);
+		for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
 	}
 	const merged: SystemMessage = { role: "system", content: contents.join("\n\n"), timestamp: first.timestamp };
 	if (Object.keys(sections).length > 0) merged.sections = sections;

@@ -58,6 +58,25 @@ it("merges system messages: sections replaced by name or removed, tools added an
 	expect(merged?.timestamp).toBe(1);
 });
 
+it("keeps a tool a message removes and adds again: that redefines it (a deploy that adds a tool re-sends the set)", () => {
+	const tool = (name: string) => ({ name, description: name, parameters: { type: "object" } });
+	const names = (list: string[]) => list.map(tool);
+	// The pattern the live conversation holds: each deploy that changed the tool set re-declared every tool.
+	const merged = mergeSystemMessages([
+		{ role: "system", content: "", toolsAdded: names(["read", "write", "edit", "bash"]), timestamp: 1 },
+		{ role: "system", content: "", toolsAdded: names(["zoom", "date"]), timestamp: 2 },
+		{
+			role: "system",
+			content: "",
+			toolsAdded: names(["read", "write", "edit", "bash", "web_search", "web_fetch", "zoom", "date"]),
+			toolsRemoved: ["read", "write", "edit", "bash", "zoom", "date"].map((name) => ({ name })),
+			timestamp: 3,
+		},
+		{ role: "system", content: "", toolsAdded: names(["github_pr"]), timestamp: 4 },
+	] as never);
+	expect(merged?.toolsAdded?.map((t) => t.name).sort()).toEqual(["bash", "date", "edit", "github_pr", "read", "web_fetch", "web_search", "write", "zoom"]);
+});
+
 it("rewrites a request to [system] [view + first message] [rest of the run]", () => {
 	const messages = [
 		{ role: "system", content: "", sections: { s: "S" }, timestamp: 1 },
