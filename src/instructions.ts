@@ -1,0 +1,39 @@
+import { defineExtension, section } from "@earendil-works/pi-durable";
+import { type InstructionsFrame, INSTRUCTIONS_FILE, MAX_INSTRUCTIONS_CHARS } from "./runner/protocol.ts";
+
+/**
+ * The user's standing instructions: a Markdown file in the notes folder (so every machine has it, and git keeps its
+ * history) that goes into every request. Runners report it; the AgentDO keeps the newest copy, so it applies while every
+ * machine is asleep too. The agent edits it with its own file tools when the user asks it to remember something.
+ */
+
+export type Instructions = { readonly text: string; readonly mtime: number; readonly runnerId: string };
+
+const KEY = "instructions";
+const PATH = `~/notes/${INSTRUCTIONS_FILE}`;
+
+/** Store a runner's report if it is newer than what is kept. Returns whether it changed what the agent sees. */
+export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: InstructionsFrame): boolean {
+	if (typeof frame.text !== "string" || typeof frame.mtime !== "number" || !Number.isFinite(frame.mtime)) return false;
+	// The runner cuts the file at MAX_INSTRUCTIONS_CHARS and adds a short note saying so.
+	const text = frame.text.slice(0, MAX_INSTRUCTIONS_CHARS + 200);
+	const kept = kv.get<Instructions>(KEY);
+	if (kept !== undefined && frame.mtime < kept.mtime) return false;
+	kv.put(KEY, { text, mtime: frame.mtime, runnerId } satisfies Instructions);
+	return kept?.text !== text;
+}
+
+export function instructionsText(instructions: Instructions | undefined): string {
+	const text = instructions?.text.trim() ?? "";
+	const editing = `When the user asks you to remember a preference or a rule for the future, add it to ${PATH} (create it if needed) with your file tools, keep it short and organized, and tell them you did. Change it only when the user asks.`;
+	if (text === "") return `Standing instructions: the user keeps standing instructions for you in ${PATH}; it is empty or missing for now. ${editing}`;
+	const safe = text.replaceAll("</user_instructions>", "</user_instructions_>");
+	return [
+		`Standing instructions from the user, from ${PATH} (synced to every machine). Follow them unless the user says otherwise in the chat. ${editing}`,
+		`<user_instructions>\n${safe}\n</user_instructions>`,
+	].join("\n");
+}
+
+export function instructionsExtension(kv: SyncKvStorage) {
+	return defineExtension({ name: "standing-instructions", sections: [section("standing-instructions", () => instructionsText(kv.get<Instructions>(KEY)))] });
+}

@@ -24,6 +24,10 @@ The root conversation is one endless chat with the memory design from [OptChat](
 
 Inspect it with `GET /memory?view`. `POST /memory/rebuild` re-derives the log from the transcript and summarizes it again (after changing the log mapping or the compactor prompt).
 
+### Standing instructions
+
+`~/notes/pi-term/USER.md` holds rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). You edit it like any note, and the agent adds to it when you ask it to remember something; the notes repo keeps its history. Each runner sends the file on connect and within 15 s of a change (at once after the agent's own edits); the AgentDO keeps the newest copy, so it applies while every machine sleeps. The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters.
+
 ## Clients
 
 - **Web app**: open the Worker URL on any device (on a phone, "Add to Home Screen"). It shows the conversation live: answers stream in, commands running on your Mac stream their output, and while the agent works you can **Steer** (fold a message into the current task), **Queue** (send after it), or **Stop**. The header shows whether your Mac is online and lets you switch model. Messages sent while disconnected are delivered on reconnect, exactly once. Images, video, and audio the agent embeds by a path on its machine (`![chart](~/notes/chart.png)`, `![clip](~/notes/clip.mp4)`) are loaded from that machine through `/file`, so a chart, GIF, or clip it made shows in the chat (video and audio as players) while the machine is connected. A git bar under the header shows each repo in the agent's folders on the connected machine: branch, commits ahead/behind, and changed files (tap to list them). It refreshes after each run and whenever a command or file edit finishes.
