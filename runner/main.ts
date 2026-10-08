@@ -13,6 +13,7 @@
  *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
  */
 import { execFileSync } from "node:child_process";
+import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { readFileSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
@@ -205,6 +206,10 @@ function connect(): void {
 		const frame = parseFrame<ToRunner>(event.data as string);
 		if (frame === undefined) return;
 		if (frame.type === "notes") return notes.configure(frame);
+		if (frame.type === "reset-sessions") {
+			log("dropping model session caches (something was forgotten)");
+			return cleanupSessionResources();
+		}
 		if (frame.type === "call") log(`call ${frame.id} ${frame.method}`);
 		void server.handle(frame);
 	});

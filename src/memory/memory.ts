@@ -5,7 +5,7 @@ import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-dur
 import { entryToMessages } from "./log.ts";
 import { COMPACT, SCALE } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
-import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, start, viewBefore } from "./view.ts";
+import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
 export type MemoryOptions = {
 	/** Target bytes of one summary line (spec NODE). */
@@ -312,6 +312,37 @@ export class Memory {
 	private addSpend(reply: AssistantMessage): void {
 		this.spend += reply.usage?.cost?.total ?? 0;
 		this.store.setMeta("compactor_spend", String(this.spend));
+	}
+
+	/* ---------- Correcting (forgetting is erase.ts, applied at startup by the AgentDO) ---------- */
+
+	/**
+	 * Replace the summary line id+n (n a power of 2, id a multiple of n) with `text`; the lines above it are rebuilt from
+	 * it. Memory's `rebuild()` summarizes everything again from the transcript and drops corrections.
+	 */
+	correct(id: number, n: number, text: string, by: "user" | "agent"): void {
+		const l = Math.log2(n);
+		if (!Number.isInteger(l) || !Number.isInteger(id) || id < 0 || id % n !== 0) throw new Error(`${id}+${n} is not a line: n must be a power of 2 and id a multiple of n`);
+		const i = id / n;
+		if (!this.store.has(l, i)) throw new Error(`line ${id}+${n} is not built`);
+		const line = text.replace(/\s*\n\s*/g, " ").trim();
+		if (line === "") throw new Error("the corrected line is empty");
+		if (bytes(line) > this.options.node) throw new Error(`the corrected line is ${bytes(line)} bytes; the limit is ${this.options.node}`);
+		this.generation++;
+		this.busy.clear();
+		this.reported.clear();
+		this.store.putNode(l, i, line);
+		this.store.unbuildUp(l + 1, i >> 1);
+		this.store.clearRunViews();
+		this.view = splitUnbuilt(this.view, this.store);
+		this.store.audit("correct", by, { id, n });
+		this.viewChanged();
+		this.resume();
+	}
+
+	/** What was forgotten or corrected, and when (never the content). */
+	auditLog() {
+		return this.store.auditLog();
 	}
 
 	/* ---------- Turns (spec §6, §7) ---------- */

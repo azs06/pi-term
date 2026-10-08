@@ -75,6 +75,11 @@ export type MemoryExtensionDeps = {
 	readonly harness: () => Harness;
 	readonly root: () => Conversation;
 	readonly log?: (message: string) => void;
+	/**
+	 * Propose forgetting memory messages from..from+n-1; the AgentDO records it with a code the user must send back
+	 * ("confirm forget <code>") before anything is erased.
+	 */
+	readonly propose?: (from: number, n: number) => { code: string; messages: number; repeating: number; first: number; last: number };
 };
 
 const ZoomParameters = Type.Object({
@@ -82,9 +87,18 @@ const ZoomParameters = Type.Object({
 	n: Type.Integer({ description: "Number of messages the line covers (a power of 2)" }),
 });
 const DateParameters = Type.Object({ id: Type.Integer({ description: "Message id" }) });
+const ForgetParameters = Type.Object({
+	id: Type.Integer({ description: "First message id to forget (a line's id, or a message's from zoom)", minimum: 0 }),
+	n: Type.Integer({ description: "How many messages from id on (a line's n)", minimum: 1 }),
+});
+
+/** Plain dates for a forget's report. */
+function day(ms: number): string {
+	return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+}
 
 /** The OptChat memory for the root conversation: prompt, tools, and the request rewrite. Other conversations are untouched. */
-export function memoryExtension({ memory, harness, root, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
+export function memoryExtension({ memory, harness, root, propose, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
 
 	const zoom = defineTool({
@@ -109,9 +123,27 @@ export function memoryExtension({ memory, harness, root, log = (m) => console.lo
 		},
 	});
 
+	const forgetTool = defineTool({
+		name: "forget",
+		description:
+			"Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (notes, the standing instructions in ~/notes/pi-term/USER.md, shared files) are separate: change those with your file tools if the user wants.",
+		parameters: ForgetParameters,
+		async execute(args, api) {
+			if (!isRoot(api.conversationId) || propose === undefined) return { content: [{ type: "text", text: "Forgetting is only available in the main chat." }], isError: true };
+			try {
+				const plan = propose(args.id, args.n);
+				const repeated = plan.repeating > 0 ? `, plus ${plan.repeating} later message${plan.repeating === 1 ? "" : "s"} repeating it word for word` : "";
+				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}. Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; pi-term restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
+				return { content: [{ type: "text", text }] };
+			} catch (error) {
+				return { content: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
+			}
+		},
+	});
+
 	return defineExtension({
 		name: "memory",
-		tools: [zoom, date],
+		tools: [zoom, date, forgetTool],
 		sections: [section("memory", ({ conversationId }) => (isRoot(conversationId) ? `${MASTER}\n\n${VIEW_DOC}` : undefined), { tag: false })],
 		hooks: [
 			hook(GenerationTask, {

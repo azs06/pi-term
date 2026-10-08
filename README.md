@@ -24,6 +24,17 @@ The root conversation is one endless chat with the memory design from [OptChat](
 
 Inspect it with `GET /memory?view`. `POST /memory/rebuild` re-derives the log from the transcript and summarizes it again (after changing the log mapping or the compactor prompt).
 
+### Forget and correct
+
+The log is append-only, with one deliberate exception (`src/memory/erase.ts`):
+
+- **Forget** erases conversation messages from pi-term's storage. You ask with `POST /memory/forget {id, n}`; or the agent's `forget` tool proposes it and gives you a one-time code, and nothing happens until you send `confirm forget <code>` (valid for an hour). A proposal is all the agent can do, so text it reads elsewhere can't erase anything.
+- **When:** a forget is planned when asked (and refused if it can't be done), then carried out at the object's next start, before pi-durable loads anything: the object restarts as soon as no work is in flight (the turn in progress ends first). Nothing of pi-durable's is cached, running, or in a transaction while its rows are rewritten. Clients and runners reconnect after a moment.
+- **What:** whole transcript entries (a reply goes with its tool calls). pi-durable has no delete, so their rows are rewritten: messages become "(forgotten at the user's request)", thinking blocks are dropped, tool arguments are emptied, and the entry's payload and context edits are redacted; ids, kinds and timestamps stay. Any other entry whose content repeats a forgotten string of 24 characters or more word for word is forgotten whole too (at most 50, else refused). Those strings are also erased from submissions, tasks, document history and conversation records; rows are parsed and rewritten value by value, so identifiers and numbers are never touched. In memory, the messages are blanked, the summaries over them are dropped and rebuilt (the view opens a dropped coarse line into the summaries below, so the compactor keeps going), and past runs' views are cleared. The model providers' per-session caches are dropped in the Worker and, when each runner next connects, on the runner.
+- **Not covered:** files, which are separate from the conversation: notes, the standing instructions (`~/notes/pi-term/USER.md`; the response says when they contain the text), shared R2 files, and whatever a tool wrote on a machine. A paraphrase survives; only word-for-word copies are found. Messages from before memory started (2026-10-05) are outside the log. Text already sent to a model provider can't be recalled.
+- **Correct** (`POST /memory/correct {id, n, text}`) replaces summary line `id+n` with your text; the lines above it are rebuilt. `POST /memory/rebuild` re-summarizes from the (redacted) transcript and drops corrections.
+- `GET /memory/forgotten` lists every forget, failed forget and correction: when, by whom (you, or the agent with your code), and how much, never the content.
+
 ### Standing instructions
 
 `~/notes/pi-term/USER.md` holds rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). You edit it like any note, and the agent adds to it when you ask it to remember something; the notes repo keeps its history. Each runner sends the file on connect and within 15 s of a change (at once after the agent's own edits); the AgentDO keeps the newest copy, so it applies while every machine sleeps. The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters.
@@ -125,6 +136,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
+| `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
+| `POST /memory/forget` `{id, n}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates. |
+| `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |
+| `GET /memory/forgotten` | The forget and correction log (no content). |
 | `GET /runners` | Connected runners, the models they relay, and their last heartbeat. |
 | `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
 | `GET /client` | WebSocket upgrade for a live client. |

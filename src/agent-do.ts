@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
@@ -28,13 +29,15 @@ import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello } from "./runner/protocol.ts";
+import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, type ToRunner } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
+import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
+import { MemoryStore } from "./memory/store.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 
@@ -282,6 +285,26 @@ export function setAgentDepsFactory(factory: (env: Env) => AgentDeps): void {
 	createAgentDeps = factory;
 }
 
+/** A forget the agent proposed, waiting for the user's confirmation code. */
+type Proposal = { readonly code: string; readonly from: number; readonly n: number; readonly at: number };
+
+/** Idle restarts a queued forget waits through before it is given up. */
+const MAX_FORGET_TRIES = 3;
+
+/** How long a proposed forget can be confirmed. */
+const PROPOSAL_TTL_MS = 60 * 60_000;
+
+/** Whether pi-durable has work in flight: tasks not yet terminal, or submissions queued or placed (what `inspect` lists). */
+function workInFlight(storage: DurableObjectStorage): boolean {
+	try {
+		const tasks = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE status != 'terminal'").one().n;
+		const submissions = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM submissions WHERE status IN ('queued', 'placed')").one().n;
+		return tasks + submissions > 0;
+	} catch {
+		return false; // pi-durable's tables don't exist yet: nothing to forget either
+	}
+}
+
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
 	private root!: Conversation;
@@ -294,6 +317,8 @@ export class AgentDO extends DurableObject<Env> {
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
 	private github: GitHubApp | undefined;
+	/** A restart is scheduled to apply queued forgets. */
+	private restarting = false;
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress, so parallel tool calls of one round share it. */
@@ -310,9 +335,16 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses());
 		this.clients.onSubmitted = () => this.keepAlive();
+		this.clients.afterSubmit = (text) => this.confirmForget(text);
+		this.clients.takeNotices = () => {
+			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
+			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
+			return notices;
+		};
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
+			this.applyPendingForgets();
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL] } = createAgentDeps(env);
 			this.github = github ?? gitHubAppFrom(env);
 			this.cloud = cloud ?? this.boxCloud();
@@ -341,7 +373,9 @@ export class AgentDO extends DurableObject<Env> {
 			registry.install(webExtension(web ?? webAccess(env)));
 			registry.install(filesExtension(() => this.shares));
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
-			registry.install(memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root }));
+			registry.install(
+				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
+			);
 			registry.install(instructionsExtension(ctx.storage.kv));
 			registry.install(
 				machineExtension(
@@ -384,6 +418,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
+			if ((ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? []).length > 0) this.restartWhenIdle();
 			// Work left unfinished by an evicted or crashed instance continues here; the alarm keeps us alive for it.
 			if (await this.hasPendingWork()) {
 				this.harness.resume();
@@ -428,6 +463,7 @@ export class AgentDO extends DurableObject<Env> {
 					context,
 				);
 				await this.keepAlive();
+				await this.confirmForget(body.text);
 				return Response.json({ submissionId: submission.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
@@ -452,6 +488,26 @@ export class AgentDO extends DurableObject<Env> {
 				await this.memory.rebuild();
 				await this.keepAlive();
 				return Response.json(this.memory.viewStats());
+			}
+			if (request.method === "POST" && url.pathname === "/memory/forget") {
+				const body = (await request.json()) as { id?: number; n?: number };
+				try {
+					return Response.json(await this.scheduleForget(Number(body.id), Number(body.n ?? 1), "user"));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
+			if (request.method === "POST" && url.pathname === "/memory/correct") {
+				const body = (await request.json()) as { id?: number; n?: number; text?: string };
+				try {
+					this.memory.correct(Number(body.id), Number(body.n ?? 1), String(body.text ?? ""), "user");
+					return Response.json({ ok: true });
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
+			if (request.method === "GET" && url.pathname === "/memory/forgotten") {
+				return Response.json(this.memory.auditLog());
 			}
 			if (request.method === "GET" && url.pathname === "/memory") {
 				await this.memory.index();
@@ -630,6 +686,12 @@ export class AgentDO extends DurableObject<Env> {
 			link.handle(hello);
 			// Before waking anyone waiting for this runner: its first call then queues behind the sync this starts.
 			await this.sendNotes(socket, true);
+			// After a forget, the runner's provider caches may hold forgotten prompts.
+			const reset = this.ctx.storage.kv.get<string[]>("forget-reset-runners") ?? [];
+			if (reset.includes(runnerId)) {
+				socket.send(JSON.stringify({ type: "reset-sessions" } satisfies ToRunner));
+				this.ctx.storage.kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
+			}
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			return;
@@ -685,6 +747,119 @@ export class AgentDO extends DurableObject<Env> {
 		this.ctx.storage.kv.put("pinned-runner", { runnerId, run } satisfies Pin);
 		if (useCloud) await this.startCloud(signal);
 		return runnerId;
+	}
+
+	/**
+	 * Plan a forget of memory messages from..from+n-1 (src/memory/erase.ts) and queue it. It is carried out at the
+	 * object's next start, before pi-durable loads anything, so the object restarts as soon as no work is in flight.
+	 * Returns what it will erase as planned now; it is planned again then, to catch copies made in between.
+	 */
+	private async scheduleForget(from: number, n: number, by: "user" | "agent") {
+		await this.memory.index();
+		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
+		const pending = this.ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? [];
+		this.ctx.storage.kv.put("forget-pending", [...pending, { from, n, by, at: Date.now() } satisfies ForgetRequest]);
+		this.restartWhenIdle();
+		const instructions = this.ctx.storage.kv.get<{ text: string }>("instructions")?.text ?? "";
+		return {
+			scheduled: true,
+			messages: plan.messages.length,
+			repeating: plan.repeating.length,
+			first: plan.first,
+			last: plan.last,
+			// The standing instructions are a file (~/notes/pi-term/USER.md); forgetting the chat leaves them as they are.
+			inInstructions: plan.strings.some((text) => instructions.includes(text)),
+		};
+	}
+
+	/**
+	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
+	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
+	 */
+	private restartWhenIdle(): void {
+		if (this.restarting) return;
+		this.restarting = true;
+		const attempt = async (): Promise<void> => {
+			await this.harness.waitForIdle(context);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			if (workInFlight(this.ctx.storage)) return attempt();
+			this.ctx.abort("applying a forget");
+		};
+		void attempt();
+	}
+
+	/**
+	 * Apply queued forgets, at startup before the harness opens: nothing of pi-durable's is loaded, cached, or in a
+	 * transaction. Only when no work is in flight (the same tasks and submissions `inspect` reports); otherwise they wait
+	 * for the next idle restart. Afterwards the providers' per-session caches here and on the runners are dropped.
+	 */
+	private applyPendingForgets(): void {
+		const kv = this.ctx.storage.kv;
+		const pending = kv.get<ForgetRequest[]>("forget-pending") ?? [];
+		if (pending.length === 0) return;
+		const store = new MemoryStore(this.ctx.storage);
+		if (workInFlight(this.ctx.storage)) {
+			// Restarted while idle, yet work shows up again: a few tries, then give up rather than restart forever.
+			const tries = (kv.get<number>("forget-tries") ?? 0) + 1;
+			if (tries < MAX_FORGET_TRIES) return void kv.put("forget-tries", tries);
+			for (const request of pending) store.audit("forget-failed", request.by, { from: request.from, n: request.n, error: "work never finished; ask again" });
+			kv.put("forget-notices", ["A forget could not be done: the agent never became idle. Ask again."]);
+			kv.delete("forget-pending");
+			kv.delete("forget-tries");
+			return;
+		}
+		kv.delete("forget-tries");
+		for (const request of pending) {
+			try {
+				const plan = planForget(this.ctx.storage, store, request.from, request.n);
+				const rows = applyForget(this.ctx.storage, store, plan);
+				store.audit("forget", request.by, {
+					from: request.from,
+					n: request.n,
+					messages: plan.messages.length,
+					repeating: plan.repeating.length,
+					first: plan.first,
+					last: plan.last,
+					rows,
+				});
+			} catch (error) {
+				store.audit("forget-failed", request.by, { from: request.from, n: request.n, error: error instanceof Error ? error.message : String(error) });
+			}
+		}
+		kv.delete("forget-pending");
+		kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+		cleanupSessionResources();
+		// Clients reconnect after the restart; they hear the outcome then.
+		const outcome = store.auditLog().slice(-pending.length);
+		const notices = outcome.map((row) =>
+			row.action === "forget"
+				? `Forgot ${(row.detail as { messages: number }).messages} message(s) as asked.`
+				: `A forget could not be done: ${(row.detail as { error?: string }).error ?? "unknown error"}`,
+		);
+		kv.put("forget-notices", notices);
+	}
+
+	/** A proposed forget waiting for the user to confirm it by sending "confirm forget <code>". */
+	private confirmForget(text: string): Promise<unknown> | undefined {
+		const code = text.trim().match(/^confirm forget ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+		if (code === undefined) return undefined;
+		const proposals = (this.ctx.storage.kv.get<Proposal[]>("forget-proposals") ?? []).filter((p) => Date.now() - p.at < PROPOSAL_TTL_MS);
+		const proposal = proposals.find((p) => p.code === code);
+		this.ctx.storage.kv.put("forget-proposals", proposals.filter((p) => p !== proposal));
+		if (proposal === undefined) return undefined;
+		// A refused plan must not keep the user's message from the agent, which can explain.
+		return this.scheduleForget(proposal.from, proposal.n, "agent").catch((error) =>
+			this.clients.broadcastNotice(`Could not forget: ${error instanceof Error ? error.message : String(error)}`),
+		);
+	}
+
+	/** Record a forget the agent proposes; only the user's "confirm forget <code>" carries it out. */
+	private proposeForget(from: number, n: number) {
+		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
+		const code = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+		const proposals = (this.ctx.storage.kv.get<Proposal[]>("forget-proposals") ?? []).filter((p) => Date.now() - p.at < PROPOSAL_TTL_MS);
+		this.ctx.storage.kv.put("forget-proposals", [...proposals, { code, from, n, at: Date.now() }]);
+		return { code, messages: plan.messages.length, repeating: plan.repeating.length, first: plan.first, last: plan.last };
 	}
 
 	/** The active run of the conversation, by its first input; undefined between runs. */

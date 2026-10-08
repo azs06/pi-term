@@ -89,6 +89,25 @@ export function viewBefore(view: readonly Part[], cut: number): Part[] {
 	return out;
 }
 
+/**
+ * The view with every unbuilt part above level 0 opened into its children, down to built nodes or single messages.
+ * After a forget or correction drops summaries, a coarse part over them would hold back the compactor (rule 3 builds
+ * nothing past the first unbuilt part, and that part waits for the leaves under it); split, the first unbuilt part is
+ * the forgotten message itself. `fit` coarsens the view again as the summaries are rebuilt.
+ */
+export function splitUnbuilt(view: readonly Part[], tree: TreeReader): Part[] {
+	const out: Part[] = [];
+	const visit = (part: Part) => {
+		if (part.l === 0 || tree.text(part.l, part.i) !== undefined) out.push(part);
+		else {
+			visit({ l: part.l - 1, i: part.i * 2 });
+			visit({ l: part.l - 1, i: part.i * 2 + 1 });
+		}
+	};
+	for (const part of view) visit(part);
+	return out;
+}
+
 /** Start of the first unbuilt part, or `total` when every part is a summary (spec §4.1 `first`). */
 export function firstUnbuilt(view: readonly Part[], total: number, tree: TreeReader): number {
 	for (const part of view) if (tree.text(part.l, part.i) === undefined) return start(part);
