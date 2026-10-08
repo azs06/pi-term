@@ -83,7 +83,7 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - Every tool result notes where it ran ("Ran on the cloud machine.").
 - It lays out the same home path as the Mac, and grants only `~/notes` and `~/cloud`. Commands run as an unprivileged user, so they cannot read the runner's credentials. Files outside `~/notes` stay on the cloud machine.
 - `~/notes` is synced on every machine through an Artifacts repo (`notes` in namespace `pi-term`): the runner commits changes as you (your git name and email, plain messages), merges the other side (never forcing; a conflict leaves both versions between markers and the agent tells you), and pushes. Its git data lives in the runner's protected state folder, not `~/notes/.git`.
-- Coding on GitHub repos from the cloud machine needs a token you create: [docs/github-token.md](docs/github-token.md).
+- Coding on GitHub repos from the cloud machine needs a GitHub App you create and install: [docs/github-app.md](docs/github-app.md).
 - Smallest instance (`lite`), stopped after 5 minutes without use (and after 2 hours regardless, in case a run is stuck); containers bill per 10ms while running. Before stopping it, the Box has the machine push its notes and waits for confirmation, asking again each minute up to 5 times; if it never confirms, the machine is stopped and the agent tells you notes may be lost.
 - In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.

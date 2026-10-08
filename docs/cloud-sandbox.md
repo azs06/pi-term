@@ -69,11 +69,13 @@ asleep, tools should run on a cloud machine instead, so that:
 
 ### Coding on GitHub repos while the Mac sleeps
 
-- A fine-grained GitHub PAT, scoped to the repos the user chooses, as a Worker secret. Same credential rule as Artifacts:
-  injected per command (or by outbound interception), never written to disk.
+- A GitHub App the user creates and installs on their account, choosing its repos; its private key is a Worker secret.
+  The Worker makes hour-long installation tokens from it. Same credential rule as Artifacts: injected per command (or by
+  outbound interception), never written to disk. Pushes and pull requests show as the App's bot, so the user can
+  review and approve them.
 - The agent works on a branch (`pi/<topic>`) and pushes it; it never pushes the default branch. Enforced twice: the
   prompt and the box refuse default-branch pushes, and the user should add a GitHub ruleset protecting the default
-  branch (the PAT alone can't express "no pushes to main").
+  branch (no App or token permission can express "no pushes to main").
 - The Mac's clone of the same repo is untouched; the user reviews and merges the branch on GitHub.
 
 ### Out of scope here
@@ -154,13 +156,13 @@ parser split off, so tool output must redact tokens (the build will pass them on
    labels, the cloud allowlist. Tests: the workerd suite with a fake container, plus machine selection.
 2. **Notes sync:** Artifacts binding, token minting, cloud-side commit/push, runner-side commit/push/pull, author
    identity in the hello, conflict reporting.
-3. **GitHub coding:** PAT secret, clone into the box, branch-only pushes.
+3. **GitHub coding:** GitHub App key secret and installation tokens, clone into the box, branch-only pushes, pull requests.
 4. **Polish:** the web app and `pt` show which machine a run used; README.
 
 ## Answered
 
 1. Idle stop after 5 minutes, once the cloud machine's notes are pushed.
 2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
-3. The GitHub PAT covers all of the user's repos. It can't express "branches only", and personal accounts have no
-   account-wide rulesets, so the Worker itself refuses default-branch pushes. Setup:
-   [github-token.md](github-token.md).
+3. GitHub access is a GitHub App, not a PAT: its own bot identity, hour-long tokens, repos chosen at install. No
+   permission can express "branches only", and personal accounts have no account-wide rulesets, so the Worker itself
+   refuses default-branch pushes. Setup: [github-app.md](github-app.md).
