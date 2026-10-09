@@ -30,8 +30,8 @@ import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./cl
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
-import { browse, BrowseError } from "./browse.ts";
 import { repoStatuses } from "./git-status.ts";
+import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";

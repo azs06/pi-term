@@ -153,10 +153,6 @@ Your own Telegram bot is a second way in: anything you write to it goes to the a
 3. An Access bypass for `/telegram` (like the GitHub webhook's), so Telegram can reach the Worker; the secret header is its credential.
 4. `curl -F url=https://<worker>/telegram/webhook -F secret_token=<the secret> https://api.telegram.org/bot<TOKEN>/setWebhook`.
 
-## Files
-
-The app's **Files** button browses the agent's folders on the connected machine, read-only: notes first, then the other folders its access config grants (the Mac when awake, else a running cloud machine). A folder lists its subfolders first, then files by name, with dotfiles hidden; Markdown files render, other text shows as is (up to 512 KB), media opens through `/file`. Everything goes through the runner, so its access rules decide what can be read; nothing is written. `GET /browse` (`?path=`, `&read` for a file's text).
-
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -164,6 +160,10 @@ The agent's `share_file` tool sends you a file from the machine: it uploads it t
 - The machine checks the path against its access rules and streams the file in parts of 64 MB or more, straight from one open file, to a one-time upload URL; the Worker writes each part into an R2 multipart upload. Uploads are limited by R2's 10,000 parts and the Worker's 100 MB request limit, so to about 950 GB.
 - Files are kept until deleted (an R2 rule only clears unfinished uploads after a day). Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
 - Public links need the Access bypass for `/s` (`scripts/setup-access.ts`, step 6).
+
+## Files
+
+The app's **Files** button browses the agent's folders on the connected machine, read-only: notes first, then the other folders its access config grants (the Mac when awake, else a running cloud machine). A folder lists its subfolders first, then files by name, with dotfiles hidden; Markdown files render, other text shows as is (up to 512 KB), media opens through `/file`. Everything goes through the runner, so its access rules decide what can be read; nothing is written. `GET /browse` (`?path=`, `&read` for a file's text).
 
 ## HTTP API
 
