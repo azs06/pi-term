@@ -589,9 +589,9 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(this.memory.viewStats());
 			}
 			if (request.method === "POST" && url.pathname === "/memory/forget") {
-				const body = (await request.json()) as { id?: number; n?: number };
+				const body = (await request.json()) as { id?: number; n?: number; dryRun?: boolean };
 				try {
-					return Response.json(await this.scheduleForget(Number(body.id), Number(body.n ?? 1), "user"));
+					return Response.json(await this.scheduleForget(Number(body.id), Number(body.n ?? 1), "user", body.dryRun === true));
 				} catch (error) {
 					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 				}
@@ -879,17 +879,20 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Plan a forget of memory messages from..from+n-1 (src/memory/erase.ts) and queue it. It is carried out at the
 	 * object's next start, before pi-durable loads anything, so the object restarts as soon as no work is in flight.
-	 * Returns what it will erase as planned now; it is planned again then, to catch copies made in between.
+	 * Returns what it will erase as planned now; it is planned again then, to catch copies made in between. A dry run
+	 * only plans.
 	 */
-	private async scheduleForget(from: number, n: number, by: "user" | "agent") {
+	private async scheduleForget(from: number, n: number, by: "user" | "agent", dryRun = false) {
 		await this.memory.index();
 		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
-		const pending = this.ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? [];
-		this.ctx.storage.kv.put("forget-pending", [...pending, { from, n, by, at: Date.now() } satisfies ForgetRequest]);
-		this.restartWhenIdle();
+		if (!dryRun) {
+			const pending = this.ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? [];
+			this.ctx.storage.kv.put("forget-pending", [...pending, { from, n, by, at: Date.now() } satisfies ForgetRequest]);
+			this.restartWhenIdle();
+		}
 		const instructions = this.ctx.storage.kv.get<{ text: string }>("instructions")?.text ?? "";
 		return {
-			scheduled: true,
+			scheduled: !dryRun,
 			messages: plan.messages.length,
 			repeating: plan.repeating.length,
 			first: plan.first,

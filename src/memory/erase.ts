@@ -23,6 +23,14 @@ export const FORGOTTEN = "(forgotten at the user's request)";
  */
 export const MIN_SCRUB = 24;
 
+/**
+ * Text pi-term itself puts on tool results: the harness's rendered diagnostics block, and the structured list under
+ * `diagnostics`. Labels like "Ran on the cloud machine." repeat on hundreds of results, so hunting them elsewhere would
+ * sweep unrelated messages into a forget. The forgotten entries are still redacted whole.
+ */
+const HARNESS_BLOCK = /^<harness>\n[\s\S]*\n<\/harness>$/;
+const LABELS = "diagnostics";
+
 /** A forget that would also take more entries that repeat the text than this is refused, so a common text cannot sweep memory. */
 export const MAX_CASCADE = 50;
 
@@ -99,8 +107,9 @@ export function redactEntry(record: Record<string, unknown>): Record<string, unk
 
 /** The content strings of `value` long enough to erase everywhere they appear. */
 export function contentStrings(value: unknown, out = new Set<string>(), key?: string): Set<string> {
+	if (key === LABELS) return out;
 	if (typeof value === "string") {
-		if (value.length >= MIN_SCRUB && value !== FORGOTTEN && !(key !== undefined && METADATA.has(key))) out.add(value);
+		if (value.length >= MIN_SCRUB && value !== FORGOTTEN && !(key !== undefined && METADATA.has(key)) && !HARNESS_BLOCK.test(value)) out.add(value);
 	} else if (Array.isArray(value)) {
 		for (const item of value) contentStrings(item, out, key);
 	} else if (value !== null && typeof value === "object") {

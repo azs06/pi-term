@@ -230,3 +230,27 @@ it("forgets over a hundred entries at once, a repeat inside tool arguments, and 
 	expect(frames.some((f) => f.includes("reset-sessions"))).toBe(true);
 	runner.close();
 });
+
+it("does not sweep in other messages that share only pi-term's tool-result labels", async () => {
+	const stub = agent("forget-labels");
+	// With no machine connected, each bash call fails with the same harness error and "Ran on the user's computer." label.
+	main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "echo first-task-only-marker" })], { stopReason: "toolUse" }), fauxAssistantMessage("first done")]);
+	await ask(stub, "first task");
+	const { messages: first } = (await (await stub.fetch("https://agent/memory")).json()) as { messages: number };
+	main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "echo second-task-only-marker" })], { stopReason: "toolUse" }), fauxAssistantMessage("second done")]);
+	await ask(stub, "second task");
+	expect(await everything(stub)).toContain("<harness>");
+
+	const preview = await post(stub, "/memory/forget", { id: 0, n: first, dryRun: true });
+	expect(preview.body).toMatchObject({ scheduled: false, messages: first, repeating: 0 });
+	expect((await (await stub.fetch("https://agent/memory/forgotten")).json()) as unknown[]).toEqual([]); // nothing queued
+
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: first });
+	expect(forgot.body).toMatchObject({ scheduled: true, messages: first, repeating: 0 });
+	await applied(stub, 1);
+	const all = await everything(stub);
+	expect(all).not.toContain("first-task-only-marker");
+	expect(all).toContain("second-task-only-marker"); // the other task, with the same labels, is untouched
+	expect(all).toContain("second done");
+});
+
