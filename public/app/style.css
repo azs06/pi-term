@@ -666,78 +666,6 @@ button:disabled {
 	cursor: default;
 }
 
-/* Token dialog (only before Cloudflare Access is set up) */
-.token {
-	border: 1px solid var(--rule);
-	border-radius: 8px;
-	background: var(--surface);
-	color: var(--text);
-	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
-	padding: 20px;
-}
-
-.token::backdrop {
-	background: rgb(10 8 6 / 0.72);
-}
-
-.token-title {
-	font: 400 20px/1.3 var(--mono);
-	font-variation-settings: "wdth" 75;
-	margin: 0 0 8px;
-}
-
-.token input {
-	width: 100%;
-	font: 14px var(--mono);
-	padding: 10px;
-	margin: 8px 0 12px;
-	color: var(--text);
-	background: var(--bg);
-	border: 1px solid var(--rule);
-	border-radius: 4px;
-}
-
-.token-error {
-	color: var(--danger);
-	font-size: 14px;
-}
-
-@keyframes beat {
-	50% {
-		opacity: 0.35;
-	}
-}
-
-@keyframes blink {
-	50% {
-		opacity: 0;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	* {
-		animation: none !important;
-	}
-}
-
-@media (min-width: 720px) {
-	:root {
-		--gutter: 28px;
-		--rail: 30px;
-	}
-}
-
-/* While working, three actions would squeeze the input on a phone; give them their own row. */
-@media (max-width: 540px) {
-	body[data-busy="true"] .actions {
-		grid-column: 1 / -1;
-		justify-content: flex-end;
-	}
-	body[data-busy="true"] .composer {
-		grid-template-columns: 1fr;
-	}
-}
-
 /* Sheets over the chat (the memory panel). */
 .sheet {
 	width: min(640px, 100vw);
@@ -833,3 +761,74 @@ button.primary.danger {
 	cursor: pointer;
 }
 
+/* Token dialog (only before Cloudflare Access is set up) */
+.token {
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	background: var(--surface);
+	color: var(--text);
+	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
+	padding: 20px;
+}
+
+.token::backdrop {
+	background: rgb(10 8 6 / 0.72);
+}
+
+.token-title {
+	font: 400 20px/1.3 var(--mono);
+	font-variation-settings: "wdth" 75;
+	margin: 0 0 8px;
+}
+
+.token input {
+	width: 100%;
+	font: 14px var(--mono);
+	padding: 10px;
+	margin: 8px 0 12px;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+}
+
+.token-error {
+	color: var(--danger);
+	font-size: 14px;
+}
+
+@keyframes beat {
+	50% {
+		opacity: 0.35;
+	}
+}
+
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		animation: none !important;
+	}
+}
+
+@media (min-width: 720px) {
+	:root {
+		--gutter: 28px;
+		--rail: 30px;
+	}
+}
+
+/* While working, three actions would squeeze the input on a phone; give them their own row. */
+@media (max-width: 540px) {
+	body[data-busy="true"] .actions {
+		grid-column: 1 / -1;
+		justify-content: flex-end;
+	}
+	body[data-busy="true"] .composer {
+		grid-template-columns: 1fr;
+	}
+}
