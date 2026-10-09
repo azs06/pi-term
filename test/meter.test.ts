@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+// @ts-expect-error plain JS module shared with the browser
 import { emptyState, meter, money, tokens } from "../public/app/state.js";
 
 it("sums this chat's spend and reads the last request's context size", () => {
