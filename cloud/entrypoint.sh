@@ -25,5 +25,13 @@ cat > "$PI_TERM_HOME/access.jsonc" <<'ACCESS'
 }
 ACCESS
 
+# Commands run as "agent", who can write only ~/notes and ~/cloud, so caches and user installs (npm -g, go install,
+# uv tool) go under ~/cloud; the commands inherit these.
+tools="$HOME/cloud/.local"
+export XDG_CACHE_HOME="$HOME/cloud/.cache" XDG_DATA_HOME="$tools/share" XDG_BIN_HOME="$tools/bin"
+export npm_config_cache="$XDG_CACHE_HOME/npm" npm_config_prefix="$tools"
+export GOPATH="$HOME/cloud/.go" GOBIN="$tools/bin"
+export PATH="$tools/bin:/usr/local/go/bin:$PATH"
+
 umask 002
 exec node /opt/pi-term/runner/main.ts
