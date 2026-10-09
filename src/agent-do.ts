@@ -370,8 +370,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
-	private jobs!: Jobs;
 	private background!: BackgroundHelpers;
+	private jobs!: Jobs;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -522,6 +522,7 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			this.background = new BackgroundHelpers({ kv: ctx.storage.kv, harness: () => this.harness, root: () => this.root, agentFor: helperAgent, keepAlive: () => this.keepAlive() });
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
@@ -534,7 +535,6 @@ export class AgentDO extends DurableObject<Env> {
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
 			});
-			this.background = new BackgroundHelpers({ kv: ctx.storage.kv, harness: () => this.harness, root: () => this.root, agentFor: helperAgent, keepAlive: () => this.keepAlive() });
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
@@ -544,8 +544,8 @@ export class AgentDO extends DurableObject<Env> {
 				this.harness.resume();
 				await this.keepAlive();
 			}
-			await this.jobs.reattach();
 			await this.background.reattach();
+			await this.jobs.reattach();
 			const due = this.jobs.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 		});
