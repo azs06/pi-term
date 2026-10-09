@@ -82,8 +82,11 @@ const report = (notify: boolean, message: string) => fauxAssistantMessage([fauxT
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Wait (alarms fire on their own) until the job has finished a run or a gate check that started after `since`. */
+/** How long a helper waits for a job; a half-CPU cloud machine running the whole suite needs more than 5s. */
+const PATIENCE_MS = 15_000;
+
 async function settle(stub: DurableObjectStub, id: string, since: number) {
-	for (let i = 0; i < 250; i++) {
+	for (const deadline = Date.now() + PATIENCE_MS; Date.now() < deadline; ) {
 		const current = await job(stub, id);
 		const at = Math.max(current?.last?.at ?? 0, current?.lastCheckAt ?? 0);
 		if (current !== undefined && !current.running && at >= since) return current;
@@ -93,7 +96,7 @@ async function settle(stub: DurableObjectStub, id: string, since: number) {
 }
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
-	for (let i = 0; i < 250; i++) {
+	for (const deadline = Date.now() + PATIENCE_MS; Date.now() < deadline; ) {
 		const value = await read();
 		if (ok(value)) return value;
 		await sleep(20);
@@ -185,7 +188,7 @@ describe("scheduled jobs", () => {
 		expect(input).toContain("changed since the last check");
 		expect(input).toContain("Your last report");
 		expect(await reports(stub)).toHaveLength(1);
-	});
+	}, 60_000); // three job runs, each allowed PATIENCE_MS
 
 	it("keeps keep-alive working while a job's alarm is set far ahead", async () => {
 		const stub = agent("jobs-keepalive");

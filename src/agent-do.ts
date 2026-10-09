@@ -24,7 +24,7 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
 import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
-import { CLOUD_RUNNER, CLOUD_SIZE } from "./cloud/box.ts";
+import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
 import { repoStatuses } from "./git-status.ts";
@@ -210,7 +210,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, ${CLOUD_SIZE}, only node, npm, and git installed; same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. It starts empty each time it starts.`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. It starts empty each time it starts.`,
 		);
 	}
 	lines.push(
@@ -297,9 +297,9 @@ function webAccess(env: Env): WebAccess {
 
 /**
  * How long a run waits for the cloud machine to start and say hello before its tools report it offline, and how long
- * a notes flush waits for the machine's answer.
+ * a notes flush waits for the machine's answer. The first start after a deploy pulls the new image: it took over 90s.
  */
-export const cloudTiming = { startMs: 90_000, flushMs: 60_000 };
+export const cloudTiming = { startMs: 180_000, flushMs: 60_000 };
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
