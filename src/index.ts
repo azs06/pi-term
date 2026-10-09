@@ -111,12 +111,12 @@ export default {
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
-		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/")) return agent();
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);
 		}
+		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/")) return agent();
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
 			if (route === undefined || env.FILES === undefined) return new Response("not found", { status: 404 });
