@@ -543,10 +543,20 @@ body[data-mac="offline"] .log::before {
 	padding-left: 12px;
 }
 
-.item.job .item-label {
+.item.job .item-label,
+.item.github .item-label {
 	color: var(--live);
 	text-transform: none;
 	letter-spacing: 0.02em;
+}
+
+.item.github {
+	border-left: 2px solid var(--muted);
+	padding-left: 12px;
+}
+
+.item.github .github-link {
+	white-space: nowrap;
 }
 
 .item[data-live="true"] .body::after {

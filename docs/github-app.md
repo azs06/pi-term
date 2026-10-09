@@ -13,8 +13,8 @@ It does this as a **GitHub App** that you create and install on your account, no
   token stops working within the hour, and there is nothing to renew.
 - **You choose the repos, and can change them any time,** from the App's installation page. "All repositories" also
   covers repos you create later.
-- **It can hear about events later.** An App can send webhooks (a CI run failed, a review comment arrived), which the
-  agent will need to fix CI or answer reviews by itself. That is off for now; see the last section.
+- **It hears about its own work.** The App's webhook tells pi-term when CI fails on the agent's branch, or when you
+  review or merge its pull request; see [Webhooks](#webhooks).
 
 ## 1. Create the App
 
@@ -24,7 +24,8 @@ It does this as a **GitHub App** that you create and install on your account, no
 3. **Homepage URL:** your repo, e.g. `https://github.com/<you>/pi-term`. GitHub requires one; nothing uses it.
    **Callback URL**, **Setup URL**, **Request user authorization (OAuth) during installation**, and **Enable Device
    Flow:** leave empty or unticked. They are for apps that act as a signed-in user; this one acts only as itself.
-4. **Webhook:** untick **Active**. (Leave the URL empty.)
+4. **Webhook:** untick **Active** for now (leave the URL empty); [Webhooks](#webhooks) turns it on once the Worker is
+   ready.
 5. **Permissions** → **Repository permissions:**
 
    | Permission | Access | Why |
@@ -152,10 +153,41 @@ Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **N
   "Restrict updates" also blocks your own direct pushes to the default branch. Add yourself under **Bypass list** if
   you push to main yourself. Don't add the App or GitHub Actions.
 
-## Later: webhooks
+## Webhooks
 
-To have the agent react when CI fails or a review comment arrives, the App's webhook will point at
-`https://pi-term.atik-aiub.workers.dev/github/webhook` with a webhook secret, subscribed to **Check run**, **Pull request
-review**, and **Pull request review comment**. That route will skip Cloudflare Access (GitHub can't log in), so the
-Worker will check each delivery's signature itself, and the payload will reach the agent marked as untrusted text. This
-guide will say when to turn it on.
+The App's webhook tells pi-term about the agent's own work. Each of these becomes a card in the chat, and the agent
+sees it in its memory; nothing starts a turn, so you decide what happens next ("fix it"):
+
+| Event | Card |
+|---|---|
+| **Workflow run** | A GitHub Actions workflow failed on a `pi/` branch, or passes again after failing |
+| **Check run** | The same for other CI (Vercel, Cloudflare Pages…); Actions jobs are skipped here, since a workflow run covers them |
+| **Pull request review** | Someone approved, requested changes on, or commented on the agent's pull request |
+| **Pull request** | The agent's pull request was merged or closed |
+
+Everything else, including any event on your own branches, is answered and dropped. A card's names and quoted words
+come from GitHub, so the app shows them as plain text, and memory marks them as not yours.
+
+The route, `https://pi-term.atik-aiub.workers.dev/github/webhook`, skips Cloudflare Access (GitHub can't log in), so the
+Worker checks each delivery's `X-Hub-Signature-256` against the webhook secret and refuses the rest. Without the secret
+it refuses every delivery.
+
+1. **Secret:** make one and store it in the Worker:
+
+   ```sh
+   secret=$(openssl rand -hex 32)
+   printf %s "$secret" | npx wrangler secret put GITHUB_WEBHOOK_SECRET
+   echo "$secret"
+   ```
+
+   Keep the printed value for the next step only; don't save it anywhere else.
+2. **Access:** add a bypass application for the path `pi-term.atik-aiub.workers.dev/github/webhook`, like the ones for
+   `/runner` and `/s`. Without it GitHub gets the Access login page.
+3. **The App:** its page → **General** → **Webhook**: tick **Active**, **Webhook URL** as above, **Secret** the value
+   from step 1. **Save changes.** Then **Permissions & events** → **Subscribe to events**: **Check run**, **Workflow
+   run**, **Pull request**, **Pull request review**. **Save changes.** No permission changes, so the installation
+   needn't approve anything.
+4. **Check:** the App's **Advanced** tab lists **Recent Deliveries**. The first is a `ping`, answered `pong`. Any
+   delivery can be sent again with **Redeliver**; a redelivery never posts a second card.
+
+To rotate the secret, repeat steps 1 and 3. To stop the cards, untick **Active**.
