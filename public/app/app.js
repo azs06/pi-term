@@ -556,21 +556,6 @@ function renderComposer() {
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
 }
 
-function renderNotices() {
-	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
-	if (!connected) fresh.push({ level: "info", text: outbox.size ? `Reconnecting… ${outbox.size} unsent` : "Reconnecting…" });
-	if (state.truncated) fresh.unshift({ level: "info", text: `Showing recent history (${state.truncated} older entries not loaded).` });
-	els.notices.replaceChildren(
-		...fresh.map((n) => {
-			const div = document.createElement("div");
-			div.className = "notice";
-			div.dataset.level = n.level;
-			div.textContent = n.text;
-			return div;
-		}),
-	);
-}
-
 /* Outward actions the agent wants to take, waiting for the user's OK (src/approvals/). */
 let approvalsSignature = "";
 
@@ -605,12 +590,27 @@ function renderApprovals() {
 	);
 }
 
+function renderNotices() {
+	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
+	if (!connected) fresh.push({ level: "info", text: outbox.size ? `Reconnecting… ${outbox.size} unsent` : "Reconnecting…" });
+	if (state.truncated) fresh.unshift({ level: "info", text: `Showing recent history (${state.truncated} older entries not loaded).` });
+	els.notices.replaceChildren(
+		...fresh.map((n) => {
+			const div = document.createElement("div");
+			div.className = "notice";
+			div.dataset.level = n.level;
+			div.textContent = n.text;
+			return div;
+		}),
+	);
+}
+
 function render() {
-	renderApprovals();
 	renderTranscript();
 	renderStatus();
 	renderComposer();
 	renderNotices();
+	renderApprovals();
 	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 

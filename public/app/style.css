@@ -255,6 +255,43 @@ body {
 }
 
 /* Notices */
+/* Outward actions waiting for the user's approval, above the composer. */
+.approvals {
+	display: grid;
+	gap: 8px;
+	padding: 8px var(--gutter) 0;
+	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+.approval {
+	border: 1px solid var(--live);
+	border-radius: 12px;
+	padding: 10px 12px;
+	background: var(--surface);
+	display: grid;
+	gap: 6px;
+}
+.approval-what {
+	margin: 0;
+	font-weight: 600;
+}
+.approval-detail {
+	margin: 0;
+	font: 12px/1.4 var(--mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 7.5em;
+	overflow-y: auto;
+	color: var(--muted);
+}
+.approval-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
 .notices {
 	padding: 0 var(--gutter);
 }
@@ -678,43 +715,6 @@ body[data-busy="true"] button.primary {
 button:disabled {
 	opacity: 0.45;
 	cursor: default;
-}
-
-/* Outward actions waiting for the user's approval, above the composer. */
-.approvals {
-	display: grid;
-	gap: 8px;
-	padding: 8px var(--gutter) 0;
-	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
-	width: 100%;
-	margin: 0 auto;
-	box-sizing: border-box;
-}
-.approval {
-	border: 1px solid var(--live);
-	border-radius: 12px;
-	padding: 10px 12px;
-	background: var(--surface);
-	display: grid;
-	gap: 6px;
-}
-.approval-what {
-	margin: 0;
-	font-weight: 600;
-}
-.approval-detail {
-	margin: 0;
-	font: 12px/1.4 var(--mono);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	max-height: 7.5em;
-	overflow-y: auto;
-	color: var(--muted);
-}
-.approval-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
 }
 
 /* Token dialog (only before Cloudflare Access is set up) */
