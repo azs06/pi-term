@@ -507,13 +507,13 @@ export class AgentDO extends DurableObject<Env> {
 			const mainChat = [
 				CodingTools,
 				webTools,
+				...(connectors === undefined ? [] : [connectors]),
 				filesExtension(() => this.shares),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
-				...(connectors === undefined ? [] : [connectors]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
 			];
