@@ -53,8 +53,8 @@ async function call(path: string, body?: unknown): Promise<any> {
 		body: body === undefined ? undefined : JSON.stringify(body),
 		redirect: "manual",
 	});
-	if (response.type === "opaqueredirect" || response.status === 302) throw new Error("not signed in to pi-term (run `cloudflared access login` or set up the service token)");
-	const result = await response.json().catch(() => ({}));
+	if (response.status >= 300 && response.status < 400) throw new Error("not signed in to pi-term (run `cloudflared access login` or set up the service token)");
+	const result = (await response.json().catch(() => ({}))) as { error?: string };
 	if (!response.ok) throw new Error(result.error ?? `pi-term answered ${response.status}`);
 	return result;
 }
