@@ -164,7 +164,8 @@ parser split off, so tool output must redact tokens (the build will pass them on
 ## Answered
 
 1. Idle stop after 5 minutes, once the cloud machine's notes are pushed.
-2. The smallest instance type (`lite`: 1/16 vCPU, 256 MiB). Billing is per 10ms while running.
+2. Instance type `standard-1` (1/2 vCPU, 4 GiB, 8 GB disk). It started as `lite` (1/16 vCPU, 256 MiB), which ran out of
+   memory during `npm ci` of pi-term itself. Billing is per 10ms while running.
 3. GitHub access is a GitHub App, not a PAT: its own bot identity, hour-long tokens, repos chosen at install. No
    permission can express "branches only", and personal accounts have no account-wide rulesets, so the Worker itself
    refuses default-branch pushes. Setup: [github-app.md](github-app.md).

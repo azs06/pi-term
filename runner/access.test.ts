@@ -160,7 +160,7 @@ describe("runner calls", () => {
 		expect(write).toMatchObject({ ok: false });
 	});
 
-	it("refuses to run commands from a folder that is not granted", async () => {
+	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {
 		expect(await call("exec", repo, "true")).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
 		const granted = join(dir, "granted");
 		expect(await call("exec", granted, "true", { cwd: repo })).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });

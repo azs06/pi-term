@@ -24,7 +24,7 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
 import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
-import { CLOUD_RUNNER } from "./cloud/box.ts";
+import { CLOUD_RUNNER, CLOUD_SIZE } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
 import { repoStatuses } from "./git-status.ts";
@@ -182,7 +182,7 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
 function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
 	pinned: (conversationId: ConversationId) => string | undefined,
-	takeNotices: () => string[],
+	takeNotices: () => { code: string; message: string }[],
 ) {
 	return defineExtension({
 		name: "machine",
@@ -193,7 +193,7 @@ function machineExtension(
 					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
-					const notices = takeNotices().map((message) => ({ severity: "warn" as const, code: "notes", message }));
+					const notices = takeNotices().map(({ code, message }) => ({ severity: "warn" as const, code, message }));
 					return { ...result, diagnostics: [...(result.diagnostics ?? []), ...notices, { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
 				},
 			}),
@@ -210,12 +210,12 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters.`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, only node, npm, and git installed; same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. It starts empty each time it starts.`,
 		);
 	}
 	lines.push(
 		rule,
-		`If a tool fails with an "offline" error, neither machine is reachable: tell the user instead of retrying.`,
+		`If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`,
 		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/notes/chart.png) or ![clip](${mac?.home ?? "/Users/name"}/notes/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
@@ -229,8 +229,11 @@ function accessText(access: RunnerHello["access"]): string {
 	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access}${f.note ? `: ${f.note}` : ""})`).join(", ")}.`;
 }
 
-/** The machine a run's tools use, and the run (its first input) it was chosen for. */
-type Pin = { readonly runnerId: string; readonly run: number | undefined };
+/**
+ * The machine a run's tools use and the run (its first input) it was chosen for. `restarted`: the run has had its one
+ * restart of the cloud machine, or the machine never came up for it (a broken start is not retried).
+ */
+type Pin = { readonly runnerId: string; readonly run: number | undefined; readonly restarted?: boolean };
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -375,6 +378,11 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress per conversation, so parallel tool calls of one round share it. */
 	private readonly pinning = new Map<ConversationId, Promise<string>>();
+	/**
+	 * A restart of the cloud machine in progress; calls that find it gone meanwhile wait for this one (from any
+	 * conversation: there is one machine, and only the conversation that restarted it is told it came back empty).
+	 */
+	private restartingCloud: Promise<void> | undefined;
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes flushes waiting for the cloud machine's answer, by id. */
@@ -427,11 +435,12 @@ export class AgentDO extends DurableObject<Env> {
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
-				() => {
-					const notices = ctx.storage.kv.get<string[]>("notes-notices") ?? [];
-					if (notices.length > 0) ctx.storage.kv.delete("notes-notices");
-					return notices;
-				},
+				() =>
+					(["notes", "machine"] as const).flatMap((code) => {
+						const notices = ctx.storage.kv.get<string[]>(`${code}-notices`) ?? [];
+						if (notices.length > 0) ctx.storage.kv.delete(`${code}-notices`);
+						return notices.map((message) => ({ code, message }));
+					}),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
@@ -481,7 +490,8 @@ export class AgentDO extends DurableObject<Env> {
 							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
 							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
+							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect);
 						});
 					},
 				},
@@ -840,8 +850,30 @@ export class AgentDO extends DurableObject<Env> {
 		const useCloud = this.cloud !== undefined && !macOnly && !this.link(DEFAULT_RUNNER)?.alive;
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
-		if (useCloud) await this.startCloud(signal);
+		if (useCloud) {
+			await this.startCloud(signal);
+			if (!this.link(CLOUD_RUNNER)?.alive) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, restarted: true } satisfies Pin);
+		}
 		return runnerId;
+	}
+
+	/**
+	 * Restart the cloud machine when it stops mid-run (usually out of memory), at most once per run: the run stays
+	 * pinned to it, so otherwise every later call fails. It comes back empty, and the next tool result says so.
+	 */
+	private restartCloud(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<void> {
+		this.restartingCloud ??= (async () => {
+			const key = pinKey(conversationId);
+			const pin = this.ctx.storage.kv.get<Pin>(key);
+			if (pin?.runnerId !== CLOUD_RUNNER || pin.restarted || pin.run !== (await this.currentRun(conversationId))) return;
+			this.ctx.storage.kv.put(key, { ...pin, restarted: true } satisfies Pin);
+			await this.startCloud(signal);
+			if (!this.link(CLOUD_RUNNER)?.alive) return;
+			const notice =
+				"The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and notes not yet synced). Check before relying on earlier results.";
+			this.ctx.storage.kv.put("machine-notices", [...(this.ctx.storage.kv.get<string[]>("machine-notices") ?? []), notice].slice(-10));
+		})().finally(() => (this.restartingCloud = undefined));
+		return this.restartingCloud;
 	}
 
 	/**
