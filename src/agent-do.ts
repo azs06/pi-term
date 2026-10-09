@@ -544,6 +544,8 @@ export class AgentDO extends DurableObject<Env> {
 							webTools,
 							instructions,
 							...(withMachine ? [machine] : []),
+							// A helper's outward actions wait for the user too.
+							...(approvals === undefined ? [] : [approvals]),
 							...(githubTools === undefined ? [] : [githubTools]),
 						],
 					}),
