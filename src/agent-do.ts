@@ -39,6 +39,7 @@ import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
+import { helpersExtension } from "./helpers/extension.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
@@ -459,6 +460,21 @@ export class AgentDO extends DurableObject<Env> {
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+				// A helper gets what a job run gets, minus the job's report: no memory, scheduling, sharing, or helpers.
+				helpersExtension({
+					harness: () => this.harness,
+					agentFor: (withMachine) => ({
+						model: jobModel,
+						thinkingLevel: "low",
+						extensions: [
+							...(withMachine ? [CodingTools] : []),
+							webTools,
+							instructions,
+							...(withMachine ? [machine] : []),
+							...(githubTools === undefined ? [] : [githubTools]),
+						],
+					}),
+				}),
 			];
 			const jobRun = jobRunExtension(() => this.jobs);
 			for (const extension of [...mainChat, jobRun]) registry.install(extension);
