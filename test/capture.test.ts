@@ -69,7 +69,8 @@ describe("quick capture", () => {
 		expect(notes).toEqual(["Buy milk"]);
 
 		await connectMac(stub);
-		for (let i = 0; i < 100 && appended.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		// The fake Mac records the append when the call arrives, before the agent has its answer and empties the queue.
+		for (let i = 0; i < 250 && (appended.length === 0 || (await queued(stub)).length > 0); i++) await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(appended).toHaveLength(1);
 		expect(appended[0].path).toBe("/Users/test/notes/inbox.md");
 		expect(appended[0].content).toMatch(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} Buy milk\n$/);
