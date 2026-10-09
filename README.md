@@ -114,6 +114,10 @@ Two tools run in the Worker itself, so they work whether the Mac is awake or not
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
 
+## Helpers
+
+The agent's `helper` tool hands a self-contained task to a helper: a separate agent on the jobs' small model (Claude Haiku 5.5, else DeepSeek Flash) that works on its own and returns only its final answer. Its reading and tool output never enter the main chat or its memory, so research across many pages or files stays cheap and the chat stays small; several helpers called in one turn run at once. A helper gets the web and GitHub tools and the standing instructions, and files and shell only when the agent asks for the machine; no memory, scheduling, sharing, or helpers of its own. Each is a child conversation owned by the tool call (pi-durable's subagent pattern): stopping the chat stops it, and a restart picks it up again. It stops at $0.20 or 10 min; its spend shows in the chat's cost under the `helper` tool.
+
 ## Scheduled jobs
 
 A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily at a time (on chosen weekdays), in `TIMEZONE` (wrangler var; `Asia/Dhaka`).

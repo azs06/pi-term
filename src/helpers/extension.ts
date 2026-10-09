@@ -1,0 +1,110 @@
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, ROOT_CONVERSATION_ID, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import type { Usage } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord";
+import { Type } from "typebox";
+
+/**
+ * Helpers (subagents): the main agent hands a self-contained task to a helper, which works in its own conversation on a
+ * small model and returns only its final answer. That keeps the main chat's context and memory small (the helper's
+ * reading and tool output never enter them), and several helpers called in one turn run at once. Each helper is a
+ * child conversation owned by the tool call (pi-durable's subagent pattern): aborting the call aborts it, and a rerun
+ * after a crash finds the same child and submission. Spend and time are capped per helper.
+ */
+
+export const HELPER_CAP_USD = 0.2;
+export const helperTiming = { runMs: 10 * 60_000 };
+
+const Parameters = Type.Object({
+	task: Type.String({ description: "The whole task, self-contained: the helper does not see this chat. Say what to return.", minLength: 1, maxLength: 8000 }),
+	machine: Type.Optional(Type.Boolean({ description: "true to give the helper files and shell on the user's machine; default false (web and GitHub only)" })),
+});
+
+export type HelperDeps = {
+	readonly harness: () => Harness;
+	/** The helper's model and extensions, with or without the machine. */
+	readonly agentFor: (machine: boolean) => AgentChange;
+};
+
+function text(value: string, isError = false) {
+	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+}
+
+/** A conversation's spend, summed over its models and tools, as one Usage. */
+async function spendOf(harness: Harness, id: ConversationId, context: Context): Promise<Usage> {
+	const usage = await harness.snapshot(UsageDoc, id, context);
+	const sum: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	for (const u of [...Object.values(usage?.models ?? {}), ...Object.values(usage?.tools ?? {})] as Partial<Usage>[]) {
+		sum.input += u.input ?? 0;
+		sum.output += u.output ?? 0;
+		sum.cacheRead += u.cacheRead ?? 0;
+		sum.cacheWrite += u.cacheWrite ?? 0;
+		sum.totalTokens += u.totalTokens ?? 0;
+		for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) sum.cost[key] += u.cost?.[key] ?? 0;
+	}
+	return sum;
+}
+
+/** The helper's last answer: the text of its newest assistant entry. */
+async function answerOf(harness: Harness, id: ConversationId, context: Context): Promise<string> {
+	const conversation = await harness.conversation(id, context);
+	const page = await conversation?.entries({}, 50, undefined, context);
+	for (const entry of page?.items ?? []) {
+		if (entry.kind !== "pi.assistant") continue;
+		const content = (entry.model?.[0] as { content?: unknown } | undefined)?.content;
+		const answer = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
+		if (answer) return answer;
+	}
+	return "";
+}
+
+export function helpersExtension(deps: HelperDeps) {
+	const helper = defineTool({
+		name: "helper",
+		description: `Hand a self-contained task to a helper: a separate agent on a small, cheap model that works on its own and returns only its final answer, so its reading and tool output stay out of this chat. Use it for research, reading many pages or files, or digging through a repo when you need the conclusion, not the details. Call several in one turn to run them at once. It sees nothing of this chat, so put everything it needs in the task. Each stops at $${HELPER_CAP_USD.toFixed(2)} or ${helperTiming.runMs / 60_000} min.`,
+		parameters: Parameters,
+		replay: "safe",
+		async execute(args, api, context) {
+			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Helpers are only available in the main chat.", true);
+			const machine = args.machine === true;
+			const child = await api.commit(async (tx) => {
+				// The ownership index remembers the child, so a rerun after a crash reuses it.
+				const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+				if (existing !== undefined) return existing.id;
+				const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+				await configure(tx, created.id, deps.agentFor(machine));
+				return created.id;
+			}, context);
+			await api.details({ conversationId: child }, context);
+			const harness = deps.harness();
+			const handle = await api.conversation(child, context);
+			if (handle === undefined) return text("The helper's conversation is gone.", true);
+
+			let stopped: string | undefined;
+			const stop = (why: string) => {
+				if (stopped !== undefined) return;
+				stopped = why;
+				void handle.abort(context).catch(() => {});
+			};
+			const timer = setTimeout(() => stop(`it ran longer than ${Math.round(helperTiming.runMs / 1000)} s`), helperTiming.runMs);
+			const stream = await watchEvents(harness, child, context);
+			stream.start(async (events) => {
+				if (!events.some((event) => event.type === "message_end")) return;
+				if ((await spendOf(harness, child, context)).cost.total >= HELPER_CAP_USD) stop(`it reached the $${HELPER_CAP_USD.toFixed(2)} limit`);
+			});
+			try {
+				const submission = await handle.submit({ type: "input", content: args.task, requestId: `helper:${api.taskId}` }, context);
+				await submission.wait(context);
+			} finally {
+				clearTimeout(timer);
+				await stream.stop();
+			}
+			const usage = await spendOf(harness, child, context);
+			const answer = await answerOf(harness, child, context);
+			const spent = `(helper spent $${usage.cost.total.toFixed(4)})`;
+			if (stopped !== undefined) return { ...text(`The helper was stopped: ${stopped}.${answer ? ` Its last words:\n${answer}` : ""}\n${spent}`, true), usage };
+			if (!answer) return { ...text(`The helper finished without an answer. ${spent}`, true), usage };
+			return { ...text(`${answer}\n${spent}`), usage };
+		},
+	});
+	return defineExtension({ name: "helpers", tools: [helper] });
+}

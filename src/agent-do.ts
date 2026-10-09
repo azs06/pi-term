@@ -42,6 +42,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
+import { helpersExtension } from "./helpers/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
@@ -532,6 +533,21 @@ export class AgentDO extends DurableObject<Env> {
 				instructions,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
+				// A helper gets what a job run gets, minus the job's report: no memory, scheduling, sharing, or helpers.
+				helpersExtension({
+					harness: () => this.harness,
+					agentFor: (withMachine) => ({
+						model: jobModel,
+						thinkingLevel: "low",
+						extensions: [
+							...(withMachine ? [CodingTools] : []),
+							webTools,
+							instructions,
+							...(withMachine ? [machine] : []),
+							...(githubTools === undefined ? [] : [githubTools]),
+						],
+					}),
+				}),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
 			];
