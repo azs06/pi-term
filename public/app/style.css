@@ -587,7 +587,6 @@ body[data-mac="offline"] .log::before {
 }
 
 /* Composer */
-/* The composer floats as a rounded card over the bottom edge, the input borderless inside it (Amp's composer). */
 .composer {
 	box-sizing: border-box;
 	padding: 10px 12px;
@@ -634,6 +633,7 @@ textarea {
 	padding: 10px 12px;
 }
 
+/* The composer floats as a rounded card over the bottom edge, the input borderless inside it (Amp's composer). */
 .composer textarea {
 	background: transparent;
 	border: 0;
