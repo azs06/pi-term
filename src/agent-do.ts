@@ -48,6 +48,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Push } from "./push/push.ts";
+import type { PushMessage } from "./push/webpush.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -1283,6 +1284,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * when it finishes while no app or CLI is connected (whoever is watching already sees it).
 	 */
 	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
+		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
+		const messages: PushMessage[] = [];
 		for (const event of events) {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
@@ -1291,13 +1294,14 @@ export class AgentDO extends DurableObject<Env> {
 			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND)) {
 				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
 				const github = event.entry.kind === GITHUB_EVENT_KIND;
-				await this.push.notify({ title: data.title ?? (github ? "GitHub" : "Scheduled job"), body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
+				messages.push({ title: data.title ?? (github ? "GitHub" : "Scheduled job"), body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
 			} else if (event.type === "run_end") {
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";
-				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) await this.push.notify({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) messages.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
 			}
 		}
+		for (const message of messages) await this.push.notify(message);
 	}
 
 	private async keepAlive(): Promise<void> {
