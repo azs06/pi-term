@@ -454,8 +454,6 @@ export class AgentDO extends DurableObject<Env> {
 				);
 			}
 			const registry = createRegistry();
-			const webTools = webExtension(web ?? webAccess(env));
-			const instructions = instructionsExtension(ctx.storage.kv);
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
@@ -467,6 +465,8 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.pendingApprovals = () => this.approvals.pending();
 			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
+			const webTools = webExtension(web ?? webAccess(env));
+			const instructions = instructionsExtension(ctx.storage.kv);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
