@@ -22,8 +22,6 @@
 		{
 			"class_name": "Box",
 			"scheduling_policy": "durable_object",
-			// Also passed at each start (src/cloud/box.ts); keep the two the same.
-			"instance_type": "standard-1",
 			"images": { "runner": { "dockerfile": "./cloud/Dockerfile", "build_context": "." } }
 		}
 	],
