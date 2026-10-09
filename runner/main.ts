@@ -22,6 +22,7 @@ import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type T
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
+import { SkillsWatch } from "./skills.ts";
 import { NotesSync } from "./notes.ts";
 import { RunnerServer, relayableModels, setShellEnv } from "./server.ts";
 
@@ -60,6 +61,7 @@ let sendCurrent: (frame: FromRunner) => void = () => {};
 const notesDir = expandHome(process.env.PI_TERM_NOTES ?? "~/notes");
 const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log);
 const instructions = new InstructionsWatch(notesDir, access, log);
+const skills = new SkillsWatch(notesDir, access, log);
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {
@@ -128,6 +130,7 @@ function connect(): void {
 		afterChange: () => {
 			notes.touched();
 			instructions.check(send);
+			skills.check(send);
 		},
 	});
 	let lastPong = Date.now();
@@ -185,6 +188,8 @@ function connect(): void {
 		send(hello(access.summary));
 		instructions.reset();
 		instructions.check(send);
+		skills.reset();
+		skills.check(send);
 		// An edited access config reaches the agent's prompt without a reconnect.
 		access.onChange = (summary) => {
 			logAccess(summary);
@@ -241,5 +246,8 @@ setShellEnv(gitConfigEnv(gitProxy.base));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.policy(), 30_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.
-setInterval(() => instructions.check(sendCurrent), 15_000).unref();
+setInterval(() => {
+	instructions.check(sendCurrent);
+	skills.check(sendCurrent);
+}, 15_000).unref();
 connect();
