@@ -115,8 +115,10 @@ body {
 
 .status {
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
 	align-items: center;
-	gap: 8px;
+	gap: 4px 10px;
 	min-width: 0;
 	flex: 0 1 auto;
 }
@@ -727,13 +729,14 @@ button:disabled {
 	}
 }
 
-/* While working, three actions would squeeze the input on a phone; give them their own row. */
+/* On a phone the actions get their own row under the input, so more of them never squeeze it (Amp's composer). */
 @media (max-width: 540px) {
-	body[data-busy="true"] .actions {
+	.actions {
 		grid-column: 1 / -1;
 		justify-content: flex-end;
+		flex-wrap: wrap;
 	}
-	body[data-busy="true"] .composer {
+	.composer {
 		grid-template-columns: 1fr;
 	}
 }
