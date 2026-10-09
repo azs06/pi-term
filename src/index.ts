@@ -9,6 +9,8 @@ export interface Env {
 	AGENT: DurableObjectNamespace;
 	/** The cloud machine's container; absent in tests. */
 	BOX?: DurableObjectNamespace<Box>;
+	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
+	CLOUD_WORKSPACE?: string;
 	/** This Worker's public URL, where the cloud machine's runner connects. */
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
@@ -40,8 +42,6 @@ export interface Env {
 	GITHUB_WEBHOOK_SECRET?: string;
 	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
 	GITHUB_CI_REPOS?: string;
-	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
-	CLOUD_WORKSPACE?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */
 	TIMEZONE?: string;
 	/** What all scheduled jobs together may spend a day, in US dollars. Default 0.25. */
