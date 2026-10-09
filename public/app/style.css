@@ -113,14 +113,22 @@ body {
 	color: var(--muted);
 }
 
+/* One row of chips; on a phone it scrolls sideways instead of wrapping into a tall header. */
 .status {
 	display: flex;
-	flex-wrap: wrap;
-	justify-content: flex-end;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	scrollbar-width: none;
 	align-items: center;
-	gap: 4px 10px;
+	gap: 10px;
 	min-width: 0;
 	flex: 0 1 auto;
+}
+.status > .chip {
+	flex: none;
+}
+.status::-webkit-scrollbar {
+	display: none;
 }
 
 .chip {
