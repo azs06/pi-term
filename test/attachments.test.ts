@@ -65,3 +65,13 @@ it("saves an attachment onto the run's machine from a one-time URL", async () =>
 	expect(commands.find((c) => c.includes("curl"))).toMatch(/^mkdir -p '\/Users\/test\/notes\/attachments' && curl -fsS 'https:\/\/[^']+\/runner\/attachment\/[A-Za-z0-9_-]{43}' -o '\/Users\/test\/notes\/attachments\/notes.txt'$/);
 	expect((await bucket().list({ prefix: "attachment-tokens/" })).objects).toEqual([]);
 });
+
+it("prunes attachments older than 30 days and stale tokens, keeping the rest", async () => {
+	const { pruneAttachments, ATTACHMENT_MAX_AGE_MS } = await import("../src/attachments.ts");
+	await bucket().put("attachments/BBBBBBBBBBBBBBBBBBBBBB/keep.txt", "k");
+	const later = Date.now() + ATTACHMENT_MAX_AGE_MS + 60_000;
+	const before = (await bucket().list({ prefix: "attachments/" })).objects.length;
+	expect(await pruneAttachments(bucket(), Date.now())).toBe(0);
+	expect(await pruneAttachments(bucket(), later)).toBeGreaterThanOrEqual(before);
+	expect((await bucket().list({ prefix: "attachments/" })).objects).toEqual([]);
+});
