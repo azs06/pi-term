@@ -80,7 +80,7 @@ describe("the browser tool", () => {
 			const last = (context.messages as { role: string; content: { text?: string }[] }[]).findLast((m) => m.role === "toolResult");
 			results.push(last?.content.map((c) => c.text ?? "").join("") ?? "");
 		};
-		const step = (call: Record<string, unknown>) => (context: { messages: unknown[] }) => {
+		const step = (call: Record<string, string | number | boolean>) => (context: { messages: unknown[] }) => {
 			record(context);
 			return fauxAssistantMessage([fauxToolCall("browser", call)], { stopReason: "toolUse" });
 		};
