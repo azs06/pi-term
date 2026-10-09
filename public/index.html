@@ -26,6 +26,7 @@
 			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
 				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
 			</span>
+			<button type="button" id="memory-open" class="chip memory-open">Memory</button>
 			<label class="model" id="model-wrap" hidden>
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
@@ -55,6 +56,17 @@
 			<button type="submit" id="send" class="primary">Send</button>
 		</div>
 	</form>
+
+	<dialog id="memory" class="sheet" aria-labelledby="memory-title">
+		<header>
+			<h2 id="memory-title">Memory</h2>
+			<button type="button" id="memory-close" class="ghost" aria-label="Close">Close</button>
+		</header>
+		<p id="memory-stats" class="sheet-note"></p>
+		<label class="visually-hidden" for="memory-filter">Filter memory</label>
+		<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
+		<ol id="memory-lines" class="memory-lines"></ol>
+	</dialog>
 
 	<dialog id="token-dialog" class="token">
 		<form method="dialog" id="token-form">

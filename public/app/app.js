@@ -1,4 +1,4 @@
-import { emptyState, reduce, toolSummary, transcript } from "./state.js";
+import { emptyState, parseMemoryView, reduce, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -564,5 +564,107 @@ function refreshStatus() {
 setInterval(refreshStatus, 30000);
 document.addEventListener("visibilitychange", refreshStatus);
 document.addEventListener("visibilitychange", refreshGitSoon);
+
+/* ---------- Memory panel: what the agent remembers, with correct and forget ---------- */
+
+const memoryUi = {
+	dialog: $("memory"),
+	open: $("memory-open"),
+	close: $("memory-close"),
+	stats: $("memory-stats"),
+	filter: $("memory-filter"),
+	lines: $("memory-lines"),
+};
+let memoryLines = [];
+
+async function memoryApi(path, body) {
+	const headers = { ...(body ? { "content-type": "application/json" } : {}), ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	const response = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
+	const result = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(result.error ?? `${path}: ${response.status}`);
+	return result;
+}
+
+async function loadMemory() {
+	memoryUi.stats.textContent = "Loading…";
+	try {
+		const result = await memoryApi("/memory?view");
+		memoryLines = parseMemoryView(result.view).reverse();
+		memoryUi.stats.textContent = `${result.messages} messages remembered as ${result.lines} lines (${Math.round(result.bytes / 1024)} KB). Newest first.`;
+		renderMemory();
+	} catch (error) {
+		memoryUi.stats.textContent = `Could not load memory: ${error.message ?? error}`;
+	}
+}
+
+function renderMemory() {
+	const filter = memoryUi.filter.value.trim().toLowerCase();
+	const shown = memoryLines.filter((line) => !filter || line.text.toLowerCase().includes(filter)).slice(0, 300);
+	memoryUi.lines.replaceChildren(...shown.map(memoryRow));
+}
+
+function memoryRow(line) {
+	const li = document.createElement("li");
+	const text = Object.assign(document.createElement("p"), { textContent: line.text });
+	const meta = Object.assign(document.createElement("small"), { textContent: line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}` });
+	const fix = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Correct" });
+	const forget = Object.assign(document.createElement("button"), { type: "button", className: "ghost danger", textContent: "Forget" });
+	const actions = document.createElement("div");
+	actions.className = "memory-actions";
+	actions.append(meta, fix, forget);
+	li.append(text, actions);
+
+	fix.addEventListener("click", () => {
+		const area = Object.assign(document.createElement("textarea"), { rows: 3, value: line.text.replace(/^\w+: /, "") });
+		area.setAttribute("aria-label", "Corrected summary");
+		const save = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Save correction" });
+		save.addEventListener("click", async () => {
+			save.disabled = true;
+			try {
+				await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
+				await loadMemory();
+			} catch (error) {
+				save.textContent = `Failed: ${error.message ?? error}`;
+				save.disabled = false;
+			}
+		});
+		li.replaceChildren(area, save);
+		area.focus();
+	});
+
+	forget.addEventListener("click", async () => {
+		forget.disabled = true;
+		try {
+			// Always a dry run first: the user sees what goes before anything is erased.
+			const plan = await memoryApi("/memory/forget", { id: line.id, n: line.n, dryRun: true });
+			const day = (at) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
+			const what = `Erase ${plan.messages} message${plan.messages === 1 ? "" : "s"} (${day(plan.first)} – ${day(plan.last)})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
+			const confirm = Object.assign(document.createElement("button"), { type: "button", className: "primary danger", textContent: "Forget it" });
+			const cancel = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Keep" });
+			cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
+			confirm.addEventListener("click", async () => {
+				confirm.disabled = true;
+				await memoryApi("/memory/forget", { id: line.id, n: line.n });
+				li.replaceChildren(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: "Forgetting. pi-term restarts for a moment once it is idle." }));
+			});
+			const box = document.createElement("div");
+			box.className = "memory-actions";
+			box.append(confirm, cancel);
+			li.append(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
+			actions.remove();
+		} catch (error) {
+			forget.textContent = `Failed: ${error.message ?? error}`;
+		}
+	});
+	return li;
+}
+
+memoryUi.open.addEventListener("click", () => {
+	memoryUi.dialog.showModal();
+	void loadMemory();
+});
+memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
+memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
+memoryUi.filter.addEventListener("input", renderMemory);
 
 start();

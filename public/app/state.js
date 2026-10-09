@@ -255,3 +255,12 @@ export function totalCost(usage) {
 	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
 	return total;
 }
+
+/** "12+4|talk: …" lines of the memory view (messages id..id+n-1 as one line) as {id, n, text}. */
+export function parseMemoryView(view) {
+	return (view ?? "")
+		.split("\n")
+		.map((line) => line.match(/^(\d+)\+(\d+)\|(.*)$/))
+		.filter(Boolean)
+		.map(([, id, n, text]) => ({ id: Number(id), n: Number(n), text }));
+}
