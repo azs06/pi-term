@@ -4,6 +4,7 @@ import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
+import { secretMatches } from "./telegram.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
@@ -40,6 +41,10 @@ export interface Env {
 	GITHUB_WEBHOOK_SECRET?: string;
 	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
 	GITHUB_CI_REPOS?: string;
+	/** The user's Telegram bot (BotFather token), their own chat's id, and the secret Telegram sends with each update. */
+	TELEGRAM_BOT_TOKEN?: string;
+	TELEGRAM_CHAT_ID?: string;
+	TELEGRAM_WEBHOOK_SECRET?: string;
 	/** "off" lets outward actions (pushes, PRs, deploys…) run without the user's approval; default: ask. */
 	APPROVALS?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */
@@ -50,6 +55,8 @@ export interface Env {
 
 /** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
 type GitHubLender = { githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> };
+/** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
+type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
 
@@ -88,6 +95,18 @@ export default {
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
 			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId));
+		}
+
+		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.
+		if (url.pathname === "/telegram/webhook") {
+			if (request.method !== "POST") return new Response("POST only\n", { status: 405 });
+			if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("pi-term: Telegram is not set up\n", { status: 503 });
+			if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET)) return new Response("unauthorized\n", { status: 401 });
+			const update = await request.json().catch(() => undefined);
+			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as TelegramListener;
+			if (update !== undefined) await stub.telegramUpdate(update);
+			// Always 200 once authenticated: Telegram retries anything else.
+			return new Response("ok\n");
 		}
 
 		// A file the user made public: anyone with the link (Access bypasses /s).

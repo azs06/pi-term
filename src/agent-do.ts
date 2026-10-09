@@ -51,11 +51,15 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Approvals } from "./approvals/approvals.ts";
 import { Push } from "./push/push.ts";
+import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 
 const context = BACKGROUND_CONTEXT;
+
+/** Set while a message from Telegram is being answered, so the answer goes back there. */
+const TELEGRAM_REPLY_KEY = "telegram-reply";
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
@@ -298,6 +302,8 @@ export type AgentDeps = {
 	transcribe?: Transcriber;
 	/** false: outward actions run without asking (tests; else the APPROVALS var decides). */
 	approvals?: boolean;
+	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
+	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
 };
@@ -384,6 +390,8 @@ export class AgentDO extends DurableObject<Env> {
 	private memory!: Memory;
 	private jobs!: Jobs;
 	private push!: Push;
+	/** The user's Telegram bot; undefined until its secrets are set. */
+	private telegram: Telegram | undefined;
 	private reminders!: Reminders;
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
@@ -427,7 +435,8 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram } = createAgentDeps(env);
+			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
@@ -459,7 +468,7 @@ export class AgentDO extends DurableObject<Env> {
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(pending);
-					if (added !== undefined) void this.push.notify({ title: `Approve? ${added.what}`, body: added.detail, tag: `approval-${added.id}`, url: "/" });
+					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${added.detail}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
 				},
 			});
 			this.clients.pendingApprovals = () => this.approvals.pending();
@@ -1385,6 +1394,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
 		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
 		const messages: PushMessage[] = [];
+		const pushes: PushMessage[] = [];
+		const replies: string[] = [];
 		for (const event of events) {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
@@ -1397,10 +1408,43 @@ export class AgentDO extends DurableObject<Env> {
 			} else if (event.type === "run_end") {
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";
-				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) messages.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+				// Asked from Telegram: the answer goes back there, whoever else is watching.
+				const fromTelegram = this.ctx.storage.kv.get<boolean>(TELEGRAM_REPLY_KEY) === true;
+				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
+				if (answer && fromTelegram) replies.push(answer);
+				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) pushes.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
 			}
 		}
-		for (const message of messages) await this.push.notify(message);
+		for (const message of messages) await this.notify(message);
+		for (const message of pushes) await this.push.notify(message);
+		for (const reply of replies) await this.telegram?.send(reply);
+	}
+
+	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
+	private async notify(message: PushMessage): Promise<void> {
+		await Promise.all([this.push.notify(message), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
+	}
+
+	/**
+	 * A message from the user's Telegram chat (the Worker checked the webhook's secret): into the main chat like one
+	 * from the app, and its answer goes back to Telegram. The update id keeps a redelivery from asking twice.
+	 */
+	async telegramUpdate(update: unknown): Promise<void> {
+		if (this.telegram === undefined) return;
+		const incoming = incomingText(update, this.telegram.chatId);
+		if (incoming === undefined) return;
+		if ("other" in incoming) {
+			await this.telegram.send(`I can only read text here so far. Send the ${incoming.other} from the pi-term app instead.`);
+			return;
+		}
+		if (incoming.text.trim() === "/start") {
+			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
+			return;
+		}
+		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, true);
+		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
+		await this.keepAlive();
+		await this.confirmProposals(incoming.text);
 	}
 
 	private async keepAlive(): Promise<void> {
