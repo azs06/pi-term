@@ -42,11 +42,11 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
-import { deployExtension } from "./deploy/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
+import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
