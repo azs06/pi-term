@@ -760,3 +760,9 @@ button:disabled {
 .item.capture .body {
 	white-space: pre-wrap;
 }
+
+/* A voice note being recorded. */
+button.recording {
+	color: var(--danger);
+	border-color: var(--danger);
+}

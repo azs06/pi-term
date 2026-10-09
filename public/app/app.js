@@ -16,6 +16,7 @@ const els = {
 	send: $("send"),
 	queue: $("queue"),
 	note: $("note"),
+	voice: $("voice"),
 	stop: $("stop"),
 	working: $("working"),
 	workingLabel: $("working-label"),
@@ -144,6 +145,69 @@ els.composer.addEventListener("submit", (event) => {
 });
 els.queue.addEventListener("click", () => submit(false));
 els.stop.addEventListener("click", () => send({ type: "abort" }));
+
+/* Voice notes: record, then the agent transcribes it into notes/inbox.md (no model call beyond the transcription). */
+const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+const MAX_VOICE_MS = 2 * 60_000;
+let recording;
+
+function voiceType() {
+	return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
+}
+
+async function startVoice() {
+	const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+	const recorder = new MediaRecorder(stream, voiceType() ? { mimeType: voiceType() } : undefined);
+	const chunks = [];
+	const startedAt = Date.now();
+	recorder.addEventListener("dataavailable", (event) => event.data.size && chunks.push(event.data));
+	recorder.addEventListener("stop", () => {
+		stream.getTracks().forEach((track) => track.stop());
+		clearInterval(recording?.timer);
+		recording = undefined;
+		els.voice.textContent = "Voice";
+		els.voice.classList.remove("recording");
+		void saveVoice(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+	});
+	recorder.start();
+	const timer = setInterval(() => {
+		const elapsed = Date.now() - startedAt;
+		els.voice.textContent = `Stop ${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
+		if (elapsed >= MAX_VOICE_MS) recorder.stop();
+	}, 250);
+	recording = { recorder, timer };
+	els.voice.classList.add("recording");
+	els.voice.textContent = "Stop 0:00";
+}
+
+async function saveVoice(blob) {
+	els.voice.disabled = true;
+	els.voice.textContent = "Saving…";
+	const headers = { "content-type": blob.type.split(";")[0] || "audio/webm", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	try {
+		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers, body: blob });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		stickToBottom = true;
+		state.notices.push({ level: "info", text: result.written ? "Voice note saved to notes/inbox.md." : "Voice note noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
+	} finally {
+		els.voice.disabled = false;
+		els.voice.textContent = "Voice";
+		render();
+	}
+}
+
+els.voice.addEventListener("click", async () => {
+	if (recording) return recording.recorder.stop();
+	try {
+		await startVoice();
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Microphone unavailable: ${error.message ?? error}`, at: Date.now() });
+		render();
+	}
+});
 
 /* Quick capture: straight into notes/inbox.md (and the chat), no model call. */
 els.note.addEventListener("click", async () => {
@@ -486,6 +550,7 @@ function renderComposer() {
 	els.send.title = busy ? "Add this to the current task after its next step" : "";
 	els.queue.hidden = !busy;
 	els.note.hidden = busy;
+	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
 }

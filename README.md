@@ -139,6 +139,8 @@ The app's **Alerts** toggle (header) turns on Web Push for that browser. pi-term
 
 The app's **Note** button (next to Send) saves what you typed without asking the agent: no model call, so it is instant and free. The note appears in the chat (the agent remembers it as your note, not a request) and is appended to `notes/inbox.md` on the Mac as `- 2026-10-10 09:15 text`; the notes sync carries it to every machine. While the Mac sleeps, notes wait in a queue and are written when it connects (in order, each once). `GET /capture` lists what is waiting.
 
+**Voice** (next to Note) records a voice note, up to two minutes: Workers AI Whisper (large v3 turbo, with voice activity detection) turns it into text, which is saved the same way, marked `(voice)`. The audio is not kept.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -169,6 +171,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
 | `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
+| `POST /capture/voice?requestId=` (audio body, `content-type: audio/…`) | Transcribe a voice note and save it like `/capture`; returns `{id, written, text}` (422 when no speech is heard). |
 | `POST /capture` `{text, requestId?}`; `GET /capture` | Save a quick note to the chat and `notes/inbox.md` (no model call); `{id, written}` says whether it reached the Mac yet. GET lists notes waiting for the Mac. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
 | `POST /memory/forget` `{id, n, dryRun?}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates; with `dryRun`, only that. |

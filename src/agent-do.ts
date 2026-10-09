@@ -24,6 +24,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Captures } from "./capture.ts";
+import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
@@ -292,6 +293,8 @@ export type AgentDeps = {
 	jobModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
+	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
+	transcribe?: Transcriber;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
 };
@@ -380,6 +383,7 @@ export class AgentDO extends DurableObject<Env> {
 	private push!: Push;
 	private reminders!: Reminders;
 	private captures!: Captures;
+	private transcribe: Transcriber | undefined;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -419,7 +423,8 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe } = createAgentDeps(env);
+			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
@@ -667,6 +672,18 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
+			if (url.pathname === "/capture/voice" && request.method === "POST") {
+				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
+				const audio = new Uint8Array(await request.arrayBuffer());
+				const problem = validAudio(audio, request.headers.get("content-type") ?? "");
+				if (problem !== undefined) return Response.json({ error: problem }, { status: 400 });
+				const said = await this.transcribe(audio, request.headers.get("content-type") ?? "").catch((error: unknown) => {
+					throw new Error(`could not transcribe: ${error instanceof Error ? error.message : String(error)}`);
+				});
+				if (said === "") return Response.json({ error: "no speech heard" }, { status: 422 });
+				const requestId = url.searchParams.get("requestId") ?? undefined;
+				return Response.json({ ...(await this.captures.capture(`(voice) ${said}`, requestId && requestId.length <= 100 ? requestId : undefined)), text: said });
+			}
 			if (url.pathname === "/capture") {
 				if (request.method === "GET") return Response.json({ queued: this.captures.queued() });
 				if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
