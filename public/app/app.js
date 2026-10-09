@@ -546,7 +546,11 @@ function renderGit({ machine, repos }) {
 				list.className = "git-files";
 				for (const change of repo.changes) {
 					const li = document.createElement("li");
-					li.append(span("code", change.code), span("file", change.path));
+					const open = Object.assign(document.createElement("button"), { type: "button", className: "git-file" });
+					open.title = `Show the diff of ${change.path}`;
+					open.append(span("code", change.code), span("file", change.path));
+					open.addEventListener("click", () => showDiff(repo.path, change.path));
+					li.append(open);
 					list.append(li);
 				}
 				if (repo.more) list.append(Object.assign(document.createElement("li"), { textContent: "… more not shown" }));
@@ -556,6 +560,37 @@ function renderGit({ machine, repos }) {
 		}),
 	);
 }
+
+/* The diff view: one changed file's diff against HEAD, from the git bar. */
+const diffDialog = document.getElementById("diff");
+
+async function showDiff(repo, path) {
+	const title = diffDialog.querySelector(".diff-title");
+	const body = diffDialog.querySelector(".diff-body");
+	title.textContent = `${repo.split("/").at(-1)}/${path}`;
+	body.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Loading…" }));
+	diffDialog.showModal();
+	try {
+		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+		const response = await fetch(`/git?${new URLSearchParams({ repo, path })}`, { headers });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		const lines = result.diff.split("\n").map((line) => {
+			const kind = line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ") ? "meta" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+			return Object.assign(document.createElement("span"), { className: `diff-${kind}`, textContent: `${line}\n` });
+		});
+		const pre = document.createElement("pre");
+		pre.className = "diff-text";
+		pre.append(...lines);
+		body.replaceChildren(result.diff ? pre : Object.assign(document.createElement("p"), { textContent: "No changes against HEAD." }));
+		if (result.cut) body.append(Object.assign(document.createElement("p"), { textContent: "The diff is longer; this is its start." }));
+	} catch (error) {
+		body.replaceChildren(Object.assign(document.createElement("p"), { textContent: `Can't show this diff: ${error.message ?? error}` }));
+	}
+}
+
+diffDialog.querySelector(".diff-close").addEventListener("click", () => diffDialog.close());
+diffDialog.addEventListener("click", (event) => event.target === diffDialog && diffDialog.close());
 
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
 function refreshStatus() {
