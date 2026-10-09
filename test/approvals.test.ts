@@ -1,0 +1,72 @@
+import { env } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { outwardCall } from "../src/approvals/approvals.ts";
+
+describe("which calls need approval", () => {
+	const bash = (command: string) => outwardCall({ name: "bash", arguments: { command } })?.what;
+	it("flags pushes, GitHub writes, mutating requests, publishing, deploys, and remote shells", () => {
+		expect(bash("cd repo && git push -u origin pi/fix")).toBe("Push code");
+		expect(bash("gh pr create --title x --body y")).toBe("Change something on GitHub");
+		expect(bash("curl -s -X POST https://api.example.com/x -d '{}'")).toBe("Send a request that changes something");
+		expect(bash("npm publish")).toBe("Publish a package");
+		expect(bash("npx wrangler deploy")).toBe("Deploy or change a hosted service");
+		expect(bash("ssh host uptime")).toBe("Connect to another machine");
+		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", title: "Fix" } as never })).toEqual({ what: "Open a pull request", detail: "azs06/pi-term: Fix" });
+	});
+	it("lets everyday work through", () => {
+		for (const command of ["git status", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
+		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
+	});
+});
+
+describe("waiting for the user", () => {
+	const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+	let result: { content?: unknown } | undefined;
+
+	beforeEach(() => {
+		result = undefined;
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			return { models, model: { provider: "faux", modelId: "tools" } };
+		});
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "git push origin pi/fix" })], { stopReason: "toolUse" }),
+			(context) => {
+				result = (context.messages as { role: string }[]).findLast((m) => m.role === "toolResult") as typeof result;
+				return fauxAssistantMessage("ok");
+			},
+		]);
+	});
+
+	const text = () => JSON.stringify(result?.content ?? "");
+
+	async function run(name: string, approve: boolean) {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "push it" }) })).json()) as { submissionId: number };
+		let pending: { id: string; what: string; detail: string }[] = [];
+		for (let i = 0; i < 100 && pending.length === 0; i++) {
+			pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: typeof pending }).pending;
+			if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		expect(pending).toMatchObject([{ what: "Push code", detail: "git push origin pi/fix" }]);
+		const decided = await stub.fetch(`https://agent/approvals/${pending[0].id}`, { method: "POST", body: JSON.stringify({ approve }) });
+		expect(decided.status).toBe(200);
+		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		expect(((await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] }).pending).toEqual([]);
+	}
+
+	it("runs the call once the user approves", async () => {
+		await run("approve", true);
+		expect(text()).not.toContain("denied");
+		expect(text()).not.toContain("approval");
+	});
+
+	it("blocks the call when the user denies it, and tells the agent", async () => {
+		await run("deny", false);
+		expect(text()).toContain("The user denied this (push code)");
+	});
+});

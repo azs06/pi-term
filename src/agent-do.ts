@@ -49,6 +49,7 @@ import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtensi
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { Approvals } from "./approvals/approvals.ts";
 import { Push } from "./push/push.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
@@ -295,6 +296,8 @@ export type AgentDeps = {
 	gateFetch?: typeof fetch;
 	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
 	transcribe?: Transcriber;
+	/** false: outward actions run without asking (tests; else the APPROVALS var decides). */
+	approvals?: boolean;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
 };
@@ -384,6 +387,7 @@ export class AgentDO extends DurableObject<Env> {
 	private reminders!: Reminders;
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
+	private approvals!: Approvals;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -423,7 +427,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted } = createAgentDeps(env);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
@@ -452,6 +456,17 @@ export class AgentDO extends DurableObject<Env> {
 			const registry = createRegistry();
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
+			this.approvals = new Approvals({
+				kv: ctx.storage.kv,
+				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
+				announce: (pending, added) => {
+					this.clients.broadcastApprovals(pending);
+					if (added !== undefined) void this.push.notify({ title: `Approve? ${added.what}`, body: added.detail, tag: `approval-${added.id}`, url: "/" });
+				},
+			});
+			this.clients.pendingApprovals = () => this.approvals.pending();
+			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
+			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
@@ -474,6 +489,7 @@ export class AgentDO extends DurableObject<Env> {
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
 				machine,
+				...(approvals === undefined ? [] : [approvals]),
 				...(githubTools === undefined ? [] : [githubTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
@@ -489,6 +505,7 @@ export class AgentDO extends DurableObject<Env> {
 					webTools,
 					instructions,
 					...(job.machine === "none" ? [] : [machine]),
+					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
 					jobRun,
 				],
@@ -694,6 +711,12 @@ export class AgentDO extends DurableObject<Env> {
 				} catch (error) {
 					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 				}
+			}
+			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
+			if (request.method === "POST" && url.pathname.startsWith("/approvals/")) {
+				const body = (await request.json().catch(() => ({}))) as { approve?: unknown };
+				const decided = this.approvals.decide(decodeURIComponent(url.pathname.slice("/approvals/".length)), body.approve === true);
+				return Response.json({ decided }, { status: decided ? 200 : 404 });
 			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {

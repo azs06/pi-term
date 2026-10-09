@@ -1,0 +1,156 @@
+import { awaitWithContext } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord";
+import type { ToolCall } from "@earendil-works/pi-ai";
+import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
+
+/**
+ * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
+ * sending a request that changes something, deploying, publishing, logging in elsewhere) waits for the user to approve
+ * it in the app (with a push notification) before it runs. Denied, unanswered in time, or in a scheduled job (nobody is
+ * there to ask), the call is blocked and the agent is told why. The check runs in a `beforeTool` hook, so it covers
+ * every conversation that selects the extension: the main chat and its helpers. Pending approvals live in storage, so
+ * a restart waits on the same one again.
+ */
+
+export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
+const PREFIX = "approval:";
+
+export type Approval = {
+	readonly id: string;
+	readonly what: string;
+	readonly detail: string;
+	readonly conversationId: string;
+	readonly at: number;
+	readonly decision?: "approved" | "denied";
+	readonly decidedAt?: number;
+};
+
+/** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
+const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
+	[/\bgit\s+(?:-\S+\s+)*push\b/, "Push code"],
+	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
+	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
+	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
+	[/\b(?:npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/, "Publish a package"],
+	[/\b(?:wrangler|vercel|netlify|fly|flyctl|firebase)\s+(?:deploy|publish|secret|login)\b/, "Deploy or change a hosted service"],
+	[/(?:^|[\s;&|(])(?:ssh|scp|rsync|sftp)\s/, "Connect to another machine"],
+	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
+];
+
+/** Why a call needs the user's approval, or undefined when it doesn't. */
+export function outwardCall(call: Pick<ToolCall, "name" | "arguments">): { what: string; detail: string } | undefined {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
+	if (call.name === "bash" && typeof args.command === "string") {
+		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };
+	}
+	return undefined;
+}
+
+export type ApprovalDeps = {
+	readonly kv: SyncKvStorage;
+	/** Whether the conversation is a scheduled job's run (nobody to ask). */
+	readonly unattended: (conversationId: ConversationId) => boolean;
+	/** Tell the user: the app's pending list changed, and (for a new one) a notification. */
+	readonly announce: (pending: readonly Approval[], added?: Approval) => void;
+	readonly now?: () => number;
+};
+
+export class Approvals {
+	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
+
+	constructor(private readonly deps: ApprovalDeps) {}
+
+	private now(): number {
+		return this.deps.now?.() ?? Date.now();
+	}
+
+	pending(): Approval[] {
+		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
+			.filter((a) => a.decision === undefined)
+			.sort((a, b) => a.at - b.at);
+	}
+
+	/** The user's answer; false when there is no such pending approval. */
+	decide(id: string, approve: boolean): boolean {
+		const found = this.deps.kv.get<Approval>(PREFIX + id);
+		if (found === undefined || found.decision !== undefined) return false;
+		const decision = approve ? "approved" : "denied";
+		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
+		for (const wake of this.waiters.get(id) ?? []) wake(decision);
+		this.waiters.delete(id);
+		this.deps.announce(this.pending());
+		return true;
+	}
+
+	/** Wait for the user's answer on this call (one record per tool task, so a rerun after a restart finds it). */
+	async ask(id: string, conversationId: string, what: string, detail: string, context: Context): Promise<"approved" | "denied" | "timed-out"> {
+		let record = this.deps.kv.get<Approval>(PREFIX + id);
+		if (record === undefined) {
+			record = { id, what, detail, conversationId, at: this.now() };
+			this.deps.kv.put(PREFIX + id, record);
+			this.deps.announce(this.pending(), record);
+		}
+		if (record.decision !== undefined) return record.decision;
+		const left = record.at + APPROVAL_TIMEOUT_MS - this.now();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let wake!: (decision: "approved" | "denied") => void;
+		const answered = new Promise<"approved" | "denied" | "timed-out">((resolve) => {
+			wake = resolve;
+			timer = setTimeout(() => resolve("timed-out"), Math.max(0, left));
+		});
+		const set = this.waiters.get(id) ?? new Set();
+		set.add(wake);
+		this.waiters.set(id, set);
+		try {
+			const result = await awaitWithContext(answered, context);
+			if (result === "timed-out") {
+				this.deps.kv.put(PREFIX + id, { ...record, decision: "denied", decidedAt: this.now() } satisfies Approval);
+				this.deps.announce(this.pending());
+			}
+			return result;
+		} finally {
+			clearTimeout(timer);
+			set.delete(wake);
+		}
+	}
+
+	/** Drop decided records older than a day. */
+	prune(): void {
+		for (const [key, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
+			if (a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) this.deps.kv.delete(key);
+		}
+	}
+
+	extension() {
+		return defineExtension({
+			name: "approvals",
+			sections: [
+				section(
+					"approvals",
+					() =>
+						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way.",
+				),
+			],
+			hooks: [
+				hook(ToolTask, {
+					beforeTool: async (call, api, context) => {
+						const outward = outwardCall(call);
+						if (outward === undefined) return undefined;
+						if (this.deps.unattended(api.conversationId)) {
+							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
+						}
+						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
+						if (answer === "approved") return undefined;
+						return {
+							block:
+								answer === "denied"
+									? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
+									: `No answer from the user within ${APPROVAL_TIMEOUT_MS / 60_000} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
+						};
+					},
+				}),
+			],
+		});
+	}
+}

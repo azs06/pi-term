@@ -141,6 +141,10 @@ The app's **Note** button (next to Send) saves what you typed without asking the
 
 **Voice** (next to Note) records a voice note, up to two minutes: Workers AI Whisper (large v3 turbo, with voice activity detection) turns it into text, which is saved the same way, marked `(voice)`. The audio is not kept.
 
+## Approvals
+
+Outward actions wait for your OK: pushing code (`git push`), GitHub writes (`gh pr create`, `gh api -X POST`…, the `github_pr` tool), requests that change something (`curl -X POST/PUT/DELETE`, `-d`, uploads), publishing packages, deploys (`wrangler deploy`…), remote shells (`ssh`, `scp`, `rsync`), and mail. The call pauses (a `beforeTool` hook, `src/approvals/`); the app shows it above the composer with **Approve** and **Deny**, and your devices get a notification. Denied, or unanswered in 30 minutes, it doesn't run and the agent is told to ask you instead. A scheduled job's run is never asked: there's nobody there, so such calls are refused and the job reports instead. Pending approvals are stored, so a restart waits on the same one. `APPROVALS = "off"` (wrangler var) turns the check off.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -169,6 +173,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
 | `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
+| `GET /approvals`; `POST /approvals/<id>` `{approve}` | Outward actions waiting for your OK; approve or deny one. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
 | `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
 | `POST /capture/voice?requestId=` (audio body, `content-type: audio/…`) | Transcribe a voice note and save it like `/capture`; returns `{id, written, text}` (422 when no speech is heard). |

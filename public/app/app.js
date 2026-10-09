@@ -25,6 +25,7 @@ const els = {
 	tokenInput: $("token-input"),
 	tokenError: $("token-error"),
 	notify: $("notify"),
+	approvals: $("approvals"),
 	notifyLabel: $("notify-label"),
 };
 
@@ -570,7 +571,42 @@ function renderNotices() {
 	);
 }
 
+/* Outward actions the agent wants to take, waiting for the user's OK (src/approvals/). */
+let approvalsSignature = "";
+
+function renderApprovals() {
+	const pending = state.approvals ?? [];
+	const signature = pending.map((a) => a.id).join();
+	if (signature === approvalsSignature) return;
+	approvalsSignature = signature;
+	els.approvals.hidden = pending.length === 0;
+	els.approvals.replaceChildren(
+		...pending.map((approval) => {
+			const card = document.createElement("article");
+			card.className = "approval";
+			const title = Object.assign(document.createElement("p"), { className: "approval-what", textContent: `Approve? ${approval.what}` });
+			const detail = Object.assign(document.createElement("pre"), { className: "approval-detail", textContent: approval.detail });
+			const decide = (approve) => async () => {
+				for (const button of card.querySelectorAll("button")) button.disabled = true;
+				const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+				const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve }) }).catch(() => undefined);
+				if (!response?.ok) for (const button of card.querySelectorAll("button")) button.disabled = false;
+			};
+			const deny = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Deny" });
+			const approve = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Approve" });
+			deny.addEventListener("click", decide(false));
+			approve.addEventListener("click", decide(true));
+			const actions = document.createElement("div");
+			actions.className = "approval-actions";
+			actions.append(deny, approve);
+			card.append(title, detail, actions);
+			return card;
+		}),
+	);
+}
+
 function render() {
+	renderApprovals();
 	renderTranscript();
 	renderStatus();
 	renderComposer();

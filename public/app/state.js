@@ -97,11 +97,16 @@ export function reduce(state, message) {
 		next.choices = message.choices ?? state.choices;
 		next.truncated = message.truncated ?? 0;
 		next.notices = state.notices;
+		next.approvals = state.approvals ?? [];
 		return Object.assign(state, next);
 	}
 	if (message.type === "runners") {
 		state.runners = message.runners;
 		if (message.choices) state.choices = message.choices;
+		return state;
+	}
+	if (message.type === "approvals") {
+		state.approvals = message.pending ?? [];
 		return state;
 	}
 	if (message.type === "error") {
