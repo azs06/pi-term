@@ -255,3 +255,40 @@ export function totalCost(usage) {
 	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
 	return total;
 }
+
+/**
+ * What the footer shows: this chat's spend so far, by model, and how big the last request's context was (its input
+ * plus cached tokens), which is what the next turn starts from.
+ */
+export function meter(state) {
+	const models = Object.entries(state.usage?.models ?? {})
+		.map(([key, u]) => ({ key, cost: u?.cost?.total ?? 0, input: (u?.input ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0), output: u?.output ?? 0 }))
+		.filter((m) => m.cost > 0 || m.input > 0)
+		.sort((a, b) => b.cost - a.cost);
+	let last;
+	for (let i = state.entries.length - 1; i >= 0 && last === undefined; i--) {
+		const entry = state.entries[i];
+		if (entry.kind === "pi.assistant" && entry.model?.[0]?.usage) last = entry.model[0];
+	}
+	const u = last?.usage;
+	return {
+		total: totalCost(state.usage),
+		models,
+		context: u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined,
+		lastCost: u?.cost?.total,
+		lastModel: last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined,
+	};
+}
+
+/** "$0.004", "$1.23". */
+export function money(dollars) {
+	if (!dollars) return "$0";
+	return dollars < 0.01 ? `$${dollars.toFixed(4).replace(/0+$/, "")}` : `$${dollars.toFixed(2)}`;
+}
+
+/** "980", "18.2k", "1.2M". */
+export function tokens(n) {
+	if (n < 1000) return String(n);
+	if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+	return `${(n / 1_000_000).toFixed(1)}M`;
+}
