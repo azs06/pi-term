@@ -30,6 +30,7 @@ import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./cl
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { browse, BrowseError } from "./browse.ts";
 import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
@@ -691,6 +692,18 @@ export class AgentDO extends DurableObject<Env> {
 				const home = runnerId === undefined ? undefined : this.link(runnerId)?.hello?.home;
 				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId));
 				return await serveFile(request, url.searchParams.get("path") ?? "", env, home);
+			}
+			if (request.method === "GET" && url.pathname === "/browse") {
+				// Like /file: the Mac when connected, else a running cloud machine; read-only, under the runner's access rules.
+				const runnerId = [DEFAULT_RUNNER, CLOUD_RUNNER].find((id) => this.link(id)?.alive);
+				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
+				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, hello?.home ?? "/", () => this.link(runnerId));
+				try {
+					const machine = runnerId === CLOUD_RUNNER ? "cloud machine" : (hello?.hostname ?? "Mac");
+					return Response.json(await browse(env, hello, machine, url.searchParams.get("path"), url.searchParams.has("read")));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof BrowseError ? error.status : 500 });
+				}
 			}
 			if (request.method === "GET" && url.pathname === "/inspect") {
 				return Response.json(await this.harness.inspect(context));

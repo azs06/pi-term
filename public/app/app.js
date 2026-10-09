@@ -56,6 +56,101 @@ function writeToken(token) {
 
 let memoryToken = readToken();
 
+/* ---------- Files: a read-only browser of the agent's folders on the connected machine ---------- */
+
+const files = { dialog: $("files"), open: $("files-open"), close: $("files-close"), crumbs: $("files-crumbs"), body: $("files-body") };
+const MEDIA = /\.(png|jpe?g|gif|webp|avif|svg|mp4|m4v|webm|mov|mp3|m4a|aac|wav|ogg|flac)$/i;
+
+async function browseApi(params) {
+	const query = new URLSearchParams(params).toString();
+	const response = await fetch(`/browse${query ? `?${query}` : ""}`, { headers: memoryToken ? { authorization: `Bearer ${memoryToken}` } : {} });
+	const result = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(result.error ?? `${response.status}`);
+	return result;
+}
+
+function crumbs(path) {
+	const home = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Folders" });
+	home.addEventListener("click", () => showFolder(""));
+	const parts = [home];
+	if (path) {
+		const segments = path.split("/").filter(Boolean);
+		segments.forEach((segment, i) => {
+			const target = `/${segments.slice(0, i + 1).join("/")}`;
+			const last = i === segments.length - 1;
+			const el = Object.assign(document.createElement(last ? "span" : "button"), { textContent: segment });
+			if (!last) {
+				el.type = "button";
+				el.className = "ghost";
+				el.addEventListener("click", () => showFolder(target));
+			}
+			parts.push(Object.assign(document.createElement("span"), { textContent: "/", className: "files-sep" }), el);
+		});
+	}
+	// "Folders" always stays; a deep path keeps its last few steps.
+	files.crumbs.replaceChildren(home, ...parts.slice(1).slice(-6));
+}
+
+function filesMessage(text) {
+	files.body.replaceChildren(Object.assign(document.createElement("p"), { className: "files-note", textContent: text }));
+}
+
+async function showFolder(path) {
+	crumbs(path);
+	filesMessage("Loading…");
+	try {
+		const result = await browseApi(path ? { path } : {});
+		const list = document.createElement("ul");
+		list.className = "files-list";
+		const rows = result.roots
+			? result.roots.map((root) => ({ name: root.path, path: root.path, kind: "directory", sub: `${root.access === "read-write" ? "read & write" : "read only"}${root.note ? ` · ${root.note}` : ""}` }))
+			: result.entries.map((e) => ({ ...e, sub: e.kind === "directory" ? "" : `${Math.max(1, Math.round(e.size / 1024))} KB · ${new Date(e.mtimeMs).toLocaleDateString()}` }));
+		for (const row of rows) {
+			const li = document.createElement("li");
+			const button = Object.assign(document.createElement("button"), { type: "button" });
+			button.append(Object.assign(document.createElement("span"), { textContent: row.kind === "directory" ? `${row.name}/` : row.name }));
+			if (row.sub) button.append(Object.assign(document.createElement("small"), { textContent: row.sub }));
+			button.addEventListener("click", () => (row.kind === "directory" ? showFolder(row.path) : showFile(row.path)));
+			li.append(button);
+			list.append(li);
+		}
+		files.body.replaceChildren(...(rows.length ? [list] : []), ...(result.more ? [Object.assign(document.createElement("p"), { className: "files-note", textContent: "More entries not shown." })] : []));
+		if (!rows.length) filesMessage(result.roots ? `The agent has no folders on ${result.machine}.` : "Empty folder.");
+		else if (result.machine) files.body.prepend(Object.assign(document.createElement("p"), { className: "files-note", textContent: `On ${result.machine}` }));
+	} catch (error) {
+		filesMessage(`Can't open this: ${error.message ?? error}`);
+	}
+}
+
+async function showFile(path) {
+	crumbs(path);
+	if (MEDIA.test(path)) {
+		const link = Object.assign(document.createElement("a"), { href: `/file?path=${encodeURIComponent(path)}`, target: "_blank", rel: "noopener", textContent: "Open this file" });
+		return files.body.replaceChildren(link);
+	}
+	filesMessage("Loading…");
+	try {
+		const { text } = await browseApi({ path, read: "1" });
+		if (/\.(md|markdown)$/i.test(path)) {
+			const doc = document.createElement("div");
+			doc.className = "files-doc body";
+			doc.innerHTML = markdown(text);
+			files.body.replaceChildren(doc);
+		} else {
+			files.body.replaceChildren(Object.assign(document.createElement("pre"), { className: "files-text", textContent: text }));
+		}
+	} catch (error) {
+		filesMessage(`Can't show this file: ${error.message ?? error}`);
+	}
+}
+
+files.open.addEventListener("click", () => {
+	files.dialog.showModal();
+	void showFolder("");
+});
+files.close.addEventListener("click", () => files.dialog.close());
+files.dialog.addEventListener("click", (event) => event.target === files.dialog && files.dialog.close());
+
 /* ---------- Connection ---------- */
 
 async function start() {
