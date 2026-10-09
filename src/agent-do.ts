@@ -42,6 +42,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
+import { deployExtension } from "./deploy/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
@@ -308,6 +309,8 @@ export type AgentDeps = {
 	approvals?: boolean;
 	/** Connectors' MCP servers (default: the MCP_SERVERS var) and how they are reached; tests supply fakes. */
 	mcpServers?: McpServerConfig[];
+	/** The repo the agent may deploy pi-term from (default: the SELF_DEPLOY_REPO var). */
+	selfDeployRepo?: string;
 	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
 	browserConnector?: BrowserConnector;
 	mcpFetch?: typeof fetch;
@@ -445,7 +448,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, browserConnector } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -503,6 +506,8 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
+			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
+			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS), only with approvals on, since they reach out.
 			// The interactive browser: only with approvals on, since it acts on pages.
 			const connector = browserConnector ?? (env.BROWSER ? browserRunConnector(env.BROWSER) : undefined);
@@ -520,6 +525,7 @@ export class AgentDO extends DurableObject<Env> {
 				webTools,
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
+				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),

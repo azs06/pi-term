@@ -47,6 +47,8 @@ export interface Env {
 	TELEGRAM_WEBHOOK_SECRET?: string;
 	/** Connectors: a JSON list of remote MCP servers, `[{"name":"mail","url":"https://…","token":"MCP_TOKEN_MAIL"}]` (token: a secret's name). */
 	MCP_SERVERS?: string;
+	/** The repo (owner/name) the agent may deploy pi-term from with its deploy tool (.github/workflows/deploy.yml); unset, no tool. */
+	SELF_DEPLOY_REPO?: string;
 	/** "off" lets outward actions (pushes, PRs, deploys…) run without the user's approval; default: ask. */
 	APPROVALS?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */

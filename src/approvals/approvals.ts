@@ -59,6 +59,7 @@ export function outwardCall(
 		if (readOnly(server, tool)) return undefined;
 		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
 	}
+	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
 		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };

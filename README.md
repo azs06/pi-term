@@ -208,6 +208,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `POST/GET/DELETE /runner-tokens` | Mint, list, or revoke runner credentials. |
 | `GET /whoami` | Who the request authenticated as. |
 
+## Self-deploy
+
+The agent's `deploy` tool can deploy pi-term itself, gated three ways: only a commit already on `main` (which you merged; the agent's own changes still arrive as pull requests), only after you approve the request in the app, and only through `.github/workflows/deploy.yml`, a manual-only workflow that checks the commit is on main again, runs typecheck and tests, then `wrangler deploy`. Its `production` environment can also require your review in GitHub. Setup: give the GitHub App **Actions: Read and write** (to start the workflow), add repo secrets `CLOUDFLARE_API_TOKEN` (Workers, Containers, R2 edit) and `CLOUDFLARE_ACCOUNT_ID`, create the `production` environment (optionally with you as reviewer), and set the wrangler var `SELF_DEPLOY_REPO = "azs06/pi-term"`. `deploy` `status` shows main's head and recent deploys.
+
 ## Develop
 
 ```bash
