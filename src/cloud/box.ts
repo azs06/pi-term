@@ -4,6 +4,11 @@ import type { Env } from "../index.ts";
 /** The runner id the cloud machine connects as. */
 export const CLOUD_RUNNER = "cloud";
 
+/** The cloud machine's size. `lite` (256 MiB) ran out of memory installing a TypeScript project's packages. */
+const CLOUD_INSTANCE = "standard-1";
+/** The same size, as the agent is told it. */
+export const CLOUD_SIZE = "half a CPU, 4 GiB memory, 8 GB disk";
+
 /** A cloud machine nobody has used for this long is stopped; containers bill for every 10ms they run. */
 export const IDLE_STOP_MS = 5 * 60_000;
 
@@ -71,7 +76,7 @@ export class Box extends DurableObject<Env> {
 		container.start({
 			image: container.images.runner,
 			enableInternet: true,
-			instance: "lite",
+			instance: CLOUD_INSTANCE,
 			env: {
 				HOME: options.home,
 				PI_TERM_URL: options.url,

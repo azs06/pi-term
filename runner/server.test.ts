@@ -33,7 +33,10 @@ function call(method: CallFrame["method"], ...args: unknown[]): { id: number; do
 	return { id, done };
 }
 
-it("runs a command in the call's cwd and streams output before the result", async () => {
+/** Shell commands need the macOS sandbox; a Linux runner uses the container shell, which these tests do not set up. */
+const onMac = it.runIf(process.platform === "darwin");
+
+onMac("runs a command in the call's cwd and streams output before the result", async () => {
 	const { id, done } = call("exec", "pwd; echo second line", { streamOutput: true });
 	expect(await done).toEqual({ type: "result", id, ok: true, value: { exitCode: 0 } });
 	const outputs = frames.filter((f) => f.type === "output" && f.id === id).map((f) => (f as { text: string }).text);
@@ -42,7 +45,7 @@ it("runs a command in the call's cwd and streams output before the result", asyn
 	expect(frames.at(-1)?.type).toBe("result"); // output never trails the result
 });
 
-it("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
+onMac("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
 	process.env.PI_TERM_TEST_TOKEN = "secret";
 	setShellEnv({ GIT_CONFIG_COUNT: "1" });
 	try {
@@ -56,11 +59,11 @@ it("adds the shell variables the runner sets (git's GitHub route) to commands, w
 	}
 });
 
-it("reports a non-zero exit code as a successful result", async () => {
+onMac("reports a non-zero exit code as a successful result", async () => {
 	expect(await call("exec", "exit 3", {}).done).toMatchObject({ ok: true, value: { exitCode: 3 } });
 });
 
-it("cancels a running command", async () => {
+onMac("cancels a running command", async () => {
 	const { id, done } = call("exec", "sleep 30", {});
 	await new Promise((resolve) => setTimeout(resolve, 200));
 	const started = Date.now();

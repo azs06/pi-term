@@ -51,22 +51,31 @@ const CLOUD: RunnerHello = {
 type Message = { role: string; content: unknown; isError?: boolean };
 const text = (message: Message | undefined) => JSON.stringify(message?.content ?? "");
 
-/** A fake runner that records each call and answers it, or holds answers until released. */
-async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false) {
+/**
+ * A fake runner that records each call and answers it, or holds answers until released. With `dieOn`, it drops its
+ * connection without answering that call (1-based), as a machine that ran out of memory does.
+ */
+async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number) {
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
 	const calls: CallFrame[] = [];
 	let release!: () => void;
 	let hold: Promise<void> = paused ? new Promise((resolve) => (release = resolve)) : Promise.resolve();
+	let died!: () => void;
+	const dead = new Promise<void>((resolve) => (died = resolve));
 	socket.addEventListener("message", async (event) => {
 		const frame = JSON.parse(event.data as string);
 		if (frame.type !== "call") return;
 		calls.push(frame);
+		if (calls.length === dieOn) {
+			socket.close(1011, "out of memory");
+			return died();
+		}
 		await hold;
 		socket.send(JSON.stringify({ type: "output", id: frame.id, text: `on ${hello.runnerId}\n` }));
 		socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
 	});
 	socket.send(JSON.stringify(hello));
-	await waitForRunner(stub, hello.hostname);
+	await Promise.race([waitForRunner(stub, hello.hostname), dead]); // it may die on a call sent as soon as it said hello
 	return {
 		socket,
 		calls,
@@ -78,11 +87,11 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	};
 }
 
-/** The cloud machine the fake start asked for, once the run reaches its first tool call. */
-async function cloudStarted(stub: DurableObjectStub, paused = false) {
-	for (let i = 0; i < 200 && starts.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-	if (starts.length === 0) throw new Error("the cloud machine was never started");
-	return runner(stub, CLOUD, starts[0].token, paused);
+/** The cloud machine the fake start asked for (its `nth` start), once the run reaches its first tool call. */
+async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, dieOn }: { nth?: number; dieOn?: number } = {}) {
+	for (let i = 0; i < 200 && starts.length < nth; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	if (starts.length < nth) throw new Error(`the cloud machine was never started (${nth})`);
+	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn);
 }
 
 /** Scripts `count` bash calls, then an answer; returns the tool results the model saw. */
@@ -170,7 +179,7 @@ it("reports the cloud machine offline when it does not come up", async () => {
 
 	expect(starts).toHaveLength(1);
 	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain('The runner \\"cloud\\" is offline');
+	expect(text(results[0])).toContain("The cloud machine is offline");
 });
 
 it("does not start the cloud machine for a message that needs no tools", async () => {
@@ -200,4 +209,39 @@ it("starts a cloud run in the cloud machine's own folder, not one only the Mac g
 	const other = await cloudStarted(stub);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(other.calls.map((call) => call.cwd)).toEqual(["/Users/test/notes"]);
+});
+
+it("restarts the cloud machine once when it stops mid-run, and tells the agent its files are gone", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-restart"));
+	const results = scriptBash(3);
+	const run = submit(stub, "install and test");
+	await cloudStarted(stub, false, { dieOn: 2 }); // step 1 (say, npm ci) takes the machine down
+	const second = await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await run)).status).toBe("done");
+
+	expect(results[1].isError).toBe(true); // the call the machine died on
+	expect(second.calls).toHaveLength(1); // step 2 ran on the new machine
+	expect(text(results[2])).toContain("on cloud");
+	expect(text(results[2])).toContain("restarted empty");
+	expect(starts).toHaveLength(2);
+});
+
+it("does not restart the cloud machine a second time in the same run", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-restart-once"));
+	const results = scriptBash(4);
+	const run = submit(stub, "install and test");
+	await cloudStarted(stub, false, { dieOn: 2 });
+	await cloudStarted(stub, false, { nth: 2, dieOn: 1 });
+	expect((await wait(stub, await run)).status).toBe("done");
+
+	expect(starts).toHaveLength(2);
+	expect(results[2].isError).toBe(true);
+	expect(text(results[3])).toContain("The cloud machine is offline");
+
+	// The next run starts it afresh.
+	scriptBash(1);
+	const next = submit(stub, "again");
+	const third = await cloudStarted(stub, false, { nth: 3 });
+	expect((await wait(stub, await next)).status).toBe("done");
+	expect(third.calls).toHaveLength(1);
 });

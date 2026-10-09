@@ -32,6 +32,9 @@ import {
 	type WireError,
 } from "./protocol.ts";
 
+/** The cloud machine's runner id (src/cloud/box.ts); it never sleeps, so its silences mean something else. */
+const CLOUD_RUNNER = "cloud";
+
 type Settled =
 	| { readonly ok: true; readonly value: unknown }
 	| { readonly ok: false; readonly error: WireError }
@@ -125,7 +128,8 @@ export class RunnerLink {
 		}
 		if (this.alive) return;
 		const seconds = Math.round(this.liveness.staleMs / 1000);
-		this.close(`no heartbeat for ${seconds}s; the computer is probably asleep`);
+		const why = this.runnerId === CLOUD_RUNNER ? "the cloud machine stopped responding, perhaps out of memory" : "the computer is probably asleep";
+		this.close(`no heartbeat for ${seconds}s; ${why}`);
 		try {
 			this.socket.close(4001, "runner stopped responding");
 		} catch {
@@ -207,6 +211,8 @@ function toExecResult(settled: Settled): Result<ShellExecResult, ExecutionError>
 /**
  * ExecutionEnv whose files and processes live on a runner. The link is looked up per call, so an environment built
  * while the runner was offline works once it reconnects, and one built while online fails cleanly after it leaves.
+ * `reconnect`, if given, is awaited once per call that finds the runner gone, before the call gives up (the cloud
+ * machine is restarted this way).
  */
 export class RemoteExecutionEnv implements ExecutionEnv {
 	readonly id: string;
@@ -215,6 +221,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		readonly runnerId: string,
 		public cwd: string,
 		private readonly link: () => RunnerLink | undefined,
+		private readonly reconnect?: (signal: AbortSignal | undefined) => Promise<void>,
 	) {
 		this.id = `runner:${runnerId}`;
 	}
@@ -236,12 +243,16 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 			error: {
 				kind: "exec",
 				code: "shell_unavailable",
-				message: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`,
+				message:
+					this.runnerId === CLOUD_RUNNER
+						? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
+						: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`,
 			},
 		});
 	}
 
-	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+	private async call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 		const link = this.liveLink();
 		return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
 	}
@@ -326,6 +337,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	 * whatever reader has the same number on the next connection.
 	 */
 	async openTextLineReader(path: string, context: Context): Promise<Result<TextLineReader, FileError>> {
+		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 		const origin = this.liveLink();
 		if (origin === undefined) return toFileResult(await this.offline());
 		const settled = await origin.call("openTextLineReader", this.cwd, [path], context);
