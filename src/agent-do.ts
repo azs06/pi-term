@@ -23,11 +23,11 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
-import { photoInput } from "./photos.ts";
 import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { photoInput } from "./photos.ts";
 import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";

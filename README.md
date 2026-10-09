@@ -105,6 +105,10 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
+## Photos
+
+The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1568 px (JPEG) first. They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
+
 ## Web search and reading
 
 Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
@@ -123,10 +127,6 @@ A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily a
 - **Gates.** A job may watch a page (`watch_url`, a plain fetch whose text is hashed) or a GitHub GET path (`watch_github`). The model runs only when that changed, and sees the text before and after. Gated jobs may run every 15 min, others every 60 min at least.
 - **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
 - **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
-
-## Photos
-
-The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1568 px (JPEG) first. They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
 
 ## Sharing files
 
