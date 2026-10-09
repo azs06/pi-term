@@ -105,6 +105,10 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
+### Workspace kept between starts
+
+When the cloud machine stops for idleness (after its notes are pushed), `~/cloud` (the agent's clones, npm/Go/uv caches, tools it installed) is packed into one tarball in R2 (`workspace/cloud.tgz`, through the same chunked upload as shared files), and the next start unpacks it before any tool runs, fetched from a one-time `/runner/workspace/<token>` URL (covered by the `/runner` Access bypass). Up to 3 GB is kept; past that, or if saving fails, the last saved workspace stays. `CLOUD_WORKSPACE = "off"` turns it off. Notes are not in it: they sync through their own repo.
+
 ## Web search and reading
 
 Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
