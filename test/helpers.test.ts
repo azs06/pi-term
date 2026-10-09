@@ -99,3 +99,30 @@ it("stops a helper that runs past its time limit, and says so", async () => {
 	expect(result?.isError).toBe(true);
 	expect(textOf(result)).toContain("The helper was stopped: it ran longer than");
 });
+
+it("runs a background helper without waiting, and brings its answer back as a message", async () => {
+	const seen: string[] = [];
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("helper", { task: "Count the moons of Mars.", background: true, title: "moons" })], { stopReason: "toolUse" }),
+		(context) => {
+			seen.push(textOf((context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult")));
+			return fauxAssistantMessage("It's running.");
+		},
+		(context) => {
+			seen.push(textOf((context.messages as unknown as Message[]).findLast((m) => m.role === "user")));
+			return fauxAssistantMessage("Mars has two moons.");
+		},
+	]);
+	cheap.setResponses([
+		async () => {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			return fauxAssistantMessage("Two: Phobos and Deimos.");
+		},
+	]);
+	const stub = agent("helper-background");
+	await ask(stub, "how many moons does Mars have? look it up in the background");
+	expect(seen[0]).toMatch(/^Started background helper /);
+	for (let i = 0; i < 200 && seen.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+	expect(seen[1]).toContain('[Background helper "moons" finished.');
+	expect(seen[1]).toContain("Two: Phobos and Deimos.");
+});
