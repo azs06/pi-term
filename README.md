@@ -132,13 +132,6 @@ The agent's `share_file` tool sends you a file from the machine: it uploads it t
 - Files are kept until deleted (an R2 rule only clears unfinished uploads after a day). Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
 - Public links need the Access bypass for `/s` (`scripts/setup-access.ts`, step 6).
 
-## Apps
-
-The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name>/`: a tracker, a calculator, a dashboard. Each publish sends every file and becomes the live version. Text files only (HTML, CSS, JS, JSON, SVG; at most 40 files, 2 MB), plus an optional `worker.js` that answers requests no file matches, run as a Dynamic Worker (Worker Loader) with no bindings, no network, and 50 ms of CPU. They are served by a separate Worker, `pi-term-apps` (`apps/`), on its own origin, so an app's scripts can never reach pi-term's app or its token; every response forbids framing and limits requests to the app's own origin. Setup:
-1. `npx wrangler deploy -c apps/wrangler.jsonc` (same R2 bucket as shared files).
-2. A Cloudflare Access app for its hostname (your own email only), then `ACCESS_AUD` = its audience tag in `apps/wrangler.jsonc` vars, and deploy again. Without Access it serves nothing.
-3. `APPS_URL` (wrangler var of pi-term) = the host's URL; the agent gets the `app` tool once it is set.
-
 ## HTTP API
 
 Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
@@ -175,6 +168,13 @@ npm test          # workerd tests (storage, crash/resume, auth, runner, relay) +
 npm run typecheck
 DEEPSEEK_API_KEY=... PI_TERM_TOKEN=dev CLOUDFLARE_INCLUDE_PROCESS_ENV=true npm run dev
 ```
+
+## Apps
+
+The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name>/`: a tracker, a calculator, a dashboard. Each publish sends every file and becomes the live version. Text files only (HTML, CSS, JS, JSON, SVG; at most 40 files, 2 MB), plus an optional `worker.js` that answers requests no file matches, run as a Dynamic Worker (Worker Loader) with no bindings, no network, and 50 ms of CPU. They are served by a separate Worker, `pi-term-apps` (`apps/`), on its own origin, so an app's scripts can never reach pi-term's app or its token; every response forbids framing and limits requests to the app's own origin. Setup:
+1. `npx wrangler deploy -c apps/wrangler.jsonc` (same R2 bucket as shared files).
+2. A Cloudflare Access app for its hostname (your own email only), then `ACCESS_AUD` = its audience tag in `apps/wrangler.jsonc` vars, and deploy again. Without Access it serves nothing.
+3. `APPS_URL` (wrangler var of pi-term) = the host's URL; the agent gets the `app` tool once it is set.
 
 ## Deploy
 
