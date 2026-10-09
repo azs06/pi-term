@@ -155,7 +155,7 @@ Your own Telegram bot is a second way in: anything you write to it goes to the a
 
 ## Files
 
-The app's **Files** button browses the agent's folders on the connected machine, read-only: notes first, then the other folders its access config grants (the Mac when awake, else a running cloud machine). Folders list newest-sorted by name with dotfiles hidden; Markdown files render, other text shows as is (up to 512 KB), media opens through `/file`. Everything goes through the runner, so its access rules decide what can be read; nothing is written. `GET /browse` (`?path=`, `&read` for a file's text).
+The app's **Files** button browses the agent's folders on the connected machine, read-only: notes first, then the other folders its access config grants (the Mac when awake, else a running cloud machine). A folder lists its subfolders first, then files by name, with dotfiles hidden; Markdown files render, other text shows as is (up to 512 KB), media opens through `/file`. Everything goes through the runner, so its access rules decide what can be read; nothing is written. `GET /browse` (`?path=`, `&read` for a file's text).
 
 ## Sharing files
 
