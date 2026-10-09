@@ -207,6 +207,7 @@ export function transcript(state) {
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.reminder") items.push({ kind: "job", id: entry.id, title: "Reminder", text: entry.data?.text ?? "", at: entry.data?.at });
+		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}

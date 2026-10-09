@@ -135,6 +135,10 @@ The app's **Alerts** toggle (header) turns on Web Push for that browser. pi-term
 - Nothing to set up: the VAPID key pair is made on first use and stays in the AgentDO's storage. Payloads are encrypted for each browser (RFC 8291), so Apple's or Google's push service carries them unread. Up to 10 devices; one the push service reports gone (404/410) is dropped, and the app re-registers itself on each start.
 - `POST /push/test` sends a test notification to every device.
 
+## Quick capture
+
+The app's **Note** button (next to Send) saves what you typed without asking the agent: no model call, so it is instant and free. The note appears in the chat (the agent remembers it as your note, not a request) and is appended to `notes/inbox.md` on the Mac as `- 2026-10-10 09:15 text`; the notes sync carries it to every machine. While the Mac sleeps, notes wait in a queue and are written when it connects (in order, each once). `GET /capture` lists what is waiting.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -165,6 +169,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
 | `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
+| `POST /capture` `{text, requestId?}`; `GET /capture` | Save a quick note to the chat and `notes/inbox.md` (no model call); `{id, written}` says whether it reached the Mac yet. GET lists notes waiting for the Mac. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
 | `POST /memory/forget` `{id, n, dryRun?}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates; with `dryRun`, only that. |
 | `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |

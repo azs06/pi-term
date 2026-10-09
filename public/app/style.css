@@ -557,6 +557,7 @@ body[data-mac="offline"] .log::before {
 }
 
 .item.job .item-label,
+.item.capture .item-label,
 .item.github .item-label {
 	color: var(--live);
 	text-transform: none;
@@ -749,4 +750,13 @@ button:disabled {
 	body[data-busy="true"] .composer {
 		grid-template-columns: 1fr;
 	}
+}
+
+/* A quick note the user saved to notes/inbox.md: their words, set off like the cards. */
+.item.capture {
+	border-left: 2px solid var(--rule);
+	padding-left: 12px;
+}
+.item.capture .body {
+	white-space: pre-wrap;
 }

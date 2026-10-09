@@ -23,6 +23,7 @@ import {
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { Captures } from "./capture.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
@@ -378,6 +379,7 @@ export class AgentDO extends DurableObject<Env> {
 	private jobs!: Jobs;
 	private push!: Push;
 	private reminders!: Reminders;
+	private captures!: Captures;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -526,6 +528,15 @@ export class AgentDO extends DurableObject<Env> {
 				alarmBy: (at) => this.alarmBy(at),
 			});
 			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
+			this.captures = new Captures({
+				kv: ctx.storage.kv,
+				root: () => this.root,
+				timeZone,
+				mac: () => {
+					const hello = this.link(DEFAULT_RUNNER)?.alive ? this.link(DEFAULT_RUNNER)?.hello : undefined;
+					return hello === undefined ? undefined : { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home };
+				},
+			});
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
@@ -656,6 +667,17 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
+			if (url.pathname === "/capture") {
+				if (request.method === "GET") return Response.json({ queued: this.captures.queued() });
+				if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+				const body = (await request.json().catch(() => ({}))) as { text?: unknown; requestId?: unknown };
+				try {
+					const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+					return Response.json(await this.captures.capture(String(body.text ?? ""), requestId));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
@@ -830,7 +852,10 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
-			if (runnerId === DEFAULT_RUNNER) await this.jobs.macConnected();
+			if (runnerId === DEFAULT_RUNNER) {
+				await this.jobs.macConnected();
+				void this.captures.flush();
+			}
 			return;
 		}
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));

@@ -15,6 +15,7 @@ const els = {
 	input: $("input"),
 	send: $("send"),
 	queue: $("queue"),
+	note: $("note"),
 	stop: $("stop"),
 	working: $("working"),
 	workingLabel: $("working-label"),
@@ -143,6 +144,28 @@ els.composer.addEventListener("submit", (event) => {
 });
 els.queue.addEventListener("click", () => submit(false));
 els.stop.addEventListener("click", () => send({ type: "abort" }));
+
+/* Quick capture: straight into notes/inbox.md (and the chat), no model call. */
+els.note.addEventListener("click", async () => {
+	const text = els.input.value.trim();
+	if (!text) return els.input.focus();
+	els.note.disabled = true;
+	const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	try {
+		const response = await fetch("/capture", { method: "POST", headers, body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		els.input.value = "";
+		autosize();
+		stickToBottom = true;
+		state.notices.push({ level: "info", text: result.written ? "Saved to notes/inbox.md." : "Noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Could not save the note: ${error.message ?? error}`, at: Date.now() });
+	} finally {
+		els.note.disabled = false;
+		render();
+	}
+});
 
 els.input.addEventListener("keydown", (event) => {
 	const touch = matchMedia("(pointer: coarse)").matches;
@@ -371,6 +394,11 @@ function renderItem(item) {
 		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
+	} else if (item.kind === "capture") {
+		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
+		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+		li.querySelector(".item-label").textContent = `Note${when ? ` · ${when}` : ""}`;
+		li.querySelector(".body").textContent = item.text;
 	} else if (item.kind === "github") {
 		// Names and quoted words come from GitHub, so the card shows them as plain text, not Markdown.
 		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
@@ -457,6 +485,7 @@ function renderComposer() {
 	els.send.textContent = busy ? "Steer" : "Send";
 	els.send.title = busy ? "Add this to the current task after its next step" : "";
 	els.queue.hidden = !busy;
+	els.note.hidden = busy;
 	els.stop.hidden = !busy;
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
 }
