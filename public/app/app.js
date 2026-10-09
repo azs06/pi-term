@@ -1,4 +1,4 @@
-import { emptyState, groupTools, reduce, toolSummary, transcript } from "./state.js";
+import { emptyState, reduce, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -393,6 +393,9 @@ function renderItem(item) {
 	}
 	return li;
 }
+
+// Imported here, next to its one use, so this change stays apart from others to the import line above.
+import { groupTools } from "./state.js";
 
 function renderTranscript() {
 	const items = groupTools(transcript(state));

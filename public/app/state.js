@@ -249,13 +249,6 @@ export function toolSummary(name, args) {
 	return typeof first === "string" ? first : name;
 }
 
-/** Total spend across models, in dollars. */
-export function totalCost(usage) {
-	let total = 0;
-	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
-	return total;
-}
-
 const TOOL_PHRASES = [
 	[["bash"], (n) => `ran ${n} command${n === 1 ? "" : "s"}`],
 	[["read"], (n) => `read ${n} file${n === 1 ? "" : "s"}`],
@@ -300,3 +293,9 @@ export function groupTools(items) {
 	return out;
 }
 
+/** Total spend across models, in dollars. */
+export function totalCost(usage) {
+	let total = 0;
+	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
+	return total;
+}
