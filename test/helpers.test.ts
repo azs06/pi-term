@@ -122,6 +122,8 @@ it("asks the user before a helper's outward action", async () => {
 	expect(pending).toMatchObject([{ what: "Push code" }]);
 	await stub.fetch(`https://agent/approvals/${pending[0].id}`, { method: "POST", body: JSON.stringify({ approve: false }) });
 	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+});
+
 it("runs a background helper without waiting, and brings its answer back as a message", async () => {
 	const seen: string[] = [];
 	main.setResponses([
