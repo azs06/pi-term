@@ -10,6 +10,7 @@ describe("photos from the app", () => {
 		expect(() => validPhotos(Array(MAX_PHOTOS + 1).fill(jpeg))).toThrow("at most");
 		expect(() => validPhotos([{ ...jpeg, mimeType: "image/svg+xml" }])).toThrow("JPEG");
 		expect(() => validPhotos([{ ...jpeg, data: "not base64!" }])).toThrow("base64");
+		expect(() => validPhotos([{ ...jpeg, data: "A".repeat(800_000) }, { ...jpeg, data: "A".repeat(800_000) }])).toThrow("too large together");
 		expect(() => validPhotos("x")).toThrow();
 	});
 

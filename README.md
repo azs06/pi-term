@@ -107,7 +107,7 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 
 ## Photos
 
-The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1568 px (JPEG) first. They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
+The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1280 px (JPEG) first, and one message carries about 1 MB of photos (they are stored in its transcript row, which holds at most 2 MB). They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
 
 ## Web search and reading
 

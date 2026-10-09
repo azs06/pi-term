@@ -131,7 +131,9 @@ function send(message) {
 
 /* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
 const MAX_PHOTOS = 4;
-const MAX_EDGE = 1568;
+const MAX_EDGE = 1280;
+/** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
+const MAX_PHOTO_CHARS = 1_400_000;
 let photos = [];
 
 async function shrink(file) {
@@ -142,7 +144,7 @@ async function shrink(file) {
 	canvas.height = Math.round(bitmap.height * scale);
 	canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 	bitmap.close?.();
-	const url = canvas.toDataURL("image/jpeg", 0.85);
+	const url = canvas.toDataURL("image/jpeg", 0.8);
 	return { url, mimeType: "image/jpeg", data: url.slice(url.indexOf(",") + 1) };
 }
 
@@ -170,7 +172,12 @@ els.photoInput.addEventListener("change", async () => {
 	els.photoInput.value = "";
 	for (const file of files) {
 		try {
-			photos.push(await shrink(file));
+			const photo = await shrink(file);
+			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
+				state.notices.push({ level: "error", text: "That's as many photos as one message can carry; send these first.", at: Date.now() });
+				break;
+			}
+			photos.push(photo);
 		} catch {
 			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
 		}

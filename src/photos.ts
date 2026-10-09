@@ -11,20 +11,26 @@ import type { ModelRef } from "@earendil-works/pi-durable";
 export type Photo = { readonly data: string; readonly mimeType: string };
 
 export const MAX_PHOTOS = 4;
-/** Base64 characters per photo (about 1.5 MB); the app shrinks photos well below this before sending. */
-export const MAX_PHOTO_CHARS = 2_000_000;
+/**
+ * Base64 characters for all of a message's photos together. They are stored in the message's transcript entry, and a
+ * Durable Object's SQLite row holds at most 2 MB; this leaves room for the text and a description. The app shrinks
+ * photos well below it.
+ */
+export const MAX_PHOTO_CHARS = 1_400_000;
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 /** The photos of a client message, checked; throws on anything else. */
 export function validPhotos(input: unknown): Photo[] {
 	if (input === undefined) return [];
 	if (!Array.isArray(input) || input.length > MAX_PHOTOS) throw new Error(`at most ${MAX_PHOTOS} photos`);
-	return input.map((photo) => {
+	const photos = input.map((photo) => {
 		const { data, mimeType } = (photo ?? {}) as Partial<Photo>;
 		if (typeof mimeType !== "string" || !TYPES.has(mimeType)) throw new Error("photos must be JPEG, PNG, WebP, or GIF");
-		if (typeof data !== "string" || data.length === 0 || data.length > MAX_PHOTO_CHARS || !/^[A-Za-z0-9+/]+=*$/.test(data)) throw new Error("a photo is too large or not base64");
+		if (typeof data !== "string" || data.length === 0 || !/^[A-Za-z0-9+/]+=*$/.test(data)) throw new Error("a photo is not base64");
 		return { data, mimeType };
 	});
+	if (photos.reduce((sum, p) => sum + p.data.length, 0) > MAX_PHOTO_CHARS) throw new Error("the photos are too large together; send fewer");
+	return photos;
 }
 
 const DESCRIBE =
