@@ -145,6 +145,10 @@ The app's **Note** button (next to Send) saves what you typed without asking the
 
 Outward actions wait for your OK: pushing code (`git push`), GitHub writes (`gh pr create`, `gh api -X POST`…, the `github_pr` tool), requests that change something (`curl -X POST/PUT/DELETE`, `-d`, uploads), publishing packages, deploys (`wrangler deploy`…), remote shells (`ssh`, `scp`, `rsync`), and mail. The call pauses (a `beforeTool` hook, `src/approvals/`); the app shows it above the composer with **Approve** and **Deny**, and your devices get a notification. Denied, or unanswered in 30 minutes, it doesn't run and the agent is told to ask you instead. A scheduled job's run is never asked: there's nobody there, so such calls are refused and the job reports instead. Pending approvals are stored, so a restart waits on the same one. `APPROVALS = "off"` (wrangler var) turns the check off.
 
+## Connectors
+
+Remote MCP servers (email, calendar, anything with an MCP endpoint) become the agent's connectors: list them in the wrangler var `MCP_SERVERS` as JSON, `[{"name":"mail","url":"https://…/mcp","token":"MCP_TOKEN_MAIL"}]`, and put each token in the named secret (`npx wrangler secret put MCP_TOKEN_MAIL`). The agent's `mcp` tool lists a server's tools and calls them (Streamable HTTP). What comes back is framed as other people's data, never instructions. A call to a tool its server doesn't mark read-only (`readOnlyHint`) waits for your approval, so connectors are only offered while approvals are on; only the listed URLs are ever contacted.
+
 ## Telegram
 
 Your own Telegram bot is a second way in: anything you write to it goes to the agent like a message from the app, and the answer comes back there. Scheduled-job reports, GitHub cards, reminders, and approval requests arrive there too, beside the push notifications. Only your own private chat (`TELEGRAM_CHAT_ID`) is heard; photos and voice go through the app for now. Setup:

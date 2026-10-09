@@ -37,9 +37,18 @@ const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
 ];
 
-/** Why a call needs the user's approval, or undefined when it doesn't. */
-export function outwardCall(call: Pick<ToolCall, "name" | "arguments">): { what: string; detail: string } | undefined {
+/** Why a call needs the user's approval, or undefined when it doesn't. `readOnly` says which connector tools only read. */
+export function outwardCall(
+	call: Pick<ToolCall, "name" | "arguments">,
+	readOnly: (server: string, tool: string) => boolean = () => false,
+): { what: string; detail: string } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name === "mcp" && args.action === "call") {
+		const server = String(args.server ?? "");
+		const tool = String(args.tool ?? "");
+		if (readOnly(server, tool)) return undefined;
+		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
+	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
 		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };
@@ -53,6 +62,8 @@ export type ApprovalDeps = {
 	readonly unattended: (conversationId: ConversationId) => boolean;
 	/** Tell the user: the app's pending list changed, and (for a new one) a notification. */
 	readonly announce: (pending: readonly Approval[], added?: Approval) => void;
+	/** Connector tools their server marks read-only (src/mcp/), which need no approval. */
+	readonly readOnly?: (server: string, tool: string) => boolean;
 	readonly now?: () => number;
 };
 
@@ -135,7 +146,7 @@ export class Approvals {
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: async (call, api, context) => {
-						const outward = outwardCall(call);
+						const outward = outwardCall(call, this.deps.readOnly);
 						if (outward === undefined) return undefined;
 						if (this.deps.unattended(api.conversationId)) {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };

@@ -45,6 +45,8 @@ export interface Env {
 	TELEGRAM_BOT_TOKEN?: string;
 	TELEGRAM_CHAT_ID?: string;
 	TELEGRAM_WEBHOOK_SECRET?: string;
+	/** Connectors: a JSON list of remote MCP servers, `[{"name":"mail","url":"https://…","token":"MCP_TOKEN_MAIL"}]` (token: a secret's name). */
+	MCP_SERVERS?: string;
 	/** "off" lets outward actions (pushes, PRs, deploys…) run without the user's approval; default: ask. */
 	APPROVALS?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */

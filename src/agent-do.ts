@@ -51,6 +51,8 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Approvals } from "./approvals/approvals.ts";
+import { type McpServerConfig, parseServers } from "./mcp/client.ts";
+import { mcpExtension, mcpReadOnly } from "./mcp/extension.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -303,6 +305,9 @@ export type AgentDeps = {
 	transcribe?: Transcriber;
 	/** false: outward actions run without asking (tests; else the APPROVALS var decides). */
 	approvals?: boolean;
+	/** Connectors' MCP servers (default: the MCP_SERVERS var) and how they are reached; tests supply fakes. */
+	mcpServers?: McpServerConfig[];
+	mcpFetch?: typeof fetch;
 	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
 	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
@@ -436,7 +441,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -467,6 +472,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
+				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(pending);
 					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${added.detail}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
@@ -489,6 +495,12 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
+			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS), only with approvals on, since they reach out.
+			const servers = mcpServers ?? parseServers(env.MCP_SERVERS);
+			const connectors =
+				servers.length === 0 || approvals === undefined
+					? undefined
+					: mcpExtension(servers, ctx.storage.kv, (name) => (env as unknown as Record<string, unknown>)[name] as string | undefined, mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
@@ -501,6 +513,7 @@ export class AgentDO extends DurableObject<Env> {
 				instructions,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
+				...(connectors === undefined ? [] : [connectors]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
 			];
