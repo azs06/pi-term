@@ -1,6 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
+import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
 
 /**
  * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
@@ -36,6 +37,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	if (entry.kind === JOB_REPORT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<JobReportData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(scheduled job "${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
+	}
+	if (entry.kind === REMINDER_KIND) {
+		const { text } = (entry.data ?? {}) as Partial<ReminderData>;
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(reminder the user asked for, delivered on its own) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === GITHUB_EVENT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<GitHubEventData>;

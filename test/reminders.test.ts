@@ -1,0 +1,103 @@
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { entryToMessages } from "../src/memory/log.ts";
+import { parseLocal, REMINDER_KIND } from "../src/reminders/reminders.ts";
+
+describe("reminder times", () => {
+	it("reads local wall-clock time in the zone", () => {
+		expect(parseLocal("2026-10-10 17:30", "Asia/Dhaka")).toBe(Date.UTC(2026, 9, 10, 11, 30));
+		expect(parseLocal("2026-10-10T07:05", "UTC")).toBe(Date.UTC(2026, 9, 10, 7, 5));
+		expect(parseLocal("2026-02-30 09:00", "UTC")).toBeUndefined();
+		expect(parseLocal("tomorrow 9", "UTC")).toBeUndefined();
+		expect(parseLocal("2026-10-10 24:00", "UTC")).toBeUndefined();
+	});
+
+	it("is remembered as pi-term's words", () => {
+		const entry = { kind: REMINDER_KIND, data: { reminderId: "r1", text: "Call the bank", at: 0 } } as never;
+		expect(entryToMessages(entry)).toEqual([{ kind: "talk", text: "(reminder the user asked for, delivered on its own) Call the bank" }]);
+	});
+});
+
+describe("reminders in the agent", () => {
+	const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+	let pushes: number;
+
+	beforeEach(() => {
+		pushes = 0;
+		main.setResponses([]);
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			return {
+				models,
+				model: { provider: "faux", modelId: "tools" },
+				pushFetch: (async () => {
+					pushes++;
+					return new Response(null, { status: 201 });
+				}) as unknown as typeof fetch,
+			};
+		});
+	});
+
+	const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+	async function call(stub: DurableObjectStub, path: string, init?: RequestInit) {
+		const response = await stub.fetch(`https://agent${path}`, init);
+		return { status: response.status, body: (await response.json()) as any };
+	}
+	async function cards(stub: DurableObjectStub): Promise<{ text: string }[]> {
+		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<string>) => Promise<string>;
+		return JSON.parse(
+			await run(stub, async (instance) => {
+				const page = await instance.root.entries({}, 500, undefined, BACKGROUND_CONTEXT);
+				return JSON.stringify(page.items.filter((entry: any) => entry.kind === REMINDER_KIND).map((entry: any) => entry.data));
+			}),
+		);
+	}
+
+	it("posts a due reminder once, as a card and a push, with no model call", async () => {
+		const stub = agent("reminders-fire");
+		const subscription = { endpoint: "https://push.example/1", keys: await browserKeys() };
+		await call(stub, "/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) });
+
+		expect((await call(stub, "/reminders", { method: "POST", body: JSON.stringify({ text: "x", at: Date.now() - 3_600_000 }) })).status).toBe(400);
+		const later = (await call(stub, "/reminders", { method: "POST", body: JSON.stringify({ text: "Much later", at: Date.now() + 3_600_000 }) })).body;
+		const soon = (await call(stub, "/reminders", { method: "POST", body: JSON.stringify({ text: "Stretch", at: Date.now() + 50 }) })).body;
+		expect((await call(stub, "/reminders")).body.reminders.map((r: any) => r.id)).toEqual([soon.id, later.id]);
+
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await runDurableObjectAlarm(stub);
+		await runDurableObjectAlarm(stub);
+		expect((await cards(stub)).map((card) => card.text)).toEqual(["Stretch"]);
+		expect((await call(stub, "/reminders")).body.reminders.map((r: any) => r.id)).toEqual([later.id]);
+		for (let i = 0; i < 50 && pushes === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(pushes).toBe(1);
+
+		expect((await call(stub, `/reminders/${later.id}`, { method: "DELETE" })).body).toEqual({ cancelled: true });
+		expect((await call(stub, "/reminders")).body.reminders).toEqual([]);
+	});
+
+	it("lets the agent set a reminder in the main chat", async () => {
+		const stub = agent("reminders-tool");
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("remind", { action: "set", text: "Take the laundry out", in_minutes: 45 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		]);
+		const { body } = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "remind me in 45 min to take the laundry out" }) });
+		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
+		const [reminder] = (await call(stub, "/reminders")).body.reminders;
+		expect(reminder.text).toBe("Take the laundry out");
+		expect(Math.abs(reminder.at - (Date.now() + 45 * 60_000))).toBeLessThan(60_000);
+	});
+});
+
+async function browserKeys() {
+	const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+	const raw = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+	const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+	return { p256dh: b64(raw), auth: b64(crypto.getRandomValues(new Uint8Array(16))) };
+}

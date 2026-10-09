@@ -49,6 +49,8 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Push } from "./push/push.ts";
 import type { PushMessage } from "./push/webpush.ts";
+import { remindersExtension } from "./reminders/extension.ts";
+import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -375,6 +377,7 @@ export class AgentDO extends DurableObject<Env> {
 	private memory!: Memory;
 	private jobs!: Jobs;
 	private push!: Push;
+	private reminders!: Reminders;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -466,6 +469,7 @@ export class AgentDO extends DurableObject<Env> {
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+				remindersExtension(() => this.reminders, timeZone),
 			];
 			const jobRun = jobRunExtension(() => this.jobs);
 			for (const extension of [...mainChat, jobRun]) registry.install(extension);
@@ -521,6 +525,7 @@ export class AgentDO extends DurableObject<Env> {
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
 			});
+			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
@@ -531,7 +536,7 @@ export class AgentDO extends DurableObject<Env> {
 				await this.keepAlive();
 			}
 			await this.jobs.reattach();
-			const due = this.jobs.nextDue();
+			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 		});
 	}
@@ -650,6 +655,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
+			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
@@ -1064,6 +1070,27 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
+	/**
+	 * One-off reminders for the user: `GET /reminders` lists them; `POST /reminders` `{text, at}` sets one (`at` in epoch
+	 * ms, or local "YYYY-MM-DD HH:MM"); `DELETE /reminders/{id}` cancels one.
+	 */
+	private async remindersRoute(request: Request, url: URL): Promise<Response> {
+		const id = url.pathname.split("/")[2];
+		try {
+			if (id === undefined && request.method === "GET") return Response.json({ timeZone: this.reminders.timeZone, reminders: this.reminders.list() });
+			if (id === undefined && request.method === "POST") {
+				const body = (await request.json()) as { text?: string; at?: number | string };
+				const at = typeof body.at === "string" ? parseLocal(body.at, this.reminders.timeZone) : body.at;
+				if (at === undefined) throw new Error('at must be epoch ms or "YYYY-MM-DD HH:MM"');
+				return Response.json(await this.reminders.add(String(body.text ?? ""), at));
+			}
+			if (id !== undefined && request.method === "DELETE") return Response.json({ cancelled: this.reminders.cancel(id) !== undefined });
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+		}
+	}
+
 	/** Record a forget the agent proposes; only the user's "confirm forget <code>" carries it out. */
 	private proposeForget(from: number, n: number) {
 		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
@@ -1223,6 +1250,7 @@ export class AgentDO extends DurableObject<Env> {
 	async alarm(): Promise<void> {
 		this.harness.resume();
 		this.memory.pump();
+		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
@@ -1233,12 +1261,12 @@ export class AgentDO extends DurableObject<Env> {
 				.then(() => this.jobs.idle())
 				.then(() => this.memory.waitForIdle(ALARM_SLICE_MS, stop.signal))
 				.catch(() => false);
-			const untilDue = (this.jobs.nextDue() ?? Number.POSITIVE_INFINITY) - Date.now();
+			const untilDue = (this.nextDue() ?? Number.POSITIVE_INFINITY) - Date.now();
 			const slice = new Promise<false>((resolve) => {
 				timer = setTimeout(() => resolve(false), Math.max(1_000, Math.min(ALARM_SLICE_MS, untilDue)));
 			});
 			const done = await Promise.race([idle, slice]);
-			const want = !done || (await this.hasPendingWork()) ? Date.now() + 1_000 : this.jobs.nextDue();
+			const want = !done || (await this.hasPendingWork()) ? Date.now() + 1_000 : this.nextDue();
 			if (want !== undefined) {
 				// Not alarmBy: inside the handler the running alarm may still read as set, and must not count as one.
 				const current = await this.ctx.storage.getAlarm();
@@ -1251,6 +1279,12 @@ export class AgentDO extends DurableObject<Env> {
 			cancel();
 			stop.abort();
 		}
+	}
+
+	/** When the next scheduled job or reminder is due. */
+	private nextDue(): number | undefined {
+		const times = [this.jobs.nextDue(), this.reminders.nextDue()].filter((at): at is number => at !== undefined);
+		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
@@ -1291,10 +1325,10 @@ export class AgentDO extends DurableObject<Env> {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
 				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
 				if (text) this.lastAnswer = text;
-			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND)) {
+			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === REMINDER_KIND)) {
 				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
-				const github = event.entry.kind === GITHUB_EVENT_KIND;
-				messages.push({ title: data.title ?? (github ? "GitHub" : "Scheduled job"), body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
+				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
+				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
 			} else if (event.type === "run_end") {
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";

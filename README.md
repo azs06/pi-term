@@ -124,6 +124,10 @@ A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily a
 - **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
 - **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
 
+## Reminders
+
+"Remind me at 5 to call the bank": the agent's `remind` tool sets a one-off reminder (local time in `TIMEZONE`, or in N minutes). At that time its text appears in the chat as a card, which the agent also remembers, and on your devices as a notification. No model runs when it fires, so it costs nothing and needs no confirmation (unlike scheduled jobs). The agent can list and cancel them; at most 100 pending, up to 400 days ahead. For anything that has to be checked or thought about when it fires, or repeats, use a scheduled job.
+
 ## Notifications
 
 The app's **Alerts** toggle (header) turns on Web Push for that browser. pi-term then pushes scheduled-job reports, GitHub cards, and an answer that finishes while no app or `pt` client is connected (with one open, it is already on screen).
@@ -158,6 +162,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
+| `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
 | `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
