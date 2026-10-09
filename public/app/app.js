@@ -728,5 +728,94 @@ els.notify.addEventListener("click", async () => {
 	}
 });
 
+/* ---------- Today panel: reminders, scheduled jobs, notes waiting for the Mac ---------- */
+
+const today = {
+	dialog: $("today"),
+	open: $("today-open"),
+	close: $("today-close"),
+	reminders: $("today-reminders"),
+	remindersCount: $("today-reminders-count"),
+	jobs: $("today-jobs"),
+	spend: $("today-spend"),
+	inbox: $("today-inbox"),
+	inboxCount: $("today-inbox-count"),
+};
+
+async function api(path, init = {}) {
+	const response = await fetch(path, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) } });
+	const body = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(body.error ?? `${path}: ${response.status}`);
+	return body;
+}
+
+function localWhen(at, timeZone) {
+	const date = new Date(at);
+	const sameDay = date.toDateString() === new Date().toDateString();
+	return date.toLocaleString([], { timeZone, ...(sameDay ? {} : { weekday: "short", day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+}
+
+function row(main, sub, actions = []) {
+	const li = document.createElement("li");
+	const text = document.createElement("div");
+	text.className = "today-text";
+	text.append(Object.assign(document.createElement("span"), { textContent: main }));
+	if (sub) text.append(Object.assign(document.createElement("small"), { textContent: sub }));
+	li.append(text, ...actions);
+	return li;
+}
+
+function action(label, run) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: label });
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		try {
+			await run();
+		} catch (error) {
+			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+			render();
+		}
+		await refreshToday();
+	});
+	return button;
+}
+
+function empty(text) {
+	return Object.assign(document.createElement("li"), { className: "today-empty", textContent: text });
+}
+
+async function refreshToday() {
+	const [reminders, jobs, inbox] = await Promise.all([api("/reminders").catch(() => undefined), api("/jobs").catch(() => undefined), api("/capture").catch(() => undefined)]);
+	const zone = reminders?.timeZone ?? jobs?.timeZone;
+	const pending = reminders?.reminders ?? [];
+	today.remindersCount.textContent = reminders ? `${pending.length} pending` : "unavailable";
+	today.reminders.replaceChildren(
+		...(pending.length ? pending.map((r) => row(r.text, localWhen(r.at, zone), [action("Cancel", () => api(`/reminders/${r.id}`, { method: "DELETE" }))])) : [empty("Nothing pending. Ask: remind me at 5 to…")]),
+	);
+	const list = jobs?.jobs ?? [];
+	today.spend.textContent = jobs ? `$${jobs.spentTodayUsd.toFixed(2)} of $${jobs.dailyCapUsd.toFixed(2)} today` : "unavailable";
+	today.jobs.replaceChildren(
+		...(list.length
+			? list.map((job) => {
+					const paused = job.status === "paused";
+					const toggle = action(paused ? "Resume" : "Pause", () => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" }));
+					const run = action("Run", () => api(`/jobs/${job.id}/run`, { method: "POST" }));
+					return row(job.title, job.summary.slice(job.summary.indexOf(":") + 1).trim(), paused ? [toggle] : [run, toggle]);
+				})
+			: [empty("No scheduled jobs. Ask for a morning brief or a page watch.")]),
+	);
+	const queued = inbox?.queued ?? [];
+	today.inboxCount.textContent = inbox ? (queued.length ? `${queued.length} waiting for the Mac` : "all written") : "unavailable";
+	today.inbox.replaceChildren(...(queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
+}
+
+today.open.addEventListener("click", () => {
+	today.dialog.showModal();
+	void refreshToday();
+});
+today.close.addEventListener("click", () => today.dialog.close());
+today.dialog.addEventListener("click", (event) => event.target === today.dialog && today.dialog.close());
+today.open.hidden = false;
+
 start();
 setupPush();

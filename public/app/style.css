@@ -766,3 +766,84 @@ button.recording {
 	color: var(--danger);
 	border-color: var(--danger);
 }
+
+/* The Today panel: reminders, scheduled jobs, and notes waiting for the Mac, as a sheet over the chat. */
+.today {
+	width: min(560px, 100vw);
+	max-width: 100vw;
+	max-height: 100dvh;
+	margin: auto auto 0;
+	padding: 16px var(--gutter) calc(20px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--rule);
+	border-radius: 18px 18px 0 0;
+	overflow-y: auto;
+}
+.today::backdrop {
+	background: rgb(0 0 0 / 0.55);
+}
+.today header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 8px;
+}
+.today h2 {
+	margin: 0;
+	font: 600 22px/1.2 var(--body);
+}
+.today section {
+	margin-top: 18px;
+}
+.today h3 {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 0 8px;
+	font: 500 11px/1.4 var(--mono);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+.today-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--rule);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.today-list li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-list li:first-child {
+	border-top: 0;
+}
+.today-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 2px;
+	overflow-wrap: anywhere;
+}
+.today-text small {
+	color: var(--muted);
+	font-size: 13px;
+}
+.today-empty {
+	color: var(--muted);
+	font-size: 14px;
+}
+.today-open {
+	background: transparent;
+	border: 0;
+	padding: 4px 0;
+	cursor: pointer;
+}
+
