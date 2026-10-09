@@ -369,6 +369,17 @@ function renderItem(item) {
 		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
+	} else if (item.kind === "github") {
+		// Names and quoted words come from GitHub, so the card shows them as plain text, not Markdown.
+		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
+		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+		li.querySelector(".item-label").textContent = `${item.title}${when ? ` · ${when}` : ""}`;
+		li.querySelector(".body").textContent = item.text;
+		if (item.url.startsWith("https://github.com/")) {
+			const link = Object.assign(document.createElement("a"), { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open on GitHub" });
+			link.className = "github-link";
+			li.querySelector(".body").append(" ", link);
+		}
 	} else if (item.kind === "error") {
 		li.innerHTML = `<div class="body"></div>`;
 		li.querySelector(".body").textContent = item.text;

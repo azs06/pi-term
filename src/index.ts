@@ -3,6 +3,7 @@ import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { gitRoute, proxyGit } from "./github/git-proxy.ts";
+import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
@@ -35,6 +36,8 @@ export interface Env {
 	/** The GitHub App the agent works on GitHub as (docs/github-app.md): its Client ID and PKCS#8 private key. */
 	GITHUB_APP_CLIENT_ID?: string;
 	GITHUB_APP_PRIVATE_KEY?: string;
+	/** The secret GitHub signs the App's webhook deliveries with; unset, the webhook route refuses them. */
+	GITHUB_WEBHOOK_SECRET?: string;
 	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
 	GITHUB_CI_REPOS?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */
@@ -45,6 +48,8 @@ export interface Env {
 
 /** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
 type GitHubLender = { githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> };
+/** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
+type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
 
 /** Empty SQLite-backed object that tests use to open storage inside a real DO. */
 export class StorageProbeDO extends DurableObject<Env> {}
@@ -75,6 +80,12 @@ export default {
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
 			return proxyGit(request, route, lent.token, fetch, checkedCi);
+		}
+
+		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
+		if (url.pathname === "/github/webhook") {
+			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
+			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId));
 		}
 
 		// A file the user made public: anyone with the link (Access bypasses /s).

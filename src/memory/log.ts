@@ -1,4 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
 
 /**
@@ -35,6 +36,12 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	if (entry.kind === JOB_REPORT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<JobReportData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(scheduled job "${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
+	}
+	if (entry.kind === GITHUB_EVENT_KIND) {
+		const { title, text } = (entry.data ?? {}) as Partial<GitHubEventData>;
+		return typeof text === "string" && text.trim()
+			? [{ kind: "talk", text: `(GitHub notice, posted on its own; names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
+			: [];
 	}
 	const message = entry.model?.[0] as { role?: string; content?: unknown; toolName?: string; isError?: boolean } | undefined;
 	if (message === undefined) return [];

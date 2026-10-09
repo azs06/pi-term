@@ -38,6 +38,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
+import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
@@ -237,6 +238,8 @@ type Pin = { readonly runnerId: string; readonly run: number | undefined; readon
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
+/** CI checks that failed last on a branch, so a later pass is news: `github-ci:<repo>|<branch>|<check>`. */
+const GITHUB_CI_PREFIX = "github-ci:";
 const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
 
 /** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
@@ -657,6 +660,25 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
+	}
+
+	/**
+	 * A signed webhook delivery about the agent's work (src/github/webhook.ts), as a card in the main chat. A CI pass is
+	 * news only after a failure of the same check on the same branch; the delivery id keeps a redelivery from posting twice.
+	 */
+	async githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		if (notice.ci !== undefined) {
+			const key = `${GITHUB_CI_PREFIX}${notice.ci.key}`;
+			if (notice.ci.failed) kv.put(key, true);
+			else if (kv.get(key) === undefined) return;
+			else kv.delete(key);
+		}
+		if (notice.closed) {
+			for (const [key] of kv.list({ prefix: `${GITHUB_CI_PREFIX}${notice.repo}|${notice.branch}|` })) kv.delete(key);
+		}
+		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now() };
+		await this.root.submit({ type: "write", entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` }, context);
 	}
 
 	/** Mint (`POST {runnerId}`), list (`GET`), or revoke (`DELETE ?runner=`) runner credentials. */
