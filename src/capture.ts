@@ -64,10 +64,17 @@ export class Captures {
 		return { id, written: !this.queued().some((c) => c.captureId === id) };
 	}
 
-	/** Append queued captures to the Mac's inbox, oldest first; one that fails stays queued with all after it. */
+	/**
+	 * Append queued captures to the Mac's inbox, oldest first; one that fails stays queued with all after it. Flushes run
+	 * one after another, each a full pass: one that joined a pass about to end would miss what was just queued.
+	 */
 	flush(): Promise<number> {
-		this.flushing ??= this.write().finally(() => (this.flushing = undefined));
-		return this.flushing;
+		const pass = (this.flushing ?? Promise.resolve(0)).catch(() => 0).then(() => this.write());
+		this.flushing = pass;
+		void pass.finally(() => {
+			if (this.flushing === pass) this.flushing = undefined;
+		});
+		return pass;
 	}
 
 	private async write(): Promise<number> {
