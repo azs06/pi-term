@@ -650,6 +650,22 @@ body[data-mac="offline"] .log::before {
 .tray {
 	padding-top: 6px;
 }
+.tray .file-chip {
+	display: flex;
+	align-items: center;
+	max-width: 240px;
+	height: 40px;
+	padding: 0 18px 0 10px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	background: var(--surface);
+	font: 12px var(--mono);
+}
+.tray .file-chip span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .item .photos {
 	display: flex;
 	flex-wrap: wrap;

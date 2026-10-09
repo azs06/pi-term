@@ -28,6 +28,7 @@ import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
 import { photoInput } from "./photos.ts";
+import { attachmentsExtension } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
@@ -459,6 +460,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
+				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
 				webTools,
 				filesExtension(() => this.shares),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),

@@ -48,11 +48,11 @@
 	<form id="composer" class="composer" autocomplete="off">
 		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span id="working-label">Working</span></div>
 		<div id="tray" class="tray" hidden></div>
-		<input type="file" id="photo-input" accept="image/*" multiple hidden />
+		<input type="file" id="photo-input" multiple hidden />
 		<label class="visually-hidden" for="input">Message</label>
 		<textarea id="input" rows="1" placeholder="Message your agent" enterkeyhint="send"></textarea>
 		<div class="actions">
-			<button type="button" id="attach" class="ghost" title="Attach photos">Photo</button>
+			<button type="button" id="attach" class="ghost" title="Attach photos or files">Attach</button>
 			<button type="button" id="stop" class="ghost" hidden>Stop</button>
 			<button type="button" id="queue" class="ghost" hidden title="Send after the current task finishes">Queue</button>
 			<button type="submit" id="send" class="primary">Send</button>

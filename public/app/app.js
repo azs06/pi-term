@@ -135,6 +135,22 @@ const MAX_EDGE = 1280;
 /** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
 const MAX_PHOTO_CHARS = 1_400_000;
 let photos = [];
+/** Other files, uploaded at once to the user's file storage; the message names them for the agent's attachment tool. */
+let attachments = [];
+const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
+
+function sizeLabel(bytes) {
+	return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function uploadAttachment(file) {
+	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
+	const headers = { "content-type": "application/octet-stream", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers, body: file });
+	const result = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(result.error ?? `upload failed (${response.status})`);
+	return result;
+}
 
 async function shrink(file) {
 	const bitmap = await createImageBitmap(file);
@@ -149,8 +165,22 @@ async function shrink(file) {
 }
 
 function renderTray() {
-	els.tray.hidden = photos.length === 0;
+	els.tray.hidden = photos.length === 0 && attachments.length === 0;
+	const chips = attachments.map((file, index) => {
+		const chip = document.createElement("figure");
+		chip.className = "file-chip";
+		chip.append(Object.assign(document.createElement("span"), { textContent: `${file.name} · ${sizeLabel(file.size)}` }));
+		const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Remove" });
+		remove.setAttribute("aria-label", `Remove ${file.name}`);
+		remove.addEventListener("click", () => {
+			attachments.splice(index, 1);
+			renderTray();
+		});
+		chip.append(remove);
+		return chip;
+	});
 	els.tray.replaceChildren(
+		...chips,
 		...photos.map((photo, index) => {
 			const figure = document.createElement("figure");
 			const img = Object.assign(document.createElement("img"), { src: photo.url, alt: `Photo ${index + 1}` });
@@ -168,9 +198,18 @@ function renderTray() {
 
 els.attach.addEventListener("click", () => els.photoInput.click());
 els.photoInput.addEventListener("change", async () => {
-	const files = [...els.photoInput.files].slice(0, MAX_PHOTOS - photos.length);
+	const chosen = [...els.photoInput.files];
+	const files = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - photos.length);
 	els.photoInput.value = "";
-	for (const file of files) {
+	els.attach.disabled = true;
+	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
+		try {
+			attachments.push(await uploadAttachment(file));
+		} catch (error) {
+			state.notices.push({ level: "error", text: `Could not attach ${file.name}: ${error.message ?? error}`, at: Date.now() });
+		}
+	}
+	for (const file of files.filter((f) => f.type.startsWith("image/"))) {
 		try {
 			const photo = await shrink(file);
 			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
@@ -182,16 +221,20 @@ els.photoInput.addEventListener("change", async () => {
 			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
 		}
 	}
+	els.attach.disabled = false;
 	renderTray();
 	render();
 });
 
 function submit(steer) {
-	const text = els.input.value.trim();
-	if (!text && photos.length === 0) return;
+	const typed = els.input.value.trim();
+	if (!typed && photos.length === 0 && attachments.length === 0) return;
+	const named = attachments.map((f) => `[Attached file "${f.name}" (${sizeLabel(f.size)}), id ${f.id}: save it to the machine with the attachment tool to use it]`);
+	const text = [typed, ...named].filter(Boolean).join("\n");
 	const images = photos.map(({ data, mimeType }) => ({ data, mimeType }));
 	send({ type: "submit", text, steer, requestId: crypto.randomUUID(), ...(images.length && { images }) });
 	photos = [];
+	attachments = [];
 	renderTray();
 	els.input.value = "";
 	autosize();
