@@ -587,16 +587,20 @@ body[data-mac="offline"] .log::before {
 }
 
 /* Composer */
+/* The composer floats as a rounded card over the bottom edge, the input borderless inside it (Amp's composer). */
 .composer {
-	border-top: 1px solid var(--rule);
-	padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	padding: 10px 12px;
 	display: grid;
 	grid-template-columns: 1fr auto;
 	gap: 8px 10px;
 	align-items: end;
-	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
-	width: 100%;
-	margin: 0 auto;
+	max-width: calc(720px + var(--rail));
+	width: calc(100% - 2 * var(--gutter));
+	margin: 4px auto calc(8px + env(safe-area-inset-bottom));
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 18px;
 }
 
 .working {
@@ -628,6 +632,18 @@ textarea {
 	border: 1px solid var(--rule);
 	border-radius: 6px;
 	padding: 10px 12px;
+}
+
+.composer textarea {
+	background: transparent;
+	border: 0;
+	padding: 6px 4px;
+}
+.composer textarea:focus-visible {
+	outline: none;
+}
+.composer:focus-within {
+	border-color: var(--live);
 }
 
 textarea::placeholder {
