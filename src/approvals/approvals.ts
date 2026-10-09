@@ -41,8 +41,18 @@ const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 export function outwardCall(
 	call: Pick<ToolCall, "name" | "arguments">,
 	readOnly: (server: string, tool: string) => boolean = () => false,
+	/** The browser element the agent saw as number n (src/browser/): a link click needs no approval. */
+	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
 ): { what: string; detail: string } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
+		const element = browserElement(Number(args.n));
+		if (args.action === "click" && element?.link === true) return undefined;
+		const where = `${element ? JSON.stringify(element.label) : `element ${args.n}`}${element?.url ? ` on ${element.url}` : ""}`;
+		return args.action === "click"
+			? { what: "Click on a web page", detail: `Click ${where}` }
+			: { what: "Type into a web page", detail: `Type ${JSON.stringify(String(args.text ?? "").slice(0, 300))} into ${where}${args.submit ? ", then submit" : ""}` };
+	}
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
 		const tool = String(args.tool ?? "");
@@ -64,6 +74,8 @@ export type ApprovalDeps = {
 	readonly announce: (pending: readonly Approval[], added?: Approval) => void;
 	/** Connector tools their server marks read-only (src/mcp/), which need no approval. */
 	readonly readOnly?: (server: string, tool: string) => boolean;
+	/** The browser element the agent saw as number n, for its click and type approvals. */
+	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	readonly now?: () => number;
 };
 
@@ -146,7 +158,7 @@ export class Approvals {
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: async (call, api, context) => {
-						const outward = outwardCall(call, this.deps.readOnly);
+						const outward = outwardCall(call, this.deps.readOnly, this.deps.browserElement);
 						if (outward === undefined) return undefined;
 						if (this.deps.unattended(api.conversationId)) {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
