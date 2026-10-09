@@ -182,6 +182,12 @@ export function userText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+/** Photos in a user message, as data URLs. */
+export function userImages(message) {
+	if (!Array.isArray(message?.content)) return [];
+	return message.content.filter((b) => b.type === "image" && typeof b.data === "string").map((b) => `data:${b.mimeType};base64,${b.data}`);
+}
+
 /** Text of a tool result message. */
 export function toolResultText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
@@ -198,7 +204,7 @@ export function transcript(state) {
 	const answering = { model: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
-		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message) });
+		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);

@@ -23,6 +23,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
+import { photoInput } from "./photos.ts";
 import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
@@ -399,6 +400,12 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text) => this.confirmProposals(text);
+		this.clients.prepareInput = async (text, photos) =>
+			photoInput(text, photos, {
+				models: this.registry!,
+				model: (await this.root.agent(context)).model as ModelRef,
+				describer: env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined,
+			});
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
 			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");

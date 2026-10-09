@@ -14,6 +14,9 @@ const els = {
 	composer: $("composer"),
 	input: $("input"),
 	send: $("send"),
+	attach: $("attach"),
+	photoInput: $("photo-input"),
+	tray: $("tray"),
 	queue: $("queue"),
 	stop: $("stop"),
 	working: $("working"),
@@ -126,10 +129,63 @@ function send(message) {
 
 /* ---------- Composer ---------- */
 
+/* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
+const MAX_PHOTOS = 4;
+const MAX_EDGE = 1568;
+let photos = [];
+
+async function shrink(file) {
+	const bitmap = await createImageBitmap(file);
+	const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+	const canvas = document.createElement("canvas");
+	canvas.width = Math.round(bitmap.width * scale);
+	canvas.height = Math.round(bitmap.height * scale);
+	canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close?.();
+	const url = canvas.toDataURL("image/jpeg", 0.85);
+	return { url, mimeType: "image/jpeg", data: url.slice(url.indexOf(",") + 1) };
+}
+
+function renderTray() {
+	els.tray.hidden = photos.length === 0;
+	els.tray.replaceChildren(
+		...photos.map((photo, index) => {
+			const figure = document.createElement("figure");
+			const img = Object.assign(document.createElement("img"), { src: photo.url, alt: `Photo ${index + 1}` });
+			const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Remove" });
+			remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
+			remove.addEventListener("click", () => {
+				photos.splice(index, 1);
+				renderTray();
+			});
+			figure.append(img, remove);
+			return figure;
+		}),
+	);
+}
+
+els.attach.addEventListener("click", () => els.photoInput.click());
+els.photoInput.addEventListener("change", async () => {
+	const files = [...els.photoInput.files].slice(0, MAX_PHOTOS - photos.length);
+	els.photoInput.value = "";
+	for (const file of files) {
+		try {
+			photos.push(await shrink(file));
+		} catch {
+			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
+		}
+	}
+	renderTray();
+	render();
+});
+
 function submit(steer) {
 	const text = els.input.value.trim();
-	if (!text) return;
-	send({ type: "submit", text, steer, requestId: crypto.randomUUID() });
+	if (!text && photos.length === 0) return;
+	const images = photos.map(({ data, mimeType }) => ({ data, mimeType }));
+	send({ type: "submit", text, steer, requestId: crypto.randomUUID(), ...(images.length && { images }) });
+	photos = [];
+	renderTray();
 	els.input.value = "";
 	autosize();
 	stickToBottom = true;
@@ -346,6 +402,12 @@ function renderItem(item) {
 	if (item.kind === "user") {
 		li.innerHTML = `<span class="item-label">You</span><div class="body"></div>`;
 		li.querySelector(".body").textContent = item.text;
+		if (item.images?.length) {
+			const strip = document.createElement("div");
+			strip.className = "photos";
+			strip.append(...item.images.map((src, i) => Object.assign(document.createElement("img"), { src, alt: `Photo ${i + 1}`, loading: "lazy" })));
+			li.append(strip);
+		}
 	} else if (item.kind === "assistant") {
 		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;
 	} else if (item.kind === "thinking") {
