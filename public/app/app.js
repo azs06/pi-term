@@ -22,6 +22,8 @@ const els = {
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
 	tokenError: $("token-error"),
+	notify: $("notify"),
+	notifyLabel: $("notify-label"),
 };
 
 let state = emptyState();
@@ -565,4 +567,72 @@ setInterval(refreshStatus, 30000);
 document.addEventListener("visibilitychange", refreshStatus);
 document.addEventListener("visibilitychange", refreshGitSoon);
 
+/* ---------- Notifications ---------- */
+
+/* Web Push: on a phone, only the app added to the Home Screen gets PushManager (iOS 16.4+). */
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let pushRegistration;
+
+function authHeaders(extra = {}) {
+	return { ...extra, ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+}
+
+async function postJSON(path, body) {
+	const response = await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
+	if (!response.ok) throw new Error(`${path}: ${response.status}`);
+	return response.json();
+}
+
+async function setupPush() {
+	if (!pushSupported) return;
+	pushRegistration = await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+	if (!pushRegistration) return;
+	els.notify.hidden = false;
+	const subscription = await pushRegistration.pushManager.getSubscription();
+	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
+	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() }).catch(() => {});
+	renderBell(Boolean(subscription));
+}
+
+function fromBase64Url(text) {
+	const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (text.length % 4)) % 4));
+	return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+function deviceLabel() {
+	const ua = navigator.userAgent;
+	return /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : "Browser";
+}
+
+function renderBell(on) {
+	const denied = Notification.permission === "denied";
+	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
+	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
+	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
+}
+
+els.notify.addEventListener("click", async () => {
+	els.notify.disabled = true;
+	try {
+		const current = await pushRegistration.pushManager.getSubscription();
+		if (current) {
+			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
+			await current.unsubscribe();
+			return renderBell(false);
+		}
+		if ((await Notification.requestPermission()) !== "granted") return renderBell(false);
+		const response = await fetch("/push", { headers: authHeaders() });
+		const { publicKey } = await response.json();
+		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
+		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
+		renderBell(true);
+	} catch (error) {
+		console.warn("notifications:", error);
+		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
+	} finally {
+		els.notify.disabled = false;
+	}
+});
+
 start();
+setupPush();

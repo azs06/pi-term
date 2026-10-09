@@ -124,6 +124,13 @@ A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily a
 - **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
 - **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
 
+## Notifications
+
+The app's **Alerts** toggle (header) turns on Web Push for that browser. pi-term then pushes scheduled-job reports, GitHub cards, and an answer that finishes while no app or `pt` client is connected (with one open, it is already on screen).
+- On an iPhone, push works only in the app added to the Home Screen (Share → Add to Home Screen), iOS 16.4 or later; open it from there and tap Alerts.
+- Nothing to set up: the VAPID key pair is made on first use and stays in the AgentDO's storage. Payloads are encrypted for each browser (RFC 8291), so Apple's or Google's push service carries them unread. Up to 10 devices; one the push service reports gone (404/410) is dropped, and the app re-registers itself on each start.
+- `POST /push/test` sends a test notification to every device.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -151,6 +158,8 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
+| `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
+| `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
 | `POST /memory/forget` `{id, n, dryRun?}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates; with `dryRun`, only that. |
 | `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |

@@ -149,6 +149,19 @@ body {
 	color: var(--danger);
 }
 
+.bell {
+	background: transparent;
+	border: 0;
+	padding: 4px 0;
+	cursor: pointer;
+}
+.bell[data-state="online"] {
+	color: var(--live);
+}
+.bell[data-state="online"] .dot {
+	background: currentColor;
+}
+
 /* The model picker gives way first on a narrow screen: a select is as wide as its longest option unless allowed to shrink. */
 .model {
 	display: flex;

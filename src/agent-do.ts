@@ -8,6 +8,7 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type AgentChange,
+	type AgentEvent,
 	type Conversation,
 	type ConversationId,
 	createRegistry,
@@ -23,7 +24,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { claudeProvider } from "./claude-models.ts";
-import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
+import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -45,7 +46,8 @@ import { MemoryStore } from "./memory/store.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
-import { type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { Push } from "./push/push.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -286,6 +288,8 @@ export type AgentDeps = {
 	jobModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
+	/** How notifications reach the push services; tests supply a fake one. */
+	pushFetch?: typeof fetch;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -369,6 +373,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private jobs!: Jobs;
+	private push!: Push;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -408,7 +413,8 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch } = createAgentDeps(env);
+			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.cloud = cloud ?? this.boxCloud();
@@ -642,6 +648,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(await this.harness.inspect(context));
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
+			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
@@ -1037,6 +1044,25 @@ export class AgentDO extends DurableObject<Env> {
 		);
 	}
 
+	/**
+	 * Notifications for the app: `GET /push` gives the key to subscribe with; `POST /push/subscribe` takes a browser's
+	 * subscription (`{ subscription, label? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test` sends one.
+	 */
+	private async pushRoute(request: Request, url: URL): Promise<Response> {
+		const action = url.pathname.slice("/push".length);
+		try {
+			if (request.method === "GET" && action === "") return Response.json(await this.push.status());
+			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
+			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label));
+			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
+			if (action === "/test") return Response.json(await this.push.notify({ title: "pi-term", body: "Notifications work on this device.", tag: "test" }));
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+		}
+	}
+
 	/** Record a forget the agent proposes; only the user's "confirm forget <code>" carries it out. */
 	private proposeForget(from: number, n: number) {
 		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
@@ -1241,11 +1267,37 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.memory.needsKeepAlive) await this.keepAlive();
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
+			void this.notifyFrom(events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
+	}
+
+	/** The last answer's text in the main chat, for the notification when the run ends. */
+	private lastAnswer = "";
+
+	/**
+	 * Push what the user would want on their phone: a scheduled job's report and a GitHub card always; an answer only
+	 * when it finishes while no app or CLI is connected (whoever is watching already sees it).
+	 */
+	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
+		for (const event of events) {
+			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
+				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
+				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
+				if (text) this.lastAnswer = text;
+			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND)) {
+				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
+				const github = event.entry.kind === GITHUB_EVENT_KIND;
+				await this.push.notify({ title: data.title ?? (github ? "GitHub" : "Scheduled job"), body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
+			} else if (event.type === "run_end") {
+				const answer = this.lastAnswer;
+				this.lastAnswer = "";
+				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) await this.push.notify({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+			}
+		}
 	}
 
 	private async keepAlive(): Promise<void> {
