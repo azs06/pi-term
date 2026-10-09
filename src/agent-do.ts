@@ -29,6 +29,7 @@ import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
 import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
+import { appsExtension } from "./apps/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
@@ -454,6 +455,7 @@ export class AgentDO extends DurableObject<Env> {
 				CodingTools,
 				webTools,
 				filesExtension(() => this.shares),
+				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL)] : []),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
 				machine,

@@ -13,6 +13,8 @@ export interface Env {
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
 	ARTIFACTS?: Artifacts;
+	/** Where the apps host (apps/, its own Worker) serves the agent's apps; unset, the agent has no app tool. */
+	APPS_URL?: string;
 	/** Files the agent shares with the user (src/files/). */
 	FILES?: R2Bucket;
 	/** Workers AI: Web Search API (through AI Gateway) and HTML-to-Markdown. Absent in tests. */
