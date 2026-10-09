@@ -113,6 +113,23 @@ body {
 	color: var(--muted);
 }
 
+/*
+ * The page as a column in which the chat takes what is left. A grid placed rows by position, so a hidden bar (the git
+ * bar with no repos) shifted the chat into a fixed row and gave the composer the stretchy one.
+ */
+body {
+	display: flex;
+	flex-direction: column;
+}
+body > * {
+	flex: none;
+	min-width: 0;
+}
+body > .scroller {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
 /* One row of chips; on a phone it scrolls sideways instead of wrapping into a tall header. */
 .status {
 	display: flex;
