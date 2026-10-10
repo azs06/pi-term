@@ -863,8 +863,16 @@ function renderApprovals() {
 		...pending.map((approval) => {
 			const card = document.createElement("article");
 			card.className = approval.ci ? "approval approval-ci" : "approval";
-			const title = Object.assign(document.createElement("p"), { className: "approval-what", textContent: `Approve? ${approval.what}` });
+			const title = Object.assign(document.createElement("p"), {
+				className: "approval-what", textContent: approval.ci ? `Allow pushes to ${approval.ci.repo}?` : `Approve? ${approval.what}`,
+			});
 			const detail = Object.assign(document.createElement("pre"), { className: "approval-detail", textContent: approval.detail });
+			let description = detail;
+			if (approval.ci) {
+				description = document.createElement("details");
+				const summary = Object.assign(document.createElement("summary"), { textContent: "CI may access secrets — details" });
+				description.append(summary, detail);
+			}
 			const decide = (approve) => async () => {
 				for (const button of card.querySelectorAll("button")) button.disabled = true;
 				const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
@@ -885,7 +893,7 @@ function renderApprovals() {
 				actions.append(review);
 			}
 			actions.append(deny, approve);
-			card.append(title, detail, actions);
+			card.append(title, description, actions);
 			return card;
 		}),
 	);

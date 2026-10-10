@@ -463,6 +463,12 @@ body > .scroller {
 }
 .approval-ci .approval-detail {
 	max-height: none;
+	margin-top: 6px;
+}
+.approval-ci summary {
+	color: var(--muted);
+	font-size: 12px;
+	cursor: pointer;
 }
 .approval-ci .approval-actions a {
 	align-self: center;
