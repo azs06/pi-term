@@ -40,6 +40,10 @@ The log is append-only, with one deliberate exception (`src/memory/erase.ts`):
 
 `~/notes/pi-term/USER.md` holds rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). You edit it like any note, and the agent adds to it when you ask it to remember something; the notes repo keeps its history. Each runner sends the file on connect and within 15 s of a change (at once after the agent's own edits); the AgentDO keeps the newest copy, so it applies while every machine sleeps. The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters.
 
+### Skills
+
+How-tos you teach the agent ("this is how I file expenses; remember it") live in `~/notes/pi-term/skills/<name>/SKILL.md`: frontmatter `name:` and `description:` (when to use it), then the steps. The agent writes one when you teach it something to keep. Each runner reports the skills' names and descriptions (read like `USER.md`: plain files the access rules allow, no links; at most 50); the prompt lists them, and the agent reads a skill's whole file before a task it covers. The Mac's list wins over the cloud machine's. Only your own notes become skills: nothing is installed from elsewhere.
+
 ## Clients
 
 - **Web app**: open the Worker URL on any device (on a phone, "Add to Home Screen"). It shows the conversation live: answers stream in, commands running on your Mac stream their output, and while the agent works you can **Steer** (fold a message into the current task), **Queue** (send after it), or **Stop**. The header shows whether your Mac is online and lets you switch model. Messages sent while disconnected are delivered on reconnect, exactly once. Images, video, and audio the agent embeds by a path on its machine (`![chart](~/notes/chart.png)`, `![clip](~/notes/clip.mp4)`) are loaded from that machine through `/file`, so a chart, GIF, or clip it made shows in the chat (video and audio as players) while the machine is connected. A git bar under the header shows each repo in the agent's folders on the connected machine: branch, commits ahead/behind, and changed files (tap to list them). It refreshes after each run and whenever a command or file edit finishes.
@@ -95,6 +99,7 @@ The plist pins the current `node` and `PATH`, so re-run `install.sh` after switc
 
 When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sandbox.md](docs/cloud-sandbox.md)). It is pi-term's own runner in a container (`cloud/Dockerfile`, the `Box` Durable Object in `src/cloud/box.ts`), connecting back as runner `cloud`.
 
+- **Workspace kept between starts.** When the cloud machine stops for idleness (after its notes are pushed), `~/cloud` (the agent's clones, npm/Go/uv caches, tools it installed) is packed into one tarball in R2 (`workspace/cloud.tgz`, through the same chunked upload as shared files), and the next start unpacks it before any tool runs, fetched from a one-time `/runner/workspace/<token>` URL (covered by the `/runner` Access bypass). Up to 3 GB is kept; past that, or if saving fails, the last saved workspace stays. `CLOUD_WORKSPACE = "off"` turns it off. Notes are not in it: they sync through their own repo.
 - The machine is chosen at a run's first tool call: the Mac if it is reachable, else the cloud machine, started on demand (a fresh runner credential each start). The whole run stays on that machine, even if the Mac wakes mid-run; the next run chooses again. A chat turn that uses no tools starts nothing.
 - Every tool result notes where it ran ("Ran on the cloud machine.").
 - Its image (`cloud/Dockerfile`) has Node, Python 3 with uv, Go, gcc/make, git, curl, jq, ripgrep, and fd. Commands have no root; caches and user installs (`npm -g`, `go install`, `uv tool`) go under `~/cloud` (`~/cloud/.local/bin` is on PATH), set in `cloud/entrypoint.sh`.
@@ -105,6 +110,12 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 - In the container, file tools run as the same unprivileged user as commands.
 - Deploying builds the image, so Docker must be running for `npx wrangler deploy`.
 
+## Photos
+
+The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1280 px (JPEG) first, and one message carries about 1 MB of photos (they are stored in its transcript row, which holds at most 2 MB). They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
+
+Other files (a PDF, a spreadsheet, a zip; up to 95 MB; kept 30 days) go through the same **Attach** button: each is uploaded at once to the R2 bucket (`attachments/<id>/<name>`) and the message names it with its id. The agent's `attachment` tool saves one onto the run's machine, where the machine fetches it from a one-time `/runner/attachment/<token>` URL into a folder the access rules let it write.
+
 ## Web search and reading
 
 Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
@@ -113,6 +124,10 @@ Two tools run in the Worker itself, so they work whether the Mac is awake or not
 - `web_fetch`: renders a page to Markdown with Browser Run, trying [Kitesurf](https://blog.cloudflare.com/kitesurf/) first and Chromium when Kitesurf can't (bot challenges, heavy pages); without a browser it falls back to a plain fetch. Long pages come in 40,000-character parts.
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
+
+## Helpers
+
+The agent's `helper` tool hands a self-contained task to a helper: a separate agent on the jobs' small model (Claude Haiku 5.5, else DeepSeek Flash) that works on its own and returns only its final answer. Its reading and tool output never enter the main chat or its memory, so research across many pages or files stays cheap and the chat stays small; several helpers called in one turn run at once. A helper gets the web and GitHub tools and the standing instructions, and files and shell only when the agent asks for the machine; no memory, scheduling, sharing, or helpers of its own. Each is a child conversation owned by the tool call (pi-durable's subagent pattern): stopping the chat stops it, and a restart picks it up again. It stops at $0.20 or 10 min; its spend shows in the chat's cost under the `helper` tool. With `background`, the agent doesn't wait: the helper works in a side conversation of its own (at most 3 at once, $0.20 or 20 min each), the chat carries on, and when it's done its answer comes into the chat as a message the agent then answers (so you get a notification if the app is closed). Background runs survive a restart.
 
 ## Scheduled jobs
 
@@ -169,6 +184,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
+| `GET /git?repo=<repo>&path=<file>` | That file's diff against HEAD (an untracked file as all added), up to 200 KB, read-only: `{diff, cut}`. The git bar opens it when a changed file is tapped. |
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
@@ -187,6 +203,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /client` | WebSocket upgrade for a live client. |
 | `POST/GET/DELETE /runner-tokens` | Mint, list, or revoke runner credentials. |
 | `GET /whoami` | Who the request authenticated as. |
+
+## From the pi coding agent
+
+`extensions/pi/pi-term.ts` links a local pi session with the always-on agent. Install: `ln -s ~/code/temp/pi-term/extensions/pi/pi-term.ts ~/.pi/agent/extensions/pi-term.ts`. Then in pi: `/pt send <message>` asks pi-term; `/pt note <text>` saves to `notes/inbox.md`; `/pt handoff [goal]` writes a handoff note from the session (you edit it first) and hands it to pi-term to carry on, from your phone for instance, and to remember; `/pt pull [n]` brings pi-term's last n memory lines into the session. Auth is the `pt` CLI's.
 
 ## Develop
 
