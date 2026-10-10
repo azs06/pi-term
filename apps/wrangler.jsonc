@@ -1,0 +1,17 @@
+{
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	// The apps host: the small apps pi-term's agent builds (src/apps/), on their own origin, behind Cloudflare Access.
+	// Deploy with `npx wrangler deploy -c apps/wrangler.jsonc`; then add an Access app for this hostname and set
+	// ACCESS_AUD to its audience tag (README, Apps).
+	"name": "pi-term-apps",
+	"main": "worker.ts",
+	"compatibility_date": "2026-10-06",
+	"preview_urls": false,
+	"vars": {
+		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com"
+		// ACCESS_AUD: the apps host's Access application audience tag, set after creating it.
+	},
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],
+	// Runs an app's worker.js as a Dynamic Worker with no bindings and no network.
+	"worker_loaders": [{ "binding": "LOADER" }]
+}

@@ -37,6 +37,7 @@ import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
+import { appsExtension } from "./apps/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
@@ -560,6 +561,7 @@ export class AgentDO extends DurableObject<Env> {
 				filesExtension(() => this.shares),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
+				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL)] : []),
 				instructions,
 				skills,
 				machine,

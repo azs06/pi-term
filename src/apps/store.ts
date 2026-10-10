@@ -1,0 +1,79 @@
+/**
+ * Small apps the agent builds and hosts (tracker rank 21): static files, plus an optional `worker.js` that runs as a
+ * Dynamic Worker with no bindings and no network. Stored in R2 as `apps/<name>/v<version>/<path>`, with
+ * `apps/<name>/current.json` naming the live version. A separate Worker (apps/) serves them on its own origin behind
+ * Access, so an app's scripts can never reach pi-term's app or its token.
+ */
+
+export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
+
+export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+export const MAX_APP_FILES = 40;
+export const MAX_APP_BYTES = 2 * 1024 * 1024;
+const TEXT_TYPES: Record<string, string> = {
+	html: "text/html; charset=utf-8",
+	css: "text/css; charset=utf-8",
+	js: "text/javascript; charset=utf-8",
+	mjs: "text/javascript; charset=utf-8",
+	json: "application/json",
+	svg: "image/svg+xml",
+	txt: "text/plain; charset=utf-8",
+	md: "text/plain; charset=utf-8",
+	csv: "text/plain; charset=utf-8",
+	webmanifest: "application/manifest+json",
+};
+
+export function appContentType(path: string): string | undefined {
+	return TEXT_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""];
+}
+
+const manifestKey = (name: string) => `apps/${name}/current.json`;
+export const fileKey = (name: string, version: number, path: string) => `apps/${name}/v${version}/${path}`;
+
+export async function currentApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
+	const object = await bucket.get(manifestKey(name));
+	return object === null ? undefined : ((await object.json()) as AppManifest);
+}
+
+/** Store a new version of an app and make it live; returns its manifest. Throws with a message for the agent. */
+export async function publishApp(bucket: R2Bucket, name: string, files: Record<string, string>, now = Date.now()): Promise<AppManifest> {
+	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
+	const paths = Object.keys(files);
+	if (paths.length === 0) throw new Error("an app needs at least one file (index.html)");
+	if (paths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
+	let total = 0;
+	for (const path of paths) {
+		if (!FILE_PATH.test(path) || path.split("/").some((part) => part === "." || part === "..")) throw new Error(`${path} is not a plain relative path`);
+		if (appContentType(path) === undefined) throw new Error(`${path}: only text files (html, css, js, json, svg, txt, md, csv)`);
+		total += new TextEncoder().encode(files[path]).byteLength;
+	}
+	if (total > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
+	if (!paths.includes("index.html") && !paths.includes("worker.js")) throw new Error("an app needs index.html (or a worker.js that answers its pages)");
+	const version = ((await currentApp(bucket, name))?.version ?? 0) + 1;
+	for (const path of paths) await bucket.put(fileKey(name, version, path), files[path], { httpMetadata: { contentType: appContentType(path) } });
+	const manifest: AppManifest = { name, version, files: paths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js") };
+	await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
+	return manifest;
+}
+
+export async function listApps(bucket: R2Bucket): Promise<AppManifest[]> {
+	const listed = await bucket.list({ prefix: "apps/", delimiter: "/" });
+	const names = listed.delimitedPrefixes.map((prefix) => prefix.slice("apps/".length, -1)).filter((name) => APP_NAME.test(name));
+	const manifests = await Promise.all(names.map((name) => currentApp(bucket, name)));
+	return manifests.filter((m): m is AppManifest => m !== undefined).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Remove an app and every version of it. */
+export async function deleteApp(bucket: R2Bucket, name: string): Promise<boolean> {
+	if (!APP_NAME.test(name)) return false;
+	let cursor: string | undefined;
+	let found = false;
+	do {
+		const page = await bucket.list({ prefix: `apps/${name}/`, cursor });
+		if (page.objects.length > 0) found = true;
+		await bucket.delete(page.objects.map((o) => o.key));
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	return found;
+}
