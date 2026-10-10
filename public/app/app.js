@@ -1,4 +1,4 @@
-import { emptyState, reduce, toolSummary, transcript } from "./state.js";
+import { emptyState, meter, money, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -17,6 +17,9 @@ const els = {
 	queue: $("queue"),
 	stop: $("stop"),
 	working: $("working"),
+	meter: $("meter"),
+	meterSummary: $("meter-summary"),
+	meterModels: $("meter-models"),
 	workingLabel: $("working-label"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
@@ -474,10 +477,38 @@ function renderNotices() {
 	);
 }
 
+let meterSignature = "";
+
+function renderMeter() {
+	const m = meter(state);
+	els.meter.hidden = m.total === 0 && m.context === undefined;
+	const parts = [`${money(m.total)} this chat`];
+	if (m.context !== undefined) parts.push(`context ${tokens(m.context)}`);
+	if (m.lastCost !== undefined) parts.push(`last ${money(m.lastCost)}`);
+	const summary = parts.join(" · ");
+	const signature = summary + m.models.map((x) => x.key + x.cost).join();
+	if (signature === meterSignature) return;
+	meterSignature = signature;
+	els.meterSummary.textContent = summary;
+	els.meterSummary.title = m.lastModel ? `Last answer by ${m.lastModel}` : "";
+	els.meterModels.replaceChildren(
+		...m.models.map((x) => {
+			const li = document.createElement("li");
+			const name = document.createElement("span");
+			name.textContent = x.key;
+			const nums = document.createElement("span");
+			nums.textContent = `${tokens(x.input)} in · ${tokens(x.output)} out · ${money(x.cost)}`;
+			li.append(name, nums);
+			return li;
+		}),
+	);
+}
+
 function render() {
 	renderTranscript();
 	renderStatus();
 	renderComposer();
+	renderMeter();
 	renderNotices();
 	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
