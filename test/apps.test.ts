@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { handleApps } from "../src/apps/host.ts";
-import { deleteApp, listApps, publishApp } from "../src/apps/store.ts";
+import { handleApps, handlePublicApps } from "../src/apps/host.ts";
+import { appsRoute } from "../src/apps/routes.ts";
+import { deleteApp, listApps, makeAppPublic, publishApp } from "../src/apps/store.ts";
 
 const bucket = () => env.FILES!;
 
@@ -50,6 +51,37 @@ describe("hosted apps", () => {
 		expect(code).toMatchObject({ mainModule: "worker.js", env: {}, globalOutbound: null, limits: { subRequests: 0 } });
 		expect(Object.keys(code.modules)).toEqual(["worker.js"]);
 		expect((await handleApps(new Request("https://apps.example/calc/worker.js"), { FILES: bucket(), LOADER: loader })).status).toBe(200);
+	});
+
+	it("serves a public link only for the version the user approved", async () => {
+		const pub = (path: string) => handlePublicApps(new Request(`https://apps.example${path}`), { FILES: bucket() });
+		await expect(publishApp(bucket(), "p", { "index.html": "x" })).rejects.toThrow("reserved");
+		await publishApp(bucket(), "meds", { "index.html": "<h1>v1</h1>" });
+		expect((await pub("/p/meds/")).status).toBe(404);
+		expect((await pub("/p/nope/")).status).toBe(404);
+
+		const route = (method: string, path: string) => appsRoute(new Request("https://pi.example", { method }), bucket(), "https://apps.example/", path);
+		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 1, publicVersion: null, publicUrl: null });
+		expect(await (await route("POST", "meds/public")).json()).toMatchObject({ version: 1, publicVersion: 1, publicUrl: "https://apps.example/p/meds/" });
+		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
+		const bare = await pub("/p/meds");
+		expect(bare.headers.get("location")).toBe("https://apps.example/p/meds/");
+
+		// The agent's next publish stays private until the user moves the public link.
+		await publishApp(bucket(), "meds", { "index.html": "<h1>v2</h1>" });
+		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
+		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 2, publicVersion: 1 });
+		await makeAppPublic(bucket(), "meds");
+		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v2</h1>");
+
+		expect(await (await route("DELETE", "meds/public")).json()).toMatchObject({ publicUrl: null });
+		expect((await pub("/p/meds/")).status).toBe(404);
+		await route("POST", "meds/public");
+		await deleteApp(bucket(), "meds");
+		expect((await pub("/p/meds/")).status).toBe(404);
+		expect((await route("GET", "meds")).status).toBe(404);
+		expect((await route("PUT", "meds/public")).status).toBe(405);
+		expect((await route("GET", "meds/other")).status).toBe(404);
 	});
 
 	it("deletes every version", async () => {

@@ -2,7 +2,9 @@
  * Small apps the agent builds and hosts (tracker rank 21): static files, plus an optional `worker.js` that runs as a
  * Dynamic Worker with no bindings and no network. Stored in R2 as `apps/<name>/v<version>/<path>`, with
  * `apps/<name>/current.json` naming the live version. A separate Worker (apps/) serves them on its own origin behind
- * Access, so an app's scripts can never reach pi-term's app or its token.
+ * Access, so an app's scripts can never reach pi-term's app or its token. An app the user makes public is also served,
+ * without sign-in, at `/p/<name>/`: `apps/<name>/public.json` pins the version they approved, so a later publish by the
+ * agent stays private until they update the public link.
  */
 
 export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
@@ -29,6 +31,9 @@ export function appContentType(path: string): string | undefined {
 }
 
 const manifestKey = (name: string) => `apps/${name}/current.json`;
+const publicKey = (name: string) => `apps/${name}/public.json`;
+/** Public links are `/p/<name>/`; no app may be named `p`. */
+export const PUBLIC_PREFIX = "p";
 export const fileKey = (name: string, version: number, path: string) => `apps/${name}/v${version}/${path}`;
 
 export async function currentApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
@@ -39,6 +44,7 @@ export async function currentApp(bucket: R2Bucket, name: string): Promise<AppMan
 /** Store a new version of an app and make it live; returns its manifest. Throws with a message for the agent. */
 export async function publishApp(bucket: R2Bucket, name: string, files: Record<string, string>, now = Date.now()): Promise<AppManifest> {
 	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
+	if (name === PUBLIC_PREFIX) throw new Error(`"${PUBLIC_PREFIX}" is reserved (public links live under /${PUBLIC_PREFIX}/)`);
 	const paths = Object.keys(files);
 	if (paths.length === 0) throw new Error("an app needs at least one file (index.html)");
 	if (paths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
@@ -76,4 +82,22 @@ export async function deleteApp(bucket: R2Bucket, name: string): Promise<boolean
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
 	return found;
+}
+
+/** The version of an app the user made public, or undefined if it is private. */
+export async function publicApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
+	if (!APP_NAME.test(name)) return undefined;
+	const object = await bucket.get(publicKey(name));
+	return object === null ? undefined : ((await object.json()) as AppManifest);
+}
+
+/** Make the app's current version public (the user's call, never the agent's); returns it, or undefined if no such app. */
+export async function makeAppPublic(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
+	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
+	if (app !== undefined) await bucket.put(publicKey(name), JSON.stringify(app), { httpMetadata: { contentType: "application/json" } });
+	return app;
+}
+
+export async function makeAppPrivate(bucket: R2Bucket, name: string): Promise<void> {
+	if (APP_NAME.test(name)) await bucket.delete(publicKey(name));
 }

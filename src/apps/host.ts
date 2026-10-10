@@ -1,9 +1,9 @@
-import { appContentType, currentApp, fileKey, listApps } from "./store.ts";
+import { type AppManifest, appContentType, currentApp, fileKey, listApps, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /**
  * The apps host (a separate Worker, apps/worker.ts, on its own origin behind Access): serves each app's files, and
  * passes requests an app's `worker.js` answers to it, run as a Dynamic Worker with no bindings, no network, and a small
- * CPU budget. Every response forbids framing and limits scripts and requests to the app's own origin.
+ * CPU budget. Apps the user made public are also served at `/p/<name>/` without sign-in. Every response forbids framing and limits scripts and requests to the app's own origin.
  */
 
 export type AppsEnv = { readonly FILES: R2Bucket; readonly LOADER?: WorkerLoader };
@@ -26,9 +26,21 @@ export async function handleApps(request: Request, env: AppsEnv): Promise<Respon
 		const items = apps.map((a) => `<li><a href="/${a.name}/">${escape(a.name)}</a> <small>v${a.version} · ${new Date(a.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`).join("");
 		return page(`<!doctype html><meta name="viewport" content="width=device-width"><title>pi-term apps</title><h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
 	}
-	const app = await currentApp(env.FILES, name);
+	return serveApp(request, env, await currentApp(env.FILES, name), `/${name}/`, rest);
+}
+
+/** `/p/<name>/…`, open to anyone: the version the user made public, or 404 (the apps Worker calls this before sign-in). */
+export async function handlePublicApps(request: Request, env: AppsEnv): Promise<Response> {
+	const [, , name = "", ...rest] = new URL(request.url).pathname.split("/");
+	return serveApp(request, env, await publicApp(env.FILES, name), `/${PUBLIC_PREFIX}/${name}/`, rest);
+}
+
+export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUBLIC_PREFIX}/`);
+
+async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[]): Promise<Response> {
 	if (app === undefined) return page("<h1>No such app</h1>", 404);
-	if (rest.length === 0) return Response.redirect(`${url.origin}/${name}/`, 302);
+	const { name } = app;
+	if (rest.length === 0) return Response.redirect(`${new URL(request.url).origin}${base}`, 302);
 	const path = rest.join("/") || "index.html";
 	if (app.files.includes(path) && path !== "worker.js" && request.method === "GET") {
 		const object = await env.FILES.get(fileKey(name, app.version, path));

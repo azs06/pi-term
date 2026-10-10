@@ -238,10 +238,11 @@ DEEPSEEK_API_KEY=... PI_TERM_TOKEN=dev CLOUDFLARE_INCLUDE_PROCESS_ENV=true npm r
 
 ## Apps
 
-The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name>/`: a tracker, a calculator, a dashboard. Each publish sends every file and becomes the live version. Text files only (HTML, CSS, JS, JSON, SVG; at most 40 files, 2 MB), plus an optional `worker.js` that answers requests no file matches, run as a Dynamic Worker (Worker Loader) with no bindings, no network, and 50 ms of CPU. They are served by a separate Worker, `pi-term-apps` (`apps/`), on its own origin, so an app's scripts can never reach pi-term's app or its token; every response forbids framing and limits requests to the app's own origin. Setup:
+The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name>/`: a tracker, a calculator, a dashboard. Each publish sends every file and becomes the live version. Text files only (HTML, CSS, JS, JSON, SVG; at most 40 files, 2 MB), plus an optional `worker.js` that answers requests no file matches, run as a Dynamic Worker (Worker Loader) with no bindings, no network, and 50 ms of CPU. They are served by a separate Worker, `pi-term-apps` (`apps/`), on its own origin, so an app's scripts can never reach pi-term's app or its token; every response forbids framing and limits requests to the app's own origin. Apps are private; only you can make one public, with the **Public link…** button under its link in the chat (`GET /apps/<name>`, `POST`/`DELETE /apps/<name>/public`; the agent can't call these). It's then also served without sign-in at `<APPS_URL>/p/<name>/`, pinned to the version you approved: a newer publish stays private until you press **Update public link**. Setup:
 1. `npx wrangler deploy -c apps/wrangler.jsonc` (same R2 bucket as shared files).
 2. A Cloudflare Access app for its hostname (your own email only), then `ACCESS_AUD` = its audience tag in `apps/wrangler.jsonc` vars, and deploy again. Without Access it serves nothing.
 3. `APPS_URL` (wrangler var of pi-term) = the host's URL; the agent gets the `app` tool once it is set.
+4. For public links, an Access app with a **Bypass** (everyone) policy for `<apps host>/p`.
 
 ## Deploy
 
