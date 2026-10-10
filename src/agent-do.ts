@@ -39,6 +39,7 @@ import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { helpersExtension } from "./helpers/extension.ts";
+import { BackgroundHelpers } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
@@ -369,6 +370,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
+	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
@@ -450,6 +452,18 @@ export class AgentDO extends DurableObject<Env> {
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
+			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
+			const helperAgent = (withMachine: boolean): AgentChange => ({
+				model: jobModel,
+				thinkingLevel: "low",
+				extensions: [
+					...(withMachine ? [CodingTools] : []),
+					webTools,
+					instructions,
+					...(withMachine ? [machine] : []),
+					...(githubTools === undefined ? [] : [githubTools]),
+				],
+			});
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -459,20 +473,10 @@ export class AgentDO extends DurableObject<Env> {
 				instructions,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
-				// A helper gets what a job run gets, minus the job's report: no memory, scheduling, sharing, or helpers.
 				helpersExtension({
 					harness: () => this.harness,
-					agentFor: (withMachine) => ({
-						model: jobModel,
-						thinkingLevel: "low",
-						extensions: [
-							...(withMachine ? [CodingTools] : []),
-							webTools,
-							instructions,
-							...(withMachine ? [machine] : []),
-							...(githubTools === undefined ? [] : [githubTools]),
-						],
-					}),
+					background: () => this.background,
+					agentFor: helperAgent,
 				}),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 			];
@@ -518,6 +522,7 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			this.background = new BackgroundHelpers({ kv: ctx.storage.kv, harness: () => this.harness, root: () => this.root, agentFor: helperAgent, keepAlive: () => this.keepAlive() });
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
@@ -539,6 +544,7 @@ export class AgentDO extends DurableObject<Env> {
 				this.harness.resume();
 				await this.keepAlive();
 			}
+			await this.background.reattach();
 			await this.jobs.reattach();
 			const due = this.jobs.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
@@ -1243,7 +1249,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
-		if (this.memory?.needsKeepAlive || this.jobs?.busy) return true;
+		if (this.memory?.needsKeepAlive || this.jobs?.busy || this.background?.busy) return true;
 		const inspection = await this.harness.inspect(context);
 		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
 	}

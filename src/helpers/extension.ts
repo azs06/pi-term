@@ -17,12 +17,16 @@ export const helperTiming = { runMs: 10 * 60_000 };
 const Parameters = Type.Object({
 	task: Type.String({ description: "The whole task, self-contained: the helper does not see this chat. Say what to return.", minLength: 1, maxLength: 8000 }),
 	machine: Type.Optional(Type.Boolean({ description: "true to give the helper files and shell on the user's machine; default false (web and GitHub only)" })),
+	background: Type.Optional(Type.Boolean({ description: "true to not wait: the helper works on its own and its answer comes into this chat as a message when done" })),
+	title: Type.Optional(Type.String({ description: "background: a short name for it, shown when it reports", maxLength: 80 })),
 });
 
 export type HelperDeps = {
 	readonly harness: () => Harness;
 	/** The helper's model and extensions, with or without the machine. */
 	readonly agentFor: (machine: boolean) => AgentChange;
+	/** Helpers that run in the background (src/helpers/background.ts). */
+	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean): Promise<{ id: string }> };
 };
 
 function text(value: string, isError = false) {
@@ -60,12 +64,22 @@ async function answerOf(harness: Harness, id: ConversationId, context: Context):
 export function helpersExtension(deps: HelperDeps) {
 	const helper = defineTool({
 		name: "helper",
-		description: `Hand a self-contained task to a helper: a separate agent on a small, cheap model that works on its own and returns only its final answer, so its reading and tool output stay out of this chat. Use it for research, reading many pages or files, or digging through a repo when you need the conclusion, not the details. Call several in one turn to run them at once. It sees nothing of this chat, so put everything it needs in the task. Each stops at $${HELPER_CAP_USD.toFixed(2)} or ${helperTiming.runMs / 60_000} min.`,
+		description: `Hand a self-contained task to a helper: a separate agent on a small, cheap model that works on its own and returns only its final answer, so its reading and tool output stay out of this chat. Use it for research, reading many pages or files, or digging through a repo when you need the conclusion, not the details. Call several in one turn to run them at once, or set background to not wait at all (for longer work; its answer arrives later as a message). It sees nothing of this chat, so put everything it needs in the task. Each stops at $${HELPER_CAP_USD.toFixed(2)} or ${helperTiming.runMs / 60_000} min.`,
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api, context) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Helpers are only available in the main chat.", true);
 			const machine = args.machine === true;
+			if (args.background === true) {
+				const background = deps.background?.();
+				if (background === undefined) return text("Background helpers aren't available here.", true);
+				try {
+					const run = await background.start(String(api.taskId), args.title ?? args.task.slice(0, 60), args.task, machine);
+					return text(`Started background helper ${run.id}. Its answer will come into this chat as a message when it's done (at most ${HELPER_CAP_USD.toFixed(2)} dollars). Carry on meanwhile; tell the user it's running.`);
+				} catch (error) {
+					return text(error instanceof Error ? error.message : String(error), true);
+				}
+			}
 			const child = await api.commit(async (tx) => {
 				// The ownership index remembers the child, so a rerun after a crash reuses it.
 				const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
