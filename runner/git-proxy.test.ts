@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { gitRoute, proxyGit } from "../src/github/git-proxy.ts";
+import { type CiRequest, type CiReview, gitRoute, proxyGit } from "../src/github/git-proxy.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 
 const run = promisify(execFile);
@@ -48,7 +48,10 @@ function fakeGitHub() {
 			return new Response(null, { status: 301, headers: { location: request.url.replace("/me/moved.git/", "/me/ci.git/") } });
 		}
 		if (request.url === "https://api.github.com/repos/me/ci/actions/workflows?per_page=100") return Response.json({ total_count: 1, workflows: [{ id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" }] });
-		if (request.url === "https://api.github.com/repos/me/ci/contents/.github/workflows") return Response.json([{ path: ".github/workflows/test.yml", sha: ciSha }]);
+		if (request.url === "https://api.github.com/graphql" && JSON.parse(body.toString()).variables.name === "ci") {
+			const page = { hasNextPage: false, endCursor: null };
+			return Response.json({ data: { repository: { heads: { pageInfo: page, nodes: [{ name: "main", target: { oid: "c".repeat(40), file: { oid: ciSha } } }] }, tags: { pageInfo: page, nodes: [] } } } });
+		}
 		if (request.url.startsWith("https://github.com/me/source.git/") && /info\/refs\?service=git-upload-pack$|\/git-upload-pack$/.test(request.url)) {
 			return uploadPack(join(dir, "source.git"), request, body);
 		}
@@ -78,7 +81,7 @@ let proxy: GitProxy;
 let github: ReturnType<typeof fakeGitHub>;
 let checkedCi = new Set<string>();
 let ciSha = "1".repeat(40);
-let ciApproval: ((repo: string, fingerprint: string, detail: string) => Promise<boolean>) | undefined;
+let ciApproval: ((repo: string, review: CiReview) => Promise<CiRequest>) | undefined;
 const workerSeen: { url: string; authorization: string | undefined }[] = [];
 
 /** The Worker's side: checks the runner's credential, then the real proxy with the App's token. */
@@ -188,9 +191,9 @@ describe("the agent's git through the runner and the Worker", () => {
 	it("lets real git retry after repository approval, but not after a workflow change or unchecked transfer", async () => {
 		let reviewed: string | undefined;
 		let approved: string | undefined;
-		ciApproval = async (_repo, fingerprint) => {
-			reviewed = fingerprint;
-			return approved === fingerprint;
+		ciApproval = async (_repo, review) => {
+			reviewed = review.trees.join();
+			return approved === reviewed ? "granted" : "requested";
 		};
 		try {
 			await expect(git(["push", "https://github.com/me/ci.git", "pi/fix"])).rejects.toMatchObject({ stderr: expect.stringContaining("repository approval is required in the app") });

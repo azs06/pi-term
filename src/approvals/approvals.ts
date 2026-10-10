@@ -2,6 +2,7 @@ import { awaitWithContext } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
+import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
@@ -16,7 +17,8 @@ export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 
-export type CiRepository = { readonly repo: string; readonly fingerprint: string; readonly at: number };
+/** A repository approval: agent pushes may go to `repo` while its workflows match a version the user reviewed. */
+export type CiRepository = { readonly repo: string; readonly workflows: string; readonly trees: readonly string[]; readonly at: number };
 
 export type Approval = {
 	readonly id: string;
@@ -25,7 +27,9 @@ export type Approval = {
 	readonly conversationId: string;
 	readonly at: number;
 	/** Server-owned scope: approving display text alone never grants repository access. */
-	readonly ci?: { readonly repo: string; readonly fingerprint: string };
+	readonly ci?: Pick<CiReview, "workflows" | "trees" | "links"> & { readonly repo: string };
+	/** When a repository approval stops taking an answer (the agent's push asks again after). */
+	readonly expiresAt?: number;
 	readonly decision?: "approved" | "denied";
 	readonly decidedAt?: number;
 };
@@ -97,30 +101,39 @@ export class Approvals {
 		return this.deps.now?.() ?? Date.now();
 	}
 
+	/** A repository approval nobody answered in time. (Other approvals time out in `ask`.) */
+	private expired(approval: Approval): boolean {
+		return approval.ci !== undefined && approval.decision === undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
+	}
+
 	pending(): Approval[] {
 		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
-			.filter((a) => a.decision === undefined && (a.ci === undefined || this.now() < a.at + APPROVAL_TIMEOUT_MS))
+			.filter((a) => a.decision === undefined && !this.expired(a))
 			.sort((a, b) => a.at - b.at);
 	}
 
 	/** Refuse this push and ask once; the user can approve in the existing UI, then the agent retries. */
-	requestCiRepository(repo: string, fingerprint: string, detail: string): boolean {
+	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "links">): CiRequest {
 		repo = repo.toLowerCase();
-		if (this.deps.kv.get<CiRepository>(CI_PREFIX + repo)?.fingerprint === fingerprint) return true;
+		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
 		this.prune();
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
 			if (approval.ci?.repo !== repo) continue;
-			if (approval.ci.fingerprint === fingerprint && (approval.decision === "denied" || (approval.decision === undefined && this.now() < approval.at + APPROVAL_TIMEOUT_MS))) return false;
+			const same = approval.ci.workflows === review.workflows && JSON.stringify(approval.ci.trees) === JSON.stringify(review.trees);
+			if (same && approval.decision === "denied") return "denied";
+			if (same && approval.decision === undefined && !this.expired(approval)) return "pending";
 			// A newer workflow review replaces an old pending card; its stale button cannot grant access.
 			if (approval.decision === undefined) this.deps.kv.delete(key);
 		}
+		const at = this.now();
 		const record: Approval = {
-			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail,
-			conversationId: "root", at: this.now(), ci: { repo, fingerprint },
+			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail: review.detail,
+			conversationId: "root", at, expiresAt: at + APPROVAL_TIMEOUT_MS,
+			ci: { repo, workflows: review.workflows, trees: review.trees, links: review.links },
 		};
 		this.deps.kv.put(PREFIX + record.id, record);
 		this.deps.announce(this.pending(), record);
-		return false;
+		return "requested";
 	}
 
 	ciRepositories(): CiRepository[] {
@@ -140,11 +153,12 @@ export class Approvals {
 	decide(id: string, approve: boolean): boolean {
 		const found = this.deps.kv.get<Approval>(PREFIX + id);
 		if (found === undefined || found.decision !== undefined) return false;
-		if (found.ci !== undefined && this.now() >= found.at + APPROVAL_TIMEOUT_MS) return false;
+		if (this.expired(found)) return false;
 		const decision = approve ? "approved" : "denied";
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
 		if (approve && found.ci !== undefined) {
-			this.deps.kv.put(CI_PREFIX + found.ci.repo, { ...found.ci, at: this.now() } satisfies CiRepository);
+			const { repo, workflows, trees } = found.ci;
+			this.deps.kv.put(CI_PREFIX + repo, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
 		}
 		for (const wake of this.waiters.get(id) ?? []) wake(decision);
 		this.waiters.delete(id);
@@ -184,10 +198,10 @@ export class Approvals {
 		}
 	}
 
-	/** Drop decided records older than a day. */
+	/** Drop decided records older than a day, and repository approvals nobody answered. */
 	prune(): void {
 		for (const [key, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) this.deps.kv.delete(key);
+			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a)) this.deps.kv.delete(key);
 		}
 	}
 

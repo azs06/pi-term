@@ -873,11 +873,19 @@ function renderApprovals() {
 				const summary = Object.assign(document.createElement("summary"), { textContent: "CI may access secrets — details" });
 				description.append(summary, detail);
 			}
+			// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
+			const gone = () => {
+				card.classList.add("approval-gone");
+				title.textContent = approval.ci ? `Request to push to ${approval.ci.repo} expired. Ask the agent to push again.` : "No longer waiting for an answer.";
+				description.remove();
+				actions.remove();
+			};
 			const decide = (approve) => async () => {
 				for (const button of card.querySelectorAll("button")) button.disabled = true;
 				const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
 				const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve }) }).catch(() => undefined);
-				if (!response?.ok) for (const button of card.querySelectorAll("button")) button.disabled = false;
+				if (response?.status === 404) gone();
+				else if (!response?.ok) for (const button of card.querySelectorAll("button")) button.disabled = false;
 			};
 			const deny = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Deny" });
 			const approve = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Approve" });
@@ -886,14 +894,17 @@ function renderApprovals() {
 			const actions = document.createElement("div");
 			actions.className = "approval-actions";
 			if (approval.ci) {
-				const review = Object.assign(document.createElement("a"), {
-					textContent: "Review workflows", href: `https://github.com/${approval.ci.repo}/tree/HEAD/.github/workflows`,
-					target: "_blank", rel: "noopener noreferrer",
-				});
-				actions.append(review);
+				// Each link opens the workflow files at a commit that has them, the version the approval covers.
+				const links = approval.ci.links ?? [{ label: "", url: `https://github.com/${approval.ci.repo}/tree/HEAD/.github/workflows` }];
+				for (const { label, url } of links) {
+					actions.append(Object.assign(document.createElement("a"), {
+						textContent: links.length === 1 ? "Review workflows" : `Workflows on ${label}`, href: url, target: "_blank", rel: "noopener noreferrer",
+					}));
+				}
 			}
 			actions.append(deny, approve);
 			card.append(title, description, actions);
+			if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - Date.now()));
 			return card;
 		}),
 	);

@@ -4,7 +4,8 @@ import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
-import { gitRoute, proxyGit } from "./github/git-proxy.ts";
+import type { CiRepository } from "./approvals/approvals.ts";
+import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 
@@ -65,8 +66,8 @@ export interface Env {
 
 /** Git traffic may request a repository approval, never decide it; both RPCs verify the runner's credential. */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }>;
-	githubCiApproval(runnerId: string, runnerToken: string, repo: string, fingerprint: string, detail: string): Promise<boolean>;
+	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }>;
+	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
 };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
@@ -102,8 +103,10 @@ export default {
 			const lent = await stub.githubToken(runnerId, runnerToken ?? "");
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
-			return proxyGit(request, route, lent.token, fetch, checkedCi,
-				(repo, fingerprint, detail) => stub.githubCiApproval(runnerId, runnerToken ?? "", repo, fingerprint, detail));
+			// The grants came with the token, so a push to an approved repo needs no second call to the AgentDO.
+			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
+			return proxyGit(request, route, lent.token, fetch, checkedCi, async (repo, review) =>
+				covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review));
 		}
 
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.

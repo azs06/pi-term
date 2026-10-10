@@ -8,7 +8,7 @@ import worker, { type Env } from "../src/index.ts";
 import type { Approval } from "../src/approvals/approvals.ts";
 import { GitHubApp } from "../src/github/app.ts";
 import { readWindow } from "../src/github/extension.ts";
-import { gitRoute, readCommands } from "../src/github/git-proxy.ts";
+import { type CiReview, ciRefusal, gitRoute, readCommands } from "../src/github/git-proxy.ts";
 import { mintRunnerToken } from "./helpers.ts";
 
 /** A fresh RSA key pair, the private half as the PKCS#8 PEM the Worker secret holds. */
@@ -197,7 +197,8 @@ describe("git through the Worker", () => {
 			if (url.startsWith("https://api.github.com/")) {
 				if (apiStatus !== 200) return new Response(null, { status: apiStatus });
 				if (url.includes("/actions/workflows")) return Response.json({ total_count: 1, workflows: [{ id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" }] });
-				return Response.json([{ path: ".github/workflows/test.yml", sha }]);
+				if (url === "https://api.github.com/graphql") return Response.json(refs([{ name: "main", target: { oid: "c".repeat(40), file: { oid: sha } } }]));
+				throw new Error(`unexpected request to ${url}`);
 			}
 			return new Response("push accepted");
 		});
@@ -233,7 +234,7 @@ describe("git through the Worker", () => {
 			expect(await (await push("me/other")).text()).toContain("repository approval is required");
 			const [other] = await pending();
 			expect((await decide(other.id, false)).status).toBe(200);
-			expect(await (await push("me/other")).text()).toContain("repository approval is required");
+			expect(await (await push("me/other")).text()).toContain("the user denied agent pushes to me/other");
 			expect(await pending()).toEqual([]);
 			sha = "2".repeat(40);
 			expect(await (await push()).text()).toContain("repository approval is required");
@@ -259,6 +260,104 @@ describe("git through the Worker", () => {
 		} finally {
 			fetcher.mockRestore();
 		}
+	});
+});
+
+/** GitHub's GraphQL answer listing branches (and no tags), as `ciRefusal` asks for them. */
+function refs(heads: unknown[], tags: unknown[] = [], next?: string) {
+	return { data: { repository: {
+		heads: { pageInfo: { hasNextPage: next !== undefined, endCursor: next ?? null }, nodes: heads },
+		tags: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: tags },
+	} } };
+}
+
+describe("checking a repo's CI before a push", () => {
+	const route = { owner: "me", repo: "ci", path: "git-receive-pack" };
+	const workflows = (list: { id: number; name: string; path: string; state: string }[]) => Response.json({ total_count: list.length, workflows: list });
+	const test = { id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" };
+
+	it("asks about a repo whose only workflows are GitHub-managed, with no workflow files", async () => {
+		const reviews: CiReview[] = [];
+		const fetcher = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.endsWith("/actions/workflows?per_page=100")) return workflows([{ id: 9, name: "Dependabot Updates", path: "dynamic/dependabot/dependabot-updates", state: "active" }]);
+			if (url === "https://api.github.com/graphql") {
+				return Response.json({
+					...refs([{ name: "main", target: { oid: "c".repeat(40), file: null } }]),
+					errors: [{ type: "NOT_FOUND", path: ["repository", "heads", "nodes", 0, "target", "file"], message: "Could not resolve file for path '.github/workflows'." }],
+				});
+			}
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		const refusal = await ciRefusal(route, "t", new Set(), fetcher, async (_repo, review) => (reviews.push(review), "requested"));
+		expect(refusal).toContain("A request is waiting there now");
+		expect(reviews[0].trees).toEqual([""]);
+		expect(reviews[0].links).toEqual([{ label: "Actions", url: "https://github.com/me/ci/actions" }]);
+		expect(reviews[0].detail).toContain("Dependabot Updates (GitHub-managed)");
+		expect(reviews[0].detail).toContain("- no workflow files on main");
+	});
+
+	it("reviews every branch and tag's workflow files, page by page, and links each version at a commit", async () => {
+		const bodies: { variables: Record<string, unknown> }[] = [];
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.endsWith("/actions/workflows?per_page=100")) return workflows([test]);
+			if (url !== "https://api.github.com/graphql") return new Response(null, { status: 404 });
+			bodies.push(JSON.parse(String(init?.body)));
+			if (bodies.length === 1) {
+				return Response.json(refs(
+					[{ name: "main", target: { oid: "a".repeat(40), file: { oid: "tree-main" } } }],
+					// An annotated tag points at a tag object, which points at the commit.
+					[{ name: "v1", target: { target: { oid: "b".repeat(40), file: { oid: "tree-old" } } } }],
+					"cursor-1",
+				));
+			}
+			return Response.json({ data: { repository: { heads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ name: "dev", target: { oid: "d".repeat(40), file: { oid: "tree-main" } } }] } } } });
+		}) as typeof fetch;
+		let review: CiReview | undefined;
+		expect(await ciRefusal(route, "t", new Set(), fetcher, async (_repo, r) => ((review = r), "pending"))).toContain("already waiting");
+		expect(bodies[1].variables).toMatchObject({ heads: "cursor-1", moreHeads: true, moreTags: false });
+		expect(review?.trees).toEqual(["tree-main", "tree-old"]);
+		expect(review?.links).toEqual([
+			{ label: "main", url: `https://github.com/me/ci/tree/${"a".repeat(40)}/.github/workflows` },
+			{ label: "v1", url: `https://github.com/me/ci/tree/${"b".repeat(40)}/.github/workflows` },
+		]);
+		expect(review?.detail).toContain("- tree-ma on main, dev");
+	});
+
+	it("names a renamed repo by its current name, and refuses readably when the approval can't be asked", async () => {
+		const fetcher = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "https://api.github.com/repos/me/old/actions/workflows?per_page=100") {
+				const response = workflows([test]);
+				Object.defineProperty(response, "redirected", { value: true });
+				return response;
+			}
+			if (url === "https://api.github.com/repos/me/old") return Response.json({ full_name: "Me/New" });
+			if (url === "https://api.github.com/graphql") return Response.json(refs([{ name: "main", target: { oid: "a".repeat(40), file: { oid: "t" } } }]));
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		const old = { ...route, repo: "old" };
+		const asked: string[] = [];
+		const cleared = new Set<string>();
+		expect(await ciRefusal(old, "t", cleared, fetcher, async (repo) => (asked.push(repo), "granted"))).toBeUndefined();
+		expect(asked).toEqual(["me/new"]);
+		// The redirected push to the new name is not checked again.
+		expect(cleared.has("me/new")).toBe(true);
+		expect(await ciRefusal(old, "t", new Set(["me/new"]), fetcher, async () => "requested")).toBeUndefined();
+		expect(await ciRefusal(old, "t", new Set(), fetcher, async () => { throw new Error("Durable Object reset"); }))
+			.toBe("pi-term could not check me/new's GitHub Actions or request an approval (Durable Object reset); retry the push");
+	});
+
+	it("refuses without asking when GitHub can't list the workflow files", async () => {
+		const fetcher = (async (input: RequestInfo | URL) => {
+			if (String(input).endsWith("/actions/workflows?per_page=100")) return workflows([test]);
+			return Response.json({ errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }] });
+		}) as typeof fetch;
+		let asked = false;
+		expect(await ciRefusal(route, "t", new Set(), fetcher, async () => ((asked = true), "granted")))
+			.toBe("pi-term could not read me/ci's workflow files (Resource not accessible by integration); no repository approval was requested");
+		expect(asked).toBe(false);
 	});
 });
 

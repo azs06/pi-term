@@ -6,26 +6,58 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall } from "../src/approvals/approvals.ts";
 
+const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", links: [] });
+
 it("expires repository review buttons at the deadline, without expiring an approved grant", async () => {
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-expiry"));
 	await runInDurableObject(stub, (_instance, state) => {
 		let now = 1000;
 		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {} });
-		approvals.requestCiRepository("me/repo", "v1", "review");
+		expect(approvals.requestCiRepository("me/repo", review(["a"]))).toBe("requested");
 		const [first] = approvals.pending();
+		expect(first.expiresAt).toBe(1000 + APPROVAL_TIMEOUT_MS);
 		now += APPROVAL_TIMEOUT_MS - 1;
 		expect(approvals.decide(first.id, true)).toBe(true);
-		approvals.requestCiRepository("me/expired", "v1", "review");
+		approvals.requestCiRepository("me/expired", review(["a"]));
 		const [expired] = approvals.pending();
 		now += APPROVAL_TIMEOUT_MS;
 		expect(approvals.pending()).toEqual([]);
 		expect(approvals.decide(expired.id, true)).toBe(false);
-		expect(approvals.requestCiRepository("me/expired", "v1", "review")).toBe(false);
-		expect(approvals.pending()).toHaveLength(1);
-		expect(approvals.pending()[0].id).not.toBe(expired.id);
+		// Another repo's request clears the unanswered record.
+		approvals.requestCiRepository("me/other", review(["a"]));
+		expect(state.storage.kv.get(`approval:${expired.id}`)).toBeUndefined();
+		now += 1;
+		expect(approvals.requestCiRepository("me/expired", review(["a"]))).toBe("requested");
+		expect(approvals.requestCiRepository("me/expired", review(["a"]))).toBe("pending");
+		expect(approvals.pending().map((a) => a.ci?.repo)).toEqual(["me/other", "me/expired"]);
 		now += 86_400_001;
 		approvals.prune();
-		expect(approvals.requestCiRepository("ME/REPO", "v1", "review")).toBe(true);
+		expect(approvals.requestCiRepository("ME/REPO", review(["a"]))).toBe("granted");
+	});
+});
+
+it("grants the reviewed workflow versions only, and says when the user denied them", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-versions"));
+	await runInDurableObject(stub, (_instance, state) => {
+		const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {} });
+		approvals.requestCiRepository("me/repo", review(["a", "b"]));
+		approvals.decide(approvals.pending()[0].id, true);
+		// A deleted branch leaves fewer versions: still covered.
+		expect(approvals.requestCiRepository("me/repo", review(["a"]))).toBe("granted");
+		// A version nobody reviewed, or a changed workflow list, asks again.
+		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]))).toBe("requested");
+		const [newer] = approvals.pending();
+		expect(newer.ci).toMatchObject({ repo: "me/repo", trees: ["a", "c"] });
+		approvals.decide(newer.id, false);
+		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]))).toBe("denied");
+		expect(approvals.pending()).toEqual([]);
+		expect(approvals.requestCiRepository("me/repo", review(["a"], "w2"))).toBe("requested");
+		// An approval replaces the grant: a version it did not include is no longer covered.
+		approvals.decide(approvals.pending()[0].id, true);
+		expect(approvals.requestCiRepository("me/repo", review(["b"], "w2"))).toBe("requested");
+		// A grant stored before reviews listed versions covers nothing.
+		state.storage.kv.put("github-ci-approved:me/old", { repo: "me/old", fingerprint: "f", at: 1 });
+		expect(approvals.requestCiRepository("me/old", review([""]))).toBe("requested");
 	});
 });
 

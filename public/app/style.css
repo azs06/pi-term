@@ -472,13 +472,24 @@ body > .scroller {
 }
 .approval-ci .approval-actions a {
 	align-self: center;
-	margin-right: auto;
 	color: var(--live);
+}
+/* The last link pushes the buttons right; several versions wrap. */
+.approval-ci .approval-actions a:last-of-type {
+	margin-right: auto;
 }
 .approval-actions {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 8px;
+}
+.approval-gone {
+	border-color: var(--line);
+	opacity: 0.7;
+}
+.approval-gone .approval-what {
+	font-weight: 400;
 }
 
 .notices {
