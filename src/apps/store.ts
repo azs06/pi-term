@@ -4,7 +4,7 @@
  * `apps/<name>/current.json` naming the live version. A separate Worker (apps/) serves them on its own origin behind
  * Access, so an app's scripts can never reach pi-term's app or its token. An app the user makes public is also served,
  * without sign-in, at `/p/<name>/`: `apps/<name>/public.json` pins the version they approved, so a later publish by the
- * agent stays private until they update the public link.
+ * agent stays private until they update the public link (their button, or approving the agent's `share`).
  */
 
 export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
@@ -91,9 +91,13 @@ export async function publicApp(bucket: R2Bucket, name: string): Promise<AppMani
 	return object === null ? undefined : ((await object.json()) as AppManifest);
 }
 
-/** Make the app's current version public (the user's call, never the agent's); returns it, or undefined if no such app. */
-export async function makeAppPublic(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
+/**
+ * Make the app's current version public (the user's call: their button, or the agent's `share` once they approve it);
+ * returns it, or undefined if no such app. With `version`, only that version: the one the user saw in the approval.
+ */
+export async function makeAppPublic(bucket: R2Bucket, name: string, version?: number): Promise<AppManifest | undefined> {
 	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
+	if (app !== undefined && version !== undefined && app.version !== version) throw new Error(`${name} is at v${app.version} now, not v${version}; share v${app.version} if the user wants it public`);
 	if (app !== undefined) await bucket.put(publicKey(name), JSON.stringify(app), { httpMetadata: { contentType: "application/json" } });
 	return app;
 }

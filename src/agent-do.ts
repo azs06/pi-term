@@ -561,7 +561,7 @@ export class AgentDO extends DurableObject<Env> {
 				filesExtension(() => this.shares),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
-				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL)] : []),
+				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined)] : []),
 				instructions,
 				skills,
 				machine,
