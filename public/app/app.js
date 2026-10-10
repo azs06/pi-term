@@ -15,6 +15,8 @@ const els = {
 	input: $("input"),
 	send: $("send"),
 	queue: $("queue"),
+	note: $("note"),
+	voice: $("voice"),
 	stop: $("stop"),
 	working: $("working"),
 	meter: $("meter"),
@@ -25,6 +27,8 @@ const els = {
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
 	tokenError: $("token-error"),
+	notify: $("notify"),
+	notifyLabel: $("notify-label"),
 };
 
 let state = emptyState();
@@ -144,6 +148,91 @@ els.composer.addEventListener("submit", (event) => {
 });
 els.queue.addEventListener("click", () => submit(false));
 els.stop.addEventListener("click", () => send({ type: "abort" }));
+
+/* Voice notes: record, then the agent transcribes it into notes/inbox.md (no model call beyond the transcription). */
+const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+const MAX_VOICE_MS = 2 * 60_000;
+let recording;
+
+function voiceType() {
+	return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
+}
+
+async function startVoice() {
+	const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+	const recorder = new MediaRecorder(stream, voiceType() ? { mimeType: voiceType() } : undefined);
+	const chunks = [];
+	const startedAt = Date.now();
+	recorder.addEventListener("dataavailable", (event) => event.data.size && chunks.push(event.data));
+	recorder.addEventListener("stop", () => {
+		stream.getTracks().forEach((track) => track.stop());
+		clearInterval(recording?.timer);
+		recording = undefined;
+		els.voice.textContent = "Voice";
+		els.voice.classList.remove("recording");
+		void saveVoice(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+	});
+	recorder.start();
+	const timer = setInterval(() => {
+		const elapsed = Date.now() - startedAt;
+		els.voice.textContent = `Stop ${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
+		if (elapsed >= MAX_VOICE_MS) recorder.stop();
+	}, 250);
+	recording = { recorder, timer };
+	els.voice.classList.add("recording");
+	els.voice.textContent = "Stop 0:00";
+}
+
+async function saveVoice(blob) {
+	els.voice.disabled = true;
+	els.voice.textContent = "Saving…";
+	const headers = { "content-type": blob.type.split(";")[0] || "audio/webm", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	try {
+		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers, body: blob });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		stickToBottom = true;
+		state.notices.push({ level: "info", text: result.written ? "Voice note saved to notes/inbox.md." : "Voice note noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
+	} finally {
+		els.voice.disabled = false;
+		els.voice.textContent = "Voice";
+		render();
+	}
+}
+
+els.voice.addEventListener("click", async () => {
+	if (recording) return recording.recorder.stop();
+	try {
+		await startVoice();
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Microphone unavailable: ${error.message ?? error}`, at: Date.now() });
+		render();
+	}
+});
+
+/* Quick capture: straight into notes/inbox.md (and the chat), no model call. */
+els.note.addEventListener("click", async () => {
+	const text = els.input.value.trim();
+	if (!text) return els.input.focus();
+	els.note.disabled = true;
+	const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	try {
+		const response = await fetch("/capture", { method: "POST", headers, body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		els.input.value = "";
+		autosize();
+		stickToBottom = true;
+		state.notices.push({ level: "info", text: result.written ? "Saved to notes/inbox.md." : "Noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+	} catch (error) {
+		state.notices.push({ level: "error", text: `Could not save the note: ${error.message ?? error}`, at: Date.now() });
+	} finally {
+		els.note.disabled = false;
+		render();
+	}
+});
 
 els.input.addEventListener("keydown", (event) => {
 	const touch = matchMedia("(pointer: coarse)").matches;
@@ -379,6 +468,11 @@ function renderItem(item) {
 		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
+	} else if (item.kind === "capture") {
+		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
+		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+		li.querySelector(".item-label").textContent = `Note${when ? ` · ${when}` : ""}`;
+		li.querySelector(".body").textContent = item.text;
 	} else if (item.kind === "github") {
 		// Names and quoted words come from GitHub, so the card shows them as plain text, not Markdown.
 		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
@@ -468,6 +562,8 @@ function renderComposer() {
 	els.send.textContent = busy ? "Steer" : "Send";
 	els.send.title = busy ? "Add this to the current task after its next step" : "";
 	els.queue.hidden = !busy;
+	els.note.hidden = busy;
+	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
 }
@@ -746,4 +842,161 @@ setInterval(refreshStatus, 30000);
 document.addEventListener("visibilitychange", refreshStatus);
 document.addEventListener("visibilitychange", refreshGitSoon);
 
+/* ---------- Notifications ---------- */
+
+/* Web Push: on a phone, only the app added to the Home Screen gets PushManager (iOS 16.4+). */
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let pushRegistration;
+
+function authHeaders(extra = {}) {
+	return { ...extra, ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+}
+
+async function postJSON(path, body) {
+	const response = await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
+	if (!response.ok) throw new Error(`${path}: ${response.status}`);
+	return response.json();
+}
+
+async function setupPush() {
+	if (!pushSupported) return;
+	pushRegistration = await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+	if (!pushRegistration) return;
+	els.notify.hidden = false;
+	const subscription = await pushRegistration.pushManager.getSubscription();
+	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
+	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() }).catch(() => {});
+	renderBell(Boolean(subscription));
+}
+
+function fromBase64Url(text) {
+	const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (text.length % 4)) % 4));
+	return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+function deviceLabel() {
+	const ua = navigator.userAgent;
+	return /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : "Browser";
+}
+
+function renderBell(on) {
+	const denied = Notification.permission === "denied";
+	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
+	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
+	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
+}
+
+els.notify.addEventListener("click", async () => {
+	els.notify.disabled = true;
+	try {
+		const current = await pushRegistration.pushManager.getSubscription();
+		if (current) {
+			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
+			await current.unsubscribe();
+			return renderBell(false);
+		}
+		if ((await Notification.requestPermission()) !== "granted") return renderBell(false);
+		const response = await fetch("/push", { headers: authHeaders() });
+		const { publicKey } = await response.json();
+		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
+		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
+		renderBell(true);
+	} catch (error) {
+		console.warn("notifications:", error);
+		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
+	} finally {
+		els.notify.disabled = false;
+	}
+});
+
+/* ---------- Today panel: reminders, scheduled jobs, notes waiting for the Mac ---------- */
+
+const today = {
+	dialog: $("today"),
+	open: $("today-open"),
+	close: $("today-close"),
+	reminders: $("today-reminders"),
+	remindersCount: $("today-reminders-count"),
+	jobs: $("today-jobs"),
+	spend: $("today-spend"),
+	inbox: $("today-inbox"),
+	inboxCount: $("today-inbox-count"),
+};
+
+async function api(path, init = {}) {
+	const response = await fetch(path, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) } });
+	const body = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(body.error ?? `${path}: ${response.status}`);
+	return body;
+}
+
+function localWhen(at, timeZone) {
+	const date = new Date(at);
+	const sameDay = date.toDateString() === new Date().toDateString();
+	return date.toLocaleString([], { timeZone, ...(sameDay ? {} : { weekday: "short", day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+}
+
+function row(main, sub, actions = []) {
+	const li = document.createElement("li");
+	const text = document.createElement("div");
+	text.className = "today-text";
+	text.append(Object.assign(document.createElement("span"), { textContent: main }));
+	if (sub) text.append(Object.assign(document.createElement("small"), { textContent: sub }));
+	li.append(text, ...actions);
+	return li;
+}
+
+function action(label, run) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: label });
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		try {
+			await run();
+		} catch (error) {
+			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+			render();
+		}
+		await refreshToday();
+	});
+	return button;
+}
+
+function empty(text) {
+	return Object.assign(document.createElement("li"), { className: "today-empty", textContent: text });
+}
+
+async function refreshToday() {
+	const [reminders, jobs, inbox] = await Promise.all([api("/reminders").catch(() => undefined), api("/jobs").catch(() => undefined), api("/capture").catch(() => undefined)]);
+	const zone = reminders?.timeZone ?? jobs?.timeZone;
+	const pending = reminders?.reminders ?? [];
+	today.remindersCount.textContent = reminders ? `${pending.length} pending` : "unavailable";
+	today.reminders.replaceChildren(
+		...(pending.length ? pending.map((r) => row(r.text, localWhen(r.at, zone), [action("Cancel", () => api(`/reminders/${r.id}`, { method: "DELETE" }))])) : [empty("Nothing pending. Ask: remind me at 5 to…")]),
+	);
+	const list = jobs?.jobs ?? [];
+	today.spend.textContent = jobs ? `$${jobs.spentTodayUsd.toFixed(2)} of $${jobs.dailyCapUsd.toFixed(2)} today` : "unavailable";
+	today.jobs.replaceChildren(
+		...(list.length
+			? list.map((job) => {
+					const paused = job.status === "paused";
+					const toggle = action(paused ? "Resume" : "Pause", () => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" }));
+					const run = action("Run", () => api(`/jobs/${job.id}/run`, { method: "POST" }));
+					return row(job.title, job.summary.slice(job.summary.indexOf(":") + 1).trim(), paused ? [toggle] : [run, toggle]);
+				})
+			: [empty("No scheduled jobs. Ask for a morning brief or a page watch.")]),
+	);
+	const queued = inbox?.queued ?? [];
+	today.inboxCount.textContent = inbox ? (queued.length ? `${queued.length} waiting for the Mac` : "all written") : "unavailable";
+	today.inbox.replaceChildren(...(queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
+}
+
+today.open.addEventListener("click", () => {
+	today.dialog.showModal();
+	void refreshToday();
+});
+today.close.addEventListener("click", () => today.dialog.close());
+today.dialog.addEventListener("click", (event) => event.target === today.dialog && today.dialog.close());
+today.open.hidden = false;
+
 start();
+setupPush();

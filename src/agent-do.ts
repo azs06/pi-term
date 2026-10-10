@@ -8,6 +8,7 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type AgentChange,
+	type AgentEvent,
 	type Conversation,
 	type ConversationId,
 	createRegistry,
@@ -22,8 +23,10 @@ import {
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { Captures } from "./capture.ts";
+import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
-import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
+import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -47,7 +50,11 @@ import { MemoryStore } from "./memory/store.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
-import { type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { Push } from "./push/push.ts";
+import type { PushMessage } from "./push/webpush.ts";
+import { remindersExtension } from "./reminders/extension.ts";
+import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -288,6 +295,10 @@ export type AgentDeps = {
 	jobModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
+	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
+	transcribe?: Transcriber;
+	/** How notifications reach the push services; tests supply a fake one. */
+	pushFetch?: typeof fetch;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -371,6 +382,10 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private jobs!: Jobs;
+	private push!: Push;
+	private reminders!: Reminders;
+	private captures!: Captures;
+	private transcribe: Transcriber | undefined;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -410,7 +425,9 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe } = createAgentDeps(env);
+			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
+			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.cloud = cloud ?? this.boxCloud();
@@ -463,6 +480,7 @@ export class AgentDO extends DurableObject<Env> {
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+				remindersExtension(() => this.reminders, timeZone),
 			];
 			const jobRun = jobRunExtension(() => this.jobs);
 			for (const extension of [...mainChat, jobRun]) registry.install(extension);
@@ -518,6 +536,16 @@ export class AgentDO extends DurableObject<Env> {
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
 			});
+			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
+			this.captures = new Captures({
+				kv: ctx.storage.kv,
+				root: () => this.root,
+				timeZone,
+				mac: () => {
+					const hello = this.link(DEFAULT_RUNNER)?.alive ? this.link(DEFAULT_RUNNER)?.hello : undefined;
+					return hello === undefined ? undefined : { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home };
+				},
+			});
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
 			void this.watchForMemory();
@@ -528,7 +556,7 @@ export class AgentDO extends DurableObject<Env> {
 				await this.keepAlive();
 			}
 			await this.jobs.reattach();
-			const due = this.jobs.nextDue();
+			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 		});
 	}
@@ -653,6 +681,31 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(await this.harness.inspect(context));
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
+			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
+			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
+			if (url.pathname === "/capture/voice" && request.method === "POST") {
+				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
+				const audio = new Uint8Array(await request.arrayBuffer());
+				const problem = validAudio(audio, request.headers.get("content-type") ?? "");
+				if (problem !== undefined) return Response.json({ error: problem }, { status: 400 });
+				const said = await this.transcribe(audio, request.headers.get("content-type") ?? "").catch((error: unknown) => {
+					throw new Error(`could not transcribe: ${error instanceof Error ? error.message : String(error)}`);
+				});
+				if (said === "") return Response.json({ error: "no speech heard" }, { status: 422 });
+				const requestId = url.searchParams.get("requestId") ?? undefined;
+				return Response.json({ ...(await this.captures.capture(`(voice) ${said}`, requestId && requestId.length <= 100 ? requestId : undefined)), text: said });
+			}
+			if (url.pathname === "/capture") {
+				if (request.method === "GET") return Response.json({ queued: this.captures.queued() });
+				if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+				const body = (await request.json().catch(() => ({}))) as { text?: unknown; requestId?: unknown };
+				try {
+					const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+					return Response.json(await this.captures.capture(String(body.text ?? ""), requestId));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+				}
+			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
@@ -827,7 +880,10 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
-			if (runnerId === DEFAULT_RUNNER) await this.jobs.macConnected();
+			if (runnerId === DEFAULT_RUNNER) {
+				await this.jobs.macConnected();
+				void this.captures.flush();
+			}
 			return;
 		}
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
@@ -1049,6 +1105,46 @@ export class AgentDO extends DurableObject<Env> {
 		);
 	}
 
+	/**
+	 * Notifications for the app: `GET /push` gives the key to subscribe with; `POST /push/subscribe` takes a browser's
+	 * subscription (`{ subscription, label? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test` sends one.
+	 */
+	private async pushRoute(request: Request, url: URL): Promise<Response> {
+		const action = url.pathname.slice("/push".length);
+		try {
+			if (request.method === "GET" && action === "") return Response.json(await this.push.status());
+			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
+			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label));
+			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
+			if (action === "/test") return Response.json(await this.push.notify({ title: "pi-term", body: "Notifications work on this device.", tag: "test" }));
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+		}
+	}
+
+	/**
+	 * One-off reminders for the user: `GET /reminders` lists them; `POST /reminders` `{text, at}` sets one (`at` in epoch
+	 * ms, or local "YYYY-MM-DD HH:MM"); `DELETE /reminders/{id}` cancels one.
+	 */
+	private async remindersRoute(request: Request, url: URL): Promise<Response> {
+		const id = url.pathname.split("/")[2];
+		try {
+			if (id === undefined && request.method === "GET") return Response.json({ timeZone: this.reminders.timeZone, reminders: this.reminders.list() });
+			if (id === undefined && request.method === "POST") {
+				const body = (await request.json()) as { text?: string; at?: number | string };
+				const at = typeof body.at === "string" ? parseLocal(body.at, this.reminders.timeZone) : body.at;
+				if (at === undefined) throw new Error('at must be epoch ms or "YYYY-MM-DD HH:MM"');
+				return Response.json(await this.reminders.add(String(body.text ?? ""), at));
+			}
+			if (id !== undefined && request.method === "DELETE") return Response.json({ cancelled: this.reminders.cancel(id) !== undefined });
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+		}
+	}
+
 	/** Record a forget the agent proposes; only the user's "confirm forget <code>" carries it out. */
 	private proposeForget(from: number, n: number) {
 		const plan = planForget(this.ctx.storage, this.memory.store, from, n);
@@ -1208,6 +1304,7 @@ export class AgentDO extends DurableObject<Env> {
 	async alarm(): Promise<void> {
 		this.harness.resume();
 		this.memory.pump();
+		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
@@ -1218,12 +1315,12 @@ export class AgentDO extends DurableObject<Env> {
 				.then(() => this.jobs.idle())
 				.then(() => this.memory.waitForIdle(ALARM_SLICE_MS, stop.signal))
 				.catch(() => false);
-			const untilDue = (this.jobs.nextDue() ?? Number.POSITIVE_INFINITY) - Date.now();
+			const untilDue = (this.nextDue() ?? Number.POSITIVE_INFINITY) - Date.now();
 			const slice = new Promise<false>((resolve) => {
 				timer = setTimeout(() => resolve(false), Math.max(1_000, Math.min(ALARM_SLICE_MS, untilDue)));
 			});
 			const done = await Promise.race([idle, slice]);
-			const want = !done || (await this.hasPendingWork()) ? Date.now() + 1_000 : this.jobs.nextDue();
+			const want = !done || (await this.hasPendingWork()) ? Date.now() + 1_000 : this.nextDue();
 			if (want !== undefined) {
 				// Not alarmBy: inside the handler the running alarm may still read as set, and must not count as one.
 				const current = await this.ctx.storage.getAlarm();
@@ -1236,6 +1333,12 @@ export class AgentDO extends DurableObject<Env> {
 			cancel();
 			stop.abort();
 		}
+	}
+
+	/** When the next scheduled job or reminder is due. */
+	private nextDue(): number | undefined {
+		const times = [this.jobs.nextDue(), this.reminders.nextDue()].filter((at): at is number => at !== undefined);
+		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
@@ -1253,11 +1356,40 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.memory.needsKeepAlive) await this.keepAlive();
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
+			void this.notifyFrom(events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
+	}
+
+	/** The last answer's text in the main chat, for the notification when the run ends. */
+	private lastAnswer = "";
+
+	/**
+	 * Push what the user would want on their phone: a scheduled job's report and a GitHub card always; an answer only
+	 * when it finishes while no app or CLI is connected (whoever is watching already sees it).
+	 */
+	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
+		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
+		const messages: PushMessage[] = [];
+		for (const event of events) {
+			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
+				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
+				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
+				if (text) this.lastAnswer = text;
+			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === REMINDER_KIND)) {
+				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
+				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
+				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
+			} else if (event.type === "run_end") {
+				const answer = this.lastAnswer;
+				this.lastAnswer = "";
+				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) messages.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+			}
+		}
+		for (const message of messages) await this.push.notify(message);
 	}
 
 	private async keepAlive(): Promise<void> {

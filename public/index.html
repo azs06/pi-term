@@ -26,6 +26,10 @@
 			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
 				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
 			</span>
+			<button type="button" id="today-open" class="chip today-open" hidden>Today</button>
+			<button type="button" id="notify" class="chip bell" data-state="unknown" hidden>
+				<span class="dot" aria-hidden="true"></span><span id="notify-label">Alerts</span>
+			</button>
 			<label class="model" id="model-wrap" hidden>
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
@@ -64,10 +68,31 @@
 		<textarea id="input" rows="1" placeholder="Message your agent" enterkeyhint="send"></textarea>
 		<div class="actions">
 			<button type="button" id="stop" class="ghost" hidden>Stop</button>
+			<button type="button" id="voice" class="ghost" title="Record a voice note to notes/inbox.md" hidden>Voice</button>
+			<button type="button" id="note" class="ghost" title="Save to notes/inbox.md without asking the agent">Note</button>
 			<button type="button" id="queue" class="ghost" hidden title="Send after the current task finishes">Queue</button>
 			<button type="submit" id="send" class="primary">Send</button>
 		</div>
 	</form>
+
+	<dialog id="today" class="today" aria-labelledby="today-title">
+		<header>
+			<h2 id="today-title">Today</h2>
+			<button type="button" id="today-close" class="ghost" aria-label="Close">Close</button>
+		</header>
+		<section aria-labelledby="today-reminders-title">
+			<h3 id="today-reminders-title"><span>Reminders</span><span id="today-reminders-count"></span></h3>
+			<ul id="today-reminders" class="today-list"></ul>
+		</section>
+		<section aria-labelledby="today-jobs-title">
+			<h3 id="today-jobs-title"><span>Scheduled jobs</span><span id="today-spend"></span></h3>
+			<ul id="today-jobs" class="today-list"></ul>
+		</section>
+		<section aria-labelledby="today-inbox-title">
+			<h3 id="today-inbox-title"><span>Inbox · notes/inbox.md</span><span id="today-inbox-count"></span></h3>
+			<ul id="today-inbox" class="today-list"></ul>
+		</section>
+	</dialog>
 
 	<dialog id="token-dialog" class="token">
 		<form method="dialog" id="token-form">

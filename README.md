@@ -128,6 +128,23 @@ A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily a
 - **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
 - **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
 
+## Reminders
+
+"Remind me at 5 to call the bank": the agent's `remind` tool sets a one-off reminder (local time in `TIMEZONE`, or in N minutes). At that time its text appears in the chat as a card, which the agent also remembers, and on your devices as a notification. No model runs when it fires, so it costs nothing and needs no confirmation (unlike scheduled jobs). The agent can list and cancel them; at most 100 pending, up to 400 days ahead. For anything that has to be checked or thought about when it fires, or repeats, use a scheduled job.
+
+## Notifications
+
+The app's **Alerts** toggle (header) turns on Web Push for that browser. pi-term then pushes scheduled-job reports, GitHub cards, and an answer that finishes while no app or `pt` client is connected (with one open, it is already on screen).
+- On an iPhone, push works only in the app added to the Home Screen (Share → Add to Home Screen), iOS 16.4 or later; open it from there and tap Alerts.
+- Nothing to set up: the VAPID key pair is made on first use and stays in the AgentDO's storage. Payloads are encrypted for each browser (RFC 8291), so Apple's or Google's push service carries them unread. Up to 10 devices; one the push service reports gone (404/410) is dropped, and the app re-registers itself on each start.
+- `POST /push/test` sends a test notification to every device.
+
+## Quick capture
+
+The app's **Note** button (next to Send) saves what you typed without asking the agent: no model call, so it is instant and free. The note appears in the chat (the agent remembers it as your note, not a request) and is appended to `notes/inbox.md` on the Mac as `- 2026-10-10 09:15 text`; the notes sync carries it to every machine. While the Mac sleeps, notes wait in a queue and are written when it connects (in order, each once). `GET /capture` lists what is waiting.
+
+**Voice** (next to Note) records a voice note, up to two minutes: Workers AI Whisper (large v3 turbo, with voice activity detection) turns it into text, which is saved the same way, marked `(voice)`. The audio is not kept.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -156,6 +173,11 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
+| `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
+| `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
+| `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
+| `POST /capture/voice?requestId=` (audio body, `content-type: audio/…`) | Transcribe a voice note and save it like `/capture`; returns `{id, written, text}` (422 when no speech is heard). |
+| `POST /capture` `{text, requestId?}`; `GET /capture` | Save a quick note to the chat and `notes/inbox.md` (no model call); `{id, written}` says whether it reached the Mac yet. GET lists notes waiting for the Mac. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
 | `POST /memory/forget` `{id, n, dryRun?}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates; with `dryRun`, only that. |
 | `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |
