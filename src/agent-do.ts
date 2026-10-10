@@ -41,6 +41,7 @@ import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
+import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
@@ -436,6 +437,7 @@ export class AgentDO extends DurableObject<Env> {
 			const registry = createRegistry();
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
+			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
@@ -457,6 +459,7 @@ export class AgentDO extends DurableObject<Env> {
 				filesExtension(() => this.shares),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
+				skills,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
@@ -830,6 +833,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
+		if (frame.type === "skills") return storeSkills(this.ctx.storage.kv, runnerId, frame);
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
 		link.handle(frame);
