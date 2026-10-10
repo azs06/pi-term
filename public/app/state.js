@@ -249,6 +249,50 @@ export function toolSummary(name, args) {
 	return typeof first === "string" ? first : name;
 }
 
+const TOOL_PHRASES = [
+	[["bash"], (n) => `ran ${n} command${n === 1 ? "" : "s"}`],
+	[["read"], (n) => `read ${n} file${n === 1 ? "" : "s"}`],
+	[["write", "edit"], (n) => `edited ${n} file${n === 1 ? "" : "s"}`],
+	[["grep", "find", "ls"], (n) => `searched files ${n === 1 ? "once" : `${n} times`}`],
+	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`],
+	[["web_fetch"], (n) => `read ${n} web page${n === 1 ? "" : "s"}`],
+	[["helper"], (n) => `${n} helper${n === 1 ? "" : "s"}`],
+];
+
+/** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style. */
+export function toolGroupSummary(tools) {
+	const counts = new Map();
+	for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+	const parts = [];
+	for (const [names, phrase] of TOOL_PHRASES) {
+		const n = names.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0);
+		if (n > 0) parts.push(phrase(n));
+		for (const name of names) counts.delete(name);
+	}
+	for (const [name, n] of counts) parts.push(n === 1 ? `used ${name}` : `used ${name} ${n} times`);
+	const text = parts.join(", ");
+	const failed = tools.filter((t) => t.status === "done" && t.isError).length;
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}${failed ? ` · ${failed} failed` : ""}`;
+}
+
+/** Consecutive tool calls folded into one group item, so the chat reads as prose with one line per burst of work. */
+export function groupTools(items) {
+	const out = [];
+	for (const item of items) {
+		const last = out.at(-1);
+		if (item.kind === "tool" && last?.kind === "tools") last.tools.push(item);
+		else if (item.kind === "tool") out.push({ kind: "tools", id: `group:${item.id}`, tools: [item] });
+		else out.push(item);
+	}
+	for (const group of out) {
+		if (group.kind !== "tools") continue;
+		group.summary = toolGroupSummary(group.tools);
+		group.active = group.tools.some((t) => t.status !== "done");
+		group.failed = group.tools.some((t) => t.status === "done" && t.isError);
+	}
+	return out;
+}
+
 /** Total spend across models, in dollars. */
 export function totalCost(usage) {
 	let total = 0;

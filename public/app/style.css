@@ -585,6 +585,43 @@ body[data-mac="offline"] .log::before {
 }
 
 /* Composer */
+/* A burst of tool calls: one muted line between the prose, Amp style; open, the calls as before. */
+.item.tools {
+	margin: -4px 0;
+}
+.tool-group > summary {
+	cursor: pointer;
+	color: var(--muted);
+	font-size: 14px;
+	list-style: none;
+	width: fit-content;
+	min-height: 32px;
+	display: flex;
+	align-items: center;
+}
+.tool-group > summary::-webkit-details-marker {
+	display: none;
+}
+.tool-group > summary::after {
+	content: "›";
+	margin-left: 6px;
+	transition: transform 0.15s;
+}
+.tool-group[open] > summary::after {
+	transform: rotate(90deg);
+}
+.item.tools[data-failed="true"] .tool-group > summary {
+	color: var(--danger);
+}
+.tool-list {
+	list-style: none;
+	margin: 4px 0 0;
+	padding: 0 0 0 12px;
+	border-left: 1px solid var(--rule);
+	display: grid;
+	gap: 6px;
+}
+
 .composer {
 	border-top: 1px solid var(--rule);
 	padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom));

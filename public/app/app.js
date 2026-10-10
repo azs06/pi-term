@@ -354,6 +354,13 @@ function renderItem(item) {
 	} else if (item.kind === "thinking") {
 		li.innerHTML = `<details><summary>Thinking</summary><div class="body"></div></details>`;
 		li.querySelector(".body").textContent = item.text;
+	} else if (item.kind === "tools") {
+		// A burst of tool calls is one muted line; tap it for the calls, each foldable as before.
+		li.innerHTML = `<details class="tool-group"><summary></summary><ol class="tool-list"></ol></details>`;
+		li.querySelector("summary").textContent = item.active ? `${item.summary}…` : item.summary;
+		li.dataset.failed = String(item.failed);
+		li.querySelector(".tool-list").append(...item.tools.map(renderItem));
+		if (item.active) li.querySelector("details").open = true;
 	} else if (item.kind === "tool") {
 		const output = item.result ?? item.output ?? "";
 		const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running on Mac" : "starting";
@@ -390,8 +397,11 @@ function renderItem(item) {
 	return li;
 }
 
+// Imported here, next to its one use, so this change stays apart from others to the import line above.
+import { groupTools } from "./state.js";
+
 function renderTranscript() {
-	const items = transcript(state);
+	const items = groupTools(transcript(state));
 	const keep = new Set();
 	let previous = null;
 	for (const item of items) {
@@ -402,7 +412,7 @@ function renderTranscript() {
 		if (!entry || entry.signature !== signature) {
 			const wasOpen = entry?.el.querySelector("details")?.open;
 			const el = renderItem(item);
-			if (wasOpen !== undefined && item.kind !== "tool") el.querySelector("details") && (el.querySelector("details").open = wasOpen);
+			if (wasOpen !== undefined && item.kind !== "tool" && !(item.kind === "tools" && item.active)) el.querySelector("details") && (el.querySelector("details").open = wasOpen);
 			if (entry) entry.el.replaceWith(el);
 			entry = { el, signature };
 			rendered.set(key, entry);
