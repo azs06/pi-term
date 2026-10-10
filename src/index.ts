@@ -9,6 +9,8 @@ export interface Env {
 	AGENT: DurableObjectNamespace;
 	/** The cloud machine's container; absent in tests. */
 	BOX?: DurableObjectNamespace<Box>;
+	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
+	CLOUD_WORKSPACE?: string;
 	/** This Worker's public URL, where the cloud machine's runner connects. */
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
@@ -67,7 +69,7 @@ export default {
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
-		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/")) return agent();
+		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/")) return agent();
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
 		// runner's credential and lends the App's token, which stays here.
