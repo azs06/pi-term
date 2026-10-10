@@ -32,6 +32,8 @@ import { restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "./cloud/workspac
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { photoInput } from "./photos.ts";
+import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
@@ -421,6 +423,12 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text) => this.confirmProposals(text);
+		this.clients.prepareInput = async (text, photos) =>
+			photoInput(text, photos, {
+				models: this.registry!,
+				model: (await this.root.agent(context)).model as ModelRef,
+				describer: env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined,
+			});
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
 			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
@@ -489,6 +497,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
+				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
 				webTools,
 				filesExtension(() => this.shares),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
@@ -1372,6 +1381,11 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async alarm(): Promise<void> {
 		this.harness.resume();
+		// Old attachments go once a day (src/attachments.ts).
+		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("attachments-pruned") ?? 0) > 86_400_000) {
+			this.ctx.storage.kv.put("attachments-pruned", Date.now());
+			void pruneAttachments(this.env.FILES).catch((error) => console.error(`attachments: ${String(error)}`));
+		}
 		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));

@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
+import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 
@@ -97,6 +98,13 @@ export default {
 			return serveSharedFile(request, env.FILES, route.id, route.name, "public");
 		}
 
+		// A file the user attached, fetched once by the machine the agent saves it on (Access bypasses /runner): the
+		// one-time token is its credential.
+		if (url.pathname.startsWith("/runner/attachment/")) {
+			if (env.FILES === undefined) return new Response("not found", { status: 404 });
+			return serveAttachmentDownload(env.FILES, url.pathname.slice("/runner/attachment/".length));
+		}
+
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
@@ -105,6 +113,10 @@ export default {
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
+		if (url.pathname === "/files/upload" && request.method === "POST") {
+			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
+			return receiveAttachment(request, env.FILES);
+		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/")) return agent();
 		if (url.pathname.startsWith("/files/")) {

@@ -782,6 +782,75 @@ body[data-mac="offline"] .log::before {
 	color: var(--live);
 }
 
+/* Photos waiting to be sent, and photos in the user's messages. */
+.tray {
+	grid-column: 1 / -1;
+	display: flex;
+	gap: 8px;
+	overflow-x: auto;
+}
+.tray figure {
+	position: relative;
+	margin: 0;
+	flex: none;
+}
+.tray img,
+.item .photos img {
+	width: 72px;
+	height: 72px;
+	object-fit: cover;
+	border-radius: 8px;
+	border: 1px solid var(--rule);
+	display: block;
+}
+.tray button {
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	border: 1px solid var(--rule);
+	background: var(--surface);
+	color: var(--text);
+	font: 600 14px/1 var(--body);
+	padding: 0;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.tray {
+	padding-top: 6px;
+}
+.tray .file-chip {
+	display: flex;
+	align-items: center;
+	max-width: 240px;
+	height: 40px;
+	padding: 0 18px 0 10px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	background: var(--surface);
+	font: 12px var(--mono);
+}
+.tray .file-chip span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.item .photos {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
+}
+.item .photos img {
+	width: 120px;
+	height: 120px;
+}
+
 .pulse {
 	width: 7px;
 	height: 7px;

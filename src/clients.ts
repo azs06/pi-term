@@ -1,5 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
+import { type Photo, validPhotos } from "./photos.ts";
 
 /**
  * Live clients (web app, `pt` CLI) on hibernatable WebSockets. Each socket gets its own pi-durable event stream:
@@ -10,7 +12,7 @@ import { type AgentEvent, type AgentEventStream, type Conversation, type Harness
  */
 
 export type ClientToServer =
-	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean }
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[] }
 	| { readonly type: "abort" }
 	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
 	| { readonly type: "status" }
@@ -131,9 +133,11 @@ export class ClientHub {
 		try {
 			const conversation = this.conversation();
 			if (message.type === "submit") {
-				if (typeof message.text !== "string" || message.text.trim() === "") throw new Error("empty message");
+				const photos = validPhotos(message.images);
+				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
+				const content = photos.length > 0 ? await this.prepareInput(message.text, photos) : message.text;
 				const submission = await conversation.submit(
-					{ type: "input", content: message.text, requestId, whenBusy: message.steer ? "steer" : undefined },
+					{ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined },
 					context,
 				);
 				await this.onSubmitted();
@@ -154,6 +158,12 @@ export class ClientHub {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
 		}
 	}
+
+	/** Set by the AgentDO: the content of a message with photos (described first for a model that can't see them). */
+	prepareInput: (text: string, photos: readonly Photo[]) => Promise<string | (TextContent | ImageContent)[]> = async (text, photos) => [
+		{ type: "text", text },
+		...photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType })),
+	];
 
 	/** Set by the AgentDO: sees each message the user sent, once admitted (a forget confirmation). */
 	afterSubmit: (text: string) => Promise<unknown> | undefined = () => undefined;
