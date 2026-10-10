@@ -30,6 +30,7 @@
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
 			</label>
+			<button type="button" id="memory-open" class="chip memory-open">Memory</button>
 		</div>
 	</header>
 
@@ -69,6 +70,17 @@
 			<p id="token-error" class="token-error" hidden>That token was refused. Check it and try again.</p>
 			<button type="submit" class="primary">Connect</button>
 		</form>
+	</dialog>
+
+	<dialog id="memory" class="sheet" aria-labelledby="memory-title">
+		<header>
+			<h2 id="memory-title">Memory</h2>
+			<button type="button" id="memory-close" class="ghost" aria-label="Close">Close</button>
+		</header>
+		<p id="memory-stats" class="sheet-note"></p>
+		<label class="visually-hidden" for="memory-filter">Filter memory</label>
+		<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
+		<ol id="memory-lines" class="memory-lines"></ol>
 	</dialog>
 
 	<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>

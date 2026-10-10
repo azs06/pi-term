@@ -187,6 +187,15 @@ export function toolResultText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+/** "12+4|talk: …" lines of the memory view (messages id..id+n-1 as one line) as {id, n, text}. */
+export function parseMemoryView(view) {
+	return (view ?? "")
+		.split("\n")
+		.map((line) => line.match(/^(\d+)\+(\d+)\|(.*)$/))
+		.filter(Boolean)
+		.map(([, id, n, text]) => ({ id: Number(id), n: Number(n), text }));
+}
+
 /**
  * The transcript as display items: user turns, assistant blocks, and tool calls paired with their results.
  * @param {State} state
