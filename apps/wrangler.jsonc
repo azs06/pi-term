@@ -8,8 +8,9 @@
 	"compatibility_date": "2026-10-06",
 	"preview_urls": false,
 	"vars": {
-		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com"
-		// ACCESS_AUD: the apps host's Access application audience tag, set after creating it.
+		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com",
+		// Audience tag of the Access app "pi-term apps" (policy "pi-term owner": your email only).
+		"ACCESS_AUD": "8720357f8287c0fe476a6a56e2b97a4b9f9e5b2b08c86243b731aa77c778615c"
 	},
 	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],
 	// Runs an app's worker.js as a Dynamic Worker with no bindings and no network.

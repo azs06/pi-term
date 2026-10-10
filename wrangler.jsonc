@@ -30,6 +30,8 @@
 		// Scheduled jobs: times are in this zone, and all jobs together spend at most this much a day (src/jobs/).
 		"TIMEZONE": "Asia/Dhaka",
 		"JOBS_DAILY_CAP_USD": "0.25",
+		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
+		"APPS_URL": "https://pi-term-apps.atik-aiub.workers.dev",
 		// Repos with GitHub Actions whose CI you checked (owner/name, comma-separated): only these take the agent's pushes.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
 		// agent's branches or PRs (main-branch deploys, releases, manual runs); the last four do, with a read-only token
