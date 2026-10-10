@@ -113,12 +113,39 @@ body {
 	color: var(--muted);
 }
 
+/*
+ * The page as a column in which the chat takes what is left. A grid placed rows by position, so a hidden bar (the git
+ * bar with no repos) shifted the chat into a fixed row and gave the composer the stretchy one.
+ */
+body {
+	display: flex;
+	flex-direction: column;
+}
+body > * {
+	flex: none;
+	min-width: 0;
+}
+body > .scroller {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+/* One row of chips; on a phone it scrolls sideways instead of wrapping into a tall header. */
 .status {
 	display: flex;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	scrollbar-width: none;
 	align-items: center;
-	gap: 8px;
+	gap: 10px;
 	min-width: 0;
 	flex: 0 1 auto;
+}
+.status > .chip {
+	flex: none;
+}
+.status::-webkit-scrollbar {
+	display: none;
 }
 
 .chip {
@@ -623,15 +650,18 @@ body[data-mac="offline"] .log::before {
 }
 
 .composer {
-	border-top: 1px solid var(--rule);
-	padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	padding: 10px 12px;
 	display: grid;
 	grid-template-columns: 1fr auto;
 	gap: 8px 10px;
 	align-items: end;
-	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
-	width: 100%;
-	margin: 0 auto;
+	max-width: calc(720px + var(--rail));
+	width: calc(100% - 2 * var(--gutter));
+	margin: 4px auto calc(8px + env(safe-area-inset-bottom));
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 18px;
 }
 
 .meter {
@@ -694,6 +724,19 @@ textarea {
 	border: 1px solid var(--rule);
 	border-radius: 6px;
 	padding: 10px 12px;
+}
+
+/* The composer floats as a rounded card over the bottom edge, the input borderless inside it (Amp's composer). */
+.composer textarea {
+	background: transparent;
+	border: 0;
+	padding: 6px 4px;
+}
+.composer textarea:focus-visible {
+	outline: none;
+}
+.composer:focus-within {
+	border-color: var(--live);
 }
 
 textarea::placeholder {
@@ -890,13 +933,14 @@ button.primary.danger {
 	}
 }
 
-/* While working, three actions would squeeze the input on a phone; give them their own row. */
+/* On a phone the actions get their own row under the input, so more of them never squeeze it (Amp's composer). */
 @media (max-width: 540px) {
-	body[data-busy="true"] .actions {
+	.actions {
 		grid-column: 1 / -1;
 		justify-content: flex-end;
+		flex-wrap: wrap;
 	}
-	body[data-busy="true"] .composer {
+	.composer {
 		grid-template-columns: 1fr;
 	}
 }
