@@ -109,6 +109,8 @@ When the Mac is asleep, tools run on a cloud machine instead (see [docs/cloud-sa
 
 The app's **Photo** button attaches up to four photos to a message; the browser shrinks each to at most 1280 px (JPEG) first, and one message carries about 1 MB of photos (they are stored in its transcript row, which holds at most 2 MB). They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.
 
+Other files (a PDF, a spreadsheet, a zip; up to 95 MB; kept 30 days) go through the same **Attach** button: each is uploaded at once to the R2 bucket (`attachments/<id>/<name>`) and the message names it with its id. The agent's `attachment` tool saves one onto the run's machine, where the machine fetches it from a one-time `/runner/attachment/<token>` URL into a folder the access rules let it write.
+
 ## Web search and reading
 
 Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
