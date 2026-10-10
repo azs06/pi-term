@@ -36,6 +36,7 @@ type AgentStub = {
 	cloudBusy(): Promise<boolean>;
 	flushCloudNotes(): Promise<{ ok: boolean; error?: string }>;
 	cloudNotesUnsaved(reason: string): Promise<void>;
+	saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }>;
 };
 
 /**
@@ -132,6 +133,8 @@ export class Box extends DurableObject<Env> {
 			}
 		}
 		this.ctx.storage.kv.delete("flush-attempts");
+		// Keep ~/cloud for the next start (clones, package caches); a failure leaves the last saved one.
+		if (agent !== undefined) await settled(() => agent.saveCloudWorkspace(), { saved: false });
 		await container.destroy();
 	}
 }

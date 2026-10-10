@@ -168,3 +168,25 @@ it("offers the short model list this deployment can serve, keeping the current m
 	const state = reduce(emptyState(), snapshot);
 	expect(state.choices).toHaveLength(4);
 });
+
+it("submits photos with a message, and refuses ones that aren't photos", async () => {
+	let seen: unknown;
+	faux.setResponses([
+		(context) => {
+			seen = (context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "user")?.content;
+			return fauxAssistantMessage("A cat.");
+		},
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-photos"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "", requestId: "bad", images: [{ data: "aGk=", mimeType: "text/html" }] });
+	expect(await client.next((m) => m.type === "error" && m.requestId === "bad")).toMatchObject({ message: expect.stringContaining("JPEG") });
+
+	client.send({ type: "submit", text: "what is this?", requestId: "p1", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+	await client.next((m) => m.type === "ack" && m.requestId === "p1");
+	await client.next(hasEvent("run_end"));
+	expect(JSON.stringify(seen)).toContain('"type":"image"');
+	const items = transcript(reduce(emptyState(), (await openClient(stub).then((c) => c.next((m) => m.type === "snapshot"))) as never));
+	expect(items.find((item: { kind: string }) => item.kind === "user")).toMatchObject({ text: "what is this?", images: ["data:image/png;base64,aGVsbG8="] });
+});
