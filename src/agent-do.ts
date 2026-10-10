@@ -28,8 +28,12 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
+import { restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "./cloud/workspace.ts";
+import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
+import { photoInput } from "./photos.ts";
+import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
@@ -40,12 +44,14 @@ import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, p
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { helpersExtension } from "./helpers/extension.ts";
 import { BackgroundHelpers } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
+import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
@@ -442,6 +448,12 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text) => this.confirmProposals(text);
+		this.clients.prepareInput = async (text, photos) =>
+			photoInput(text, photos, {
+				models: this.registry!,
+				model: (await this.root.agent(context)).model as ModelRef,
+				describer: env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined,
+			});
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
 			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
@@ -497,6 +509,7 @@ export class AgentDO extends DurableObject<Env> {
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
+			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
@@ -539,6 +552,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
+				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
 				webTools,
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
@@ -547,6 +561,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
+				skills,
 				machine,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helpersExtension({
@@ -642,6 +657,7 @@ export class AgentDO extends DurableObject<Env> {
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
+		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
 		if (url.pathname.startsWith("/runner/upload/")) {
 			if (this.shares === undefined) return new Response("file sharing is not configured", { status: 404 });
 			return this.shares.receive(request, url.pathname.slice("/runner/upload/".length));
@@ -733,6 +749,13 @@ export class AgentDO extends DurableObject<Env> {
 				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
 				if (runnerId === undefined || hello === undefined) return Response.json({ machine: null, repos: [] });
 				const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
+				// With repo and path: that file's diff, for the git bar's diff view.
+				const repo = url.searchParams.get("repo");
+				const file = url.searchParams.get("path");
+				if (repo !== null && file !== null) {
+					const diff = await repoDiff(env, repo, file, hello.home);
+					return diff === undefined ? Response.json({ error: "can't read that diff" }, { status: 404 }) : Response.json(diff);
+				}
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
 				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos });
 			}
@@ -978,6 +1001,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
+		if (frame.type === "skills") return storeSkills(this.ctx.storage.kv, runnerId, frame);
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
 		link.handle(frame);
@@ -1275,6 +1299,50 @@ export class AgentDO extends DurableObject<Env> {
 			return;
 		}
 		await hello;
+		await this.restoreCloudWorkspace();
+	}
+
+	/** Whether the cloud machine's workspace is kept between starts (src/cloud/workspace.ts); CLOUD_WORKSPACE=off stops it. */
+	private get keepsWorkspace(): boolean {
+		return this.shares !== undefined && this.env.FILES !== undefined && this.env.PUBLIC_URL !== undefined && this.env.CLOUD_WORKSPACE !== "off";
+	}
+
+	/** Unpack the saved workspace on a freshly started machine, before its first tool call. */
+	private async restoreCloudWorkspace(): Promise<void> {
+		const link = this.link(CLOUD_RUNNER);
+		const home = link?.hello?.home;
+		if (!this.keepsWorkspace || !link?.alive || home === undefined || this.ctx.storage.kv.get("cloud-workspace") === undefined) return;
+		const token = randomId(32);
+		this.ctx.storage.kv.put(`workspace-token:${token}`, Date.now() + 10 * 60_000);
+		const url = `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/workspace/${token}?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
+		const restored = await restoreWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), home, url);
+		this.ctx.storage.kv.delete(`workspace-token:${token}`);
+		if (!restored.restored) {
+			console.warn(`cloud workspace not restored: ${restored.error}`);
+			const notice = `The cloud machine started with an empty ~/cloud: its saved workspace could not be restored (${restored.error}).`;
+			this.ctx.storage.kv.put("machine-notices", [...(this.ctx.storage.kv.get<string[]>("machine-notices") ?? []), notice].slice(-10));
+		}
+	}
+
+	/** Before an idle stop (the Box asks): pack ~/cloud into R2 so the next start has it. */
+	async saveCloudWorkspace(): Promise<{ saved: boolean; size?: number; error?: string }> {
+		const link = this.link(CLOUD_RUNNER);
+		const home = link?.hello?.home;
+		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
+		const result = await saveWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home);
+		if (result.saved) this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size });
+		else console.warn(`cloud workspace not saved: ${result.error}`);
+		return result;
+	}
+
+	/** The saved workspace for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
+	private async serveWorkspace(token: string): Promise<Response> {
+		const expires = this.ctx.storage.kv.get<number>(`workspace-token:${token}`);
+		if (expires === undefined || expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
+		this.ctx.storage.kv.delete(`workspace-token:${token}`);
+		const object = await this.env.FILES.get(WORKSPACE_KEY);
+		if (object === null) return new Response("no saved workspace", { status: 404 });
+		return new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } });
 	}
 
 	private waitForHello(runnerId: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
@@ -1391,6 +1459,11 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async alarm(): Promise<void> {
 		this.harness.resume();
+		// Old attachments go once a day (src/attachments.ts).
+		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("attachments-pruned") ?? 0) > 86_400_000) {
+			this.ctx.storage.kv.put("attachments-pruned", Date.now());
+			void pruneAttachments(this.env.FILES).catch((error) => console.error(`attachments: ${String(error)}`));
+		}
 		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));

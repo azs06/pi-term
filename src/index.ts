@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
+import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
@@ -10,6 +11,8 @@ export interface Env {
 	AGENT: DurableObjectNamespace;
 	/** The cloud machine's container; absent in tests. */
 	BOX?: DurableObjectNamespace<Box>;
+	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
+	CLOUD_WORKSPACE?: string;
 	/** This Worker's public URL, where the cloud machine's runner connects. */
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */
@@ -80,7 +83,7 @@ export default {
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
-		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/")) return agent();
+		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/")) return agent();
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
 		// runner's credential and lends the App's token, which stays here.
@@ -120,6 +123,13 @@ export default {
 			return serveSharedFile(request, env.FILES, route.id, route.name, "public");
 		}
 
+		// A file the user attached, fetched once by the machine the agent saves it on (Access bypasses /runner): the
+		// one-time token is its credential.
+		if (url.pathname.startsWith("/runner/attachment/")) {
+			if (env.FILES === undefined) return new Response("not found", { status: 404 });
+			return serveAttachmentDownload(env.FILES, url.pathname.slice("/runner/attachment/".length));
+		}
+
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
@@ -128,6 +138,10 @@ export default {
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
+		if (url.pathname === "/files/upload" && request.method === "POST") {
+			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
+			return receiveAttachment(request, env.FILES);
+		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/")) return agent();
 		if (url.pathname.startsWith("/files/")) {

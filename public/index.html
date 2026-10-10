@@ -35,10 +35,19 @@
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
 			</label>
+			<button type="button" id="memory-open" class="chip memory-open">Memory</button>
 		</div>
 	</header>
 
 	<div id="git" class="git" hidden></div>
+
+	<dialog id="diff" class="diff" aria-labelledby="diff-title">
+		<header>
+			<h2 id="diff-title" class="diff-title"></h2>
+			<button type="button" class="ghost diff-close" aria-label="Close">Close</button>
+		</header>
+		<div class="diff-body"></div>
+	</dialog>
 
 	<div id="notices" class="notices" role="status" aria-live="polite"></div>
 
@@ -62,10 +71,17 @@
 	<section id="approvals" class="approvals" aria-label="Waiting for your approval" hidden></section>
 
 	<form id="composer" class="composer" autocomplete="off">
+		<details id="meter" class="meter" hidden>
+			<summary id="meter-summary"></summary>
+			<ul id="meter-models"></ul>
+		</details>
 		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span id="working-label">Working</span></div>
+		<div id="tray" class="tray" hidden></div>
+		<input type="file" id="photo-input" multiple hidden />
 		<label class="visually-hidden" for="input">Message</label>
 		<textarea id="input" rows="1" placeholder="Message your agent" enterkeyhint="send"></textarea>
 		<div class="actions">
+			<button type="button" id="attach" class="ghost" title="Attach photos or files">Attach</button>
 			<button type="button" id="stop" class="ghost" hidden>Stop</button>
 			<button type="button" id="voice" class="ghost" title="Record a voice note to notes/inbox.md" hidden>Voice</button>
 			<button type="button" id="note" class="ghost" title="Save to notes/inbox.md without asking the agent">Note</button>
@@ -102,6 +118,17 @@
 			<p id="token-error" class="token-error" hidden>That token was refused. Check it and try again.</p>
 			<button type="submit" class="primary">Connect</button>
 		</form>
+	</dialog>
+
+	<dialog id="memory" class="sheet" aria-labelledby="memory-title">
+		<header>
+			<h2 id="memory-title">Memory</h2>
+			<button type="button" id="memory-close" class="ghost" aria-label="Close">Close</button>
+		</header>
+		<p id="memory-stats" class="sheet-note"></p>
+		<label class="visually-hidden" for="memory-filter">Filter memory</label>
+		<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
+		<ol id="memory-lines" class="memory-lines"></ol>
 	</dialog>
 
 	<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>
