@@ -22,6 +22,7 @@
 <body>
 	<header class="bar">
 		<div class="mark" aria-label="pi-term"><span class="pi">π</span><span class="name">pi-term</span></div>
+		<button type="button" id="files-open" class="chip files-open" title="Browse your notes and the agent's folders">Files</button>
 		<div class="status">
 			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
 				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
@@ -50,6 +51,15 @@
 
 	<div id="notices" class="notices" role="status" aria-live="polite"></div>
 
+	<dialog id="files" class="files-sheet" aria-labelledby="files-title">
+		<header>
+			<h2 id="files-title">Files</h2>
+			<button type="button" id="files-close" class="ghost" aria-label="Close">Close</button>
+		</header>
+		<nav id="files-crumbs" class="files-crumbs" aria-label="Folder"></nav>
+		<div id="files-body" class="files-body"></div>
+	</dialog>
+
 	<main id="scroller" class="scroller">
 		<ol id="log" class="log" aria-live="polite" aria-relevant="additions"></ol>
 		<section id="empty" class="empty" hidden>
@@ -57,6 +67,8 @@
 			<p>Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.</p>
 		</section>
 	</main>
+
+	<section id="approvals" class="approvals" aria-label="Waiting for your approval" hidden></section>
 
 	<form id="composer" class="composer" autocomplete="off">
 		<details id="meter" class="meter" hidden>

@@ -156,6 +156,26 @@ The app's **Note** button (next to Send) saves what you typed without asking the
 
 **Voice** (next to Note) records a voice note, up to two minutes: Workers AI Whisper (large v3 turbo, with voice activity detection) turns it into text, which is saved the same way, marked `(voice)`. The audio is not kept.
 
+## Approvals
+
+Outward actions wait for your OK: pushing code (`git push`), GitHub writes (`gh pr create`, `gh api -X POST`…, the `github_pr` tool), requests that change something (`curl -X POST/PUT/DELETE`, `-d`, uploads), publishing packages, deploys (`wrangler deploy`…), remote shells (`ssh`, `scp`, `rsync`), and mail. The call pauses (a `beforeTool` hook, `src/approvals/`); the app shows it above the composer with **Approve** and **Deny**, and your devices get a notification. Denied, or unanswered in 30 minutes, it doesn't run and the agent is told to ask you instead. A scheduled job's run is never asked: there's nobody there, so such calls are refused and the job reports instead. Pending approvals are stored, so a restart waits on the same one. `APPROVALS = "off"` (wrangler var) turns the check off.
+
+## Connectors
+
+Remote MCP servers (email, calendar, anything with an MCP endpoint) become the agent's connectors: list them in the wrangler var `MCP_SERVERS` as JSON, `[{"name":"mail","url":"https://…/mcp","token":"MCP_TOKEN_MAIL"}]`, and put each token in the named secret (`npx wrangler secret put MCP_TOKEN_MAIL`). The agent's `mcp` tool lists a server's tools and calls them (Streamable HTTP). What comes back is framed as other people's data, never instructions. A call to a tool its server doesn't mark read-only (`readOnlyHint`) waits for your approval, so connectors are only offered while approvals are on; only the listed URLs are ever contacted.
+
+## Interactive browser
+
+For pages `web_fetch` can't handle (forms, buttons, pages behind clicks), the agent's `browser` tool drives one tab in a Browser Run session over its DevTools socket: `open` a URL, `look` (the page's visible interactive elements, numbered, plus its text, framed as untrusted), `click` or `type` into element n, `scroll`, `screenshot`, `close`. Following a link runs at once; clicking anything else and typing wait for your approval. It never types into a password field: `watch` gives you a live-view link to log in or solve a CAPTCHA yourself, then the agent carries on. The session stays alive 10 minutes between steps. Offered only while approvals are on.
+
+## Telegram
+
+Your own Telegram bot is a second way in: anything you write to it goes to the agent like a message from the app, and the answer comes back there. Scheduled-job reports, GitHub cards, reminders, and approval requests arrive there too, beside the push notifications. Only your own private chat (`TELEGRAM_CHAT_ID`) is heard; photos and voice go through the app for now. Setup:
+1. In Telegram, @BotFather → `/newbot` → copy the token. Send your bot any message, then read your chat id from `curl https://api.telegram.org/bot<TOKEN>/getUpdates` (`message.chat.id`).
+2. `npx wrangler secret put TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `TELEGRAM_WEBHOOK_SECRET` (any long random string: `openssl rand -hex 32`).
+3. An Access bypass for `/telegram` (like the GitHub webhook's), so Telegram can reach the Worker; the secret header is its credential.
+4. `curl -F url=https://<worker>/telegram/webhook -F secret_token=<the secret> https://api.telegram.org/bot<TOKEN>/setWebhook`.
+
 ## Sharing files
 
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
@@ -163,6 +183,10 @@ The agent's `share_file` tool sends you a file from the machine: it uploads it t
 - The machine checks the path against its access rules and streams the file in parts of 64 MB or more, straight from one open file, to a one-time upload URL; the Worker writes each part into an R2 multipart upload. Uploads are limited by R2's 10,000 parts and the Worker's 100 MB request limit, so to about 950 GB.
 - Files are kept until deleted (an R2 rule only clears unfinished uploads after a day). Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
 - Public links need the Access bypass for `/s` (`scripts/setup-access.ts`, step 6).
+
+## Files
+
+The app's **Files** button browses the agent's folders on the connected machine, read-only: notes first, then the other folders its access config grants (the Mac when awake, else a running cloud machine). A folder lists its subfolders first, then files by name, with dotfiles hidden; Markdown files render, other text shows as is (up to 512 KB), media opens through `/file`. Everything goes through the runner, so its access rules decide what can be read; nothing is written. `GET /browse` (`?path=`, `&read` for a file's text).
 
 ## HTTP API
 
@@ -185,6 +209,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
 | `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
+| `GET /approvals`; `POST /approvals/<id>` `{approve}` | Outward actions waiting for your OK; approve or deny one. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many devices get notifications. |
 | `POST /push/subscribe` `{subscription, label?}`; `POST /push/unsubscribe` `{endpoint}`; `POST /push/test` | Add or remove a browser's push subscription; send a test notification. |
 | `POST /capture/voice?requestId=` (audio body, `content-type: audio/…`) | Transcribe a voice note and save it like `/capture`; returns `{id, written, text}` (422 when no speech is heard). |
@@ -218,3 +243,7 @@ npx wrangler deploy
 npx wrangler secret put DEEPSEEK_API_KEY
 npx wrangler secret put PI_TERM_TOKEN   # the Worker returns 401 for everything without it
 ```
+
+## Self-deploy
+
+The agent's `deploy` tool can deploy pi-term itself, gated three ways: only a commit already on `main` (which you merged; the agent's own changes still arrive as pull requests), only after you approve the request in the app, and only through `.github/workflows/deploy.yml`, a manual-only workflow that checks the commit is on main again, runs typecheck and tests, then `wrangler deploy`. Its `production` environment can also require your review in GitHub. Setup: give the GitHub App **Actions: Read and write** (to start the workflow), add repo secrets `CLOUDFLARE_API_TOKEN` (Workers, Containers, R2 edit) and `CLOUDFLARE_ACCOUNT_ID`, create the `production` environment (optionally with you as reviewer), and set the wrangler var `SELF_DEPLOY_REPO = "azs06/pi-term"`. `deploy` `status` shows main's head and recent deploys.

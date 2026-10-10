@@ -100,6 +100,30 @@ it("stops a helper that runs past its time limit, and says so", async () => {
 	expect(textOf(result)).toContain("The helper was stopped: it ran longer than");
 });
 
+it("asks the user before a helper's outward action", async () => {
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("helper", { task: "push the branch", machine: true })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	cheap.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "git push origin pi/x" })], { stopReason: "toolUse" }),
+		(context) => {
+			const last = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+			return fauxAssistantMessage(textOf(last).includes("denied") ? "The push was denied." : "pushed");
+		},
+	]);
+	const stub = agent("helper-approval");
+	const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "go" }) })).json()) as { submissionId: number };
+	let pending: { id: string; what: string }[] = [];
+	for (let i = 0; i < 200 && pending.length === 0; i++) {
+		pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: typeof pending }).pending;
+		if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	expect(pending).toMatchObject([{ what: "Push code" }]);
+	await stub.fetch(`https://agent/approvals/${pending[0].id}`, { method: "POST", body: JSON.stringify({ approve: false }) });
+	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+});
+
 it("runs a background helper without waiting, and brings its answer back as a message", async () => {
 	const seen: string[] = [];
 	main.setResponses([

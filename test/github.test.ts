@@ -114,7 +114,7 @@ beforeEach(() => {
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
-		return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} }, github: app };
+		return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} }, github: app, approvals: false };
 	});
 });
 

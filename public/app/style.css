@@ -62,7 +62,7 @@ body {
 	color: var(--text);
 	font: 17px/1.55 var(--body);
 	display: grid;
-	grid-template-rows: auto auto auto 1fr auto;
+	grid-template-rows: auto auto auto 1fr auto auto;
 	/* One column no wider than the screen: an auto column grows to its widest content (the header), and the page scrolls sideways. */
 	grid-template-columns: minmax(0, 1fr);
 	height: 100dvh;
@@ -218,6 +218,92 @@ body > .scroller {
 }
 
 /* Git bar: the repos in the agent's folders */
+/* Files: a read-only browser over the chat, like the other sheets. */
+.files-open {
+	background: transparent;
+	border: 0;
+	padding: 4px 0;
+	cursor: pointer;
+	margin-right: auto;
+	margin-left: 12px;
+}
+.files-sheet {
+	width: min(720px, 100vw);
+	max-width: 100vw;
+	height: min(92dvh, 900px);
+	max-height: 100dvh;
+	margin: auto auto 0;
+	padding: 16px var(--gutter) calc(20px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--rule);
+	border-radius: 18px 18px 0 0;
+	overflow-y: auto;
+}
+.files-sheet::backdrop {
+	background: rgb(0 0 0 / 0.55);
+}
+.files-sheet header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+.files-sheet h2 {
+	margin: 0;
+	font: 600 22px/1.2 var(--body);
+}
+.files-crumbs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 4px;
+	margin: 10px 0;
+	font: 12px var(--mono);
+	color: var(--muted);
+}
+.files-crumbs button {
+	padding: 4px 6px;
+	font: inherit;
+}
+.files-note {
+	color: var(--muted);
+	font-size: 14px;
+}
+.files-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--rule);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.files-list li + li {
+	border-top: 1px solid var(--rule);
+}
+.files-list button {
+	width: 100%;
+	text-align: left;
+	background: none;
+	border: 0;
+	color: var(--text);
+	padding: 10px 12px;
+	display: grid;
+	gap: 2px;
+	font: 15px var(--body);
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+.files-list small {
+	color: var(--muted);
+	font-size: 12px;
+}
+.files-text {
+	font: 12px/1.5 var(--mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 .git {
 	padding: 6px var(--gutter);
 	border-bottom: 1px solid var(--rule);
@@ -344,6 +430,43 @@ body > .scroller {
 }
 
 /* Notices */
+/* Outward actions waiting for the user's approval, above the composer. */
+.approvals {
+	display: grid;
+	gap: 8px;
+	padding: 8px var(--gutter) 0;
+	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+.approval {
+	border: 1px solid var(--live);
+	border-radius: 12px;
+	padding: 10px 12px;
+	background: var(--surface);
+	display: grid;
+	gap: 6px;
+}
+.approval-what {
+	margin: 0;
+	font-weight: 600;
+}
+.approval-detail {
+	margin: 0;
+	font: 12px/1.4 var(--mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 7.5em;
+	overflow-y: auto;
+	color: var(--muted);
+}
+.approval-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
 .notices {
 	padding: 0 var(--gutter);
 }

@@ -47,7 +47,9 @@ export type ServerToClient =
 	| { readonly type: "ack"; readonly requestId?: string; readonly submissionId?: number }
 	| { readonly type: "error"; readonly requestId?: string; readonly message: string }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
-	| { readonly type: "notice"; readonly message: string };
+	| { readonly type: "notice"; readonly message: string }
+	/** Outward actions waiting for the user's approval (src/approvals/), sent on attach and whenever the list changes. */
+	| { readonly type: "approvals"; readonly pending: readonly unknown[] };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -111,6 +113,13 @@ export class ClientHub {
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
 	}
+
+	broadcastApprovals(pending: readonly unknown[]): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "approvals", pending });
+	}
+
+	/** Set by the AgentDO: the approvals waiting now, for a client that attaches. */
+	pendingApprovals: () => readonly unknown[] = () => [];
 
 	broadcastNotice(message: string): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "notice", message });
@@ -187,6 +196,7 @@ export class ClientHub {
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
 			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners(), choices: this.choices() });
 			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
+			send(socket, { type: "approvals", pending: this.pendingApprovals() });
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");

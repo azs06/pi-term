@@ -35,6 +35,7 @@ import { serveFile } from "./file-route.ts";
 import { photoInput } from "./photos.ts";
 import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
+import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -53,16 +54,25 @@ import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
+import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { Approvals } from "./approvals/approvals.ts";
+import { type McpServerConfig, parseServers } from "./mcp/client.ts";
+import { mcpExtension, mcpReadOnly } from "./mcp/extension.ts";
+import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
+import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 
 const context = BACKGROUND_CONTEXT;
+
+/** Set while a message from Telegram is being answered, so the answer goes back there. */
+const TELEGRAM_REPLY_KEY = "telegram-reply";
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
@@ -303,6 +313,17 @@ export type AgentDeps = {
 	gateFetch?: typeof fetch;
 	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
 	transcribe?: Transcriber;
+	/** false: outward actions run without asking (tests; else the APPROVALS var decides). */
+	approvals?: boolean;
+	/** Connectors' MCP servers (default: the MCP_SERVERS var) and how they are reached; tests supply fakes. */
+	mcpServers?: McpServerConfig[];
+	/** The repo the agent may deploy pi-term from (default: the SELF_DEPLOY_REPO var). */
+	selfDeployRepo?: string;
+	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
+	browserConnector?: BrowserConnector;
+	mcpFetch?: typeof fetch;
+	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
+	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
 };
@@ -390,9 +411,13 @@ export class AgentDO extends DurableObject<Env> {
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	private push!: Push;
+	private browserTab: BrowserTab | undefined;
+	/** The user's Telegram bot; undefined until its secrets are set. */
+	private telegram: Telegram | undefined;
 	private reminders!: Reminders;
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
+	private approvals!: Approvals;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -438,7 +463,8 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
+			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
@@ -465,6 +491,22 @@ export class AgentDO extends DurableObject<Env> {
 				);
 			}
 			const registry = createRegistry();
+			this.approvals = new Approvals({
+				kv: ctx.storage.kv,
+				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
+				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
+				browserElement: (n) => {
+					const element = BrowserTab.element(ctx.storage.kv, n);
+					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
+				},
+				announce: (pending, added) => {
+					this.clients.broadcastApprovals(pending);
+					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${added.detail}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
+				},
+			});
+			this.clients.pendingApprovals = () => this.approvals.pending();
+			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
+			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
 			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
@@ -480,6 +522,17 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
+			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
+			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
+			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS), only with approvals on, since they reach out.
+			// The interactive browser: only with approvals on, since it acts on pages.
+			const connector = browserConnector ?? (env.BROWSER ? browserRunConnector(env.BROWSER) : undefined);
+			const browserTools = connector === undefined || approvals === undefined ? undefined : browserExtension(() => (this.browserTab ??= new BrowserTab(connector, ctx.storage.kv)));
+			const servers = mcpServers ?? parseServers(env.MCP_SERVERS);
+			const connectors =
+				servers.length === 0 || approvals === undefined
+					? undefined
+					: mcpExtension(servers, ctx.storage.kv, (name) => (env as unknown as Record<string, unknown>)[name] as string | undefined, mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
@@ -491,6 +544,8 @@ export class AgentDO extends DurableObject<Env> {
 					webTools,
 					instructions,
 					...(withMachine ? [machine] : []),
+					// A helper's outward actions wait for the user too.
+					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
 				],
 			});
@@ -499,7 +554,11 @@ export class AgentDO extends DurableObject<Env> {
 				CodingTools,
 				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
 				webTools,
+				...(connectors === undefined ? [] : [connectors]),
+				...(browserTools === undefined ? [] : [browserTools]),
+				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
+				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				instructions,
 				skills,
@@ -524,6 +583,7 @@ export class AgentDO extends DurableObject<Env> {
 					webTools,
 					instructions,
 					...(job.machine === "none" ? [] : [machine]),
+					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
 					jobRun,
 				],
@@ -711,6 +771,18 @@ export class AgentDO extends DurableObject<Env> {
 				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId));
 				return await serveFile(request, url.searchParams.get("path") ?? "", env, home);
 			}
+			if (request.method === "GET" && url.pathname === "/browse") {
+				// Like /file: the Mac when connected, else a running cloud machine; read-only, under the runner's access rules.
+				const runnerId = [DEFAULT_RUNNER, CLOUD_RUNNER].find((id) => this.link(id)?.alive);
+				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
+				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, hello?.home ?? "/", () => this.link(runnerId));
+				try {
+					const machine = runnerId === CLOUD_RUNNER ? "cloud machine" : (hello?.hostname ?? "Mac");
+					return Response.json(await browse(env, hello, machine, url.searchParams.get("path"), url.searchParams.has("read")));
+				} catch (error) {
+					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof BrowseError ? error.status : 500 });
+				}
+			}
 			if (request.method === "GET" && url.pathname === "/inspect") {
 				return Response.json(await this.harness.inspect(context));
 			}
@@ -739,6 +811,12 @@ export class AgentDO extends DurableObject<Env> {
 				} catch (error) {
 					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 				}
+			}
+			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
+			if (request.method === "POST" && url.pathname.startsWith("/approvals/")) {
+				const body = (await request.json().catch(() => ({}))) as { approve?: unknown };
+				const decided = this.approvals.decide(decodeURIComponent(url.pathname.slice("/approvals/".length)), body.approve === true);
+				return Response.json({ decided }, { status: decided ? 200 : 404 });
 			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
@@ -1457,6 +1535,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
 		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
 		const messages: PushMessage[] = [];
+		const pushes: PushMessage[] = [];
+		const replies: string[] = [];
 		for (const event of events) {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
@@ -1469,10 +1549,43 @@ export class AgentDO extends DurableObject<Env> {
 			} else if (event.type === "run_end") {
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";
-				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) messages.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+				// Asked from Telegram: the answer goes back there, whoever else is watching.
+				const fromTelegram = this.ctx.storage.kv.get<boolean>(TELEGRAM_REPLY_KEY) === true;
+				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
+				if (answer && fromTelegram) replies.push(answer);
+				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) pushes.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
 			}
 		}
-		for (const message of messages) await this.push.notify(message);
+		for (const message of messages) await this.notify(message);
+		for (const message of pushes) await this.push.notify(message);
+		for (const reply of replies) await this.telegram?.send(reply);
+	}
+
+	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
+	private async notify(message: PushMessage): Promise<void> {
+		await Promise.all([this.push.notify(message), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
+	}
+
+	/**
+	 * A message from the user's Telegram chat (the Worker checked the webhook's secret): into the main chat like one
+	 * from the app, and its answer goes back to Telegram. The update id keeps a redelivery from asking twice.
+	 */
+	async telegramUpdate(update: unknown): Promise<void> {
+		if (this.telegram === undefined) return;
+		const incoming = incomingText(update, this.telegram.chatId);
+		if (incoming === undefined) return;
+		if ("other" in incoming) {
+			await this.telegram.send(`I can only read text here so far. Send the ${incoming.other} from the pi-term app instead.`);
+			return;
+		}
+		if (incoming.text.trim() === "/start") {
+			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
+			return;
+		}
+		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, true);
+		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
+		await this.keepAlive();
+		await this.confirmProposals(incoming.text);
 	}
 
 	private async keepAlive(): Promise<void> {
