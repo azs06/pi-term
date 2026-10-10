@@ -3,6 +3,7 @@ import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
+import { appsRoute } from "./apps/routes.ts";
 import { gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
@@ -135,7 +136,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/");
 		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
 
 		const identity = await authorizeClient(request, env);
@@ -144,7 +145,7 @@ export default {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);
 		}
-		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env) });
+		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/")) return agent();
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
@@ -154,6 +155,10 @@ export default {
 		if (url.pathname.startsWith("/share/")) {
 			if (env.FILES === undefined) return Response.json({ error: "file sharing is not configured" }, { status: 404 });
 			return shareRoute(request, env.FILES, env.PUBLIC_URL ?? url.origin, url.pathname.slice("/share/".length));
+		}
+		if (url.pathname.startsWith("/apps/")) {
+			if (env.FILES === undefined || !env.APPS_URL) return Response.json({ error: "apps are not set up" }, { status: 404 });
+			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length));
 		}
 		return env.ASSETS.fetch(request);
 	},

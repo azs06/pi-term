@@ -169,6 +169,7 @@ async function start() {
 		setTimeout(start, 3000);
 		return;
 	}
+	appsUrl = (await response.json().catch(() => ({}))).appsUrl ?? undefined;
 	connect();
 }
 
@@ -496,6 +497,21 @@ function markdown(text) {
 	return html;
 }
 
+/** Where the agent's apps live (from /whoami); their links get a public-link control. */
+let appsUrl;
+
+/** An app's link (`<appsUrl>/<name>/`, or its public `/p/<name>/`), giving its name. */
+function appName(href) {
+	if (!appsUrl) return undefined;
+	try {
+		const url = new URL(href, location.href);
+		const base = new URL(appsUrl);
+		return url.origin === base.origin ? /^\/(?:p\/)?([a-z][a-z0-9-]{0,39})\//.exec(url.pathname)?.[1] : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** A shared file's link (`/files/<id>/<name>`, on this site), giving its id. */
 const FILE_LINK = /^\/files\/([A-Za-z0-9_-]{22})\//;
 
@@ -548,6 +564,15 @@ function enhance(html) {
 		img.replaceWith(player);
 	}
 	for (const link of links) {
+		const name = appName(link.getAttribute("href"));
+		if (name !== undefined && name !== "p") {
+			const box = document.createElement("span");
+			box.className = "file-share";
+			box.dataset.appName = name;
+			box.append(appButton("status", "Public link…"));
+			link.after(box);
+			continue;
+		}
 		const id = sharedFileId(link.getAttribute("href"));
 		if (id === undefined) continue;
 		const box = document.createElement("span");
@@ -602,6 +627,55 @@ document.addEventListener("click", async (event) => {
 			box.append(link, copied ? " (copied) " : " ", shareButton("unshare", "Stop sharing"));
 		} else {
 			box.append(shareButton("share", "Get public link"));
+		}
+	} catch (error) {
+		button.textContent = `Failed: ${error instanceof Error ? error.message : error}. Try again`;
+		button.disabled = false;
+	}
+});
+
+function appButton(action, label) {
+	const button = shareButton(action, label);
+	delete button.dataset.shareAction;
+	button.dataset.appAction = action;
+	return button;
+}
+
+/**
+ * An app's public link: only the user makes one (the agent can't), and it serves the version they approved; when the
+ * agent publishes a newer one, "Update public link" moves it there.
+ */
+document.addEventListener("click", async (event) => {
+	const button = event.target instanceof Element ? event.target.closest("button[data-app-action]") : null;
+	const box = button?.closest(".file-share");
+	if (!button || !box) return;
+	button.disabled = true;
+	try {
+		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+		const action = button.dataset.appAction;
+		const method = action === "status" ? "GET" : action === "unshare" ? "DELETE" : "POST";
+		const path = action === "status" ? "" : "/public";
+		const response = await fetch(`/apps/${box.dataset.appName}${path}`, { method, headers });
+		const state = await response.json();
+		if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
+		box.replaceChildren();
+		if (state.publicUrl) {
+			const link = document.createElement("a");
+			link.href = state.publicUrl;
+			link.textContent = `Public link (v${state.publicVersion})`;
+			link.target = "_blank";
+			link.rel = "noopener";
+			const copied =
+				action === "share" &&
+				(await navigator.clipboard?.writeText(state.publicUrl).then(
+					() => true,
+					() => false,
+				));
+			box.append(link, copied ? " (copied) " : " ");
+			if (state.version > state.publicVersion) box.append(appButton("share", `Update public link to v${state.version}`), " ");
+			box.append(appButton("unshare", "Stop sharing"));
+		} else {
+			box.append("Private ", appButton("share", "Make public"));
 		}
 	} catch (error) {
 		button.textContent = `Failed: ${error instanceof Error ? error.message : error}. Try again`;
