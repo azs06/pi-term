@@ -71,7 +71,10 @@ describe("hosted apps", () => {
 		await publishApp(bucket(), "meds", { "index.html": "<h1>v2</h1>" });
 		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
 		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 2, publicVersion: 1 });
-		await makeAppPublic(bucket(), "meds");
+		// The agent's share names the version the user approved; a newer publish since then is refused.
+		await expect(makeAppPublic(bucket(), "meds", 1)).rejects.toThrow("at v2 now");
+		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
+		await makeAppPublic(bucket(), "meds", 2);
 		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v2</h1>");
 
 		expect(await (await route("DELETE", "meds/public")).json()).toMatchObject({ publicUrl: null });

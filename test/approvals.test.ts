@@ -15,10 +15,12 @@ describe("which calls need approval", () => {
 		expect(bash("npx wrangler deploy")).toBe("Deploy or change a hosted service");
 		expect(bash("ssh host uptime")).toBe("Connect to another machine");
 		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", title: "Fix" } as never })).toEqual({ what: "Open a pull request", detail: "azs06/pi-term: Fix" });
+		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 	});
 	it("lets everyday work through", () => {
 		for (const command of ["git status", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
 		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
+		for (const action of ["publish", "list", "delete", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
 	});
 });
 
