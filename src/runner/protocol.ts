@@ -7,8 +7,8 @@
  * optionally asking for a sync now).
  * Runner → DO: `hello` (right after connecting, and again when its access config changes), `output` (streamed shell
  * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
- * credentials), `notes-report` (the outcome of a notes sync), `notes-flushed` (whether every local note is pushed), and
- * `instructions` (the user's standing instructions file).
+ * credentials), `notes-report` (the outcome of a notes sync), `notes-flushed` (whether every local note is pushed),
+ * `instructions` (the user's standing instructions file), and `skills` (the user's skills, name and description each).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -98,6 +98,17 @@ export const MAX_INSTRUCTIONS_CHARS = 16_000;
  */
 export type InstructionsFrame = { readonly type: "instructions"; readonly text: string; readonly mtime: number };
 
+/** Where the user's skills live, relative to the notes folder: one folder per skill, each with a SKILL.md. */
+export const SKILLS_DIR = "pi-term/skills";
+export const MAX_SKILLS = 50;
+export const MAX_SKILL_DESCRIPTION = 300;
+
+/** One skill as listed in the prompt; the agent reads `file` (relative to the notes folder) when it needs the rest. */
+export type SkillSummary = { readonly name: string; readonly description: string; readonly file: string };
+
+/** The skills found on a machine, sent after the hello and whenever the skills folder changes. */
+export type SkillsFrame = { readonly type: "skills"; readonly skills: readonly SkillSummary[] };
+
 /** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
 export type NotesFlushed = { readonly type: "notes-flushed"; readonly id: number; readonly ok: boolean; readonly error?: string };
 
@@ -161,7 +172,7 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
 export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame | ResetSessionsFrame;
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };

@@ -117,18 +117,34 @@ export class FileShares {
 			return { url, name, size };
 		}
 
+		const sent = await this.upload(machine, absolute.value, partSize, key, options, context);
+		return { url, name, ...sent };
+	}
+
+	/**
+	 * Save a file from the machine under a fixed key of the bucket (not a share: no link), replacing what is there once
+	 * the whole file has arrived. Used for the cloud machine's workspace (src/cloud/workspace.ts).
+	 */
+	async store(machine: Uploader, absolutePath: string, size: number, key: string, context: Context): Promise<number> {
+		const partSize = partSizeFor(size);
+		if (partSize === undefined) throw new Error(`${absolutePath} is too large to upload (${size} bytes)`);
+		return (await this.upload(machine, absolutePath, partSize, key, { httpMetadata: { contentType: "application/octet-stream" } }, context)).size;
+	}
+
+	/** Stream a file from the machine into an R2 multipart upload at `key`, in parts sent to a one-time URL. */
+	private async upload(machine: Uploader, path: string, partSize: number, key: string, options: R2MultipartOptions, context: Context): Promise<{ size: number; runnerId: string }> {
 		const upload = await this.bucket.createMultipartUpload(key, options);
 		const token = randomId(32);
 		const entry: Upload = { key, uploadId: upload.uploadId, parts: new Map(), expires: Date.now() + UPLOAD_TTL_MS };
 		this.uploads.set(token, entry);
 		try {
 			const target = `${this.baseUrl}/runner/upload/${token}?agent=${encodeURIComponent(this.agent)}`;
-			const { runnerId, result } = await machine.uploadFile(absolute.value, target, partSize, context);
+			const { runnerId, result } = await machine.uploadFile(path, target, partSize, context);
 			if (!result.ok) throw new Error(result.error.message);
 			const parts = [...entry.parts.values()].sort((a, b) => a.partNumber - b.partNumber);
 			if (parts.length !== result.value.parts) throw new Error(`the machine sent ${result.value.parts} parts, but ${parts.length} arrived`);
 			await upload.complete(parts);
-			return { url, name, size: result.value.size, runnerId };
+			return { size: result.value.size, runnerId };
 		} catch (error) {
 			await upload.abort().catch(() => {});
 			throw error;

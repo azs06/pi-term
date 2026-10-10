@@ -1,4 +1,4 @@
-import { emptyState, reduce, toolSummary, transcript } from "./state.js";
+import { emptyState, meter, money, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -14,11 +14,17 @@ const els = {
 	composer: $("composer"),
 	input: $("input"),
 	send: $("send"),
+	attach: $("attach"),
+	photoInput: $("photo-input"),
+	tray: $("tray"),
 	queue: $("queue"),
 	note: $("note"),
 	voice: $("voice"),
 	stop: $("stop"),
 	working: $("working"),
+	meter: $("meter"),
+	meterSummary: $("meter-summary"),
+	meterModels: $("meter-models"),
 	workingLabel: $("working-label"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
@@ -226,10 +232,113 @@ function send(message) {
 
 /* ---------- Composer ---------- */
 
+/* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
+const MAX_PHOTOS = 4;
+const MAX_EDGE = 1280;
+/** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
+const MAX_PHOTO_CHARS = 1_400_000;
+let photos = [];
+/** Other files, uploaded at once to the user's file storage; the message names them for the agent's attachment tool. */
+let attachments = [];
+const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
+
+function sizeLabel(bytes) {
+	return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function uploadAttachment(file) {
+	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
+	const headers = { "content-type": "application/octet-stream", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers, body: file });
+	const result = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(result.error ?? `upload failed (${response.status})`);
+	return result;
+}
+
+async function shrink(file) {
+	const bitmap = await createImageBitmap(file);
+	const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+	const canvas = document.createElement("canvas");
+	canvas.width = Math.round(bitmap.width * scale);
+	canvas.height = Math.round(bitmap.height * scale);
+	canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close?.();
+	const url = canvas.toDataURL("image/jpeg", 0.8);
+	return { url, mimeType: "image/jpeg", data: url.slice(url.indexOf(",") + 1) };
+}
+
+function renderTray() {
+	els.tray.hidden = photos.length === 0 && attachments.length === 0;
+	const chips = attachments.map((file, index) => {
+		const chip = document.createElement("figure");
+		chip.className = "file-chip";
+		chip.append(Object.assign(document.createElement("span"), { textContent: `${file.name} · ${sizeLabel(file.size)}` }));
+		const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Remove" });
+		remove.setAttribute("aria-label", `Remove ${file.name}`);
+		remove.addEventListener("click", () => {
+			attachments.splice(index, 1);
+			renderTray();
+		});
+		chip.append(remove);
+		return chip;
+	});
+	els.tray.replaceChildren(
+		...chips,
+		...photos.map((photo, index) => {
+			const figure = document.createElement("figure");
+			const img = Object.assign(document.createElement("img"), { src: photo.url, alt: `Photo ${index + 1}` });
+			const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Remove" });
+			remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
+			remove.addEventListener("click", () => {
+				photos.splice(index, 1);
+				renderTray();
+			});
+			figure.append(img, remove);
+			return figure;
+		}),
+	);
+}
+
+els.attach.addEventListener("click", () => els.photoInput.click());
+els.photoInput.addEventListener("change", async () => {
+	const chosen = [...els.photoInput.files];
+	const files = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - photos.length);
+	els.photoInput.value = "";
+	els.attach.disabled = true;
+	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
+		try {
+			attachments.push(await uploadAttachment(file));
+		} catch (error) {
+			state.notices.push({ level: "error", text: `Could not attach ${file.name}: ${error.message ?? error}`, at: Date.now() });
+		}
+	}
+	for (const file of files.filter((f) => f.type.startsWith("image/"))) {
+		try {
+			const photo = await shrink(file);
+			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
+				state.notices.push({ level: "error", text: "That's as many photos as one message can carry; send these first.", at: Date.now() });
+				break;
+			}
+			photos.push(photo);
+		} catch {
+			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
+		}
+	}
+	els.attach.disabled = false;
+	renderTray();
+	render();
+});
+
 function submit(steer) {
-	const text = els.input.value.trim();
-	if (!text) return;
-	send({ type: "submit", text, steer, requestId: crypto.randomUUID() });
+	const typed = els.input.value.trim();
+	if (!typed && photos.length === 0 && attachments.length === 0) return;
+	const named = attachments.map((f) => `[Attached file "${f.name}" (${sizeLabel(f.size)}), id ${f.id}: save it to the machine with the attachment tool to use it]`);
+	const text = [typed, ...named].filter(Boolean).join("\n");
+	const images = photos.map(({ data, mimeType }) => ({ data, mimeType }));
+	send({ type: "submit", text, steer, requestId: crypto.randomUUID(), ...(images.length && { images }) });
+	photos = [];
+	attachments = [];
+	renderTray();
 	els.input.value = "";
 	autosize();
 	stickToBottom = true;
@@ -531,11 +640,24 @@ function renderItem(item) {
 	if (item.kind === "user") {
 		li.innerHTML = `<span class="item-label">You</span><div class="body"></div>`;
 		li.querySelector(".body").textContent = item.text;
+		if (item.images?.length) {
+			const strip = document.createElement("div");
+			strip.className = "photos";
+			strip.append(...item.images.map((src, i) => Object.assign(document.createElement("img"), { src, alt: `Photo ${i + 1}`, loading: "lazy" })));
+			li.append(strip);
+		}
 	} else if (item.kind === "assistant") {
 		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;
 	} else if (item.kind === "thinking") {
 		li.innerHTML = `<details><summary>Thinking</summary><div class="body"></div></details>`;
 		li.querySelector(".body").textContent = item.text;
+	} else if (item.kind === "tools") {
+		// A burst of tool calls is one muted line; tap it for the calls, each foldable as before.
+		li.innerHTML = `<details class="tool-group"><summary></summary><ol class="tool-list"></ol></details>`;
+		li.querySelector("summary").textContent = item.active ? `${item.summary}…` : item.summary;
+		li.dataset.failed = String(item.failed);
+		li.querySelector(".tool-list").append(...item.tools.map(renderItem));
+		if (item.active) li.querySelector("details").open = true;
 	} else if (item.kind === "tool") {
 		const output = item.result ?? item.output ?? "";
 		const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running on Mac" : "starting";
@@ -577,8 +699,11 @@ function renderItem(item) {
 	return li;
 }
 
+// Imported here, next to its one use, so this change stays apart from others to the import line above.
+import { groupTools } from "./state.js";
+
 function renderTranscript() {
-	const items = transcript(state);
+	const items = groupTools(transcript(state));
 	const keep = new Set();
 	let previous = null;
 	for (const item of items) {
@@ -589,7 +714,7 @@ function renderTranscript() {
 		if (!entry || entry.signature !== signature) {
 			const wasOpen = entry?.el.querySelector("details")?.open;
 			const el = renderItem(item);
-			if (wasOpen !== undefined && item.kind !== "tool") el.querySelector("details") && (el.querySelector("details").open = wasOpen);
+			if (wasOpen !== undefined && item.kind !== "tool" && !(item.kind === "tools" && item.active)) el.querySelector("details") && (el.querySelector("details").open = wasOpen);
 			if (entry) entry.el.replaceWith(el);
 			entry = { el, signature };
 			rendered.set(key, entry);
@@ -700,16 +825,149 @@ function renderNotices() {
 	);
 }
 
+let meterSignature = "";
+
+function renderMeter() {
+	const m = meter(state);
+	els.meter.hidden = m.total === 0 && m.context === undefined;
+	const parts = [`${money(m.total)} this chat`];
+	if (m.context !== undefined) parts.push(`context ${tokens(m.context)}`);
+	if (m.lastCost !== undefined) parts.push(`last ${money(m.lastCost)}`);
+	const summary = parts.join(" · ");
+	const signature = summary + m.models.map((x) => x.key + x.cost).join();
+	if (signature === meterSignature) return;
+	meterSignature = signature;
+	els.meterSummary.textContent = summary;
+	els.meterSummary.title = m.lastModel ? `Last answer by ${m.lastModel}` : "";
+	els.meterModels.replaceChildren(
+		...m.models.map((x) => {
+			const li = document.createElement("li");
+			const name = document.createElement("span");
+			name.textContent = x.key;
+			const nums = document.createElement("span");
+			nums.textContent = `${tokens(x.input)} in · ${tokens(x.output)} out · ${money(x.cost)}`;
+			li.append(name, nums);
+			return li;
+		}),
+	);
+}
+
 function render() {
 	renderTranscript();
 	renderStatus();
 	renderComposer();
+	renderMeter();
 	renderNotices();
 	renderApprovals();
 	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 
 setInterval(renderNotices, 5000);
+
+/* ---------- Memory panel: what the agent remembers, with correct and forget ---------- */
+
+// Imported here, next to its use, so this change stays apart from others to the import line above.
+import { parseMemoryView } from "./state.js";
+
+const memoryUi = {
+	dialog: $("memory"),
+	open: $("memory-open"),
+	close: $("memory-close"),
+	stats: $("memory-stats"),
+	filter: $("memory-filter"),
+	lines: $("memory-lines"),
+};
+let memoryLines = [];
+
+async function memoryApi(path, body) {
+	const headers = { ...(body ? { "content-type": "application/json" } : {}), ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+	const response = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
+	const result = await response.json().catch(() => ({}));
+	if (!response.ok) throw new Error(result.error ?? `${path}: ${response.status}`);
+	return result;
+}
+
+async function loadMemory() {
+	memoryUi.stats.textContent = "Loading…";
+	try {
+		const result = await memoryApi("/memory?view");
+		memoryLines = parseMemoryView(result.view).reverse();
+		memoryUi.stats.textContent = `${result.messages} messages remembered as ${result.lines} lines (${Math.round(result.bytes / 1024)} KB). Newest first.`;
+		renderMemory();
+	} catch (error) {
+		memoryUi.stats.textContent = `Could not load memory: ${error.message ?? error}`;
+	}
+}
+
+function renderMemory() {
+	const filter = memoryUi.filter.value.trim().toLowerCase();
+	const shown = memoryLines.filter((line) => !filter || line.text.toLowerCase().includes(filter)).slice(0, 300);
+	memoryUi.lines.replaceChildren(...shown.map(memoryRow));
+}
+
+function memoryRow(line) {
+	const li = document.createElement("li");
+	const text = Object.assign(document.createElement("p"), { textContent: line.text });
+	const meta = Object.assign(document.createElement("small"), { textContent: line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}` });
+	const fix = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Correct" });
+	const forget = Object.assign(document.createElement("button"), { type: "button", className: "ghost danger", textContent: "Forget" });
+	const actions = document.createElement("div");
+	actions.className = "memory-actions";
+	actions.append(meta, fix, forget);
+	li.append(text, actions);
+
+	fix.addEventListener("click", () => {
+		const area = Object.assign(document.createElement("textarea"), { rows: 3, value: line.text.replace(/^\w+: /, "") });
+		area.setAttribute("aria-label", "Corrected summary");
+		const save = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Save correction" });
+		save.addEventListener("click", async () => {
+			save.disabled = true;
+			try {
+				await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
+				await loadMemory();
+			} catch (error) {
+				save.textContent = `Failed: ${error.message ?? error}`;
+				save.disabled = false;
+			}
+		});
+		li.replaceChildren(area, save);
+		area.focus();
+	});
+
+	forget.addEventListener("click", async () => {
+		forget.disabled = true;
+		try {
+			// Always a dry run first: the user sees what goes before anything is erased.
+			const plan = await memoryApi("/memory/forget", { id: line.id, n: line.n, dryRun: true });
+			const day = (at) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
+			const what = `Erase ${plan.messages} message${plan.messages === 1 ? "" : "s"} (${day(plan.first)} – ${day(plan.last)})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
+			const confirm = Object.assign(document.createElement("button"), { type: "button", className: "primary danger", textContent: "Forget it" });
+			const cancel = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Keep" });
+			cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
+			confirm.addEventListener("click", async () => {
+				confirm.disabled = true;
+				await memoryApi("/memory/forget", { id: line.id, n: line.n });
+				li.replaceChildren(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: "Forgetting. pi-term restarts for a moment once it is idle." }));
+			});
+			const box = document.createElement("div");
+			box.className = "memory-actions";
+			box.append(confirm, cancel);
+			li.append(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
+			actions.remove();
+		} catch (error) {
+			forget.textContent = `Failed: ${error.message ?? error}`;
+		}
+	});
+	return li;
+}
+
+memoryUi.open.addEventListener("click", () => {
+	memoryUi.dialog.showModal();
+	void loadMemory();
+});
+memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
+memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
+memoryUi.filter.addEventListener("input", renderMemory);
 
 /* ---------- Git bar ---------- */
 
@@ -773,7 +1031,11 @@ function renderGit({ machine, repos }) {
 				list.className = "git-files";
 				for (const change of repo.changes) {
 					const li = document.createElement("li");
-					li.append(span("code", change.code), span("file", change.path));
+					const open = Object.assign(document.createElement("button"), { type: "button", className: "git-file" });
+					open.title = `Show the diff of ${change.path}`;
+					open.append(span("code", change.code), span("file", change.path));
+					open.addEventListener("click", () => showDiff(repo.path, change.path));
+					li.append(open);
 					list.append(li);
 				}
 				if (repo.more) list.append(Object.assign(document.createElement("li"), { textContent: "… more not shown" }));
@@ -783,6 +1045,37 @@ function renderGit({ machine, repos }) {
 		}),
 	);
 }
+
+/* The diff view: one changed file's diff against HEAD, from the git bar. */
+const diffDialog = document.getElementById("diff");
+
+async function showDiff(repo, path) {
+	const title = diffDialog.querySelector(".diff-title");
+	const body = diffDialog.querySelector(".diff-body");
+	title.textContent = `${repo.split("/").at(-1)}/${path}`;
+	body.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Loading…" }));
+	diffDialog.showModal();
+	try {
+		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
+		const response = await fetch(`/git?${new URLSearchParams({ repo, path })}`, { headers });
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error ?? response.status);
+		const lines = result.diff.split("\n").map((line) => {
+			const kind = line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ") ? "meta" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+			return Object.assign(document.createElement("span"), { className: `diff-${kind}`, textContent: `${line}\n` });
+		});
+		const pre = document.createElement("pre");
+		pre.className = "diff-text";
+		pre.append(...lines);
+		body.replaceChildren(result.diff ? pre : Object.assign(document.createElement("p"), { textContent: "No changes against HEAD." }));
+		if (result.cut) body.append(Object.assign(document.createElement("p"), { textContent: "The diff is longer; this is its start." }));
+	} catch (error) {
+		body.replaceChildren(Object.assign(document.createElement("p"), { textContent: `Can't show this diff: ${error.message ?? error}` }));
+	}
+}
+
+diffDialog.querySelector(".diff-close").addEventListener("click", () => diffDialog.close());
+diffDialog.addEventListener("click", (event) => event.target === diffDialog && diffDialog.close());
 
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
 function refreshStatus() {
