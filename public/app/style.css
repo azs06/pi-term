@@ -17,6 +17,8 @@
 	--rule: var(--line);
 	--live: var(--sodium);
 	--danger: var(--brick);
+	/* Added lines in a diff: a green that sits with the warm graphite. */
+	--added: #8fbf7a;
 	--on-live: #1c1300;
 
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -35,6 +37,7 @@
 		--rule: #9db3c9;
 		--live: #a35f00;
 		--danger: #a83a26;
+		--added: #2f6f3a;
 		--on-live: #fff;
 		color-scheme: light;
 	}
@@ -268,7 +271,7 @@ body {
 	overflow-x: auto;
 }
 .diff-add {
-	color: #3f9a5a;
+	color: var(--added);
 }
 .diff-del {
 	color: var(--danger);
