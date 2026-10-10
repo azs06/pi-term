@@ -187,9 +187,24 @@ export function userText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+/** Photos in a user message, as data URLs. */
+export function userImages(message) {
+	if (!Array.isArray(message?.content)) return [];
+	return message.content.filter((b) => b.type === "image" && typeof b.data === "string").map((b) => `data:${b.mimeType};base64,${b.data}`);
+}
+
 /** Text of a tool result message. */
 export function toolResultText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+/** "12+4|talk: …" lines of the memory view (messages id..id+n-1 as one line) as {id, n, text}. */
+export function parseMemoryView(view) {
+	return (view ?? "")
+		.split("\n")
+		.map((line) => line.match(/^(\d+)\+(\d+)\|(.*)$/))
+		.filter(Boolean)
+		.map(([, id, n, text]) => ({ id: Number(id), n: Number(n), text }));
 }
 
 /**
@@ -203,7 +218,7 @@ export function transcript(state) {
 	const answering = { model: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
-		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message) });
+		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
@@ -256,9 +271,90 @@ export function toolSummary(name, args) {
 	return typeof first === "string" ? first : name;
 }
 
+const TOOL_PHRASES = [
+	[["bash"], (n) => `ran ${n} command${n === 1 ? "" : "s"}`],
+	[["read"], (n) => `read ${n} file${n === 1 ? "" : "s"}`],
+	[["write", "edit"], (n) => `edited ${n} file${n === 1 ? "" : "s"}`],
+	[["grep", "find", "ls"], (n) => `searched files ${n === 1 ? "once" : `${n} times`}`],
+	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`],
+	[["web_fetch"], (n) => `read ${n} web page${n === 1 ? "" : "s"}`],
+	[["helper"], (n) => `${n} helper${n === 1 ? "" : "s"}`],
+];
+
+/** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style. */
+export function toolGroupSummary(tools) {
+	const counts = new Map();
+	for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+	const parts = [];
+	for (const [names, phrase] of TOOL_PHRASES) {
+		const n = names.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0);
+		if (n > 0) parts.push(phrase(n));
+		for (const name of names) counts.delete(name);
+	}
+	for (const [name, n] of counts) parts.push(n === 1 ? `used ${name}` : `used ${name} ${n} times`);
+	const text = parts.join(", ");
+	const failed = tools.filter((t) => t.status === "done" && t.isError).length;
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}${failed ? ` · ${failed} failed` : ""}`;
+}
+
+/** Consecutive tool calls folded into one group item, so the chat reads as prose with one line per burst of work. */
+export function groupTools(items) {
+	const out = [];
+	for (const item of items) {
+		const last = out.at(-1);
+		if (item.kind === "tool" && last?.kind === "tools") last.tools.push(item);
+		else if (item.kind === "tool") out.push({ kind: "tools", id: `group:${item.id}`, tools: [item] });
+		else out.push(item);
+	}
+	for (const group of out) {
+		if (group.kind !== "tools") continue;
+		group.summary = toolGroupSummary(group.tools);
+		group.active = group.tools.some((t) => t.status !== "done");
+		group.failed = group.tools.some((t) => t.status === "done" && t.isError);
+	}
+	return out;
+}
+
 /** Total spend across models, in dollars. */
 export function totalCost(usage) {
 	let total = 0;
 	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
 	return total;
+}
+
+/**
+ * What the footer shows: this chat's spend so far, by model, and how big the last request's context was (its input
+ * plus cached tokens), which is what the next turn starts from.
+ */
+export function meter(state) {
+	const models = Object.entries(state.usage?.models ?? {})
+		.map(([key, u]) => ({ key, cost: u?.cost?.total ?? 0, input: (u?.input ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0), output: u?.output ?? 0 }))
+		.filter((m) => m.cost > 0 || m.input > 0)
+		.sort((a, b) => b.cost - a.cost);
+	let last;
+	for (let i = state.entries.length - 1; i >= 0 && last === undefined; i--) {
+		const entry = state.entries[i];
+		if (entry.kind === "pi.assistant" && entry.model?.[0]?.usage) last = entry.model[0];
+	}
+	const u = last?.usage;
+	return {
+		total: totalCost(state.usage),
+		models,
+		context: u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined,
+		lastCost: u?.cost?.total,
+		lastModel: last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined,
+	};
+}
+
+/** "$0.004", "$1.23". */
+export function money(dollars) {
+	if (!dollars) return "$0";
+	return dollars < 0.01 ? `$${dollars.toFixed(4).replace(/0+$/, "")}` : `$${dollars.toFixed(2)}`;
+}
+
+/** "980", "18.2k", "1.2M". */
+export function tokens(n) {
+	if (n < 1000) return String(n);
+	if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+	return `${(n / 1_000_000).toFixed(1)}M`;
 }

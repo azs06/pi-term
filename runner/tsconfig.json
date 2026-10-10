@@ -11,5 +11,5 @@
 		"skipLibCheck": true,
 		"types": ["node"]
 	},
-	"include": ["./**/*.ts", "../cli/**/*.ts", "../scripts/**/*.ts", "../src/runner/protocol.ts"]
+	"include": ["./**/*.ts", "../cli/**/*.ts", "../extensions/**/*.ts", "../scripts/**/*.ts", "../src/runner/protocol.ts"]
 }

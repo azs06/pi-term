@@ -94,3 +94,34 @@ export async function repoStatuses(
 	}
 	return repos;
 }
+
+/** The longest diff shown; longer ones are cut with a note. */
+export const MAX_DIFF_BYTES = 200_000;
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * One changed file's diff against HEAD (an untracked file shows as all added), read-only through the runner's shell.
+ * `repo` is the repo's path as the git bar shows it; `file` is relative to it. Undefined when it can't be read.
+ */
+export async function repoDiff(env: Pick<RemoteExecutionEnv, "exec">, repo: string, file: string, home: string | undefined): Promise<{ diff: string; cut: boolean } | undefined> {
+	if (file === "" || file.startsWith("/") || file.split("/").includes("..")) return undefined;
+	const cwd = home !== undefined && (repo === "~" || repo.startsWith("~/")) ? `${home}${repo.slice(1)}` : repo;
+	const f = quote(file);
+	const command = `if git ls-files --error-unmatch -- ${f} >/dev/null 2>&1; then git --no-optional-locks diff --no-color --no-ext-diff HEAD -- ${f}; else git --no-optional-locks diff --no-color --no-ext-diff --no-index -- /dev/null ${f}; fi | head -c ${MAX_DIFF_BYTES + 1}; true`;
+	let output = "";
+	const result = await env.exec(
+		command,
+		{
+			cwd,
+			timeout: 15,
+			onOutput: (text) => {
+				if (output.length <= MAX_DIFF_BYTES + 1) output += text;
+			},
+		},
+		BACKGROUND_CONTEXT,
+	);
+	if (!result.ok || result.value.exitCode !== 0) return undefined;
+	const cut = output.length > MAX_DIFF_BYTES;
+	return { diff: cut ? output.slice(0, MAX_DIFF_BYTES) : output, cut };
+}
