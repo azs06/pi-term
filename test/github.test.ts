@@ -1,8 +1,11 @@
 import { env, exports } from "cloudflare:workers";
+import { evictDurableObject } from "cloudflare:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import worker, { type Env } from "../src/index.ts";
+import type { Approval } from "../src/approvals/approvals.ts";
 import { GitHubApp } from "../src/github/app.ts";
 import { readWindow } from "../src/github/extension.ts";
 import { gitRoute, readCommands } from "../src/github/git-proxy.ts";
@@ -180,6 +183,82 @@ describe("git through the Worker", () => {
 		expect(new TextDecoder().decode(await response.arrayBuffer())).toContain("ng refs/heads/main pi-term pushes only branches named pi/<topic>");
 		// The token was made (the credential was good), but no git request went to GitHub.
 		expect(github.calls.every((call) => call.path.startsWith("/app/"))).toBe(true);
+	});
+
+	it("asks once per repository workflow review, persists user approval, and requires another review after changes", async () => {
+		const name = "git-ci-approval";
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		const token = await mintRunnerToken(stub);
+		const testEnv = { ...env, PI_TERM_TOKEN: "client-only", GITHUB_CI_REPOS: "" } as Env;
+		let sha = "1".repeat(40);
+		let apiStatus = 200;
+		const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const url = String(input);
+			if (url.startsWith("https://api.github.com/")) {
+				if (apiStatus !== 200) return new Response(null, { status: apiStatus });
+				if (url.includes("/actions/workflows")) return Response.json({ total_count: 1, workflows: [{ id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" }] });
+				return Response.json([{ path: ".github/workflows/test.yml", sha }]);
+			}
+			return new Response("push accepted");
+		});
+		const push = (repo = "me/ci", ref = "pi/fix") => worker.fetch(new Request(`https://agent/runner/github/${repo}.git/git-receive-pack?agent=${name}&runner=mac`, {
+			method: "POST", headers: { authorization: `Bearer ${token}` },
+			body: `${pkt(`${ZERO} ${SHA} refs/heads/${ref}\0report-status\n`)}0000PACK`,
+		}), testEnv);
+		const client = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://agent${path}${path.includes("?") ? "&" : "?"}agent=${name}`, {
+			...init, headers: { authorization: "Bearer client-only" },
+		}), testEnv);
+		const pending = async () => ((await (await client("/approvals")).json()) as { pending: Approval[] }).pending;
+		const decide = async (id: string, approve: boolean) => {
+			const response = await client(`/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ approve, repo: "me/other" }) });
+			await response.arrayBuffer(); // drain the DO request before testing eviction
+			return response;
+		};
+		try {
+			expect(await (await push()).text()).toContain("repository approval is required in the app");
+			const [review] = await pending();
+			expect(review.detail).toContain("CI can run agent-written code with repository tokens or secrets");
+			await (await push()).arrayBuffer();
+			expect(await pending()).toHaveLength(1);
+			const runnerDecision = await worker.fetch(new Request(`https://agent/approvals/${encodeURIComponent(review.id)}?agent=${name}`, {
+				method: "POST", headers: { authorization: `Bearer ${token}` }, body: '{"approve":true}',
+			}), testEnv);
+			expect(runnerDecision.status).toBe(401);
+			expect((await decide(review.id, true)).status).toBe(200);
+			await evictDurableObject(stub);
+			expect(await (await push()).text()).toBe("push accepted");
+			expect(await pending()).toEqual([]);
+			expect(await (await push("me/ci", "main")).text()).toContain("pushes only branches named pi/<topic>");
+			// The client's extra repo field cannot widen a stored approval's scope.
+			expect(await (await push("me/other")).text()).toContain("repository approval is required");
+			const [other] = await pending();
+			expect((await decide(other.id, false)).status).toBe(200);
+			expect(await (await push("me/other")).text()).toContain("repository approval is required");
+			expect(await pending()).toEqual([]);
+			sha = "2".repeat(40);
+			expect(await (await push()).text()).toContain("repository approval is required");
+			const [changed] = await pending();
+			sha = "3".repeat(40);
+			await (await push()).arrayBuffer();
+			expect((await decide(changed.id, true)).status).toBe(404);
+			const [latest] = await pending();
+			await decide(latest.id, true);
+			expect(await (await push()).text()).toBe("push accepted");
+			// Reverting to previously approved files asks again, rather than silently blocking on an old decision.
+			sha = "1".repeat(40);
+			expect(await (await push()).text()).toContain("repository approval is required");
+			const [reverted] = await pending();
+			await decide(reverted.id, true);
+			expect(await (await push()).text()).toBe("push accepted");
+			apiStatus = 503;
+			expect(await (await push()).text()).toContain("could not check");
+			expect(await pending()).toEqual([]);
+			apiStatus = 200;
+			expect((await client("/github-ci?repo=ME/CI", { method: "DELETE" })).status).toBe(200);
+			expect(await (await push()).text()).toContain("repository approval is required");
+		} finally {
+			fetcher.mockRestore();
+		}
 	});
 });
 

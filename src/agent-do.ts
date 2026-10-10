@@ -815,6 +815,15 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
+			if (url.pathname === "/github-ci") {
+				if (request.method === "GET") return Response.json({ repositories: this.approvals.ciRepositories() });
+				if (request.method === "DELETE") {
+					const repo = url.searchParams.get("repo");
+					if (!repo) return Response.json({ error: "repo is required (owner/name)" }, { status: 400 });
+					this.approvals.revokeCiRepository(repo);
+					return Response.json({ revoked: true });
+				}
+			}
 			if (request.method === "POST" && url.pathname.startsWith("/approvals/")) {
 				const body = (await request.json().catch(() => ({}))) as { approve?: unknown };
 				const decided = this.approvals.decide(decodeURIComponent(url.pathname.slice("/approvals/".length)), body.approve === true);
@@ -838,6 +847,12 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
+	}
+
+	/** The Worker checked the workflow fingerprint. A runner may ask, but only a client can decide the approval. */
+	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, fingerprint: string, detail: string): Promise<boolean> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return false;
+		return this.approvals.requestCiRepository(repo, fingerprint, detail);
 	}
 
 	/**

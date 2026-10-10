@@ -1,9 +1,33 @@
 import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { outwardCall } from "../src/approvals/approvals.ts";
+import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall } from "../src/approvals/approvals.ts";
+
+it("expires repository review buttons at the deadline, without expiring an approved grant", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-expiry"));
+	await runInDurableObject(stub, (_instance, state) => {
+		let now = 1000;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {} });
+		approvals.requestCiRepository("me/repo", "v1", "review");
+		const [first] = approvals.pending();
+		now += APPROVAL_TIMEOUT_MS - 1;
+		expect(approvals.decide(first.id, true)).toBe(true);
+		approvals.requestCiRepository("me/expired", "v1", "review");
+		const [expired] = approvals.pending();
+		now += APPROVAL_TIMEOUT_MS;
+		expect(approvals.pending()).toEqual([]);
+		expect(approvals.decide(expired.id, true)).toBe(false);
+		expect(approvals.requestCiRepository("me/expired", "v1", "review")).toBe(false);
+		expect(approvals.pending()).toHaveLength(1);
+		expect(approvals.pending()[0].id).not.toBe(expired.id);
+		now += 86_400_001;
+		approvals.prune();
+		expect(approvals.requestCiRepository("ME/REPO", "v1", "review")).toBe(true);
+	});
+});
 
 describe("which calls need approval", () => {
 	const bash = (command: string) => outwardCall({ name: "bash", arguments: { command } })?.what;

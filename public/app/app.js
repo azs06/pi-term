@@ -862,7 +862,7 @@ function renderApprovals() {
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
 			const card = document.createElement("article");
-			card.className = "approval";
+			card.className = approval.ci ? "approval approval-ci" : "approval";
 			const title = Object.assign(document.createElement("p"), { className: "approval-what", textContent: `Approve? ${approval.what}` });
 			const detail = Object.assign(document.createElement("pre"), { className: "approval-detail", textContent: approval.detail });
 			const decide = (approve) => async () => {
@@ -877,6 +877,13 @@ function renderApprovals() {
 			approve.addEventListener("click", decide(true));
 			const actions = document.createElement("div");
 			actions.className = "approval-actions";
+			if (approval.ci) {
+				const review = Object.assign(document.createElement("a"), {
+					textContent: "Review workflows", href: `https://github.com/${approval.ci.repo}/tree/HEAD/.github/workflows`,
+					target: "_blank", rel: "noopener noreferrer",
+				});
+				actions.append(review);
+			}
 			actions.append(deny, approve);
 			card.append(title, detail, actions);
 			return card;

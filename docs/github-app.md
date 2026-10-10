@@ -114,13 +114,18 @@ A workflow that runs on the agent's `pi/` branch or its pull request runs code t
 `package.json` scripts. If that workflow has a token that can write to the repo, or your secrets, the agent's code could
 push to your default branch from inside CI, past pi-term's check, or send the secrets elsewhere.
 
-So **the Worker refuses pushes to any repo with active workflows until you list it.** git shows
-`[remote rejected] … runs GitHub Actions; the user must check its CI …`. Repos without workflows need nothing: the App
-can't add one. A repo is safe to list when either:
+**The first push to an unreviewed repo with active workflows asks for a repository approval in the app.** The push is
+refused while you review; git says `repository approval is required in the app`. The card lists active workflows and
+links to their files. Approve or deny it with the existing buttons (and notifications). After approval, tell the agent
+to retry the push: the decision takes effect immediately, with no configuration edit or deployment. Repeated pushes
+share one pending card; a denial suppresses another request for the same workflow files for a day. Pending cards expire
+after 30 minutes, and a later push can ask again. Repos without active workflows need nothing: the App can't add one.
+A repo is safe to approve when either:
 
 - **no workflow runs on the agent's branches or pull requests.** Look at each workflow's `on:`. `push` limited to your
-  default branch or to tags, `release`, `schedule`, and `workflow_dispatch` all run code you merged, and the agent can't
-  trigger them (it can't push tags, make releases, or start runs). `pull_request`, `pull_request_target` that checks
+  default branch or to tags, `release`, `schedule`, and `workflow_dispatch` don't run on the agent's push or PR. The
+  self-deploy tool can request a manual deployment, but only after your approval and only for a commit on main.
+  `pull_request`, `pull_request_target` that checks
   out the PR's code, and `push` without a branch filter (or one that matches `pi/…`) run the agent's code. Or:
 - **those workflows run with a read-only token and no secrets.**
   - **Token:** repo → **Settings** → **Actions** → **General** → **Workflow permissions** must be **Read repository
@@ -132,13 +137,27 @@ can't add one. A repo is safe to list when either:
 With a write token, the agent's code could push to your default branch from inside CI. A ruleset protecting the
 default branch (below) would stop that, but rulesets need a public repo or GitHub Pro.
 
-Then list the repo in `wrangler.jsonc` under `vars`, comma-separated, and deploy:
+Repository approvals are stored in the agent's Durable Object, survive restarts, and cover only that repo and the
+reviewed workflow fingerprint (file SHAs and workflow IDs/states). A changed workflow needs another approval; a newer
+pending review replaces an older one. GitHub API failures or incomplete workflow lists block pushes without asking
+you to approve unchecked CI. Redirects to renamed/transferred repositories are checked too. Only client-authenticated
+requests can decide an approval: a runner can request one but cannot approve itself. `APPROVALS = "off"` disables
+per-action approvals, **not** this repository review.
+
+The fingerprint does **not** cover repository settings, token defaults, secrets, or external reusable workflow changes.
+Check again and revoke the grant if those change. `GET /github-ci` lists runtime grants;
+`DELETE /github-ci?repo=owner/name` revokes one (both use the normal client auth and optional `?agent=` selection).
+Revocation also clears that repo's pending/denied reviews so a later push can ask again. Ordinary per-push approvals
+still apply: repository approval authorizes the CI risk, not every outward action.
+
+Existing entries in `GITHUB_CI_REPOS` remain trusted for compatibility; they bypass fingerprint checks and are not
+runtime grants. To revoke those, remove the entry and deploy. **New repos do not need entries here**:
 
 ```jsonc
 "GITHUB_CI_REPOS": "azs06/staticly,azs06/my-pi"
 ```
 
-Check again before you add a workflow, or change one's triggers or permissions, in a listed repo.
+Check again before changing workflows, settings or secrets in a legacy-listed repo.
 
 ## Protect a repo with a ruleset
 

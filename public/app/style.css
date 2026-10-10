@@ -461,6 +461,14 @@ body > .scroller {
 	overflow-y: auto;
 	color: var(--muted);
 }
+.approval-ci .approval-detail {
+	max-height: none;
+}
+.approval-ci .approval-actions a {
+	align-self: center;
+	margin-right: auto;
+	color: var(--live);
+}
 .approval-actions {
 	display: flex;
 	justify-content: flex-end;

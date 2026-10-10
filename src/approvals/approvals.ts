@@ -14,6 +14,9 @@ import { type ConversationId, defineExtension, hook, section, ToolTask } from "@
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
 const PREFIX = "approval:";
+const CI_PREFIX = "github-ci-approved:";
+
+export type CiRepository = { readonly repo: string; readonly fingerprint: string; readonly at: number };
 
 export type Approval = {
 	readonly id: string;
@@ -21,6 +24,8 @@ export type Approval = {
 	readonly detail: string;
 	readonly conversationId: string;
 	readonly at: number;
+	/** Server-owned scope: approving display text alone never grants repository access. */
+	readonly ci?: { readonly repo: string; readonly fingerprint: string };
 	readonly decision?: "approved" | "denied";
 	readonly decidedAt?: number;
 };
@@ -94,16 +99,53 @@ export class Approvals {
 
 	pending(): Approval[] {
 		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
-			.filter((a) => a.decision === undefined)
+			.filter((a) => a.decision === undefined && (a.ci === undefined || this.now() < a.at + APPROVAL_TIMEOUT_MS))
 			.sort((a, b) => a.at - b.at);
+	}
+
+	/** Refuse this push and ask once; the user can approve in the existing UI, then the agent retries. */
+	requestCiRepository(repo: string, fingerprint: string, detail: string): boolean {
+		repo = repo.toLowerCase();
+		if (this.deps.kv.get<CiRepository>(CI_PREFIX + repo)?.fingerprint === fingerprint) return true;
+		this.prune();
+		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
+			if (approval.ci?.repo !== repo) continue;
+			if (approval.ci.fingerprint === fingerprint && (approval.decision === "denied" || (approval.decision === undefined && this.now() < approval.at + APPROVAL_TIMEOUT_MS))) return false;
+			// A newer workflow review replaces an old pending card; its stale button cannot grant access.
+			if (approval.decision === undefined) this.deps.kv.delete(key);
+		}
+		const record: Approval = {
+			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail,
+			conversationId: "root", at: this.now(), ci: { repo, fingerprint },
+		};
+		this.deps.kv.put(PREFIX + record.id, record);
+		this.deps.announce(this.pending(), record);
+		return false;
+	}
+
+	ciRepositories(): CiRepository[] {
+		return Array.from(this.deps.kv.list<CiRepository>({ prefix: CI_PREFIX }), ([, grant]) => grant);
+	}
+
+	revokeCiRepository(repo: string): void {
+		repo = repo.toLowerCase();
+		this.deps.kv.delete(CI_PREFIX + repo);
+		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
+			if (approval.ci?.repo === repo) this.deps.kv.delete(key);
+		}
+		this.deps.announce(this.pending());
 	}
 
 	/** The user's answer; false when there is no such pending approval. */
 	decide(id: string, approve: boolean): boolean {
 		const found = this.deps.kv.get<Approval>(PREFIX + id);
 		if (found === undefined || found.decision !== undefined) return false;
+		if (found.ci !== undefined && this.now() >= found.at + APPROVAL_TIMEOUT_MS) return false;
 		const decision = approve ? "approved" : "denied";
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
+		if (approve && found.ci !== undefined) {
+			this.deps.kv.put(CI_PREFIX + found.ci.repo, { ...found.ci, at: this.now() } satisfies CiRepository);
+		}
 		for (const wake of this.waiters.get(id) ?? []) wake(decision);
 		this.waiters.delete(id);
 		this.deps.announce(this.pending());

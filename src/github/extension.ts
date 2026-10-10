@@ -42,7 +42,7 @@ const ApiParameters = Type.Object({
 export const GITHUB_TEXT = [
 	"GitHub: you work on GitHub as the user's pi-term GitHub App. git in your shell reaches github.com through pi-term, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
 	"You may push only branches named pi/<topic>; a push to any other branch (the default branch, the user's branches, tags) is refused. To change a repo: work on a pi/ branch, commit, push it, and open a pull request with github_pr for the user to review and merge.",
-	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to a repo with GitHub Actions is refused until the user has checked its CI (the error says so): tell them, don't work around it.",
+	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered for those workflow files; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
 	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
 ].join("\n");
 

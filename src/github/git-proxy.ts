@@ -106,17 +106,44 @@ export function rejectedPush(commands: readonly RefUpdate[], capabilities: reado
  * Why a push to this repo must wait for the user, or undefined. A workflow that runs on the agent's branch could run
  * code the agent wrote (a test, a build script) with the workflow's token and secrets, and push to the default branch
  * from there, past this proxy. So a repo with active workflows takes pushes only once the user has checked its CI and
- * listed it (GITHUB_CI_REPOS; docs/github-app.md). A repo without workflows stays safe: the App cannot add one.
+ * approved it in the app (or listed it in the legacy GITHUB_CI_REPOS). A repo without workflows needs no approval.
  */
-export async function ciRefusal(route: GitRoute, token: string, checked: ReadonlySet<string>, fetcher: typeof fetch = fetch): Promise<string | undefined> {
-	if (checked.has(`${route.owner}/${route.repo}`.toLowerCase())) return undefined;
+export async function ciRefusal(
+	route: GitRoute, token: string, checked: ReadonlySet<string>, fetcher: typeof fetch = fetch,
+	approveCi?: (repo: string, fingerprint: string, detail: string) => Promise<boolean>,
+): Promise<string | undefined> {
+	const repo = `${route.owner}/${route.repo}`.toLowerCase();
+	if (checked.has(repo)) return undefined;
+	const headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" };
 	const response = await fetcher(`https://api.github.com/repos/${route.owner}/${route.repo}/actions/workflows?per_page=100`, {
-		headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" },
+		headers,
 	});
 	if (response.status === 404) return undefined; // no such repo for the App: GitHub refuses the push itself
 	if (!response.ok) return `pi-term could not check ${route.owner}/${route.repo}'s GitHub Actions (HTTP ${response.status}); the App needs Actions read access`;
-	const { workflows = [] } = (await response.json()) as { workflows?: { state: string }[] };
+	const { workflows = [], total_count = workflows.length } = (await response.json()) as { workflows?: { id: number; name: string; path: string; state: string }[]; total_count?: number };
+	if (total_count > workflows.length) return `pi-term could not check all of ${repo}'s GitHub Actions; the workflow list is incomplete`;
 	if (!workflows.some((workflow) => workflow.state === "active")) return undefined;
+	if (approveCi !== undefined) {
+		// File SHAs catch edits to triggers, permissions and code; IDs/states also catch enabling an existing workflow.
+		const filesResponse = await fetcher(`https://api.github.com/repos/${route.owner}/${route.repo}/contents/.github/workflows`, { headers });
+		if (!filesResponse.ok) return `pi-term could not read ${repo}'s workflow files (HTTP ${filesResponse.status}); no repository approval was requested`;
+		const files = (await filesResponse.json()) as { path: string; sha: string }[];
+		if (!Array.isArray(files) || files.length >= 1000) return `pi-term could not read all of ${repo}'s workflow files; no repository approval was requested`;
+		const review = JSON.stringify({
+			files: files.map(({ path, sha }) => [path, sha]).sort(),
+			workflows: workflows.map(({ id, path, state }) => [id, path, state]).sort(),
+		});
+		const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review)));
+		const fingerprint = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+		const detail = [
+			"CI can run agent-written code with repository tokens or secrets. Review before approving.",
+			`Active workflows: ${workflows.filter((w) => w.state === "active").map((w) => w.name).join(", ")}`,
+			"Approve only if CI does not run on pi/ branches/PRs, or uses a read-only token and no secrets.",
+			"Allows future pi/ pushes with these workflow files. Workflow changes ask again. Settings and secrets are not checked; revoke if those change.",
+		].join("\n");
+		if (await approveCi(repo, fingerprint, detail)) return undefined;
+		return `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. After the user approves, retry the push; no configuration edit or deploy is needed. If denied, do not work around it`;
+	}
 	return `pi-term: ${route.owner}/${route.repo} runs GitHub Actions; the user must check its CI and list the repo in GITHUB_CI_REPOS (docs/github-app.md) first`;
 }
 
@@ -153,6 +180,8 @@ export async function proxyGit(
 	fetcher: typeof fetch = fetch,
 	/** Repos (owner/name, lowercase) whose CI the user checked, so pushes may go to them even with workflows. */
 	checkedCi: ReadonlySet<string> = new Set(),
+	/** Request a durable user approval, or accept an existing grant for these exact workflow files. */
+	approveCi?: (repo: string, fingerprint: string, detail: string) => Promise<boolean>,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const service = url.searchParams.get("service");
@@ -171,6 +200,7 @@ export async function proxyGit(
 
 	// Held in memory, not streamed: a redirect must be able to send it again.
 	let body: Uint8Array<ArrayBuffer> | null = null;
+	let push: { commands: RefUpdate[]; capabilities: string[] } | undefined;
 	if (route.path === "git-receive-pack") {
 		if (request.headers.get("content-encoding")) return textError(415, "pi-term: compressed pushes are not supported");
 		const bytes = await readAll(request.body, MAX_PUSH_BYTES);
@@ -183,11 +213,7 @@ export async function proxyGit(
 			}
 			return rejectedPush(parsed.commands, parsed.capabilities);
 		}
-		const ci = await ciRefusal(route, token, checkedCi, fetcher);
-		if (ci !== undefined) {
-			if (!parsed.capabilities.includes("report-status") && !parsed.capabilities.includes("report-status-v2")) return textError(403, ci);
-			return rejectedPush(parsed.commands, parsed.capabilities, () => ci);
-		}
+		push = parsed;
 		body = bytes;
 	} else if (route.path === "git-upload-pack") {
 		// git compresses larger fetch requests; they are passed on plain, so nothing depends on how the runtime treats
@@ -202,6 +228,14 @@ export async function proxyGit(
 	let target = route;
 	let response: Response;
 	for (let hops = 0; ; hops++) {
+		// Check each destination, including renames/transfers, and preserve git's useful rejection message.
+		if (push !== undefined) {
+			const ci = await ciRefusal(target, token, checkedCi, fetcher, approveCi);
+			if (ci !== undefined) {
+				if (!push.capabilities.includes("report-status") && !push.capabilities.includes("report-status-v2")) return textError(403, ci);
+				return rejectedPush(push.commands, push.capabilities, () => ci);
+			}
+		}
 		const upstream = new URL(`https://github.com/${target.owner}/${target.repo}.git/${target.path}`);
 		if (service !== null) upstream.searchParams.set("service", service);
 		response = await fetcher(upstream, { method: request.method, headers, body, redirect: "manual" });
