@@ -166,6 +166,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `POST/GET/DELETE /runner-tokens` | Mint, list, or revoke runner credentials. |
 | `GET /whoami` | Who the request authenticated as. |
 
+## From the pi coding agent
+
+`extensions/pi/pi-term.ts` links a local pi session with the always-on agent. Install: `ln -s ~/code/temp/pi-term/extensions/pi/pi-term.ts ~/.pi/agent/extensions/pi-term.ts`. Then in pi: `/pt send <message>` asks pi-term; `/pt note <text>` saves to `notes/inbox.md`; `/pt handoff [goal]` writes a handoff note from the session (you edit it first) and hands it to pi-term to carry on, from your phone for instance, and to remember; `/pt pull [n]` brings pi-term's last n memory lines into the session. Auth is the `pt` CLI's.
+
 ## Develop
 
 ```bash
