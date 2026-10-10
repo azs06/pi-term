@@ -148,6 +148,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
+| `GET /git?repo=<repo>&path=<file>` | That file's diff against HEAD (an untracked file as all added), up to 200 KB, read-only: `{diff, cut}`. The git bar opens it when a changed file is tapped. |
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |

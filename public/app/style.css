@@ -17,6 +17,8 @@
 	--rule: var(--line);
 	--live: var(--sodium);
 	--danger: var(--brick);
+	/* Added lines in a diff: a green that sits with the warm graphite. */
+	--added: #8fbf7a;
 	--on-live: #1c1300;
 
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -35,6 +37,7 @@
 		--rule: #9db3c9;
 		--live: #a35f00;
 		--danger: #a83a26;
+		--added: #2f6f3a;
 		--on-live: #fff;
 		color-scheme: light;
 	}
@@ -246,6 +249,65 @@ body > .scroller {
 
 .git-dirty {
 	color: var(--text);
+}
+
+/* The diff view: a changed file's diff, opened from the git bar. */
+.git-file {
+	display: flex;
+	gap: 8px;
+	width: 100%;
+	text-align: left;
+	background: none;
+	border: 0;
+	padding: 2px 0;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.diff {
+	width: min(900px, 100vw);
+	max-width: 100vw;
+	height: min(92dvh, 1000px);
+	max-height: 100dvh;
+	margin: auto auto 0;
+	padding: 14px var(--gutter) calc(18px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--rule);
+	border-radius: 18px 18px 0 0;
+	overflow: auto;
+}
+.diff::backdrop {
+	background: rgb(0 0 0 / 0.55);
+}
+.diff header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+}
+.diff h2 {
+	margin: 0;
+	font: 500 13px var(--mono);
+	overflow-wrap: anywhere;
+}
+.diff-text {
+	font: 12px/1.45 var(--mono);
+	white-space: pre;
+	overflow-x: auto;
+}
+.diff-add {
+	color: var(--added);
+}
+.diff-del {
+	color: var(--danger);
+}
+.diff-hunk {
+	color: var(--live);
+}
+.diff-meta {
+	color: var(--muted);
 }
 
 .git-files {

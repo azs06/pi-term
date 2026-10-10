@@ -36,6 +36,7 @@ import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, p
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
@@ -623,6 +624,13 @@ export class AgentDO extends DurableObject<Env> {
 				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
 				if (runnerId === undefined || hello === undefined) return Response.json({ machine: null, repos: [] });
 				const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
+				// With repo and path: that file's diff, for the git bar's diff view.
+				const repo = url.searchParams.get("repo");
+				const file = url.searchParams.get("path");
+				if (repo !== null && file !== null) {
+					const diff = await repoDiff(env, repo, file, hello.home);
+					return diff === undefined ? Response.json({ error: "can't read that diff" }, { status: 404 }) : Response.json(diff);
+				}
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
 				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos });
 			}
