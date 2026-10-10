@@ -845,6 +845,8 @@ body[data-mac="offline"] .log::before {
 	padding: 0 0 0 12px;
 	border-left: 1px solid var(--rule);
 	display: grid;
+	/* An auto column grows to the longest nowrap command and scrolls the whole transcript sideways. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 6px;
 }
 
