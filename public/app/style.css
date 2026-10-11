@@ -170,22 +170,28 @@ body {
 	flex: none;
 	white-space: nowrap;
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	gap: 8px;
 	font-family: var(--mono);
 	font-variation-settings: "wdth" 75;
 }
 
-.pi {
-	font-size: 26px;
-	font-weight: 300;
-	line-height: 1;
+.logo {
+	width: 28px;
+	height: 28px;
+	border-radius: 7px;
 }
 
 .name {
-	font-size: 13px;
-	letter-spacing: 0.08em;
+	font-size: 16px;
+	font-weight: 400;
+	letter-spacing: 0.02em;
 	color: var(--muted);
+}
+
+.name b {
+	font-weight: 700;
+	color: var(--text);
 }
 
 /*
