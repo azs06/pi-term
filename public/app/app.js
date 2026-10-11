@@ -1205,32 +1205,71 @@ function renderMemory() {
 	memoryUi.lines.replaceChildren(...shown.map(memoryRow));
 }
 
+const CHECK = "M4.5 10.5l3.5 3.5 7.5-8";
+const CROSS = "M5.5 5.5l9 9M14.5 5.5l-9 9";
+
+/** A small square button holding one icon, named for screen readers and on hover. */
+function memoryIcon(label, path, className = "") {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: `memory-icon ${className}`.trim(), title: label });
+	button.setAttribute("aria-label", label);
+	button.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${path}" /></svg>`;
+	return button;
+}
+
 function memoryRow(line) {
 	const li = document.createElement("li");
 	const text = Object.assign(document.createElement("p"), { textContent: line.text });
-	const meta = Object.assign(document.createElement("small"), { textContent: line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}` });
-	const fix = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Correct" });
-	const forget = Object.assign(document.createElement("button"), { type: "button", className: "ghost danger", textContent: "Forget" });
+	const metaText = line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}`;
+	const meta = () => Object.assign(document.createElement("small"), { textContent: metaText });
+	const fix = Object.assign(document.createElement("button"), { type: "button", textContent: "Correct" });
+	const forget = Object.assign(document.createElement("button"), { type: "button", className: "danger", textContent: "Forget" });
 	const actions = document.createElement("div");
 	actions.className = "memory-actions";
-	actions.append(meta, fix, forget);
+	actions.append(meta(), fix, forget);
 	li.append(text, actions);
+
+	/** Swaps the row's buttons for a cross and a check, keeping the message id where it was. */
+	function confirmRow(checkLabel, checkClass, onCheck) {
+		const note = meta();
+		const cancel = memoryIcon("Cancel", CROSS);
+		const check = memoryIcon(checkLabel, CHECK, checkClass);
+		cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
+		check.addEventListener("click", async () => {
+			check.disabled = cancel.disabled = true;
+			try {
+				await onCheck();
+			} catch (error) {
+				note.textContent = `Failed: ${error.message ?? error}`;
+				note.className = "memory-error";
+				check.disabled = cancel.disabled = false;
+			}
+		});
+		const box = document.createElement("div");
+		box.className = "memory-actions";
+		box.append(note, cancel, check);
+		return box;
+	}
 
 	fix.addEventListener("click", () => {
 		const area = Object.assign(document.createElement("textarea"), { rows: 3, value: line.text.replace(/^\w+: /, "") });
 		area.setAttribute("aria-label", "Corrected summary");
-		const save = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Save correction" });
-		save.addEventListener("click", async () => {
-			save.disabled = true;
-			try {
-				await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
-				await loadMemory();
-			} catch (error) {
-				save.textContent = `Failed: ${error.message ?? error}`;
-				save.disabled = false;
+		const box = confirmRow("Save correction", "", async () => {
+			await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
+			await loadMemory();
+		});
+		// Esc puts the row back rather than closing the panel; Cmd/Ctrl+Enter saves.
+		area.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				li.replaceWith(memoryRow(line));
+			} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+				event.preventDefault();
+				box.lastElementChild.click();
 			}
 		});
-		li.replaceChildren(area, save);
+		li.className = "editing";
+		li.replaceChildren(area, box);
 		area.focus();
 	});
 
@@ -1241,19 +1280,13 @@ function memoryRow(line) {
 			const plan = await memoryApi("/memory/forget", { id: line.id, n: line.n, dryRun: true });
 			const day = (at) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
 			const what = `Erase ${plan.messages} message${plan.messages === 1 ? "" : "s"} (${day(plan.first)} – ${day(plan.last)})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
-			const confirm = Object.assign(document.createElement("button"), { type: "button", className: "primary danger", textContent: "Forget it" });
-			const cancel = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Keep" });
-			cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
-			confirm.addEventListener("click", async () => {
-				confirm.disabled = true;
+			const box = confirmRow("Forget it", "danger", async () => {
 				await memoryApi("/memory/forget", { id: line.id, n: line.n });
 				li.replaceChildren(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: "Forgetting. pi-term restarts for a moment once it is idle." }));
 			});
-			const box = document.createElement("div");
-			box.className = "memory-actions";
-			box.append(confirm, cancel);
-			li.append(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
-			actions.remove();
+			li.replaceChildren(text, Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
+			// Focus lands on the cross, never on the erase.
+			box.children[1].focus();
 		} catch (error) {
 			forget.textContent = `Failed: ${error.message ?? error}`;
 		}

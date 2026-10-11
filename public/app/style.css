@@ -1331,13 +1331,27 @@ button:disabled {
 .memory-lines li > .sheet-note {
 	padding: 0;
 }
+.memory-lines li.editing {
+	gap: 4px;
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
 .memory-lines textarea {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	resize: vertical;
+	margin: 0;
 	font: 14px/1.4 var(--body);
 	color: var(--text);
-	background: transparent;
+	background: var(--bg);
 	border: 1px solid var(--rule);
 	border-radius: 6px;
 	padding: 6px 8px;
+}
+/* The composer's focus: the border lights up, no ring standing off it. */
+.memory-lines textarea:focus-visible {
+	outline: none;
+	border-color: var(--live);
 }
 .memory-actions {
 	display: flex;
@@ -1368,18 +1382,22 @@ button:disabled {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-.memory-lines li > button {
-	justify-self: start;
+/* A cross and a check in place of the text buttons while a row is being corrected or forgotten. */
+.memory-lines button.memory-icon {
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+}
+.memory-error {
+	flex: 1;
+	min-width: 8ch;
+	font: 11px var(--mono);
+	color: var(--danger);
 }
 .memory-lines button.danger {
 	color: var(--danger);
-}
-.memory-lines button.primary {
-	color: var(--bg);
-	background: var(--text);
-}
-.memory-lines button.primary.danger {
-	background: var(--danger);
 }
 button.danger {
 	color: var(--danger);
