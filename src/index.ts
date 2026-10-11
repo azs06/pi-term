@@ -4,7 +4,8 @@ import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
-import { gitRoute, proxyGit } from "./github/git-proxy.ts";
+import type { CiRepository } from "./approvals/approvals.ts";
+import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 
@@ -45,7 +46,7 @@ export interface Env {
 	GITHUB_APP_PRIVATE_KEY?: string;
 	/** The secret GitHub signs the App's webhook deliveries with; unset, the webhook route refuses them. */
 	GITHUB_WEBHOOK_SECRET?: string;
-	/** Repos (owner/name, comma-separated) with GitHub Actions whose CI the user checked; others with workflows take no pushes. */
+	/** Legacy pre-approved CI repos (owner/name, comma-separated); new repos use persistent user approval in the app. */
 	GITHUB_CI_REPOS?: string;
 	/** The user's Telegram bot (BotFather token), their own chat's id, and the secret Telegram sends with each update. */
 	TELEGRAM_BOT_TOKEN?: string;
@@ -63,8 +64,11 @@ export interface Env {
 	JOBS_DAILY_CAP_USD?: string;
 }
 
-/** What the Worker asks of the AgentDO for git traffic: the App's token, for a runner presenting its own credential. */
-type GitHubLender = { githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> };
+/** Git traffic may request a repository approval, never decide it; both RPCs verify the runner's credential. */
+type GitHubLender = {
+	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }>;
+	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
+};
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
@@ -77,7 +81,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/push", "/reminders", "/capture", "/capture/voice", "/approvals"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/push", "/reminders", "/capture", "/capture/voice", "/approvals"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -94,11 +98,15 @@ export default {
 			const route = gitRoute(url.pathname.slice("/runner/github/".length));
 			if (route === undefined) return new Response("pi-term: not a GitHub repository path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+			const runnerId = url.searchParams.get("runner") ?? "";
 			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as GitHubLender;
-			const lent = await stub.githubToken(url.searchParams.get("runner") ?? "", runnerToken ?? "");
+			const lent = await stub.githubToken(runnerId, runnerToken ?? "");
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
-			return proxyGit(request, route, lent.token, fetch, checkedCi);
+			// The grants came with the token, so a push to an approved repo needs no second call to the AgentDO.
+			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
+			return proxyGit(request, route, lent.token, fetch, checkedCi, async (repo, review) =>
+				covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review));
 		}
 
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.

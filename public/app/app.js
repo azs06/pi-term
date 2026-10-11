@@ -852,36 +852,88 @@ function renderComposer() {
 
 /* Outward actions the agent wants to take, waiting for the user's OK (src/approvals/). */
 let approvalsSignature = "";
+// Kept across renders, so a card someone is reading keeps its open details and its deadline when another arrives.
+const approvalCards = new Map();
+const dismissedApprovals = new Set();
 
 function renderApprovals() {
-	const pending = state.approvals ?? [];
+	const pending = (state.approvals ?? []).filter((a) => !dismissedApprovals.has(a.id));
 	const signature = pending.map((a) => a.id).join();
 	if (signature === approvalsSignature) return;
 	approvalsSignature = signature;
+	for (const id of approvalCards.keys()) if (!pending.some((a) => a.id === id)) approvalCards.delete(id);
 	els.approvals.hidden = pending.length === 0;
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
-			const card = document.createElement("article");
-			card.className = "approval";
-			const title = Object.assign(document.createElement("p"), { className: "approval-what", textContent: `Approve? ${approval.what}` });
-			const detail = Object.assign(document.createElement("pre"), { className: "approval-detail", textContent: approval.detail });
-			const decide = (approve) => async () => {
-				for (const button of card.querySelectorAll("button")) button.disabled = true;
-				const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
-				const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve }) }).catch(() => undefined);
-				if (!response?.ok) for (const button of card.querySelectorAll("button")) button.disabled = false;
-			};
-			const deny = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Deny" });
-			const approve = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Approve" });
-			deny.addEventListener("click", decide(false));
-			approve.addEventListener("click", decide(true));
-			const actions = document.createElement("div");
-			actions.className = "approval-actions";
-			actions.append(deny, approve);
-			card.append(title, detail, actions);
-			return card;
+			if (!approvalCards.has(approval.id)) approvalCards.set(approval.id, approvalCard(approval));
+			return approvalCards.get(approval.id);
 		}),
 	);
+}
+
+function approvalCard(approval) {
+	const ci = approval.ci;
+	const card = document.createElement("article");
+	card.className = ci ? "approval approval-ci" : "approval";
+	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : `Approve? ${approval.what}`);
+	const body = [];
+	if (ci) {
+		// The risk and how long the answer lasts stay in view; only the inventory folds away.
+		body.push(
+			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets. Allow only if CI does not run on pi/ branches and PRs, or uses a read-only token and no secrets."),
+			el("p", "approval-note approval-muted", "This lasts until the workflow files change, then you are asked again. Repository settings and secrets are not checked: revoke if those change. Deny hides this request for a day."),
+		);
+		// Each link opens the workflow files at a commit that has them, the version the approval covers.
+		const links = ci.links ?? [{ label: "default branch", url: `https://github.com/${ci.repo}/tree/HEAD/.github/workflows` }];
+		const review = el("p", "approval-links", "Review workflows: ");
+		links.forEach(({ label, url }, i) => {
+			if (i > 0) review.append(" · ");
+			review.append(Object.assign(el("a", "", label), { href: url, target: "_blank", rel: "noopener noreferrer" }));
+		});
+		body.push(review);
+		const details = document.createElement("details");
+		const inventory = ci.versions
+			? [`Active: ${ci.active.join(", ")}`, `Workflow files on branches and tags:`, ...ci.versions.map((line) => `- ${line}`)].join("\n")
+			: approval.detail;
+		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
+		body.push(details);
+	} else {
+		body.push(el("pre", "approval-detail", approval.detail));
+	}
+	const deny = el("button", "ghost", "Deny");
+	const approve = el("button", "primary", ci ? "Allow pushes" : "Approve");
+	for (const button of [deny, approve]) button.type = "button";
+	const actions = el("div", "approval-actions");
+	actions.append(deny, approve);
+	// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
+	const gone = () => {
+		if (card.classList.contains("approval-gone")) return;
+		card.classList.add("approval-gone");
+		title.textContent = ci ? `The request to push to ${ci.repo} expired. Ask the agent to push again.` : "No longer waiting for an answer.";
+		for (const node of body) node.remove();
+		const dismiss = el("button", "ghost", "Dismiss");
+		dismiss.type = "button";
+		dismiss.addEventListener("click", () => {
+			dismissedApprovals.add(approval.id);
+			renderApprovals();
+		});
+		actions.replaceChildren(dismiss);
+	};
+	const decide = (yes) => async () => {
+		for (const button of [deny, approve]) button.disabled = true;
+		const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes }) }).catch(() => undefined);
+		if (response?.status === 404) gone();
+		else if (!response?.ok) for (const button of [deny, approve]) button.disabled = false;
+	};
+	deny.addEventListener("click", decide(false));
+	approve.addEventListener("click", decide(true));
+	card.append(title, ...body, actions);
+	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
+	// server refuses a late answer and the card turns into this notice then).
+	if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - approval.at));
+	return card;
 }
 
 function renderNotices() {

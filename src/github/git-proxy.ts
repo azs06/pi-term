@@ -102,22 +102,161 @@ export function rejectedPush(commands: readonly RefUpdate[], capabilities: reado
 	return new Response(body, { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
 }
 
+/** The answer to a repository approval request (src/approvals/). */
+export type CiRequest = "granted" | "requested" | "pending" | "denied";
+
+/**
+ * What the user reviews before the agent may push to a repo with active workflows: the workflow list, and every version
+ * of `.github/workflows` on its branches and tags. The App cannot change workflow files, so a pushed commit carries one
+ * of those versions, and so does a pull request's base; a grant covers exactly the versions it was given.
+ */
+export type CiReview = {
+	/** SHA-256 of the workflows' IDs, paths and states: enabling one changes it. */
+	readonly workflows: string;
+	/** Tree IDs of `.github/workflows`, sorted and distinct; "" stands for refs without the folder. */
+	readonly trees: readonly string[];
+	/** The whole review as text, for notifications. */
+	readonly detail: string;
+	/** The active workflows, by name; and one line per version of the folder (with the refs that have it). The app shows these. */
+	readonly active: readonly string[];
+	readonly versions: readonly string[];
+	/** Where to read each version on github.com. */
+	readonly links: readonly { readonly label: string; readonly url: string }[];
+};
+
+/** Whether a stored grant covers this review: the same workflows, and no folder version it was not given. */
+export function covers(grant: { readonly workflows?: string; readonly trees?: readonly string[] } | undefined, review: Pick<CiReview, "workflows" | "trees">): boolean {
+	const trees = grant?.trees;
+	return grant?.workflows === review.workflows && Array.isArray(trees) && review.trees.every((tree) => trees.includes(tree));
+}
+
+/** Pages of 100 branches, and of 100 tags, read before giving up on a repo. */
+const MAX_REF_PAGES = 10;
+
+const WORKFLOW_FOLDERS = `query($owner: String!, $name: String!, $heads: String, $tags: String, $moreHeads: Boolean!, $moreTags: Boolean!) {
+	repository(owner: $owner, name: $name) {
+		heads: refs(refPrefix: "refs/heads/", first: 100, after: $heads) @include(if: $moreHeads) { ...Refs }
+		tags: refs(refPrefix: "refs/tags/", first: 100, after: $tags) @include(if: $moreTags) { ...Refs }
+	}
+}
+fragment Refs on RefConnection { pageInfo { hasNextPage endCursor } nodes { name target { ...Folder ... on Tag { target { ...Folder } } } } }
+fragment Folder on Commit { oid file(path: ".github/workflows") { oid } }`;
+
+type Folder = { readonly oid?: string; readonly file?: { readonly oid: string } | null };
+type RefPage = { readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }; readonly nodes: readonly { readonly name: string; readonly target: Folder & { readonly target?: Folder } }[] };
+
+/** Each version of `.github/workflows` on the repo's branches and tags ("" for none): the refs that have it, and a commit to read it at. */
+async function workflowFolders(owner: string, name: string, headers: Record<string, string>, fetcher: typeof fetch): Promise<Map<string, { refs: string[]; commit: string }> | string> {
+	const folders = new Map<string, { refs: string[]; commit: string }>();
+	const after = { heads: null as string | null, tags: null as string | null };
+	const more = { heads: true, tags: true };
+	for (let page = 0; more.heads || more.tags; page++) {
+		if (page === MAX_REF_PAGES) return `it has more than ${MAX_REF_PAGES * 100} branches or tags`;
+		const variables = { owner, name, heads: after.heads, tags: after.tags, moreHeads: more.heads, moreTags: more.tags };
+		const response = await fetcher("https://api.github.com/graphql", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ query: WORKFLOW_FOLDERS, variables }) });
+		if (!response.ok) return `HTTP ${response.status}`;
+		const { data, errors = [] } = (await response.json()) as { data?: { repository?: { heads?: RefPage; tags?: RefPage } | null }; errors?: { type?: string; message?: string; path?: unknown[] }[] };
+		// A ref without the folder comes back as an error on its `file`; any other error is a failure.
+		const failure = errors.find((error) => !(error.type === "NOT_FOUND" && error.path?.at(-1) === "file"));
+		if (failure !== undefined) return failure.message ?? "GraphQL error";
+		for (const kind of ["heads", "tags"] as const) {
+			if (!more[kind]) continue;
+			const refs = data?.repository?.[kind];
+			if (refs === undefined) return "GitHub did not list its branches and tags";
+			for (const { name: ref, target } of refs.nodes) {
+				// A tag of a tag, tree or blob names no commit of its own to read; a branch always does.
+				const commit = target.oid !== undefined ? target : target.target;
+				if (commit?.oid === undefined) continue;
+				const tree = commit.file?.oid ?? "";
+				const folder = folders.get(tree) ?? { refs: [], commit: commit.oid };
+				folder.refs.push(ref);
+				folders.set(tree, folder);
+			}
+			more[kind] = refs.pageInfo.hasNextPage;
+			after[kind] = refs.pageInfo.endCursor;
+		}
+	}
+	return folders;
+}
+
+async function sha256(text: string): Promise<string> {
+	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+	return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** What git shows the agent while a repo waits for the user, by the approval's state. */
+const CI_REFUSALS: Record<Exclude<CiRequest, "granted">, (repo: string) => string> = {
+	requested: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. A request is waiting there now: tell the user, and retry the push after they approve. No configuration edit or deploy is needed`,
+	pending: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. The request is already waiting there; retry the push after the user approves it`,
+	denied: (repo) => `pi-term: the user denied agent pushes to ${repo} with its current workflows. Do not retry or work around it; ask the user what they want instead (they can clear the denial: DELETE /github-ci?repo=${repo})`,
+};
+
 /**
  * Why a push to this repo must wait for the user, or undefined. A workflow that runs on the agent's branch could run
  * code the agent wrote (a test, a build script) with the workflow's token and secrets, and push to the default branch
  * from there, past this proxy. So a repo with active workflows takes pushes only once the user has checked its CI and
- * listed it (GITHUB_CI_REPOS; docs/github-app.md). A repo without workflows stays safe: the App cannot add one.
+ * approved it in the app (or listed it in the legacy GITHUB_CI_REPOS). A repo without workflows needs no approval.
+ * `cleared` holds the repos already passed (the legacy list, then this request's checks), so a redirect is checked once.
  */
-export async function ciRefusal(route: GitRoute, token: string, checked: ReadonlySet<string>, fetcher: typeof fetch = fetch): Promise<string | undefined> {
-	if (checked.has(`${route.owner}/${route.repo}`.toLowerCase())) return undefined;
-	const response = await fetcher(`https://api.github.com/repos/${route.owner}/${route.repo}/actions/workflows?per_page=100`, {
-		headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" },
-	});
-	if (response.status === 404) return undefined; // no such repo for the App: GitHub refuses the push itself
-	if (!response.ok) return `pi-term could not check ${route.owner}/${route.repo}'s GitHub Actions (HTTP ${response.status}); the App needs Actions read access`;
-	const { workflows = [] } = (await response.json()) as { workflows?: { state: string }[] };
-	if (!workflows.some((workflow) => workflow.state === "active")) return undefined;
-	return `pi-term: ${route.owner}/${route.repo} runs GitHub Actions; the user must check its CI and list the repo in GITHUB_CI_REPOS (docs/github-app.md) first`;
+export async function ciRefusal(
+	route: GitRoute, token: string, cleared: Set<string>, fetcher: typeof fetch = fetch,
+	approveCi?: (repo: string, review: CiReview) => Promise<CiRequest>,
+): Promise<string | undefined> {
+	let [owner, name] = [route.owner, route.repo];
+	let repo = `${owner}/${name}`.toLowerCase();
+	if (cleared.has(repo)) return undefined;
+	const headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" };
+	try {
+		const response = await fetcher(`https://api.github.com/repos/${owner}/${name}/actions/workflows?per_page=100`, { headers });
+		if (response.status === 404) return undefined; // no such repo for the App: GitHub refuses the push itself
+		if (!response.ok) return `pi-term could not check ${repo}'s GitHub Actions (HTTP ${response.status}); the App needs Actions read access`;
+		const { workflows = [], total_count = workflows.length } = (await response.json()) as { workflows?: { id: number; name: string; path: string; state: string }[]; total_count?: number };
+		// A renamed or transferred repo: approvals belong to its current name, which the redirected push reaches.
+		if (response.redirected) {
+			const current = await fetcher(`https://api.github.com/repos/${owner}/${name}`, { headers });
+			if (!current.ok) return `pi-term could not find ${repo}'s current name (HTTP ${current.status})`;
+			[owner, name] = ((await current.json()) as { full_name: string }).full_name.split("/");
+			repo = `${owner}/${name}`.toLowerCase();
+			if (cleared.has(repo)) return undefined;
+		}
+		if (total_count > workflows.length) return `pi-term could not check all of ${repo}'s GitHub Actions; the workflow list is incomplete`;
+		const active = workflows.filter((workflow) => workflow.state === "active");
+		if (active.length === 0) {
+			cleared.add(repo);
+			return undefined;
+		}
+		if (approveCi === undefined) return `pi-term: ${repo} runs GitHub Actions; the user must check its CI and list the repo in GITHUB_CI_REPOS (docs/github-app.md) first`;
+		const folders = await workflowFolders(owner, name, headers, fetcher);
+		if (typeof folders === "string") return `pi-term could not read ${repo}'s workflow files (${folders}); no repository approval was requested`;
+		const versions = [...folders].sort(([, a], [, b]) => b.refs.length - a.refs.length);
+		const listed = versions.slice(0, 10).map(([tree, { refs }]) => `${tree === "" ? "no workflow files" : tree.slice(0, 7)} on ${refs.slice(0, 3).join(", ")}${refs.length > 3 ? ` and ${refs.length - 3} more` : ""}`);
+		if (versions.length > listed.length) listed.push(`and ${versions.length - listed.length} more`);
+		// Dependabot, Pages and CodeQL default setup run without a file in the repo.
+		const names = active.map((w) => (w.path.startsWith("dynamic/") ? `${w.name} (GitHub-managed)` : w.name));
+		const links = versions.filter(([tree]) => tree !== "").slice(0, 5)
+			.map(([, { refs, commit }]) => ({ label: refs[0], url: `https://github.com/${owner}/${name}/tree/${commit}/.github/workflows` }));
+		const review: CiReview = {
+			workflows: await sha256(JSON.stringify(workflows.map(({ id, path, state }) => [id, path, state]).sort())),
+			trees: [...folders.keys()].sort(),
+			detail: [
+				"CI can run agent-written code with repository tokens or secrets. Review before approving.",
+				`Active workflows: ${names.join(", ")}`,
+				`Workflow files on branches and tags (${versions.length} version${versions.length === 1 ? "" : "s"}):`,
+				...listed.map((line) => `- ${line}`),
+				"Approve only if CI does not run on pi/ branches/PRs, or uses a read-only token and no secrets.",
+				"Allows future pi/ pushes while every branch and tag has one of these versions. A new version asks again. Settings and secrets are not checked; revoke if those change.",
+			].join("\n"),
+			active: names,
+			versions: listed,
+			links: links.length > 0 ? links : [{ label: "Actions page", url: `https://github.com/${owner}/${name}/actions` }],
+		};
+		const answer = await approveCi(repo, review);
+		if (answer !== "granted") return CI_REFUSALS[answer](repo);
+		cleared.add(repo);
+		return undefined;
+	} catch (error) {
+		return `pi-term could not check ${repo}'s GitHub Actions or request an approval (${error instanceof Error ? error.message : String(error)}); retry the push`;
+	}
 }
 
 /** Plain-text errors: git prints them as "remote: …" for the first request of a fetch or push. */
@@ -153,6 +292,8 @@ export async function proxyGit(
 	fetcher: typeof fetch = fetch,
 	/** Repos (owner/name, lowercase) whose CI the user checked, so pushes may go to them even with workflows. */
 	checkedCi: ReadonlySet<string> = new Set(),
+	/** Request a durable user approval, or accept an existing grant covering these workflow versions. */
+	approveCi?: (repo: string, review: CiReview) => Promise<CiRequest>,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const service = url.searchParams.get("service");
@@ -171,6 +312,7 @@ export async function proxyGit(
 
 	// Held in memory, not streamed: a redirect must be able to send it again.
 	let body: Uint8Array<ArrayBuffer> | null = null;
+	let push: { commands: RefUpdate[]; capabilities: string[] } | undefined;
 	if (route.path === "git-receive-pack") {
 		if (request.headers.get("content-encoding")) return textError(415, "pi-term: compressed pushes are not supported");
 		const bytes = await readAll(request.body, MAX_PUSH_BYTES);
@@ -183,11 +325,7 @@ export async function proxyGit(
 			}
 			return rejectedPush(parsed.commands, parsed.capabilities);
 		}
-		const ci = await ciRefusal(route, token, checkedCi, fetcher);
-		if (ci !== undefined) {
-			if (!parsed.capabilities.includes("report-status") && !parsed.capabilities.includes("report-status-v2")) return textError(403, ci);
-			return rejectedPush(parsed.commands, parsed.capabilities, () => ci);
-		}
+		push = parsed;
 		body = bytes;
 	} else if (route.path === "git-upload-pack") {
 		// git compresses larger fetch requests; they are passed on plain, so nothing depends on how the runtime treats
@@ -201,7 +339,16 @@ export async function proxyGit(
 
 	let target = route;
 	let response: Response;
+	const cleared = new Set(checkedCi);
 	for (let hops = 0; ; hops++) {
+		// Check each destination, including renames/transfers, and preserve git's useful rejection message.
+		if (push !== undefined) {
+			const ci = await ciRefusal(target, token, cleared, fetcher, approveCi);
+			if (ci !== undefined) {
+				if (!push.capabilities.includes("report-status") && !push.capabilities.includes("report-status-v2")) return textError(403, ci);
+				return rejectedPush(push.commands, push.capabilities, () => ci);
+			}
+		}
 		const upstream = new URL(`https://github.com/${target.owner}/${target.repo}.git/${target.path}`);
 		if (service !== null) upstream.searchParams.set("service", service);
 		response = await fetcher(upstream, { method: request.method, headers, body, redirect: "manual" });

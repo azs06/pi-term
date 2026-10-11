@@ -32,7 +32,8 @@
 		"JOBS_DAILY_CAP_USD": "0.25",
 		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
 		"APPS_URL": "https://pi-term-apps.atik-aiub.workers.dev",
-		// Repos with GitHub Actions whose CI you checked (owner/name, comma-separated): only these take the agent's pushes.
+		// Legacy pre-approved CI repos (owner/name, comma-separated). New repos use persistent approval in the app,
+		// with no config edit or deploy; these existing entries remain trusted without checking their workflow files.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
 		// agent's branches or PRs (main-branch deploys, releases, manual runs); the last four do, with a read-only token
 		// and no secrets. Not listed: 11ty-starter-kit and frappe_docker (their PR workflows get a write token).

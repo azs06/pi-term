@@ -48,6 +48,7 @@ import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { githubExtension } from "./github/extension.ts";
+import type { CiRequest, CiReview } from "./github/git-proxy.ts";
 import { helpersExtension } from "./helpers/extension.ts";
 import { BackgroundHelpers } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
@@ -60,7 +61,7 @@ import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtensi
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
-import { Approvals } from "./approvals/approvals.ts";
+import { Approvals, type CiRepository } from "./approvals/approvals.ts";
 import { type McpServerConfig, parseServers } from "./mcp/client.ts";
 import { mcpExtension, mcpReadOnly } from "./mcp/extension.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
@@ -815,6 +816,15 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
+			if (url.pathname === "/github-ci") {
+				if (request.method === "GET") return Response.json({ repositories: this.approvals.ciRepositories() });
+				if (request.method === "DELETE") {
+					const repo = url.searchParams.get("repo");
+					if (!repo) return Response.json({ error: "repo is required (owner/name)" }, { status: 400 });
+					this.approvals.revokeCiRepository(repo);
+					return Response.json({ revoked: true });
+				}
+			}
 			if (request.method === "POST" && url.pathname.startsWith("/approvals/")) {
 				const body = (await request.json().catch(() => ({}))) as { approve?: unknown };
 				const decided = this.approvals.decide(decodeURIComponent(url.pathname.slice("/approvals/".length)), body.approve === true);
@@ -830,14 +840,20 @@ export class AgentDO extends DurableObject<Env> {
 	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
 	 * runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
-			return { token: await this.github.installationToken() };
+			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
+	}
+
+	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */
+	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
+		return this.approvals.requestCiRepository(repo, review);
 	}
 
 	/**

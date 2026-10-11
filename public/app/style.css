@@ -435,6 +435,9 @@ body > .scroller {
 	display: grid;
 	gap: 8px;
 	padding: 8px var(--gutter) 0;
+	/* Several cards, or a long one with the keyboard up, scroll here instead of covering the conversation. */
+	max-height: 50dvh;
+	overflow-y: auto;
 	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
 	width: 100%;
 	margin: 0 auto;
@@ -461,10 +464,43 @@ body > .scroller {
 	overflow-y: auto;
 	color: var(--muted);
 }
+.approval-note {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.45;
+}
+.approval-muted {
+	color: var(--muted);
+	font-size: 13px;
+}
+.approval-links {
+	margin: 0;
+	font-size: 14px;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.approval-links a {
+	color: var(--live);
+}
+.approval-ci summary {
+	color: var(--muted);
+	font-size: 13px;
+	cursor: pointer;
+}
+.approval-ci .approval-detail {
+	margin-top: 6px;
+	max-height: 12em;
+}
 .approval-actions {
 	display: flex;
 	justify-content: flex-end;
 	gap: 8px;
+}
+.approval-gone {
+	border-color: var(--rule);
+}
+.approval-gone .approval-what {
+	font-weight: 400;
 }
 
 .notices {
