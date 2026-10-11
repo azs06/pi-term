@@ -38,7 +38,8 @@ import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { appsExtension } from "./apps/extension.ts";
-import { artifactsExtension } from "./artifacts/repos.ts";
+import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
+import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { screenshotExtension } from "./screenshot.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -282,10 +283,10 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 		async credentials() {
 			let repo: ArtifactsRepo;
 			try {
-				repo = await artifacts.get("notes");
+				repo = await artifacts.get(NOTES_REPO);
 			} catch {
-				await artifacts.create("notes", { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
-				repo = await artifacts.get("notes");
+				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
+				repo = await artifacts.get(NOTES_REPO);
 			}
 			const { remote } = await repo.info();
 			const token = await repo.createToken("write", NOTES_TOKEN_TTL_S);
@@ -546,7 +547,8 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
-					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS)]),
+					// Reads only: a helper keeps nothing, and it never creates or deletes the user's repos.
+					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false })]),
 					instructions,
 					...(withMachine ? [machine] : []),
 					// A helper's outward actions wait for the user too.
@@ -564,7 +566,8 @@ export class AgentDO extends DurableObject<Env> {
 				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
-				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS)]),
+				// Creating and deleting repos only with approvals on: without them they would run unasked.
+				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),
@@ -853,6 +856,13 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
+	}
+
+	/** A runner's git request to one of the agent's Artifacts repos (src/artifacts/git-proxy.ts): its remote and a token. */
+	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
+		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
+		return lendArtifactsRemote(this.env.ARTIFACTS, repo, scope);
 	}
 
 	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */

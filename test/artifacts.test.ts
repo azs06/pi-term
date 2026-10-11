@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { artifactsExtension, CLONE_TOKEN_TTL_S, DEFAULT_BRANCH } from "../src/artifacts/repos.ts";
+import { artifactsExtension, DEFAULT_BRANCH } from "../src/artifacts/repos.ts";
 
 /**
  * A fake Artifacts namespace: the parts of the binding the tool uses, over an in-memory tree, so the read paths,
@@ -7,7 +7,19 @@ import { artifactsExtension, CLONE_TOKEN_TTL_S, DEFAULT_BRANCH } from "../src/ar
  */
 
 type File = { path: string; body: string };
-type Repo = { name: string; description: string | null; branch: string; files: Map<string, string>; commits: { hash: string; message: string; author: string; at: number }[]; tokens: string[] };
+type Commit = { hash: string; message: string; author: string; at: number };
+type Repo = {
+	name: string;
+	description: string | null;
+	branch: string;
+	files: Map<string, string>;
+	commits: Commit[];
+	tokens: string[];
+	/** Other branches, each with its own history and files. */
+	branches: Map<string, { commits: Commit[]; files: Map<string, string> }>;
+	/** The refs readFile was asked for. */
+	reads: string[];
+};
 
 function artifactsError(code: string): Error {
 	const error = new Error(`${code} from the binding`);
@@ -48,7 +60,10 @@ function fakeArtifacts() {
 		},
 		async log(opts: { ref?: string; limit?: number } = {}) {
 			const limit = opts.limit ?? 50;
-			return repo.commits.slice(0, limit).map((c) => ({
+			const ref = opts.ref ?? repo.branch;
+			const other = repo.branches.get(ref);
+			if (other === undefined && ref !== repo.branch && !repo.commits.some((c) => c.hash === ref)) throw artifactsError("NOT_FOUND");
+			return (other?.commits ?? repo.commits).slice(0, limit).map((c) => ({
 				hash: c.hash,
 				treeHash: `${c.hash}-tree`,
 				message: c.message,
@@ -74,8 +89,10 @@ function fakeArtifacts() {
 			}
 			return [...seen].map(([name, type]) => ({ name, mode: type === "tree" ? "40000" : "100644", hash: `${dir}${name}-obj`, type }));
 		},
-		async readFile({ path }: { ref: string; path: string }) {
-			const body = repo.files.get(path);
+		async readFile({ ref, path }: { ref: string; path: string }) {
+			repo.reads.push(ref);
+			const other = [...repo.branches.values()].find((branch) => branch.commits.some((c) => c.hash === ref));
+			const body = (other?.files ?? repo.files).get(path);
 			if (body === undefined) return null;
 			return new Blob([body], { type: "text/plain; charset=utf-8" });
 		},
@@ -96,7 +113,7 @@ function fakeArtifacts() {
 		},
 		async create(name: string, opts: { description?: string; setDefaultBranch?: string } = {}) {
 			if (repos.has(name)) throw artifactsError("ALREADY_EXISTS");
-			repos.set(name, { name, description: opts.description ?? null, branch: opts.setDefaultBranch ?? "main", files: new Map(), commits: [], tokens: [] });
+			repos.set(name, { name, description: opts.description ?? null, branch: opts.setDefaultBranch ?? "main", files: new Map(), commits: [], tokens: [], branches: new Map(), reads: [] });
 			return { id: `id-${name}`, name, description: opts.description ?? null, defaultBranch: opts.setDefaultBranch ?? "main", remote: `https://acct.artifacts.cloudflare.net/git/pi-term/${name}.git`, token: "art_v2_creation_secret" };
 		},
 		async get(name: string) {
@@ -112,7 +129,7 @@ function fakeArtifacts() {
 	return {
 		namespace,
 		seed(name: string, files: Record<string, string>, description = "a repo") {
-			const repo: Repo = { name, description, branch: DEFAULT_BRANCH, files: new Map(), commits: [], tokens: [] };
+			const repo: Repo = { name, description, branch: DEFAULT_BRANCH, files: new Map(), commits: [], tokens: [], branches: new Map(), reads: [] };
 			for (const [path, body] of Object.entries(files)) add(repo, path, body);
 			if (Object.keys(files).length) commit(repo, "first commit");
 			repos.set(name, repo);
@@ -125,21 +142,25 @@ function fakeArtifacts() {
 
 type ToolResult = { content: { text: string }[]; isError?: boolean };
 
-const run = (binding: ReturnType<typeof fakeArtifacts>["namespace"], args: object): Promise<ToolResult> => {
-	const tool = artifactsExtension(binding as unknown as Artifacts).tools![0] as unknown as { execute: (args: object, api: object) => Promise<ToolResult> };
+const run = (binding: ReturnType<typeof fakeArtifacts>["namespace"], args: object, writes = true): Promise<ToolResult> => {
+	const tool = artifactsExtension(binding as unknown as Artifacts, { writes }).tools![0] as unknown as { execute: (args: object, api: object) => Promise<ToolResult> };
 	return tool.execute(args, { conversationId: "root" });
 };
 
 const body = async (result: ToolResult) => result.content[0]!.text;
 
-it("lists no repos, then creates one and reports its remote", async () => {
+it("lists no repos, then creates one and gives its clone URL, never the real remote or a token", async () => {
 	const fake = fakeArtifacts();
 	expect(await body(await run(fake.namespace, { action: "list" }))).toContain("No repos yet");
 
 	const created = await body(await run(fake.namespace, { action: "create", name: "web-scrape", description: "page dumps" }));
 	expect(created).toContain("Created web-scrape");
-	expect(created).toContain("git/pi-term/web-scrape.git");
+	expect(created).toContain("git clone https://artifacts.pi-term/web-scrape.git");
+	expect(created).not.toContain("artifacts.cloudflare.net");
 	expect(created).not.toContain("art_v2_creation_secret");
+	const info = await body(await run(fake.namespace, { action: "info", name: "web-scrape" }));
+	expect(info).toContain("Clone: git clone https://artifacts.pi-term/web-scrape.git");
+	expect(info).not.toContain("artifacts.cloudflare.net");
 
 	const listed = await body(await run(fake.namespace, { action: "list" }));
 	expect(listed).toContain("web-scrape — page dumps");
@@ -161,8 +182,7 @@ it("reads a file at the default branch, tied to the commit", async () => {
 	const result = await body(await run(fake.namespace, { action: "read", name: "dumps", path: "index.md" }));
 	expect(result).toContain("dumps/index.md");
 	expect(result).toContain("# Hello");
-	expect(result).toContain("on main at aaaaaaa"); // seeded commit hash
-	expect(result).toContain("first commit");
+	expect(result).toContain("at main (aaaaaaa, first commit)"); // seeded commit hash
 });
 
 it("browses the root and a subdirectory, and reads a nested file", async () => {
@@ -185,22 +205,82 @@ it("lists commits newest first and reports an empty repo", async () => {
 	const fake = fakeArtifacts();
 	fake.seed("log", { "a.md": "x" });
 	const log = await body(await run(fake.namespace, { action: "log", name: "log" }));
-	expect(log).toContain("1 commits");
+	expect(log).toContain("1 commit on main");
 	expect(log).toContain("Md. Atiquzzaman Soikat");
 
 	await run(fake.namespace, { action: "create", name: "empty" });
 	const empty = await run(fake.namespace, { action: "log", name: "empty" });
-	expect(await body(empty)).toContain("No commits");
+	expect(await body(empty)).toContain("No commits on main yet");
+	expect(empty.isError).toBeUndefined();
+	// A count is a whole number of at least one.
+	expect(await body(await run(fake.namespace, { action: "log", name: "log", limit: 0 }))).toContain("1 commit on main");
 });
 
-it("mints a short-lived write token without ever printing a stray one into a listing", async () => {
+it("has no way to hand out a token", async () => {
 	const fake = fakeArtifacts();
 	fake.seed("secrets", { "notes.md": "hi" });
-	const result = await body(await run(fake.namespace, { action: "token", name: "secrets" }));
-	expect(result).toContain(`Bearer art_v2_secrets_secret`);
-	expect(result).toContain("http.extraHeader");
-	expect(result).toContain("secret");
-	expect(fake.tokenDetail).toEqual([{ scope: "write", ttl: CLONE_TOKEN_TTL_S }]);
+	const result = await run(fake.namespace, { action: "token", name: "secrets" });
+	expect(await body(result)).toContain("unknown action token");
+	expect(result.isError).toBe(true);
+	expect(fake.tokenDetail).toEqual([]);
+	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: true }).tools![0] as unknown as { description: string };
+	expect(tool.description).not.toMatch(/extraHeader|Bearer/i);
+});
+
+it("keeps the notes repo out of the agent's hands, but readable", async () => {
+	const fake = fakeArtifacts();
+	fake.seed("notes", { "inbox.md": "- milk" });
+	const gone = await run(fake.namespace, { action: "delete", name: "notes" });
+	expect(await body(gone)).toContain("not the agent's to delete");
+	expect(gone.isError).toBe(true);
+	expect(fake.repos.has("notes")).toBe(true);
+	expect(await body(await run(fake.namespace, { action: "create", name: "notes" }))).toContain("not the agent's to create");
+	expect(await body(await run(fake.namespace, { action: "read", name: "notes", path: "inbox.md" }))).toContain("- milk");
+});
+
+it("only reads when writes are off (no approvals, or a helper)", async () => {
+	const fake = fakeArtifacts();
+	fake.seed("keep", { "a.md": "x" });
+	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: false }).tools![0] as unknown as { description: string; parameters: { properties: { action: { anyOf: { const: string }[] } } } };
+	expect(tool.parameters.properties.action.anyOf.map((a) => a.const)).toEqual(["list", "info", "tree", "read", "log"]);
+	expect(tool.description).not.toContain("create and delete");
+	for (const action of ["create", "delete"]) {
+		const refused = await run(fake.namespace, { action, name: "keep" }, false);
+		expect(await body(refused)).toContain("only reads are");
+		expect(refused.isError).toBe(true);
+	}
+	expect(fake.repos.has("keep")).toBe(true);
+	expect(await body(await run(fake.namespace, { action: "read", name: "keep", path: "a.md" }, false))).toContain("x");
+});
+
+it("reads a file at the ref asked for, labelled with that ref's commit", async () => {
+	const fake = fakeArtifacts();
+	const repo = fake.seed("multi", { "a.md": "on main" });
+	repo.branches.set("feature", { commits: [{ hash: "f".repeat(40), message: "feature work", author: "t", at: 1_700_000_100 }], files: new Map([["a.md", "on feature"]]) });
+	const result = await body(await run(fake.namespace, { action: "read", name: "multi", path: "a.md", ref: "feature" }));
+	expect(result).toContain("on feature");
+	expect(result).toContain("at feature (fffffff, feature work)");
+	expect(result).not.toContain("main");
+	// The file is read at the commit the label names, not at a branch that may move in between.
+	expect(repo.reads.at(-1)).toBe("f".repeat(40));
+	const log = await body(await run(fake.namespace, { action: "log", name: "multi", ref: "feature" }));
+	expect(log).toContain("on feature");
+	expect(log).toContain("feature work");
+});
+
+it("tells a missing ref from a missing repo", async () => {
+	const fake = fakeArtifacts();
+	fake.seed("p", { "a.txt": "x" });
+	const missing = await run(fake.namespace, { action: "read", name: "p", path: "a.txt", ref: "nope" });
+	expect(await body(missing)).toBe("Nothing at nope:a.txt in p.");
+	expect(missing.isError).toBe(true);
+});
+
+it("reads text with terminal colours, and refuses binary", async () => {
+	const fake = fakeArtifacts();
+	fake.seed("logs", { "run.log": "\u001b[31mred\u001b[0m line\n", "blob.bin": "\u0000\u0001\u0002" });
+	expect(await body(await run(fake.namespace, { action: "read", name: "logs", path: "run.log" }))).toContain("red");
+	expect(await body(await run(fake.namespace, { action: "read", name: "logs", path: "blob.bin" }))).toContain("is not text");
 });
 
 it("maps the binding's errors to plain words: no such repo, and a gone one", async () => {

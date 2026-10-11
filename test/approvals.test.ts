@@ -74,7 +74,6 @@ describe("which calls need approval", () => {
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });
-		expect(outwardCall({ name: "artifact", arguments: { action: "token", name: "dumps" } as never })).toEqual({ what: "Mint an artifact clone credential", detail: "dumps" });
 	});
 	it("lets every artifact read through", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();

@@ -3,9 +3,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { Readable } from "node:stream";
 
 /**
- * The agent's way to GitHub: a forwarder on 127.0.0.1 that git in the agent's shell is pointed at (by `gitConfigEnv`),
- * which passes each request to the Worker with this runner's credential. The Worker adds the GitHub App's token and
- * decides what may be pushed, so neither the agent nor this machine ever holds a GitHub credential.
+ * The agent's way to GitHub and to its Artifacts repos: a forwarder on 127.0.0.1 that git in the agent's shell is
+ * pointed at (by `gitConfigEnv`), which passes each request to the Worker with this runner's credential. The Worker
+ * adds the GitHub App's token (or a token for the Artifacts repo) and decides what may be pushed, so neither the agent
+ * nor this machine ever holds either credential.
  *
  * Other local processes could reach the port, so every request must carry a random path prefix that only the agent's
  * environment knows. What the prefix grants is only what the Worker allows the agent anyway.
@@ -78,7 +79,8 @@ export class GitProxy {
 			response.writeHead(404).end();
 			return;
 		}
-		const target = new URL(`${this.baseUrl}/runner/github/${rest.join("/")}`);
+		// `_artifacts/` can't be a GitHub owner (they never start with an underscore): the agent's Artifacts repos.
+		const target = rest[0] === ARTIFACTS_SEGMENT ? new URL(`${this.baseUrl}/runner/artifacts/${rest.slice(1).join("/")}`) : new URL(`${this.baseUrl}/runner/github/${rest.join("/")}`);
 		for (const [key, value] of url.searchParams) target.searchParams.append(key, value);
 		target.searchParams.set("agent", this.identify.agent);
 		target.searchParams.set("runner", this.identify.runner);
@@ -114,7 +116,7 @@ export class GitProxy {
 			if (abort.signal.aborted) return;
 			this.log(`git proxy: ${error instanceof Error ? error.message : String(error)}`);
 			if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-			response.end("pi-term: could not reach the pi-term Worker for GitHub\n");
+			response.end("pi-term: could not reach the pi-term Worker for git\n");
 		}
 	}
 }
@@ -125,12 +127,27 @@ function sameSecret(given: string, secret: string): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** The path segment under the forwarder's prefix that stands for the agent's Artifacts repos. */
+const ARTIFACTS_SEGMENT = "_artifacts";
+/** The host the agent clones its Artifacts repos from (src/artifacts/repos.ts `ARTIFACTS_GIT_BASE`); it exists only here. */
+export const ARTIFACTS_GIT_BASE = "https://artifacts.pi-term/";
+
 /**
  * Environment for the agent's commands that sends git's GitHub traffic (https, and ssh-style URLs too: the agent has no
- * SSH key) through `base`. These apply over any git config, so they win over the user's own URL rewrites.
+ * SSH key) and its Artifacts repos' traffic through `base`. These apply over any git config, so they win over the
+ * user's own URL rewrites.
  */
 export function gitConfigEnv(base: string): Record<string, string> {
-	const entries = [`url.${base}.insteadOf`, "https://github.com/", `url.${base}.insteadOf`, "git@github.com:", `url.${base}.insteadOf`, "ssh://git@github.com/"];
+	const entries = [
+		`url.${base}.insteadOf`,
+		"https://github.com/",
+		`url.${base}.insteadOf`,
+		"git@github.com:",
+		`url.${base}.insteadOf`,
+		"ssh://git@github.com/",
+		`url.${base}${ARTIFACTS_SEGMENT}/.insteadOf`,
+		ARTIFACTS_GIT_BASE,
+	];
 	const env: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length / 2) };
 	for (let i = 0; i < entries.length / 2; i++) {
 		env[`GIT_CONFIG_KEY_${i}`] = entries[2 * i];

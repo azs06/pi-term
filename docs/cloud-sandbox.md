@@ -89,11 +89,16 @@ Notes are one Artifacts repo; the same namespace holds the agent's own repos thr
 (`src/artifacts/repos.ts`), so a project or a long task keeps its files where a restarted cloud machine cannot lose
 them (`~/cloud` is kept as a tarball, but only from its last save) and where they can be read with every machine
 asleep. Reads (`list`, `info`, `tree`, `read`, `log`) are answered by the binding in the Worker, so they need no
-machine at all; `create`, `delete`, and `token` round it out. Writes are ordinary git pushes: `token` mints a
-short-lived write credential for the machine the agent is on, and git takes it through `http.extraHeader`, the same
-rule the notes sync follows (never a URL, a file, or a credential store). Repo names are checked here before the
-binding sees them, the namespace stays the one pi-term already holds, and a minted token is a secret the agent is
-told not to echo.
+machine at all; `create` and `delete` round it out, behind an approval (and absent when approvals are off).
+
+Writes are ordinary git, and no credential is ever handed to the model. The agent clones and pushes
+`https://artifacts.pi-term/<repo>.git`; that host exists only in the agent's shell, where the runner's git forwarder
+(`runner/git-proxy.ts`, the one GitHub traffic already goes through) sends it to the Worker's `/runner/artifacts/`.
+There the AgentDO checks the runner's credential and mints a token for that one request (`src/artifacts/git-proxy.ts`:
+five minutes; write scope only for a push, read otherwise), and the Worker passes the request on to the repo's real
+remote. A token that lived in the chat would have reached the model provider, memory, the approval card for the push,
+and its push and Telegram notifications; this way it stays in the Worker. A runner older than this doesn't know the
+host, so git says it can't resolve it. The `notes` repo is not reachable this way: the runner's notes sync owns it.
 
 ## Spike
 
@@ -143,7 +148,8 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 - **Phase 2 is built.** Notes sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
   same code. The AgentDO only hands out credentials (an hour-long Artifacts write token, and the user's git identity
-  from the Mac's hello) and, after a push, asks the other connected machine to pull.  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
+  from the Mac's hello) and, after a push, asks the other connected machine to pull.
+  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
     `/var/lib/pi-term/notes.git` in the container), not `~/notes/.git`: the agent can write `~/notes`, and a hook or
     config it planted there would run with the runner's rights (root, in the container). Hooks are off regardless.
   - The token reaches git only through its environment (`GIT_CONFIG_*`), never arguments (other users can read those)
