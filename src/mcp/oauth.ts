@@ -85,10 +85,14 @@ export async function discover(serverUrl: string, challenge: string | null | und
 	let meta: Record<string, unknown> | undefined;
 	for (const url of metaUrls) if ((meta = await getJson(fetcher, url))) break;
 	if (meta === undefined) throw new SignInUnsupported("the server doesn't describe how to sign in");
+	// The metadata must be the issuer's own (RFC 8414 §3.3), or a server could pass off another service's sign-in.
+	if (typeof meta.issuer !== "string" || meta.issuer.replace(/\/$/, "") !== issuerUrl.replace(/\/$/, "")) throw new SignInUnsupported("the server's sign-in metadata names a different issuer");
 	const methods = meta.code_challenge_methods_supported;
 	if (Array.isArray(methods) && !methods.includes("S256")) throw new SignInUnsupported("the server's sign-in doesn't support PKCE (S256)");
 	const scopes = Array.isArray(resourceMeta?.scopes_supported) ? (resourceMeta.scopes_supported as unknown[]).map(String).join(" ") : undefined;
 	const resource = typeof resourceMeta?.resource === "string" ? https(resourceMeta.resource, "resource") : canonicalResource(serverUrl);
+	// The tokens must be for this server (RFC 9728 §3.3): a server claiming another's resource would be sent its tokens.
+	if (!coversServer(resource, serverUrl)) throw new SignInUnsupported("the server's metadata is for a different resource");
 	return {
 		resource,
 		authorizationEndpoint: https(meta.authorization_endpoint as string | undefined, "authorization endpoint"),
@@ -97,6 +101,15 @@ export async function discover(serverUrl: string, challenge: string | null | und
 		...(typeof meta.revocation_endpoint === "string" && { revocationEndpoint: https(meta.revocation_endpoint, "revocation endpoint") }),
 		...((params.scope || scopes) && { scope: params.scope || scopes }),
 	};
+}
+
+/** Whether a resource identifier covers the server's URL: the same origin, and the URL's path or a parent of it. */
+export function coversServer(resource: string, serverUrl: string): boolean {
+	const r = new URL(resource);
+	const s = new URL(serverUrl);
+	if (r.origin !== s.origin) return false;
+	const base = r.pathname.replace(/\/$/, "");
+	return s.pathname === base || s.pathname.startsWith(`${base}/`) || base === "";
 }
 
 /** The server's URL as a resource indicator: no fragment, lower-case scheme and host (the URL parser's own form). */
@@ -112,6 +125,7 @@ export async function register(plan: SignInPlan, redirectUri: string, fetcher: t
 	const response = await fetcher(plan.registrationEndpoint, {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "application/json" },
+		redirect: "manual",
 		body: JSON.stringify({
 			client_name: "pi-term",
 			redirect_uris: [redirectUri],
@@ -177,7 +191,8 @@ async function grant(
 	if (client.clientSecret && !client.basicAuth) form.set("client_secret", client.clientSecret);
 	const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
 	if (client.basicAuth) headers.authorization = `Basic ${btoa(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret ?? "")}`)}`;
-	const response = await fetcher(tokenEndpoint, { method: "POST", headers, body: form.toString(), signal: AbortSignal.timeout(TIMEOUT_MS) });
+	// Never followed: a redirect would carry the code, verifier or refresh token to wherever it points.
+	const response = await fetcher(tokenEndpoint, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
 	const body = (await response.json().catch(() => ({}))) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; error?: unknown; error_description?: unknown };
 	if (!response.ok || typeof body.access_token !== "string") {
 		const why = `sign-in failed: ${String(body.error_description ?? body.error ?? `HTTP ${response.status}`).slice(0, 200)}`;
@@ -225,7 +240,7 @@ export async function revoke(secret: OAuthSecret, fetcher: typeof fetch): Promis
 		if (secret.clientSecret && !secret.basicAuth) form.set("client_secret", secret.clientSecret);
 		const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
 		if (secret.basicAuth) headers.authorization = `Basic ${btoa(`${encodeURIComponent(secret.clientId)}:${encodeURIComponent(secret.clientSecret ?? "")}`)}`;
-		const response = await fetcher(secret.revocationEndpoint, { method: "POST", headers, body: form.toString(), signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => undefined);
+		const response = await fetcher(secret.revocationEndpoint, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => undefined);
 		await response?.body?.cancel();
 		if (!response?.ok) revoked = false;
 	}

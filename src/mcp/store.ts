@@ -85,10 +85,12 @@ export class Connectors {
 	}
 
 	async add(name: string, url: string, secret: ConnectorSecret | undefined, now = Date.now()): Promise<StoredConnector> {
+		// Sealed first, then the list read and written with no wait between, so a change meanwhile isn't overwritten.
+		const sealed = secret && (await this.seal(name, secret));
 		const list = this.list();
 		if (list.some((c) => c.name === name)) throw new Error(`a connector named ${name} already exists`);
 		if (list.length >= MAX_CONNECTORS) throw new Error(`at most ${MAX_CONNECTORS} connectors`);
-		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && { secret: await this.seal(name, secret), credential: secret.kind }) };
+		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && sealed && { secret: sealed, credential: secret.kind }) };
 		this.kv.put(LIST_KEY, [...list, connector]);
 		return connector;
 	}
@@ -98,12 +100,14 @@ export class Connectors {
 	 * dropped), or OAuth tokens `renewed` from those of `revision` (the MCP session carries on). Renewed tokens are not
 	 * saved (false) when the connector changed meanwhile: signed out, or signed in afresh.
 	 */
-	async setSecret(name: string, secret: ConnectorSecret, renewed?: { revision: number }): Promise<boolean> {
+	async setSecret(name: string, secret: ConnectorSecret, renewed?: { revision: number }, signedInFrom?: { addedAt: number; revision: number }): Promise<boolean> {
 		const sealed = await this.seal(name, secret);
 		const list = this.list();
 		const current = list.find((c) => c.name === name);
 		if (current === undefined) throw new Error(`no connector named ${name}`);
 		if (renewed !== undefined && (current.revision !== renewed.revision || current.secret === undefined)) return false;
+		// A sign-in saves only onto the connector it was started for, unchanged since (not signed out or replaced).
+		if (signedInFrom !== undefined && (current.addedAt !== signedInFrom.addedAt || current.revision !== signedInFrom.revision)) return false;
 		this.kv.put(
 			LIST_KEY,
 			list.map((c) => {

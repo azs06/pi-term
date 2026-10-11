@@ -305,7 +305,16 @@ export type CloudMachine = {
 const RENEW_EARLY_MS = 60_000;
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
-type PendingSignIn = { name: string; url: string; plan: SignInPlan; client: Client; verifier: string; redirectUri: string };
+type PendingSignIn = {
+	name: string;
+	url: string;
+	plan: SignInPlan;
+	client: Client;
+	verifier: string;
+	redirectUri: string;
+	/** Signing in again to a connector: which one, as it was then (a sign-out or removal meanwhile cancels the sign-in). */
+	from?: { addedAt: number; revision: number };
+};
 
 /** The bearer token a stored credential gives. */
 function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
@@ -443,8 +452,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** Whether the agent has its connectors (only with approvals on). */
 	private connectorsEnabled = false;
 	private mcpFetch: typeof fetch | undefined;
-	/** Sign-in renewals in flight, by connector. */
-	private readonly renewals = new Map<string, Promise<string | undefined>>();
+	/** Each connector's last token read or renewal, which the next one waits for. */
+	private readonly tokenTurns = new Map<string, Promise<void>>();
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -560,7 +569,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.connectors = new Connectors(ctx.storage.kv, connectorsKey ?? env.CONNECTORS_KEY);
 			this.connectorsEnabled = approvals !== undefined;
 			this.mcpFetch = mcpFetch;
-			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server) => this.mcpToken(server), mcpFetch);
+			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
@@ -1230,37 +1239,43 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A connector's bearer token: its stored credential, or for an MCP_SERVERS one the Worker secret it names. A signed-in
-	 * connector's tokens are renewed when they are about to expire, or (`renew`) after the server refused them.
+	 * connector's tokens are renewed when they are about to expire, or after the server `refused` the token given.
 	 */
-	private async mcpToken(server: McpServerConfig, renew = false): Promise<string | undefined> {
-		if (!server.fromSettings) return server.token ? ((this.env as unknown as Record<string, unknown>)[server.token] as string | undefined) : undefined;
-		const secret = await this.connectors.secret(server.name);
+	private mcpToken(server: McpServerConfig, refused?: string): Promise<string | undefined> {
+		if (!server.fromSettings) return Promise.resolve(server.token ? ((this.env as unknown as Record<string, unknown>)[server.token] as string | undefined) : undefined);
+		// One at a time per connector, reading included: a refresh token may be good for one use only, so nobody may
+		// read the credential while a renewal is replacing it.
+		const turn = (this.tokenTurns.get(server.name) ?? Promise.resolve()).then(() => this.mcpTokenNow(server.name, refused));
+		this.tokenTurns.set(
+			server.name,
+			turn.then(
+				() => undefined,
+				() => undefined,
+			),
+		);
+		return turn;
+	}
+
+	private async mcpTokenNow(name: string, refused: string | undefined): Promise<string | undefined> {
+		const revision = this.connectors.get(name)?.revision;
+		const secret = await this.connectors.secret(name);
 		if (secret?.kind !== "oauth") return bearerOf(secret);
+		// Another caller renewed it since this one was refused: the new token is the answer.
+		if (refused !== undefined && refused !== secret.access) return secret.access;
 		// A minute early, or half the token's life for a short-lived one (else every request would renew it).
 		const early = secret.expiresAt === undefined ? 0 : Math.min(RENEW_EARLY_MS, (secret.expiresAt - (secret.obtainedAt ?? secret.expiresAt - 2 * RENEW_EARLY_MS)) / 2);
 		const expiring = secret.expiresAt !== undefined && secret.expiresAt - early < Date.now();
-		if (!renew && !expiring) return secret.access;
-		// One renewal at a time per connector: a refresh token may be good for one use only.
-		let renewal = this.renewals.get(server.name);
-		if (renewal === undefined) {
-			const revision = this.connectors.get(server.name)?.revision;
-			renewal = (async () => {
-				try {
-					const renewed = await renewTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init)));
-					// Signed out, or signed in afresh, meanwhile: these tokens are not wanted.
-					if (revision === undefined || !(await this.connectors.setSecret(server.name, renewed, { revision }))) return undefined;
-					return renewed.access;
-				} catch (error) {
-					if (error instanceof GrantRefused) this.connectors.markSignInNeeded(server.name);
-					else console.error(`renewing ${server.name}'s sign-in:`, error);
-					return secret.access;
-				} finally {
-					this.renewals.delete(server.name);
-				}
-			})();
-			this.renewals.set(server.name, renewal);
+		if (refused === undefined && !expiring) return secret.access;
+		try {
+			const renewed = await renewTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init)));
+			// Signed out, or signed in afresh, meanwhile: these tokens are not wanted.
+			if (revision === undefined || !(await this.connectors.setSecret(name, renewed, { revision }))) return undefined;
+			return renewed.access;
+		} catch (error) {
+			if (error instanceof GrantRefused) this.connectors.markSignInNeeded(name);
+			else console.error(`renewing ${name}'s sign-in:`, error);
+			return secret.access;
 		}
-		return renewal;
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */
@@ -1272,7 +1287,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * Begin signing in to a server (src/mcp/oauth.ts): find its authorization server, register pi-term there, and keep
 	 * what the callback needs under a one-time state. Answers the page the user's browser should open.
 	 */
-	private async startSignIn(name: string, serverUrl: string, challenge: string | undefined, url: URL): Promise<string> {
+	private async startSignIn(name: string, serverUrl: string, challenge: string | undefined, url: URL, from?: { addedAt: number; revision: number }): Promise<string> {
 		if (!this.connectors.canStoreSecrets) throw new SignInUnsupported("signing in needs the CONNECTORS_KEY secret, to keep the tokens encrypted");
 		const fetcher = this.mcpFetch ?? ((input, init) => fetch(input, init));
 		const plan = await discoverSignIn(serverUrl, challenge, fetcher);
@@ -1280,7 +1295,7 @@ export class AgentDO extends DurableObject<Env> {
 		const client = await registerClient(plan, redirectUri, fetcher);
 		const state = randomToken();
 		const verifier = randomToken();
-		await this.connectors.putPending(state, { name, url: serverUrl, plan, client, verifier, redirectUri } satisfies PendingSignIn);
+		await this.connectors.putPending(state, { name, url: serverUrl, plan, client, verifier, redirectUri, ...(from && { from }) } satisfies PendingSignIn);
 		return authorizeUrl(plan, client, redirectUri, state, verifier);
 	}
 
@@ -1301,11 +1316,14 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			const secret = await exchangeCode(pending.plan, pending.client, code, pending.verifier, pending.redirectUri, fetcher);
 			const tools = await new McpClient({ name: pending.name, url: pending.url }, async () => secret.access, this.mcpFetch).listTools();
-			const existing = this.connectors.get(pending.name);
-			if (existing !== undefined && existing.url === pending.url) {
-				await this.connectors.setSecret(pending.name, secret);
+			if (pending.from !== undefined) {
+				// Signing in again: only onto the same connector, unchanged since the sign-in began.
+				const current = this.connectors.get(pending.name);
+				if (current?.url !== pending.url || !(await this.connectors.setSecret(pending.name, secret, undefined, pending.from))) {
+					throw new Error(`${pending.name} was signed out or removed while signing in: start again`);
+				}
 			} else {
-				if (existing !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
+				if (this.connectors.get(pending.name) !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
 				await this.connectors.add(pending.name, pending.url, secret);
 				forgetServer(this.ctx.storage.kv, pending.name);
 			}
@@ -1406,7 +1424,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
 			try {
-				cacheTools(kv, name, await new McpClient(server, (renew) => this.mcpToken(server, renew), this.mcpFetch).listTools());
+				cacheTools(kv, name, await new McpClient(server, (refused) => this.mcpToken(server, refused), this.mcpFetch).listTools());
 			} catch (error) {
 				if (error instanceof McpHttpError && error.status === 401 && this.connectors.get(name)?.credential === "oauth") {
 					this.connectors.markSignInNeeded(name);
@@ -1435,7 +1453,8 @@ export class AgentDO extends DurableObject<Env> {
 				if (error instanceof McpHttpError) challenge = error.challenge;
 			}
 			try {
-				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url) });
+				const stored = this.connectors.get(name);
+				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url, stored && { addedAt: stored.addedAt, revision: stored.revision }) });
 			} catch (error) {
 				return fail(error instanceof SignInUnsupported ? `${name} can't be signed in to here: ${error.message}` : `could not start signing in: ${failed(error)}`, 502);
 			}

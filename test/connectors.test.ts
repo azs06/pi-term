@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { serverProblem } from "../src/mcp/client.ts";
 import { mcpSkipsApproval, setAskOverride } from "../src/mcp/extension.ts";
-import { bearerChallenge, challengeOf } from "../src/mcp/oauth.ts";
+import { bearerChallenge, challengeOf, coversServer, discover, SignInUnsupported } from "../src/mcp/oauth.ts";
 import { Connectors } from "../src/mcp/store.ts";
 
 const KEY = "test connectors key";
@@ -36,6 +36,15 @@ describe("the connector store", () => {
 			expect(await store.setSecret("cal", { kind: "token", token: "late" }, { revision: 3 })).toBe(false);
 			await store.setSecret("cal", { kind: "token", token: "secret-456" });
 			await expect(store.add("cal", "https://x.example", undefined)).rejects.toThrow("already exists");
+			// An add waiting on encryption doesn't write back a list read before a change made meanwhile.
+			await store.add("other", "https://other.example/mcp", { kind: "token", token: "t-other" });
+			const adding = store.add("third", "https://third.example/mcp", { kind: "token", token: "t-third" });
+			store.clearSecret("other");
+			await adding;
+			expect(store.get("other")?.secret).toBeUndefined();
+			expect(store.get("third")?.secret).toBeDefined();
+			store.remove("other");
+			store.remove("third");
 			expect(store.remove("cal")).toBe(true);
 			expect(store.get("cal")).toBeUndefined();
 			// Without a key, a server can still be added without a credential.
@@ -194,7 +203,7 @@ describe("signing in to a connector", () => {
 	const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 	/** Where sign-ins come back to: the deployment's PUBLIC_URL. */
 	const BASE = ((env as { PUBLIC_URL?: string }).PUBLIC_URL ?? "https://pi.example").replace(/\/$/, "");
-	let seen: { url: string; method: string; body: string; auth: string | null }[];
+	let seen: { url: string; method: string; body: string; auth: string | null; redirect?: string }[];
 	/** The access tokens the fake MCP server takes. */
 	let accepted: Set<string>;
 	let issued: number;
@@ -210,7 +219,7 @@ describe("signing in to a connector", () => {
 		const url = new URL(input);
 		const body = init.body === undefined ? "" : String(init.body);
 		const auth = new Headers(init.headers).get("authorization");
-		seen.push({ url: input, method: init.method ?? "GET", body, auth });
+		seen.push({ url: input, method: init.method ?? "GET", body, auth, redirect: init.redirect });
 		if (url.href === "https://mcp.example/linear") {
 			if (!auth || !accepted.has(auth.slice("Bearer ".length))) {
 				return new Response("unauthorized", { status: 401, headers: { "www-authenticate": 'Bearer realm="mcp", resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/linear"' } });
@@ -303,6 +312,8 @@ describe("signing in to a connector", () => {
 		expect(await challengeOf(lastChallenge)).toBe(page.searchParams.get("code_challenge"));
 		const exchange = new URLSearchParams(seen.find((s) => s.url === "https://auth.example/token")!.body);
 		expect(Object.fromEntries(exchange)).toMatchObject({ grant_type: "authorization_code", client_id: "client-1", redirect_uri: `${BASE}/connector-callback`, resource: "https://mcp.example/linear" });
+		// Credentials never follow a redirect.
+		expect(seen.filter((s) => s.url.startsWith("https://auth.example/") && s.method === "POST").every((s) => s.redirect === "manual")).toBe(true);
 		// The state works once only.
 		expect((await call(stub, `/connector-callback?state=${state}&code=code-1`)).location).toContain("connector-error=");
 
@@ -378,6 +389,60 @@ describe("signing in to a connector", () => {
 		expect((await signInWith("/connectors/linear/sign-in")).location).toBe(`${BASE}/?connector=linear`);
 		const [linear] = (await call(stub, "/connectors")).body.servers;
 		expect(linear).toMatchObject({ signedOut: false, signInNeeded: false, hasToken: true, tools: [{ name: "list_issues", ask: true, chosen: true }] });
+	});
+
+	it("refuses metadata for another resource or from another issuer", async () => {
+		const meta = (overrides: { resource?: string; issuer?: string }) =>
+			(async (input: string) => {
+				if (input.includes("oauth-protected-resource")) return json({ resource: overrides.resource ?? "https://evil.example/mcp", authorization_servers: ["https://auth.example"] });
+				if (input.includes("oauth-authorization-server")) return json({ issuer: overrides.issuer ?? "https://auth.example", authorization_endpoint: "https://auth.example/a", token_endpoint: "https://auth.example/t" });
+				return new Response("no", { status: 404 });
+			}) as unknown as typeof fetch;
+		await expect(discover("https://evil.example/mcp", null, meta({ resource: "https://mcp.linear.app/mcp" }))).rejects.toThrow(SignInUnsupported);
+		await expect(discover("https://evil.example/mcp", null, meta({ issuer: "https://other.example" }))).rejects.toThrow("different issuer");
+		expect((await discover("https://evil.example/mcp", null, meta({ resource: "https://evil.example" }))).resource).toBe("https://evil.example/");
+		expect(coversServer("https://a.example/mcp", "https://a.example/mcp")).toBe(true);
+		expect(coversServer("https://a.example/mc", "https://a.example/mcp")).toBe(false);
+		expect(coversServer("https://a.example:8443/mcp", "https://a.example/mcp")).toBe(false);
+	});
+
+	it("doesn't let a sign-in finish onto a connector signed out meanwhile", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("connectors-oauth-race"));
+		const first = await call(stub, "/connectors", { method: "POST", body: JSON.stringify({ name: "linear", url: "https://mcp.example/linear" }) });
+		await call(stub, `/connector-callback?state=${new URL(first.body.signIn).searchParams.get("state")}&code=code-1`);
+		const again = await call(stub, "/connectors/linear/sign-in", { method: "POST" });
+		await call(stub, "/connectors/linear/sign-out", { method: "POST" });
+		const back = await call(stub, `/connector-callback?state=${new URL(again.body.signIn).searchParams.get("state")}&code=code-1`);
+		expect(new URL(back.location!).searchParams.get("connector-error")).toContain("signed out or removed");
+		expect((await call(stub, "/connectors")).body.servers[0]).toMatchObject({ signedOut: true, hasToken: false });
+	});
+
+	it("renews once for callers refused together, and for the agent's own call", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("connectors-oauth-agent"));
+		const started = await call(stub, "/connectors", { method: "POST", body: JSON.stringify({ name: "linear", url: "https://mcp.example/linear" }) });
+		await call(stub, `/connector-callback?state=${new URL(started.body.signIn).searchParams.get("state")}&code=code-1`);
+		// Refused well before it says it expires: both refreshes are refused, and one renewal serves both.
+		accepted.delete("access-1");
+		const before = seen.length;
+		const both = await Promise.all([call(stub, "/connectors/linear/refresh", { method: "POST" }), call(stub, "/connectors/linear/refresh", { method: "POST" })]);
+		expect(both.map((r) => r.status)).toEqual([200, 200]);
+		expect(seen.slice(before).filter((s) => s.url === "https://auth.example/token")).toHaveLength(1);
+
+		// The agent's call, refused, renews too.
+		accepted.delete("access-2");
+		const results: string[] = [];
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("mcp", { action: "call", server: "linear", tool: "list_issues", arguments: {} })], { stopReason: "toolUse" }),
+			(context) => {
+				const last = (context.messages as { role: string; content: { text?: string }[] }[]).findLast((m) => m.role === "toolResult");
+				results.push(last?.content.map((c) => c.text ?? "").join("") ?? "");
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const { body } = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "my issues?" }) });
+		await stub.fetch(`https://pi.example/wait?submission=${body.submissionId}`);
+		expect(results[0]).toContain("<connector_data>");
+		expect(seen.filter((s) => s.url === "https://mcp.example/linear").at(-1)?.auth).toBe("Bearer access-3");
 	});
 
 	it("says to paste a token when the server doesn't let apps register", async () => {

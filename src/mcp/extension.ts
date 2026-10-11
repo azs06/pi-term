@@ -81,7 +81,8 @@ function describeTool(tool: McpTool, skipsApproval: boolean): string {
 export function mcpExtension(
 	servers: () => readonly McpServerConfig[],
 	kv: SyncKvStorage,
-	token: (server: McpServerConfig, renew?: boolean) => Promise<string | undefined>,
+	/** `refused`: the token the server just refused, for a renewed one if there is any. */
+	token: (server: McpServerConfig, refused?: string) => Promise<string | undefined>,
 	fetcher?: typeof fetch,
 ) {
 	const clients = new Map<string, McpClient>();
@@ -91,7 +92,7 @@ export function mcpExtension(
 		let found = clients.get(name);
 		// Removed and added again, or its credential replaced: a new client, without the old session.
 		if (found === undefined || found.config.url !== config.url || found.config.revision !== config.revision) {
-			found = new McpClient(config, (renew) => token(config, renew), fetcher);
+			found = new McpClient(config, (refused) => token(config, refused), fetcher);
 			clients.set(name, found);
 		}
 		return found;

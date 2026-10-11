@@ -92,10 +92,10 @@ export class McpClient {
 	constructor(
 		readonly config: McpServerConfig,
 		/**
-		 * The bearer token, asked for on each request (a stored one may be renewed meanwhile); `renew` after the server
-		 * refused it, for a renewed one if there is any.
+		 * The bearer token, asked for on each request (a stored one may be renewed meanwhile); with the token the server
+		 * just `refused`, for a renewed one if there is any.
 		 */
-		private readonly token: (renew?: boolean) => Promise<string | undefined>,
+		private readonly token: (refused?: string) => Promise<string | undefined>,
 		private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
 	) {}
 
@@ -122,7 +122,7 @@ export class McpClient {
 		let response = await send(token);
 		// An expired sign-in: once more, if renewing gives another token.
 		if (response.status === 401 && token !== undefined) {
-			const renewed = await this.token(true);
+			const renewed = await this.token(token);
 			if (renewed !== undefined && renewed !== token) {
 				await response.body?.cancel();
 				response = await send(renewed);
