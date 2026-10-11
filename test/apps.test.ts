@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { handleApps, handlePublicApps } from "../src/apps/host.ts";
+import { appsExtension } from "../src/apps/extension.ts";
+import { handleApps, handlePreviewApps, handlePublicApps } from "../src/apps/host.ts";
 import { appsRoute } from "../src/apps/routes.ts";
-import { deleteApp, listApps, makeAppPublic, publishApp } from "../src/apps/store.ts";
+import { createPreview, deleteApp, listApps, makeAppPublic, PREVIEW_MS, publishApp } from "../src/apps/store.ts";
 
 const bucket = () => env.FILES!;
 
@@ -85,6 +87,59 @@ describe("hosted apps", () => {
 		expect((await route("GET", "meds")).status).toBe(404);
 		expect((await route("PUT", "meds/public")).status).toBe(405);
 		expect((await route("GET", "meds/other")).status).toBe(404);
+	});
+
+	it("serves a preview of the version it was made for, until it expires", async () => {
+		const at = 1_000_000;
+		const look = (path: string, now = at) => handlePreviewApps(new Request(`https://apps.example${path}`), { FILES: bucket() }, now);
+		await expect(publishApp(bucket(), "preview", { "index.html": "x" })).rejects.toThrow("reserved");
+		expect(await createPreview(bucket(), "nope", at)).toBeUndefined();
+		await publishApp(bucket(), "board", { "index.html": "<h1>v1</h1>", "style.css": "h1{}" });
+		const first = (await createPreview(bucket(), "board", at))!;
+		expect(first).toMatchObject({ expiresAt: at + PREVIEW_MS, app: { version: 1 } });
+		expect(first.token).toMatch(/^[0-9a-f]{32}$/);
+		const base = `/preview/board/${first.token}/`;
+		const index = await look(base);
+		expect(await index.text()).toBe("<h1>v1</h1>");
+		expect(index.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+		expect(index.headers.get("referrer-policy")).toBe("no-referrer");
+		expect((await look(`${base}style.css`)).headers.get("content-type")).toBe("text/css; charset=utf-8");
+		expect((await look(base.slice(0, -1))).headers.get("location")).toBe(`https://apps.example${base}`);
+
+		// A later publish doesn't change what an existing preview shows; a new preview shows it.
+		await publishApp(bucket(), "board", { "index.html": "<h1>v2</h1>" });
+		expect(await (await look(base)).text()).toBe("<h1>v1</h1>");
+		const second = (await createPreview(bucket(), "board", at))!;
+		expect(await (await look(`/preview/board/${second.token}/`)).text()).toBe("<h1>v2</h1>");
+
+		// Wrong token, another app's name, a malformed token, or past its time: no such preview.
+		expect((await look(`/preview/board/${"0".repeat(32)}/`)).status).toBe(404);
+		await publishApp(bucket(), "other", { "index.html": "o" });
+		expect((await look(`/preview/other/${first.token}/`)).status).toBe(404);
+		expect((await look("/preview/board/../")).status).toBe(404);
+		expect((await look(base, at + PREVIEW_MS)).status).toBe(404);
+		expect((await look(base, at + PREVIEW_MS - 1)).status).toBe(200);
+
+		// Making a preview sweeps the app's expired ones; deleting the app takes the rest.
+		await createPreview(bucket(), "board", at + PREVIEW_MS);
+		const left = await bucket().list({ prefix: "apps/board/previews/" });
+		expect(left.objects).toHaveLength(1);
+		await deleteApp(bucket(), "board");
+		expect((await bucket().list({ prefix: "apps/board/previews/" })).objects).toHaveLength(0);
+	});
+
+	it("gives the agent a preview link, and tells it to look when it has the browser", async () => {
+		const tool = (canLook: boolean) => (appsExtension(bucket(), "https://apps.example/", true, canLook) as any).tools[0];
+		expect(tool(true).description).toContain("open the link with the browser tool");
+		expect(tool(false).description).not.toContain("browser tool");
+		const run = (args: object) => tool(true).execute(args, { conversationId: ROOT_CONVERSATION_ID });
+		await publishApp(bucket(), "look", { "index.html": "<h1>look</h1>" });
+		const result = await run({ action: "preview", name: "look" });
+		const link = result.content[0].text.match(/https:\/\/apps\.example\/preview\/look\/[0-9a-f]{32}\//)?.[0];
+		expect(link).toBeDefined();
+		expect(result.content[0].text).toContain("not for sharing");
+		expect(await (await handlePreviewApps(new Request(link!), { FILES: bucket() })).text()).toBe("<h1>look</h1>");
+		expect((await run({ action: "preview", name: "missing" })).isError).toBe(true);
 	});
 
 	it("deletes every version", async () => {

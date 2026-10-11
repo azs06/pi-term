@@ -5,6 +5,10 @@
  * Access, so an app's scripts can never reach pi-term's app or its token. An app the user makes public is also served,
  * without sign-in, at `/p/<name>/`: `apps/<name>/public.json` pins the version they approved, so a later publish by the
  * agent stays private until they update the public link (their button, or approving the agent's `share`).
+ *
+ * A preview (tracker rank 23) is how the agent looks at what it built: `/preview/<name>/<token>/`, also without
+ * sign-in, so the browser tool (Browser Run, which can't pass Access) can open and screenshot it. It serves the version
+ * current when it was made and stops after 30 minutes; `apps/<name>/previews/<token>.json` holds both.
  */
 
 export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
@@ -32,8 +36,13 @@ export function appContentType(path: string): string | undefined {
 
 const manifestKey = (name: string) => `apps/${name}/current.json`;
 const publicKey = (name: string) => `apps/${name}/public.json`;
-/** Public links are `/p/<name>/`; no app may be named `p`. */
+/** Public links are `/p/<name>/` and previews `/preview/<name>/<token>/`; no app may take either name. */
 export const PUBLIC_PREFIX = "p";
+export const PREVIEW_PREFIX = "preview";
+export const PREVIEW_MS = 30 * 60_000;
+const PREVIEW_TOKEN = /^[0-9a-f]{32}$/;
+const previewKey = (name: string, token: string) => `apps/${name}/previews/${token}.json`;
+type Preview = { readonly app: AppManifest; readonly expiresAt: number };
 export const fileKey = (name: string, version: number, path: string) => `apps/${name}/v${version}/${path}`;
 
 export async function currentApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
@@ -44,7 +53,7 @@ export async function currentApp(bucket: R2Bucket, name: string): Promise<AppMan
 /** Store a new version of an app and make it live; returns its manifest. Throws with a message for the agent. */
 export async function publishApp(bucket: R2Bucket, name: string, files: Record<string, string>, now = Date.now()): Promise<AppManifest> {
 	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
-	if (name === PUBLIC_PREFIX) throw new Error(`"${PUBLIC_PREFIX}" is reserved (public links live under /${PUBLIC_PREFIX}/)`);
+	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved (public links and previews live under /${PUBLIC_PREFIX}/ and /${PREVIEW_PREFIX}/)`);
 	const paths = Object.keys(files);
 	if (paths.length === 0) throw new Error("an app needs at least one file (index.html)");
 	if (paths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
@@ -104,4 +113,32 @@ export async function makeAppPublic(bucket: R2Bucket, name: string, version?: nu
 
 export async function makeAppPrivate(bucket: R2Bucket, name: string): Promise<void> {
 	if (APP_NAME.test(name)) await bucket.delete(publicKey(name));
+}
+
+/**
+ * A preview of the app's current version for the next 30 minutes; returns its token, or undefined if no such app.
+ * Expired previews of the app are swept here.
+ */
+export async function createPreview(bucket: R2Bucket, name: string, now = Date.now()): Promise<{ app: AppManifest; token: string; expiresAt: number } | undefined> {
+	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
+	if (app === undefined) return undefined;
+	const old = await bucket.list({ prefix: `apps/${name}/previews/`, include: ["customMetadata"] });
+	const expired = old.objects.filter((o) => Number(o.customMetadata?.expiresAt ?? 0) <= now).map((o) => o.key);
+	if (expired.length > 0) await bucket.delete(expired);
+	const token = crypto.randomUUID().replaceAll("-", "");
+	const expiresAt = now + PREVIEW_MS;
+	await bucket.put(previewKey(name, token), JSON.stringify({ app, expiresAt } satisfies Preview), {
+		httpMetadata: { contentType: "application/json" },
+		customMetadata: { expiresAt: String(expiresAt) },
+	});
+	return { app, token, expiresAt };
+}
+
+/** The version a preview shows, or undefined if there is no such preview or it has expired. */
+export async function previewApp(bucket: R2Bucket, name: string, token: string, now = Date.now()): Promise<AppManifest | undefined> {
+	if (!APP_NAME.test(name) || !PREVIEW_TOKEN.test(token)) return undefined;
+	const object = await bucket.get(previewKey(name, token));
+	if (object === null) return undefined;
+	const preview = (await object.json()) as Preview;
+	return now < preview.expiresAt ? preview.app : undefined;
 }

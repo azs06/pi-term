@@ -246,6 +246,7 @@ The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name
 2. A Cloudflare Access app for its hostname (your own email only), then `ACCESS_AUD` = its audience tag in `apps/wrangler.jsonc` vars, and deploy again. Without Access it serves nothing.
 3. `APPS_URL` (wrangler var of pi-term) = the host's URL; the agent gets the `app` tool once it is set.
 4. For public links, an Access app with a **Bypass** (everyone) policy for `<apps host>/p`.
+5. For the agent's previews, a second Access app with a **Bypass** (everyone) policy for `<apps host>/preview`. The `app` tool's `preview` makes a link to the current version that lasts 30 minutes (`/preview/<name>/<token>/`, an unguessable token, stored next to the app in R2). The `browser` tool can't sign in, so this is how it opens and screenshots what the agent built. Without the bypass, a preview shows the Access sign-in page.
 
 ## Deploy
 

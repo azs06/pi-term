@@ -1,9 +1,11 @@
-import { type AppManifest, appContentType, currentApp, fileKey, listApps, PUBLIC_PREFIX, publicApp } from "./store.ts";
+import { type AppManifest, appContentType, currentApp, fileKey, listApps, PREVIEW_PREFIX, previewApp, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /**
  * The apps host (a separate Worker, apps/worker.ts, on its own origin behind Access): serves each app's files, and
  * passes requests an app's `worker.js` answers to it, run as a Dynamic Worker with no bindings, no network, and a small
- * CPU budget. Apps the user made public are also served at `/p/<name>/` without sign-in. Every response forbids framing and limits scripts and requests to the app's own origin.
+ * CPU budget. Apps the user made public are also served at `/p/<name>/` without sign-in, and so are the agent's
+ * 30-minute previews at `/preview/<name>/<token>/`. Every response forbids framing and limits scripts and requests to
+ * the app's own origin.
  */
 
 export type AppsEnv = { readonly FILES: R2Bucket; readonly LOADER?: WorkerLoader };
@@ -36,6 +38,14 @@ export async function handlePublicApps(request: Request, env: AppsEnv): Promise<
 }
 
 export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUBLIC_PREFIX}/`);
+
+/** `/preview/<name>/<token>/…`, open to anyone with the link until it expires: the version current when it was made. */
+export async function handlePreviewApps(request: Request, env: AppsEnv, now = Date.now()): Promise<Response> {
+	const [, , name = "", token = "", ...rest] = new URL(request.url).pathname.split("/");
+	return serveApp(request, env, await previewApp(env.FILES, name, token, now), `/${PREVIEW_PREFIX}/${name}/${token}/`, rest);
+}
+
+export const isPreviewAppPath = (pathname: string) => pathname.startsWith(`/${PREVIEW_PREFIX}/`);
 
 async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[]): Promise<Response> {
 	if (app === undefined) return page("<h1>No such app</h1>", 404);
