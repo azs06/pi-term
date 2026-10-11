@@ -96,7 +96,9 @@ Writes are ordinary git, and no credential is ever handed to the model. The agen
 (`runner/git-proxy.ts`, the one GitHub traffic already goes through) sends it to the Worker's `/runner/artifacts/`.
 There the AgentDO checks the runner's credential and mints a token for that one request (`src/artifacts/git-proxy.ts`:
 five minutes; write scope only for a push, read otherwise), and the Worker passes the request on to the repo's real
-remote. A token that lived in the chat would have reached the model provider, memory, the approval card for the push,
+remote. A write token is minted only within five minutes of a `git push` the user approved (`PUSH_WINDOW_MS`), so the
+command check isn't the only gate: a push from a script, which that check can't see, is refused, and with approvals off
+every push is. A token that lived in the chat would have reached the model provider, memory, the approval card for the push,
 and its push and Telegram notifications; this way it stays in the Worker. A runner older than this doesn't know the
 host, so git says it can't resolve it. The `notes` repo is not reachable this way: the runner's notes sync owns it.
 

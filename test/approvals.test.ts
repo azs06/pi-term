@@ -4,7 +4,9 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall } from "../src/approvals/approvals.ts";
+import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall, PUSH_WINDOW_MS } from "../src/approvals/approvals.ts";
+import type { LentRemote } from "../src/artifacts/git-proxy.ts";
+import { mintRunnerToken } from "./helpers.ts";
 
 const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", active: ["CI"], versions: [], links: [] });
 
@@ -61,10 +63,26 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 	});
 });
 
+it("keeps a push's approval open for a few minutes only", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-window"));
+	await runInDurableObject(stub, (_instance, state) => {
+		let now = 1000;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {} });
+		expect(approvals.pushRecentlyApproved()).toBe(false);
+		state.storage.kv.put("push-approved-until", now + PUSH_WINDOW_MS);
+		now += PUSH_WINDOW_MS - 1;
+		expect(approvals.pushRecentlyApproved()).toBe(true);
+		now += 1;
+		expect(approvals.pushRecentlyApproved()).toBe(false);
+	});
+});
+
 describe("which calls need approval", () => {
 	const bash = (command: string) => outwardCall({ name: "bash", arguments: { command } })?.what;
 	it("flags pushes, GitHub writes, mutating requests, publishing, deploys, and remote shells", () => {
 		expect(bash("cd repo && git push -u origin pi/fix")).toBe("Push code");
+		// Options before the subcommand, some taking a separate value.
+		for (const command of ["git -C ~/proj push --force origin main", "git -c http.extraHeader=x push", "git --git-dir /x/.git push", "git --no-pager -C a push"]) expect(bash(command)).toBe("Push code");
 		expect(bash("gh pr create --title x --body y")).toBe("Change something on GitHub");
 		expect(bash("curl -s -X POST https://api.example.com/x -d '{}'")).toBe("Send a request that changes something");
 		expect(bash("npm publish")).toBe("Publish a package");
@@ -79,7 +97,7 @@ describe("which calls need approval", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
 	});
 	it("lets everyday work through", () => {
-		for (const command of ["git status", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
+		for (const command of ["git status", "git -C ~/proj log", "git -c core.pager=cat show", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
 		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
 		for (const action of ["publish", "list", "delete", "preview", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
 	});
@@ -122,14 +140,37 @@ describe("waiting for the user", () => {
 		expect(((await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] }).pending).toEqual([]);
 	}
 
+	type Lender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
+	const lend = async (name: string, scope: "read" | "write") => {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		return (stub as unknown as Lender).artifactsRemote("mac", await mintRunnerToken(stub), "dumps", scope);
+	};
+
 	it("runs the call once the user approves", async () => {
+		// Before any push is approved, the Worker gets no write token for an artifact repo (a push from a script, say).
+		expect(await lend("approve", "write")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 		await run("approve", true);
 		expect(text()).not.toContain("denied");
 		expect(text()).not.toContain("approval");
+		// Just after: past the approval check (no binding in tests, so 503 from the next one).
+		expect(await lend("approve", "write")).toMatchObject({ status: 503 });
 	});
 
 	it("blocks the call when the user denies it, and tells the agent", async () => {
 		await run("deny", false);
 		expect(text()).toContain("The user denied this (push code)");
+		expect(await lend("deny", "write")).toMatchObject({ status: 403 });
+		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
+	});
+
+	it("refuses an artifact write to an unverified runner, and to anyone with approvals off", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("lend-unverified")) as unknown as Lender;
+		expect(await stub.artifactsRemote("mac", "wrong", "dumps", "read")).toMatchObject({ status: 403, error: "unauthorized runner" });
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, approvals: false };
+		});
+		expect(await lend("lend-approvals-off", "write")).toMatchObject({ status: 403, error: expect.stringContaining("approvals, which are off") });
 	});
 });

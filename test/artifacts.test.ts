@@ -143,7 +143,7 @@ function fakeArtifacts() {
 type ToolResult = { content: { text: string }[]; isError?: boolean };
 
 const run = (binding: ReturnType<typeof fakeArtifacts>["namespace"], args: object, writes = true): Promise<ToolResult> => {
-	const tool = artifactsExtension(binding as unknown as Artifacts, { writes }).tools![0] as unknown as { execute: (args: object, api: object) => Promise<ToolResult> };
+	const tool = artifactsExtension(binding as unknown as Artifacts, { writes, approvals: writes }).tools![0] as unknown as { execute: (args: object, api: object) => Promise<ToolResult> };
 	return tool.execute(args, { conversationId: "root" });
 };
 
@@ -223,7 +223,7 @@ it("has no way to hand out a token", async () => {
 	expect(await body(result)).toContain("unknown action token");
 	expect(result.isError).toBe(true);
 	expect(fake.tokenDetail).toEqual([]);
-	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: true }).tools![0] as unknown as { description: string };
+	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: true, approvals: true }).tools![0] as unknown as { description: string };
 	expect(tool.description).not.toMatch(/extraHeader|Bearer/i);
 });
 
@@ -241,9 +241,10 @@ it("keeps the notes repo out of the agent's hands, but readable", async () => {
 it("only reads when writes are off (no approvals, or a helper)", async () => {
 	const fake = fakeArtifacts();
 	fake.seed("keep", { "a.md": "x" });
-	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: false }).tools![0] as unknown as { description: string; parameters: { properties: { action: { anyOf: { const: string }[] } } } };
+	const tool = artifactsExtension(fake.namespace as unknown as Artifacts, { writes: false, approvals: false }).tools![0] as unknown as { description: string; parameters: { properties: { action: { anyOf: { const: string }[] } } } };
 	expect(tool.parameters.properties.action.anyOf.map((a) => a.const)).toEqual(["list", "info", "tree", "read", "log"]);
 	expect(tool.description).not.toContain("create and delete");
+	expect(tool.description).toContain("a push is refused");
 	for (const action of ["create", "delete"]) {
 		const refused = await run(fake.namespace, { action, name: "keep" }, false);
 		expect(await body(refused)).toContain("only reads are");
@@ -268,9 +269,16 @@ it("reads a file at the ref asked for, labelled with that ref's commit", async (
 	expect(log).toContain("feature work");
 });
 
-it("tells a missing ref from a missing repo", async () => {
+it("tells a missing ref from a missing repo, and a mistyped one from an empty branch", async () => {
 	const fake = fakeArtifacts();
-	fake.seed("p", { "a.txt": "x" });
+	const repo = fake.seed("p", { "a.txt": "x" });
+	// A binding that answers an unknown ref with no commits rather than NOT_FOUND.
+	repo.branches.set("mian", { commits: [], files: new Map() });
+	for (const action of ["log", "tree", "read"]) {
+		const typo = await run(fake.namespace, { action, name: "p", path: "a.txt", ref: "mian" });
+		expect(await body(typo)).toBe("No branch, tag, or commit mian in p.");
+		expect(typo.isError).toBe(true);
+	}
 	const missing = await run(fake.namespace, { action: "read", name: "p", path: "a.txt", ref: "nope" });
 	expect(await body(missing)).toBe("Nothing at nope:a.txt in p.");
 	expect(missing.isError).toBe(true);

@@ -423,6 +423,8 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
+	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
+	private approvalsOn = false;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -512,6 +514,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.pendingApprovals = () => this.approvals.pending();
 			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
+			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
 			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
@@ -547,8 +550,8 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
-					// Reads only: a helper keeps nothing, and it never creates or deletes the user's repos.
-					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false })]),
+					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
+					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 					instructions,
 					...(withMachine ? [machine] : []),
 					// A helper's outward actions wait for the user too.
@@ -567,7 +570,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
 				// Creating and deleting repos only with approvals on: without them they would run unasked.
-				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined })]),
+				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),
@@ -861,6 +864,11 @@ export class AgentDO extends DurableObject<Env> {
 	/** A runner's git request to one of the agent's Artifacts repos (src/artifacts/git-proxy.ts): its remote and a token. */
 	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
+		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
+		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
+		if (scope === "write" && !this.approvals.pushRecentlyApproved()) {
+			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command (not from a script), so the app asks them", status: 403 };
+		}
 		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
 		return lendArtifactsRemote(this.env.ARTIFACTS, repo, scope);
 	}

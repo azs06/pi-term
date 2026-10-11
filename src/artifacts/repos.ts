@@ -70,14 +70,17 @@ const cloneUrl = (name: string) => `${ARTIFACTS_GIT_BASE}${name}.git`;
  * binding, so they work with every machine asleep. `writes` adds create and delete; it is off without approvals (they
  * would run unasked) and for helpers, which only read.
  */
-export function artifactsExtension(artifacts: ArtifactsBinding, { writes }: { writes: boolean }) {
+export function artifactsExtension(artifacts: ArtifactsBinding, { writes, approvals }: { writes: boolean; approvals: boolean }) {
 	const artifact = defineTool({
 		name: "artifact",
 		description: [
 			"Keep work in versioned repos on Cloudflare Artifacts, so it survives a restarted cloud machine and is readable with every machine asleep: a repo per project, or per long-running task.",
 			"Reads (list, info, tree, read, log) answer straight from the store, no machine needed.",
 			writes ? "create and delete wait for the user's approval, since the repo lives in their account." : "",
-			`Files get in with plain git on a machine: git clone ${cloneUrl("<name>")}, commit, git push (a push waits for the user's approval like any push). The machine adds the credential on the way; there is no token to handle. If git cannot resolve artifacts.pi-term, that machine's runner predates this and needs updating.`,
+			approvals
+				? `Files get in with plain git on a machine: git clone ${cloneUrl("<name>")}, commit, then git push as its own command, which waits for the user's approval like any push (a push from inside a script is refused).`
+				: `Clone with git clone ${cloneUrl("<name>")} to work on a machine; pushing needs approvals, which are off here, so a push is refused.`,
+			"The machine adds the credential on the way; there is no token to handle. If git cannot resolve artifacts.pi-term, that machine's runner predates this and needs updating.",
 			`${NOTES_REPO} is the user's synced notes: read it here, but work in ~/notes instead of cloning it.`,
 		]
 			.filter(Boolean)
@@ -133,15 +136,18 @@ export function artifactsExtension(artifacts: ArtifactsBinding, { writes }: { wr
 						`${info.name}: ${info.description ?? "no description"}\nDefault branch ${info.defaultBranch}, created ${info.createdAt.slice(0, 10)}, last push ${info.lastPushAt ?? "never"}.\nClone: git clone ${cloneUrl(info.name)}\nRecent commits:\n${log.join("\n") || "  (none)"}`,
 					);
 				}
+				// No commits at a ref the model named is a typo, not an empty branch.
+				const unknownRef = () => text(`No branch, tag, or commit ${ref} in ${info.name}.`, true);
+				const named = ref !== undefined && ref !== info.defaultBranch;
 				if (action === "log") {
 					const commits = await repo.log({ ref: branch, limit: clamp(args.limit, 20, 100) });
-					if (commits.length === 0) return text(`No commits on ${branch} yet.`);
+					if (commits.length === 0) return named ? unknownRef() : text(`No commits on ${branch} yet.`);
 					const lines = commits.map((commit) => `${commit.hash.slice(0, 7)} ${new Date(commit.committedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} ${commit.author.name} <${commit.author.email}> — ${commit.message.split("\n")[0]}`);
 					return text(`${commits.length} ${commits.length === 1 ? "commit" : "commits"} on ${branch}, newest first:\n${lines.join("\n")}`);
 				}
 				// tree and read: resolve the ref to one commit first, so what is shown and what it is labelled agree.
 				const commit = (await repo.log({ ref: branch, limit: 1 }))[0];
-				if (commit === undefined) return text(`No commits on ${branch} yet, so there is nothing to ${action}.`, action === "read");
+				if (commit === undefined) return named ? unknownRef() : text(`No commits on ${branch} yet, so there is nothing to ${action}.`, action === "read");
 				const path = (args.path ?? "").replace(/^\/+|\/+$/g, "");
 				if (action === "tree") {
 					const picked = await descend(repo, commit.treeHash, path);

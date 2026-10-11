@@ -14,6 +14,13 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
+/**
+ * How long after the user approves a push a write to the agent's Artifacts repos may go through (src/artifacts/): the
+ * Worker mints a write token only in this window, so a push that slipped past the command check (inside a script, say)
+ * is refused rather than run unasked.
+ */
+export const PUSH_WINDOW_MS = 5 * 60_000;
+const PUSH_APPROVED_KEY = "push-approved-until";
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 
@@ -36,7 +43,8 @@ export type Approval = {
 
 /** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
 const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
-	[/\bgit\s+(?:-\S+\s+)*push\b/, "Push code"],
+	// Options before the subcommand, some with a separate value (-C <dir>, -c <key=value>, --git-dir <dir>).
+	[/\bgit(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-\S+))*\s+push\b/, "Push code"],
 	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
 	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
 	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
@@ -141,6 +149,11 @@ export class Approvals {
 		return "requested";
 	}
 
+	/** Whether the user approved a push in the last few minutes (`PUSH_WINDOW_MS`). */
+	pushRecentlyApproved(): boolean {
+		return (this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now();
+	}
+
 	ciRepositories(): CiRepository[] {
 		return Array.from(this.deps.kv.list<CiRepository>({ prefix: CI_PREFIX }), ([, grant]) => grant);
 	}
@@ -229,6 +242,7 @@ export class Approvals {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 						}
 						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
+						if (answer === "approved" && outward.what === "Push code") this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 						if (answer === "approved") return undefined;
 						return {
 							block:
