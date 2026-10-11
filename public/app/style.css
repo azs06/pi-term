@@ -24,7 +24,6 @@
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
 	--gutter: 16px;
-	--rail: 22px;
 	color-scheme: dark;
 }
 
@@ -84,14 +83,87 @@ body {
 	outline-offset: 2px;
 }
 
-/* Header */
+/* Header: the menu and the name on the left; the Mac and the model on the right (Amp's title bar). */
 .bar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: calc(10px + env(safe-area-inset-top)) var(--gutter) 10px;
+	padding: calc(8px + env(safe-area-inset-top)) var(--gutter) 6px;
+}
+
+.bar-start,
+.bar-end {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.bar-start {
+	flex: none;
+}
+.bar-start .icon-button {
+	margin-left: -8px;
+}
+
+.title {
+	font: 600 17px/1.2 var(--body);
+	white-space: nowrap;
+}
+
+/* Line icons, drawn in the text color at the weight of the type. */
+.icon {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.icon-button {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0;
+	border: 0;
+	border-radius: 10px;
+	color: var(--muted);
+}
+.icon-button:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* Agent | Files: two pills under the header, the current one filled. */
+.tabs {
+	display: flex;
+	gap: 4px;
+	padding: 2px var(--gutter) 8px;
 	border-bottom: 1px solid var(--rule);
+}
+.tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 38px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 10px;
+	font: 500 15px/1 var(--body);
+	letter-spacing: 0;
+	color: var(--muted);
+}
+.tab:hover {
+	color: var(--text);
+}
+.tab[aria-selected="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .mark {
@@ -128,36 +200,27 @@ body > * {
 	flex: none;
 	min-width: 0;
 }
-body > .scroller {
+body > .panels {
 	flex: 1 1 auto;
 	min-height: 0;
-}
-
-/* One row of chips; on a phone it scrolls sideways instead of wrapping into a tall header. */
-.status {
 	display: flex;
-	flex-wrap: nowrap;
-	overflow-x: auto;
-	scrollbar-width: none;
-	align-items: center;
-	gap: 10px;
+	flex-direction: column;
+}
+.panels > * {
+	flex: 1 1 auto;
+	min-height: 0;
 	min-width: 0;
-	flex: 0 1 auto;
 }
-.status > .chip {
-	flex: none;
-}
-.status::-webkit-scrollbar {
-	display: none;
+/* With the composer hidden on Files, nothing else keeps the page's foot clear of the home indicator. */
+body[data-tab="files"] {
+	padding-bottom: env(safe-area-inset-bottom);
 }
 
 .chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font: 500 11px/1 var(--mono);
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+	font: 500 13px/1 var(--body);
 	color: var(--muted);
 	white-space: nowrap;
 }
@@ -179,19 +242,6 @@ body > .scroller {
 	color: var(--danger);
 }
 
-.bell {
-	background: transparent;
-	border: 0;
-	padding: 4px 0;
-	cursor: pointer;
-}
-.bell[data-state="online"] {
-	color: var(--live);
-}
-.bell[data-state="online"] .dot {
-	background: currentColor;
-}
-
 /* The model picker gives way first on a narrow screen: a select is as wide as its longest option unless allowed to shrink. */
 .model {
 	display: flex;
@@ -201,15 +251,16 @@ body > .scroller {
 .model select {
 	appearance: none;
 	min-width: 0;
-	max-width: min(46vw, 100%);
+	max-width: min(42vw, 100%);
 	overflow: hidden;
-	font: 500 11px/1 var(--mono);
+	font: 500 13px/1 var(--body);
 	color: var(--text);
-	background: transparent;
-	border: 1px solid var(--rule);
-	border-radius: 4px;
-	padding: 6px 8px;
+	background: color-mix(in srgb, var(--text) 6%, transparent);
+	border: 0;
+	border-radius: 10px;
+	padding: 9px 12px;
 	text-overflow: ellipsis;
+	cursor: pointer;
 }
 
 .model select option {
@@ -217,112 +268,135 @@ body > .scroller {
 	color: var(--text);
 }
 
-/* Git bar: the repos in the agent's folders */
-/* Files: a read-only browser over the chat, like the other sheets. */
-.files-open {
-	background: transparent;
-	border: 0;
-	padding: 4px 0;
-	cursor: pointer;
-	margin-right: auto;
-	margin-left: 12px;
-}
-.files-sheet {
-	width: min(720px, 100vw);
-	max-width: 100vw;
-	height: min(92dvh, 900px);
-	max-height: 100dvh;
-	margin: auto auto 0;
-	padding: 16px var(--gutter) calc(20px + env(safe-area-inset-bottom));
-	box-sizing: border-box;
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--rule);
-	border-radius: 18px 18px 0 0;
-	overflow-y: auto;
-}
-.files-sheet::backdrop {
-	background: rgb(0 0 0 / 0.55);
-}
-.files-sheet header {
+/* The Files tab: the folder tree beside the file it opened; on a phone one of the two at a time. */
+.files-panel {
 	display: flex;
-	justify-content: space-between;
-	align-items: center;
+	flex-direction: column;
 }
-.files-sheet h2 {
+.files-panes {
+	flex: 1;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
+.files-tree,
+.files-view {
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.files-tree {
+	padding: 8px calc(var(--gutter) - 8px) 24px;
+}
+.files-view {
+	padding: 12px var(--gutter) 24px;
+}
+.files-panel[data-view="tree"] .files-view,
+.files-panel[data-view="file"] .files-tree {
+	display: none;
+}
+.files-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 0 6px 10px;
+}
+.files-machine {
+	flex: 1;
+	min-width: 0;
 	margin: 0;
-	font: 600 22px/1.2 var(--body);
+	font-size: 13px;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.files-crumbs {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 2px 4px;
-	margin: 10px 0;
-	font: 12px var(--mono);
+.files-refresh {
+	flex: none;
+	margin-left: auto;
+	min-height: 0;
+	padding: 8px 12px;
+	border: 0;
+	border-radius: 10px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
 	color: var(--muted);
 }
-.files-crumbs button {
-	padding: 4px 6px;
-	font: inherit;
+.files-view-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+.files-back {
+	flex: none;
+	min-height: 0;
+	padding: 8px 12px;
+	border-radius: 10px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+}
+.files-back::before {
+	content: "‹ ";
+}
+.files-path {
+	margin: 0;
+	min-width: 0;
+	font: 12px var(--mono);
+	color: var(--muted);
+	overflow-wrap: anywhere;
 }
 .files-note {
 	color: var(--muted);
 	font-size: 14px;
-}
-.files-list {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	border: 1px solid var(--rule);
-	border-radius: 12px;
-	background: var(--surface);
-}
-.files-list li + li {
-	border-top: 1px solid var(--rule);
-}
-.files-list button {
-	width: 100%;
-	text-align: left;
-	background: none;
-	border: 0;
-	color: var(--text);
-	padding: 10px 12px;
-	display: grid;
-	gap: 2px;
-	font: 15px var(--body);
-	cursor: pointer;
-	overflow-wrap: anywhere;
-}
-.files-list small {
-	color: var(--muted);
-	font-size: 12px;
 }
 .files-text {
 	font: 12px/1.5 var(--mono);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+@media (min-width: 720px) {
+	.files-panes {
+		grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+	}
+	/* Both panes always show here, so there is nothing to go back to. */
+	.files-panel[data-view] .files-view,
+	.files-panel[data-view] .files-tree {
+		display: block;
+	}
+	.files-tree {
+		border-right: 1px solid var(--rule);
+	}
+	.files-view {
+		padding-left: 32px;
+	}
+	.files-back {
+		display: none;
+	}
+}
 
 .git {
-	padding: 6px var(--gutter);
-	border-bottom: 1px solid var(--rule);
 	font: 500 11px/1.4 var(--mono);
 	color: var(--muted);
 }
 
-.git-repo {
-	max-width: 720px;
-	margin: 0 auto;
-}
-
+/* A repo: its name, a rule out to the far edge, then branch and state (Amp's sidebar rows). */
 .git-repo summary {
 	display: flex;
-	gap: 8px;
-	align-items: baseline;
+	gap: 10px;
+	align-items: center;
 	min-width: 0;
+	min-height: 44px;
+	padding: 0 10px;
+	border-radius: 10px;
 	cursor: pointer;
 	list-style: none;
+}
+.git-repo summary:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.git-repo[open] summary {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .git-repo summary::-webkit-details-marker {
@@ -334,23 +408,33 @@ body > .scroller {
 }
 
 .git-name {
+	min-width: min(8ch, 40%);
+	font: 16px/1.2 var(--body);
 	color: var(--text);
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+/* A narrow drawer gives the repo's name the room: the branch gives way first, the rule down to nothing. */
+.git-leader {
+	flex: 1 1 0;
 	min-width: 0;
+	height: 1px;
+	background: var(--rule);
 }
 
 .git-branch {
+	flex-shrink: 4;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	min-width: 0;
+	max-width: 40%;
 }
 
 .git-dirty {
 	color: var(--text);
 }
 
-/* The diff view: a changed file's diff, opened from the git bar. */
+/* The diff view: a changed file's diff, opened from the repos list. */
 .git-file {
 	display: flex;
 	gap: 8px;
@@ -413,8 +497,6 @@ body > .scroller {
 	list-style: none;
 	margin: 6px 0 4px;
 	padding: 0;
-	max-height: 40vh;
-	overflow-y: auto;
 }
 
 .git-files li {
@@ -438,7 +520,7 @@ body > .scroller {
 	/* Several cards, or a long one with the keyboard up, scroll here instead of covering the conversation. */
 	max-height: 50dvh;
 	overflow-y: auto;
-	max-width: calc(720px + var(--rail) + 2 * var(--gutter));
+	max-width: calc(760px + 2 * var(--gutter));
 	width: 100%;
 	margin: 0 auto;
 	box-sizing: border-box;
@@ -532,26 +614,9 @@ body > .scroller {
 .log {
 	list-style: none;
 	margin: 0 auto;
-	padding: 0 0 0 var(--rail);
+	padding: 0;
 	max-width: 720px;
 	position: relative;
-}
-
-/* The signature: the link line to the Mac. Tool calls hang off it; it goes dashed when the Mac is asleep. */
-.log::before {
-	content: "";
-	position: absolute;
-	left: 5px;
-	top: 0;
-	bottom: 0;
-	width: 0;
-	border-left: 1.5px solid var(--rule);
-}
-
-body[data-mac="offline"] .log::before {
-	border-left-style: dashed;
-	border-left-color: var(--danger);
-	opacity: 0.6;
 }
 
 .item {
@@ -568,25 +633,29 @@ body[data-mac="offline"] .log::before {
 	margin-bottom: 6px;
 }
 
+/* The user's words: a tinted bubble on the right (Amp's chat); the label is kept for screen readers only. */
 .item.user {
-	padding-top: 22px;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	padding-top: 16px;
 }
-
+.item.user .item-label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 .item.user .body {
-	font-weight: 600;
+	max-width: min(85%, 560px);
+	padding: 10px 16px;
+	border-radius: 20px;
+	background: color-mix(in srgb, var(--added) 14%, var(--surface));
+	border: 1px solid color-mix(in srgb, var(--added) 35%, var(--rule));
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-}
-
-.item.user::before {
-	content: "";
-	position: absolute;
-	left: calc(-1 * var(--rail) + 1px);
-	top: 25px;
-	width: 9px;
-	height: 9px;
-	background: var(--text);
-	border-radius: 1px;
 }
 
 .item.assistant .body > :first-child {
@@ -703,12 +772,12 @@ body[data-mac="offline"] .log::before {
 	font-style: italic;
 }
 
-/* Tool calls: a node on the link line, then the command and what the Mac printed. */
+/* Tool calls: a node on the group's line, then the command and what the Mac printed. */
 .item.tool::before {
 	content: "";
 	position: absolute;
-	left: calc(-1 * var(--rail) + 1px);
-	top: 18px;
+	left: -22.5px;
+	top: 14px;
 	width: 9px;
 	height: 9px;
 	border-radius: 50%;
@@ -785,12 +854,23 @@ body[data-mac="offline"] .log::before {
 	padding: 10px 12px;
 }
 
+/* A divider and a burst of tool calls: muted words centered on a rule (Amp's "Worked for…"). */
 .item.divider {
-	font: 500 10px/1 var(--mono);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	font-size: 14px;
 	color: var(--muted);
-	padding: 18px 0;
+	padding: 14px 0;
+}
+.item.divider::before,
+.item.divider::after,
+.tool-group > summary::before,
+.tool-group > summary .rule {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--rule);
 }
 
 .item.error .body {
@@ -833,15 +913,14 @@ body[data-mac="offline"] .log::before {
 }
 
 .empty {
-	max-width: 720px;
+	max-width: 520px;
 	margin: 18vh auto 0;
-	padding-left: var(--rail);
+	text-align: center;
 	color: var(--muted);
 }
 
 .empty-title {
-	font: 400 22px/1.3 var(--mono);
-	font-variation-settings: "wdth" 75;
+	font: 600 22px/1.3 var(--body);
 	color: var(--text);
 	margin: 0 0 8px;
 }
@@ -873,28 +952,35 @@ body[data-mac="offline"] .log::before {
 	width: 56%;
 }
 
-/* Composer */
-/* A burst of tool calls: one muted line between the prose, Amp style; open, the calls as before. */
-.item.tools {
-	margin: -4px 0;
-}
+/* A burst of tool calls: "ran 3 commands ›" centered on a rule; open, the calls as before. */
 .tool-group > summary {
 	cursor: pointer;
 	color: var(--muted);
 	font-size: 14px;
 	list-style: none;
-	width: fit-content;
-	min-height: 32px;
+	min-height: 40px;
 	display: flex;
 	align-items: center;
+	gap: 14px;
+}
+.tool-group > summary:hover {
+	color: var(--text);
 }
 .tool-group > summary::-webkit-details-marker {
 	display: none;
 }
+/* The chevron rides on the right-hand rule, so the words stay centered. */
 .tool-group > summary::after {
 	content: "›";
-	margin-left: 6px;
+	order: 1;
+	margin-left: -8px;
 	transition: transform 0.15s;
+}
+.tool-group > summary::before {
+	order: 0;
+}
+.tool-group > summary .rule {
+	order: 2;
 }
 .tool-group[open] > summary::after {
 	transform: rotate(90deg);
@@ -904,8 +990,8 @@ body[data-mac="offline"] .log::before {
 }
 .tool-list {
 	list-style: none;
-	margin: 4px 0 0;
-	padding: 0 0 0 12px;
+	margin: 4px 0 8px 6px;
+	padding: 0 0 0 16px;
 	border-left: 1px solid var(--rule);
 	display: grid;
 	/* An auto column grows to the longest nowrap command and scrolls the whole transcript sideways. */
@@ -915,17 +1001,17 @@ body[data-mac="offline"] .log::before {
 
 .composer {
 	box-sizing: border-box;
-	padding: 10px 12px;
+	padding: 12px 10px 8px;
 	display: grid;
-	grid-template-columns: 1fr auto;
-	gap: 8px 10px;
-	align-items: end;
-	max-width: calc(720px + var(--rail));
+	grid-template-columns: minmax(0, 1fr);
+	gap: 6px;
+	max-width: 760px;
 	width: calc(100% - 2 * var(--gutter));
-	margin: 4px auto calc(8px + env(safe-area-inset-bottom));
+	margin: 4px auto calc(10px + env(safe-area-inset-bottom));
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 18px;
+	border-radius: 20px;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
 .meter {
@@ -1063,7 +1149,8 @@ textarea {
 .composer textarea {
 	background: transparent;
 	border: 0;
-	padding: 6px 4px;
+	padding: 4px 8px;
+	min-height: 3.2em;
 }
 .composer textarea:focus-visible {
 	outline: none;
@@ -1078,7 +1165,51 @@ textarea::placeholder {
 
 .actions {
 	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.actions-gap {
+	flex: 1;
+}
+/* Send and Stop: round, filled. */
+.round {
+	display: inline-grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	min-height: 0;
+	padding: 0;
+	border-radius: 50%;
+}
+.round .icon {
+	stroke-width: 2;
+}
+#stop {
+	color: var(--danger);
+	border-color: var(--danger);
+}
+.pill {
+	min-height: 36px;
+	padding: 0 14px;
+	border-radius: 18px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+}
+/* While recording, the microphone shows the time beside it. */
+#voice {
+	grid-auto-flow: column;
 	gap: 6px;
+	padding: 0 8px;
+}
+.voice-label:empty {
+	display: none;
+}
+.voice-label {
+	font: 500 12px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+}
+button.icon-button.recording {
+	color: var(--danger);
 }
 
 button {
@@ -1198,13 +1329,6 @@ button.primary.danger {
 	background: var(--danger);
 	color: var(--bg);
 }
-.memory-open {
-	background: transparent;
-	border: 0;
-	padding: 4px 0;
-	cursor: pointer;
-}
-
 /* Token dialog (only before Cloudflare Access is set up) */
 .token {
 	border: 1px solid var(--rule);
@@ -1271,21 +1395,9 @@ button.primary.danger {
 @media (min-width: 720px) {
 	:root {
 		--gutter: 28px;
-		--rail: 30px;
 	}
 }
 
-/* On a phone the actions get their own row under the input, so more of them never squeeze it (Amp's composer). */
-@media (max-width: 540px) {
-	.actions {
-		grid-column: 1 / -1;
-		justify-content: flex-end;
-		flex-wrap: wrap;
-	}
-	.composer {
-		grid-template-columns: 1fr;
-	}
-}
 
 /* A quick note the user saved to notes/inbox.md: their words, set off like the cards. */
 .item.capture {
@@ -1375,10 +1487,303 @@ button.recording {
 	color: var(--muted);
 	font-size: 14px;
 }
-.today-open {
-	background: transparent;
-	border: 0;
-	padding: 4px 0;
-	cursor: pointer;
+
+/*
+ * The sidebar: the repos, then Today, Memory and Alerts in a dock along its foot (Amp's sidebar). Kept out of the
+ * page's column so the chat keeps its height: a floating card over the chat on a phone, docked beside it on a wide
+ * screen.
+ */
+:root {
+	--sidebar-w: 300px;
+}
+.sidebar {
+	position: fixed;
+	z-index: 20;
+	top: calc(8px + env(safe-area-inset-top));
+	left: max(8px, env(safe-area-inset-left));
+	bottom: calc(8px + env(safe-area-inset-bottom));
+	width: min(var(--sidebar-w), calc(100vw - 56px));
+	display: flex;
+	flex-direction: column;
+	padding: 8px 8px 0;
+	overflow: hidden;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 18px;
+	box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+	transform: translateX(calc(-100% - 16px));
+	/* Hidden once it has slid away, so its shadow doesn't darken the screen's edge. */
+	visibility: hidden;
+	transition:
+		transform 0.2s ease,
+		visibility 0s 0.2s;
+}
+body[data-sidebar="open"] .sidebar {
+	transform: none;
+	visibility: visible;
+	transition: transform 0.2s ease;
+}
+.sidebar-backdrop {
+	position: fixed;
+	z-index: 19;
+	inset: 0;
+	background: rgb(0 0 0 / 0.4);
+}
+@media (min-width: 960px) {
+	body {
+		transition: padding-left 0.2s ease;
+	}
+	body[data-sidebar="open"] {
+		padding-left: var(--sidebar-w);
+	}
+	/* Docked: flat against the edge, a column beside the chat rather than a card over it. */
+	.sidebar {
+		top: 0;
+		left: 0;
+		bottom: 0;
+		width: var(--sidebar-w);
+		padding-top: calc(8px + env(safe-area-inset-top));
+		border-width: 0 1px 0 0;
+		border-radius: 0;
+		box-shadow: none;
+		transform: translateX(-100%);
+	}
 }
 
+.sidebar-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 0 8px 10px;
+}
+
+.sidebar-section {
+	display: grid;
+	/* A column no wider than the sidebar: an auto one grows to the longest repo row and scrolls it sideways. */
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+	min-width: 0;
+}
+.git {
+	flex: 1 1 auto;
+	min-height: 0;
+	align-content: start;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.sidebar-heading {
+	margin: 0 0 4px;
+	padding: 0 10px;
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+}
+.sidebar-empty {
+	flex: 1 1 auto;
+	margin: 0;
+	padding: 8px 10px;
+	font-size: 14px;
+	color: var(--muted);
+}
+.git-files {
+	padding: 0 10px 0 20px;
+}
+
+/* The dock: icon over label, evenly spread, on a rule across the sidebar's foot. */
+.sidebar-dock {
+	flex: none;
+	display: flex;
+	justify-content: space-around;
+	gap: 4px;
+	margin: 8px -8px 0;
+	padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+	border-top: 1px solid var(--rule);
+}
+.dock-button {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	min-height: 56px;
+	padding: 6px 4px;
+	border: 0;
+	border-radius: 12px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+	color: var(--muted);
+}
+.dock-button:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.dock-button .icon {
+	width: 24px;
+	height: 24px;
+	stroke-width: 1.4;
+}
+/* Alerts: a dot on the bell, lit while notifications are on. */
+.dock-icon {
+	position: relative;
+	display: grid;
+}
+.dock-icon .dot {
+	position: absolute;
+	top: 0;
+	right: -2px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	border: 1.5px solid var(--surface);
+	background: transparent;
+}
+.bell[data-state="online"] {
+	color: var(--text);
+}
+.bell[data-state="online"] .dot {
+	background: var(--live);
+}
+.bell[data-state="offline"] {
+	color: var(--danger);
+}
+
+.tree summary:hover,
+.tree-file button:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.tree-file button[aria-current="true"] {
+	background: color-mix(in srgb, var(--text) 12%, transparent);
+	font-weight: 600;
+}
+
+/* The folder tree: each folder a disclosure, each level indented under its parent. */
+.tree,
+.tree ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	min-width: 0;
+}
+.tree ul {
+	margin-left: 13px;
+	padding-left: 6px;
+	border-left: 1px solid var(--rule);
+}
+.tree summary,
+.tree-file button {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	min-height: 32px;
+	padding: 6px 8px;
+	border-radius: 6px;
+	font: 14px/1.3 var(--body);
+	color: var(--text);
+	cursor: pointer;
+}
+.tree summary {
+	list-style: none;
+}
+.tree summary::-webkit-details-marker {
+	display: none;
+}
+.tree summary::before {
+	content: "▸";
+	flex: none;
+	width: 1em;
+	color: var(--muted);
+}
+.tree details[open] > summary::before {
+	content: "▾";
+}
+/* A long name keeps its place first; a root's access note is what gets cut. */
+.tree-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.tree summary small {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 11px var(--mono);
+	color: var(--muted);
+}
+.tree-file button {
+	display: block;
+	width: 100%;
+	border: 0;
+	background: none;
+	text-align: left;
+	letter-spacing: 0;
+	/* Lines up with the folder names, past where a folder's caret sits. */
+	padding-left: calc(8px + 1em + 6px);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.tree-note {
+	margin: 0;
+	padding: 6px 10px;
+	font-size: 13px;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+
+/* No tree yet (listing, no machine, no folders) and no file picked: an icon over a muted line, centered (Amp). */
+.tree-state,
+.files-pick {
+	display: grid;
+	justify-items: center;
+	gap: 10px;
+	padding: 18vh 16px 0;
+	text-align: center;
+	color: var(--muted);
+}
+.tree-state p,
+.files-pick p {
+	margin: 0;
+	font-size: 15px;
+}
+.tree-state .icon,
+.files-pick .icon {
+	width: 44px;
+	height: 44px;
+	stroke-width: 1.2;
+	opacity: 0.6;
+}
+/* On a phone the picker never shows: the tree is in its place until a file is picked. */
+.files-view:has(.files-pick) .files-view-head {
+	display: none;
+}
+
+/* Sidebar headings trail off into a rule, like the repo rows under them. */
+.sidebar-heading {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.sidebar-heading::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--rule);
+}
+.git-icon {
+	display: grid;
+	color: var(--muted);
+	margin-right: -2px;
+}
+
+/* A message of photos alone has no words: no empty bubble above them, and wrapped photos stay on the right. */
+.item.user .body:empty {
+	display: none;
+}
+.item.user .photos {
+	justify-content: flex-end;
+}
