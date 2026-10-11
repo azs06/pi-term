@@ -69,6 +69,11 @@ export function outwardCall(
 		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
 	}
 	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
+	if (call.name === "artifact" && (args.action === "create" || args.action === "delete" || args.action === "token")) {
+		// A repo and its clone credential live in the user's Cloudflare account, outside the chat, so they wait like a push.
+		const what = args.action === "create" ? "Create an artifact repo" : args.action === "delete" ? "Delete an artifact repo" : "Mint an artifact clone credential";
+		return { what, detail: `${String(args.name ?? "?")}${args.action === "create" && args.description ? `: ${String(args.description).slice(0, 200)}` : ""}` };
+	}
 	if (call.name === "app" && args.action === "share") {
 		return { what: "Make an app public", detail: `${String(args.name ?? "?")} v${String(args.version ?? "?")}: anyone with the link can open it, no sign-in` };
 	}

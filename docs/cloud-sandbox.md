@@ -83,6 +83,18 @@ asleep, tools should run on a cloud machine instead, so that:
 Self-modification (tiers 1–3), the workspace panel, attachments, and artifacts previews. They build on this but are
 separate PRs.
 
+## Notes beyond `~/notes`: the `artifact` tool
+
+Notes are one Artifacts repo; the same namespace holds the agent's own repos through the `artifact` tool
+(`src/artifacts/repos.ts`), so a project or a long task keeps its files where a restarted cloud machine cannot lose
+them (`~/cloud` is kept as a tarball, but only from its last save) and where they can be read with every machine
+asleep. Reads (`list`, `info`, `tree`, `read`, `log`) are answered by the binding in the Worker, so they need no
+machine at all; `create`, `delete`, and `token` round it out. Writes are ordinary git pushes: `token` mints a
+short-lived write credential for the machine the agent is on, and git takes it through `http.extraHeader`, the same
+rule the notes sync follows (never a URL, a file, or a credential store). Repo names are checked here before the
+binding sees them, the namespace stays the one pi-term already holds, and a minted token is a secret the agent is
+told not to echo.
+
 ## Spike
 
 Throwaway Worker in `spike/cloud-sandbox/`, deployed as `pi-term-spike`, deleted afterwards. It answers:
@@ -131,8 +143,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 - **Phase 2 is built.** Notes sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
   same code. The AgentDO only hands out credentials (an hour-long Artifacts write token, and the user's git identity
-  from the Mac's hello) and, after a push, asks the other connected machine to pull.
-  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
+  from the Mac's hello) and, after a push, asks the other connected machine to pull.  - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
     `/var/lib/pi-term/notes.git` in the container), not `~/notes/.git`: the agent can write `~/notes`, and a hook or
     config it planted there would run with the runner's rights (root, in the container). Hooks are off regardless.
   - The token reaches git only through its environment (`GIT_CONFIG_*`), never arguments (other users can read those)

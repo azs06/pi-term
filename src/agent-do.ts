@@ -38,6 +38,7 @@ import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { appsExtension } from "./apps/extension.ts";
+import { artifactsExtension } from "./artifacts/repos.ts";
 import { screenshotExtension } from "./screenshot.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -545,6 +546,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
+					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS)]),
 					instructions,
 					...(withMachine ? [machine] : []),
 					// A helper's outward actions wait for the user too.
@@ -562,6 +564,7 @@ export class AgentDO extends DurableObject<Env> {
 				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
+				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS)]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),

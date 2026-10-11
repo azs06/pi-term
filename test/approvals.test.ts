@@ -72,6 +72,12 @@ describe("which calls need approval", () => {
 		expect(bash("ssh host uptime")).toBe("Connect to another machine");
 		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", title: "Fix" } as never })).toEqual({ what: "Open a pull request", detail: "azs06/pi-term: Fix" });
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
+		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
+		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });
+		expect(outwardCall({ name: "artifact", arguments: { action: "token", name: "dumps" } as never })).toEqual({ what: "Mint an artifact clone credential", detail: "dumps" });
+	});
+	it("lets every artifact read through", () => {
+		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
 	});
 	it("lets everyday work through", () => {
 		for (const command of ["git status", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
