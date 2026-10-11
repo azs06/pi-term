@@ -20,6 +20,7 @@ const els = {
 	queue: $("queue"),
 	note: $("note"),
 	voice: $("voice"),
+	voiceLabel: $("voice-label"),
 	stop: $("stop"),
 	working: $("working"),
 	meter: $("meter"),
@@ -62,10 +63,108 @@ function writeToken(token) {
 
 let memoryToken = readToken();
 
-/* ---------- Files: a read-only browser of the agent's folders on the connected machine ---------- */
+/* ---------- Sidebar: the panels and the repos, docked on a wide screen and a drawer on a phone ---------- */
 
-const files = { dialog: $("files"), open: $("files-open"), close: $("files-close"), crumbs: $("files-crumbs"), body: $("files-body") };
+const SIDEBAR_KEY = "pi-term.sidebar";
+const sidebar = { el: $("sidebar"), toggle: $("sidebar-toggle"), close: $("sidebar-close"), backdrop: $("sidebar-backdrop") };
+const wide = matchMedia("(min-width: 960px)");
+
+function readSidebarPref() {
+	try {
+		return localStorage.getItem(SIDEBAR_KEY) ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function setSidebar(open, { remember = true } = {}) {
+	document.body.dataset.sidebar = open ? "open" : "closed";
+	sidebar.toggle.setAttribute("aria-expanded", String(open));
+	// A drawer covers the chat, so the backdrop takes the taps that would land on it; a docked panel sits beside it.
+	const drawer = open && !wide.matches;
+	sidebar.backdrop.hidden = !drawer;
+	// An open drawer is modal: what it covers takes neither focus nor a screen reader's cursor. The notices stay live,
+	// so news is still announced.
+	for (const el of document.querySelectorAll("body > .bar, body > .tabs, body > .panels, #approvals, #composer")) el.inert = drawer;
+	// Focus inside a sidebar about to go inert would fall to the page's top: it goes back to the toggle instead (once
+	// the header is live again, above).
+	if (!open && sidebar.el.contains(document.activeElement)) sidebar.toggle.focus();
+	sidebar.el.inert = !open;
+	// Only a docked panel's state is remembered: a phone always starts on the chat.
+	if (remember && wide.matches) {
+		try {
+			localStorage.setItem(SIDEBAR_KEY, open ? "open" : "closed");
+		} catch {
+			// Private mode: it opens as before next time.
+		}
+	}
+	if (drawer) sidebar.close.focus();
+}
+
+function closeDrawer() {
+	if (!wide.matches && document.body.dataset.sidebar === "open") setSidebar(false);
+}
+
+sidebar.toggle.addEventListener("click", () => setSidebar(document.body.dataset.sidebar !== "open"));
+sidebar.close.addEventListener("click", () => setSidebar(false));
+sidebar.backdrop.addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
+wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false }));
+
+/* ---------- Tabs: the chat, or the agent's folders in its place (Amp's Agent | Files) ---------- */
+
+const tabs = { agent: $("tab-agent"), files: $("tab-files") };
+
+/** Whether the chat was pinned to its newest message when Files took its place. */
+let stuckBeforeFiles = true;
+
+function showTab(name) {
+	const onFiles = name === "files";
+	if (onFiles && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
+	for (const [key, tab] of Object.entries(tabs)) {
+		tab.setAttribute("aria-selected", String(key === name));
+		tab.tabIndex = key === name ? 0 : -1;
+	}
+	els.scroller.hidden = onFiles;
+	files.panel.hidden = !onFiles;
+	// Approvals stay in view on both tabs: they have deadlines.
+	els.composer.hidden = onFiles;
+	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
+	// the composer is back, which shortens it).
+	if (!onFiles) {
+		stickToBottom = stuckBeforeFiles;
+		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
+	}
+	document.body.dataset.tab = name;
+	// Listed afresh each time: the agent may have written files since, and the open folders reopen as they were.
+	if (onFiles) void loadTree();
+}
+
+tabs.agent.addEventListener("click", () => showTab("agent"));
+tabs.files.addEventListener("click", () => showTab("files"));
+// Arrow keys move between the tabs, as in any tab list.
+for (const tab of Object.values(tabs)) {
+	tab.addEventListener("keydown", (event) => {
+		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		const next = tab === tabs.agent ? tabs.files : tabs.agent;
+		showTab(next === tabs.files ? "files" : "agent");
+		next.focus();
+	});
+}
+
+/* ---------- Files: a read-only tree of the agent's folders on the connected machine ---------- */
+
+const files = { panel: $("files"), back: $("files-back"), path: $("files-path"), body: $("files-body") };
+const tree = { list: $("tree"), machine: $("tree-machine"), refresh: $("tree-refresh") };
 const MEDIA = /\.(png|jpe?g|gif|webp|avif|svg|mp4|m4v|webm|mov|mp3|m4a|aac|wav|ogg|flac)$/i;
+/** Which folders are open, kept across a refresh. */
+const treeOpen = new Set();
+/** Each listing's number: one overtaken by a newer listing (a refresh, another machine) is dropped. */
+let treeListing = 0;
+/** Where the tree and the file show side by side; narrower, one replaces the other. */
+const twoPanes = matchMedia("(min-width: 720px)");
+/** The file being shown: a slower read of one picked earlier must not replace it. */
+let shownPath;
 
 async function browseApi(params) {
 	const query = new URLSearchParams(params).toString();
@@ -75,68 +174,116 @@ async function browseApi(params) {
 	return result;
 }
 
-function crumbs(path) {
-	const home = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Folders" });
-	home.addEventListener("click", () => showFolder(""));
-	const parts = [home];
-	if (path) {
-		const segments = path.split("/").filter(Boolean);
-		segments.forEach((segment, i) => {
-			const target = `/${segments.slice(0, i + 1).join("/")}`;
-			const last = i === segments.length - 1;
-			const el = Object.assign(document.createElement(last ? "span" : "button"), { textContent: segment });
-			if (!last) {
-				el.type = "button";
-				el.className = "ghost";
-				el.addEventListener("click", () => showFolder(target));
-			}
-			parts.push(Object.assign(document.createElement("span"), { textContent: "/", className: "files-sep" }), el);
+function treeNote(text) {
+	return Object.assign(document.createElement("li"), { className: "tree-note", textContent: text });
+}
+
+const TREE_ICON = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z" /></svg>`;
+
+/** The whole tab's state while there is no tree to show: the Files icon over a muted line, centered (Amp). */
+function treeState(text) {
+	const li = Object.assign(document.createElement("li"), { className: "tree-state" });
+	li.innerHTML = TREE_ICON;
+	li.append(Object.assign(document.createElement("p"), { textContent: text }));
+	return li;
+}
+
+async function loadTree() {
+	const listing = ++treeListing;
+	// A tree already on screen stays until the new one is ready, instead of blinking to "Loading…".
+	if (!tree.list.querySelector(".tree-folder")) tree.list.replaceChildren(treeState("Listing the agent's folders…"));
+	try {
+		const result = await browseApi({});
+		if (listing !== treeListing) return;
+		tree.machine.hidden = !result.machine;
+		tree.machine.textContent = `On ${result.machine}`;
+		// The parent stays visible: two roots can share a name (~/code/app, ~/work/app), and a phone shows no tooltips.
+		const roots = result.roots.map((root) => {
+			const parent = root.path.replace(/\/[^/]*\/?$/, "") || "/";
+			return folderNode({ name: root.path.split("/").at(-1) || root.path, path: root.path, title: root.path, sub: `${parent} · ${root.access === "read-write" ? "read & write" : "read only"}${root.note ? ` · ${root.note}` : ""}` });
 		});
+		keepTreeFocus(() => tree.list.replaceChildren(...(roots.length ? roots : [treeState(`The agent has no folders on ${result.machine}.`)])));
+	} catch (error) {
+		// No machine yet: listed again when one comes online, on Refresh, or when the tab opens again.
+		if (listing !== treeListing) return;
+		tree.machine.hidden = true;
+		keepTreeFocus(() => tree.list.replaceChildren(treeState(`Can't list folders: ${error.message ?? error}`)));
 	}
-	// "Folders" always stays; a deep path keeps its last few steps.
-	files.crumbs.replaceChildren(home, ...parts.slice(1).slice(-6));
+}
+
+/** Rebuilds the tree without losing the keyboard's place: the same row afterwards, or the top of the tree. */
+function keepTreeFocus(rebuild) {
+	const had = tree.list.contains(document.activeElement) ? document.activeElement : null;
+	const key = had && (had.dataset.path ?? had.dataset.folder);
+	rebuild();
+	if (!had) return;
+	const again = key && [...tree.list.querySelectorAll("[data-path], [data-folder]")].find((el) => (el.dataset.path ?? el.dataset.folder) === key);
+	(again ?? tree.list.querySelector("summary, button") ?? tree.refresh).focus();
+}
+
+/** A folder as a disclosure whose entries load the first time it opens. */
+function folderNode({ name, path, title, sub }) {
+	const li = Object.assign(document.createElement("li"), { className: "tree-folder" });
+	const details = document.createElement("details");
+	const summary = Object.assign(document.createElement("summary"), { title: title ?? path });
+	summary.dataset.folder = path;
+	summary.append(Object.assign(document.createElement("span"), { className: "tree-name", textContent: name }));
+	if (sub) summary.append(Object.assign(document.createElement("small"), { textContent: sub }));
+	const children = document.createElement("ul");
+	details.append(summary, children);
+	let loaded = false;
+	details.addEventListener("toggle", async () => {
+		if (details.open) treeOpen.add(path);
+		else treeOpen.delete(path);
+		if (!details.open || loaded) return;
+		loaded = true;
+		children.replaceChildren(treeNote("Loading…"));
+		try {
+			const result = await browseApi({ path });
+			const rows = result.entries.map((entry) => (entry.kind === "directory" ? folderNode(entry) : fileNode(entry)));
+			children.replaceChildren(...rows, ...(result.more ? [treeNote("… more not shown")] : []));
+			if (!rows.length) children.replaceChildren(treeNote("Empty folder"));
+		} catch (error) {
+			loaded = false;
+			children.replaceChildren(treeNote(`Can't open this: ${error.message ?? error}`));
+		}
+	});
+	li.append(details);
+	details.open = treeOpen.has(path);
+	return li;
+}
+
+function fileNode({ name, path, size }) {
+	const li = Object.assign(document.createElement("li"), { className: "tree-file" });
+	const button = Object.assign(document.createElement("button"), { type: "button", textContent: name, title: `${path} · ${Math.max(1, Math.round(size / 1024))} KB` });
+	button.dataset.path = path;
+	if (path === shownPath) button.setAttribute("aria-current", "true");
+	button.addEventListener("click", () => void showFile(path));
+	li.append(button);
+	return li;
 }
 
 function filesMessage(text) {
 	files.body.replaceChildren(Object.assign(document.createElement("p"), { className: "files-note", textContent: text }));
 }
 
-async function showFolder(path) {
-	crumbs(path);
-	filesMessage("Loading…");
-	try {
-		const result = await browseApi(path ? { path } : {});
-		const list = document.createElement("ul");
-		list.className = "files-list";
-		const rows = result.roots
-			? result.roots.map((root) => ({ name: root.path, path: root.path, kind: "directory", sub: `${root.access === "read-write" ? "read & write" : "read only"}${root.note ? ` · ${root.note}` : ""}` }))
-			: result.entries.map((e) => ({ ...e, sub: e.kind === "directory" ? "" : `${Math.max(1, Math.round(e.size / 1024))} KB · ${new Date(e.mtimeMs).toLocaleDateString()}` }));
-		for (const row of rows) {
-			const li = document.createElement("li");
-			const button = Object.assign(document.createElement("button"), { type: "button" });
-			button.append(Object.assign(document.createElement("span"), { textContent: row.kind === "directory" ? `${row.name}/` : row.name }));
-			if (row.sub) button.append(Object.assign(document.createElement("small"), { textContent: row.sub }));
-			button.addEventListener("click", () => (row.kind === "directory" ? showFolder(row.path) : showFile(row.path)));
-			li.append(button);
-			list.append(li);
-		}
-		files.body.replaceChildren(...(rows.length ? [list] : []), ...(result.more ? [Object.assign(document.createElement("p"), { className: "files-note", textContent: "More entries not shown." })] : []));
-		if (!rows.length) filesMessage(result.roots ? `The agent has no folders on ${result.machine}.` : "Empty folder.");
-		else if (result.machine) files.body.prepend(Object.assign(document.createElement("p"), { className: "files-note", textContent: `On ${result.machine}` }));
-	} catch (error) {
-		filesMessage(`Can't open this: ${error.message ?? error}`);
-	}
-}
-
 async function showFile(path) {
-	crumbs(path);
-	if (MEDIA.test(path)) {
-		const link = Object.assign(document.createElement("a"), { href: `/file?path=${encodeURIComponent(path)}`, target: "_blank", rel: "noopener", textContent: "Open this file" });
-		return files.body.replaceChildren(link);
-	}
-	filesMessage("Loading…");
+	shownPath = path;
+	for (const button of tree.list.querySelectorAll("button[aria-current]")) button.removeAttribute("aria-current");
+	tree.list.querySelector(`button[data-path="${CSS.escape(path)}"]`)?.setAttribute("aria-current", "true");
+	files.path.textContent = path;
+	// The body first: the path is hidden while the "pick a file" placeholder is there, and couldn't take focus.
+	const media = MEDIA.test(path);
+	if (media) files.body.replaceChildren(Object.assign(document.createElement("a"), { href: `/file?path=${encodeURIComponent(path)}`, target: "_blank", rel: "noopener", textContent: "Open this file" }));
+	else filesMessage("Loading…");
+	// Side by side on a wide screen; on a phone the file takes the panel, with a way back to the folders.
+	const fromTree = tree.list.contains(document.activeElement);
+	files.panel.dataset.view = "file";
+	if (fromTree && !twoPanes.matches) files.path.focus();
+	if (media) return;
 	try {
 		const { text } = await browseApi({ path, read: "1" });
+		if (shownPath !== path) return;
 		if (/\.(md|markdown)$/i.test(path)) {
 			const doc = document.createElement("div");
 			doc.className = "files-doc body";
@@ -146,16 +293,20 @@ async function showFile(path) {
 			files.body.replaceChildren(Object.assign(document.createElement("pre"), { className: "files-text", textContent: text }));
 		}
 	} catch (error) {
-		filesMessage(`Can't show this file: ${error.message ?? error}`);
+		if (shownPath === path) filesMessage(`Can't show this file: ${error.message ?? error}`);
 	}
 }
 
-files.open.addEventListener("click", () => {
-	files.dialog.showModal();
-	void showFolder("");
+files.back.addEventListener("click", () => {
+	files.panel.dataset.view = "tree";
+	// Back to the file's row, or, if a refresh or a closed folder took it away, to the top of the tree.
+	const current = tree.list.querySelector("button[aria-current]");
+	current?.focus();
+	if (document.activeElement !== current) (tree.list.querySelector("summary, button") ?? tree.refresh).focus();
 });
-files.close.addEventListener("click", () => files.dialog.close());
-files.dialog.addEventListener("click", (event) => event.target === files.dialog && files.dialog.close());
+tree.refresh.addEventListener("click", () => void loadTree());
+
+setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false });
 
 /* ---------- Connection ---------- */
 
@@ -361,6 +512,12 @@ function voiceType() {
 	return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
 }
 
+/** The voice button is a microphone; while recording it shows the time and stops on a tap. */
+function voiceState(text, name = "Voice note") {
+	els.voiceLabel.textContent = text;
+	els.voice.setAttribute("aria-label", text && name === "Voice note" ? `Voice note: ${text}` : name);
+}
+
 async function startVoice() {
 	const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 	const recorder = new MediaRecorder(stream, voiceType() ? { mimeType: voiceType() } : undefined);
@@ -371,24 +528,24 @@ async function startVoice() {
 		stream.getTracks().forEach((track) => track.stop());
 		clearInterval(recording?.timer);
 		recording = undefined;
-		els.voice.textContent = "Voice";
+		voiceState("");
 		els.voice.classList.remove("recording");
 		void saveVoice(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
 	});
 	recorder.start();
 	const timer = setInterval(() => {
 		const elapsed = Date.now() - startedAt;
-		els.voice.textContent = `Stop ${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
+		voiceState(`${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`, "Stop recording");
 		if (elapsed >= MAX_VOICE_MS) recorder.stop();
 	}, 250);
 	recording = { recorder, timer };
 	els.voice.classList.add("recording");
-	els.voice.textContent = "Stop 0:00";
+	voiceState("0:00", "Stop recording");
 }
 
 async function saveVoice(blob) {
 	els.voice.disabled = true;
-	els.voice.textContent = "Saving…";
+	voiceState("Saving…");
 	const headers = { "content-type": blob.type.split(";")[0] || "audio/webm", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
 	try {
 		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers, body: blob });
@@ -400,7 +557,7 @@ async function saveVoice(blob) {
 		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
 	} finally {
 		els.voice.disabled = false;
-		els.voice.textContent = "Voice";
+		voiceState("");
 		render();
 	}
 }
@@ -727,8 +884,8 @@ function renderItem(item) {
 		li.querySelector(".body").textContent = item.text;
 	} else if (item.kind === "tools") {
 		// A burst of tool calls is one muted line; tap it for the calls, each foldable as before.
-		li.innerHTML = `<details class="tool-group"><summary></summary><ol class="tool-list"></ol></details>`;
-		li.querySelector("summary").textContent = item.active ? `${item.summary}…` : item.summary;
+		li.innerHTML = `<details class="tool-group"><summary><span></span><span class="rule"></span></summary><ol class="tool-list"></ol></details>`;
+		li.querySelector("summary span").textContent = item.active ? `${item.summary}…` : item.summary;
 		li.dataset.failed = String(item.failed);
 		li.querySelector(".tool-list").append(...item.tools.map(renderItem));
 		if (item.active) li.querySelector("details").open = true;
@@ -822,6 +979,8 @@ function renderStatus() {
 	els.mac.dataset.state = macState;
 	els.macLabel.textContent = !connected ? "Connecting" : mac?.online ? "Mac online" : "Mac asleep";
 	els.mac.title = mac?.online ? `Tools run on ${mac.hostname}` : "Tools are unavailable until your Mac wakes up";
+	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
+	if (macState !== document.body.dataset.mac && !files.panel.hidden) void loadTree();
 	document.body.dataset.mac = macState;
 
 	const current = state.agent?.model ? `${state.agent.model.provider}/${state.agent.model.modelId}` : "";
@@ -851,8 +1010,9 @@ function renderComposer() {
 	els.working.hidden = !busy;
 	const running = [...state.tools.values()].find((t) => t.status === "running");
 	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
-	els.send.textContent = busy ? "Steer" : "Send";
-	els.send.title = busy ? "Add this to the current task after its next step" : "";
+	// An arrow either way; while busy it steers, and turns the live color to say so.
+	els.send.setAttribute("aria-label", busy ? "Steer" : "Send");
+	els.send.title = busy ? "Steer: add this to the current task after its next step" : "Send";
 	els.queue.hidden = !busy;
 	els.note.hidden = busy;
 	els.voice.hidden = busy || !voiceSupported;
@@ -1105,11 +1265,12 @@ memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
 memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 
-/* ---------- Git bar ---------- */
+/* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
 
 /** Tools whose end may have changed a repo. */
 const GIT_TOOLS = new Set(["bash", "write", "edit"]);
 const gitBar = document.getElementById("git");
+const gitEmpty = document.getElementById("git-empty");
 let gitTimer;
 let gitLoading = false;
 /** The online runners when the bar was last refreshed for them. */
@@ -1138,8 +1299,10 @@ async function refreshGit() {
 
 function renderGit({ machine, repos }) {
 	gitBar.hidden = !repos?.length;
+	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
 	gitBar.replaceChildren(
+		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Repos" }),
 		...repos.map((repo) => {
 			const details = document.createElement("details");
 			details.className = "git-repo";
@@ -1155,8 +1318,14 @@ function renderGit({ machine, repos }) {
 			};
 			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 			const count = repo.changes.length + (repo.more ? "+" : "");
+			// Name, a rule out to the state at the far edge (Amp's sidebar rows).
+			const icon = document.createElement("span");
+			icon.className = "git-icon";
+			icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>`;
 			summary.append(
+				icon,
 				span("git-name", repo.path.split("/").at(-1)),
+				span("git-leader", ""),
 				span("git-branch", repo.branch ?? "detached"),
 				...(sync ? [span("git-sync", sync)] : []),
 				span(repo.changes.length ? "git-dirty" : "git-clean", repo.changes.length ? `${count} changed` : "clean"),
@@ -1182,7 +1351,7 @@ function renderGit({ machine, repos }) {
 	);
 }
 
-/* The diff view: one changed file's diff against HEAD, from the git bar. */
+/* The diff view: one changed file's diff against HEAD, from the repos list. */
 const diffDialog = document.getElementById("diff");
 
 async function showDiff(repo, path) {
