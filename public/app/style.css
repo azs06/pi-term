@@ -810,30 +810,14 @@ body[data-mac="offline"] .log::before {
 	margin: 0 0 8px;
 }
 
-/* Loading screen: fills the gap after sending, until the first words stream in. */
-.loading {
-	max-width: 720px;
-	margin: 18vh auto 0;
-	padding-left: var(--rail);
-}
-
-.loading-title {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin: 0 0 14px;
-	font: 400 18px/1.3 var(--mono);
-	font-variation-settings: "wdth" 75;
-	color: var(--text);
-}
-
-.loading-lines {
-	display: flex;
-	flex-direction: column;
+/* The shape of a reply while the agent works on one, until its first words stream in. */
+.item.loading {
+	display: grid;
 	gap: 10px;
+	padding-top: 14px;
 }
 
-.loading-lines span {
+.item.loading span {
 	height: 12px;
 	border-radius: 3px;
 	background: linear-gradient(90deg, var(--rule) 0%, var(--surface) 50%, var(--rule) 100%);
@@ -841,15 +825,15 @@ body[data-mac="offline"] .log::before {
 	animation: sweep 1.4s linear infinite;
 }
 
-.loading-lines span:nth-child(1) {
+.item.loading span:nth-child(1) {
 	width: 72%;
 }
 
-.loading-lines span:nth-child(2) {
+.item.loading span:nth-child(2) {
 	width: 88%;
 }
 
-.loading-lines span:nth-child(3) {
+.item.loading span:nth-child(3) {
 	width: 56%;
 }
 

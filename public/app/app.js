@@ -22,8 +22,6 @@ const els = {
 	voice: $("voice"),
 	stop: $("stop"),
 	working: $("working"),
-	loading: $("loading"),
-	loadingLabel: $("loading-label"),
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
@@ -778,6 +776,12 @@ function renderItem(item) {
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
 
+// Where the agent's reply will go, while it is busy and has said nothing since the user's last message. The composer's
+// working line already says what it's doing, so this is only the shape of a reply, hidden from screen readers.
+const placeholder = Object.assign(document.createElement("li"), { className: "item loading" });
+placeholder.setAttribute("aria-hidden", "true");
+placeholder.append(...[1, 2, 3].map(() => document.createElement("span")));
+
 function renderTranscript() {
 	const items = groupTools(transcript(state));
 	const keep = new Set();
@@ -805,7 +809,11 @@ function renderTranscript() {
 			rendered.delete(key);
 		}
 	}
-	els.empty.hidden = items.length > 0;
+	const last = items.at(-1);
+	const waiting = state.busy && (last === undefined || last.kind === "user");
+	if (waiting) els.log.append(placeholder);
+	else placeholder.remove();
+	els.empty.hidden = items.length > 0 || waiting;
 }
 
 function renderStatus() {
@@ -837,24 +845,12 @@ function renderStatus() {
 	els.modelWrap.hidden = !connected;
 }
 
-/** True once the agent has produced anything to read: prose, thinking, or a tool call. */
-function hasLiveOutput() {
-	return transcript(state).length > 0;
-}
-
 function renderComposer() {
 	const busy = state.busy;
 	document.body.dataset.busy = String(busy);
 	els.working.hidden = !busy;
 	const running = [...state.tools.values()].find((t) => t.status === "running");
-	const workingText = running ? `Running ${running.name} on your Mac` : "Working";
-	els.workingLabel.textContent = workingText;
-	// A full loading screen only while the agent is busy and has not written anything yet, so it
-	// fills the quiet gap after sending instead of covering the transcript as it streams in.
-	els.loading.hidden = !(busy && !hasLiveOutput());
-	els.loadingLabel.textContent = workingText;
-	// The loading screen stands in for the empty state, so they never show at once.
-	if (!els.loading.hidden) els.empty.hidden = true;
+	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
 	els.send.textContent = busy ? "Steer" : "Send";
 	els.send.title = busy ? "Add this to the current task after its next step" : "";
 	els.queue.hidden = !busy;
