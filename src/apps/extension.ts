@@ -1,18 +1,19 @@
 import { defineExtension, defineTool, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
+import { createPreview, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
 
 /**
- * The agent's side of hosted apps: publish (a new version goes live), list, delete, and, only while approvals are on
- * (src/approvals/), share (make a version public once the user approves) and unshare.
+ * The agent's side of hosted apps: publish (a new version goes live), list, delete, preview (a 30-minute link the
+ * browser tool can open, to look at what it built), and, only while approvals are on (src/approvals/), share (make a
+ * version public once the user approves) and unshare.
  */
 
 const actions = (canShare: boolean) =>
 	canShare
-		? Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete"), Type.Literal("share"), Type.Literal("unshare")], {
-				description: "publish an app (new version), list apps, delete one, share (make a version public, after the user approves) or unshare it",
+		? Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("share"), Type.Literal("unshare")], {
+				description: "publish an app (new version), list apps, delete one, preview it (a link to look at it), share (make a version public, after the user approves) or unshare it",
 			})
-		: Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete")], { description: "publish an app (new version), list apps, or delete one" });
+		: Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview")], { description: "publish an app (new version), list apps, delete one, or preview it (a link to look at it)" });
 
 const parameters = (canShare: boolean) =>
 	Type.Object({
@@ -30,16 +31,23 @@ function text(value: string, isError = false) {
 	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
-/** `canShare`: only when outward actions wait for the user's approval, since a public link is open to anyone. */
-export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = false) {
+/**
+ * `canShare`: only when outward actions wait for the user's approval, since a public link is open to anyone.
+ * `canLook`: the browser tool is there, so a preview can be opened and screenshotted.
+ */
+export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = false, canLook = false) {
 	const base = appsUrl.replace(/\/$/, "");
+	const minutes = PREVIEW_MS / 60_000;
+	const look = canLook
+		? ` To see what you built, preview it and open the link with the browser tool, then screenshot it; fix what looks wrong and publish again (each version needs a new preview). Do this before telling the user an app is done.`
+		: ` preview gives a ${minutes}-minute link to the current version that works without sign-in.`;
 	const app = defineTool({
 		name: "app",
 		description: `Build small web apps for the user and host them at ${base}/<name>/ (private, behind their sign-in): a tracker, a calculator, a dashboard for something you made. ${
 			canShare
 				? `When the user wants an app public, use share with its current version: they approve or deny it in the app, then it's also served without sign-in at ${base}/${PUBLIC_PREFIX}/<name>/. Never share unasked; a public link is open to anyone who has it. The public link keeps serving the version they approved, so a new publish stays private until you share it again (with their OK). unshare takes the public link down.`
 				: `Only the user can make an app public, with the button under its link in the chat; a public link (${base}/${PUBLIC_PREFIX}/<name>/) keeps serving the version they approved, so a new publish stays private until they update it there. You can't make an app public.`
-		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. /api/…; it runs with no network and no storage. Pages can only talk to their own origin. For lasting data, keep it in the page (localStorage).`,
+		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, api/sum, never /style.css): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}`,
 		parameters: parameters(canShare),
 		async execute(args, api) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Apps are only available in the main chat.", true);
@@ -66,6 +74,14 @@ export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = fals
 					const shared = await makeAppPublic(bucket, args.name, version);
 					if (shared === undefined) return text(`There is no app ${args.name}.`, true);
 					return text(`${args.name} v${shared.version} is public: ${base}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
+				}
+				if (args.action === "preview") {
+					const preview = await createPreview(bucket, args.name);
+					if (preview === undefined) return text(`There is no app ${args.name}.`, true);
+					const until = new Date(preview.expiresAt).toISOString().slice(11, 16);
+					return text(
+						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${base}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${base}/${args.name}/.`,
+					);
 				}
 				if (args.action !== "publish") return text(`unknown action ${args.action}`, true);
 				const manifest = await publishApp(bucket, args.name, args.files ?? {});

@@ -76,7 +76,7 @@ describe("which calls need approval", () => {
 	it("lets everyday work through", () => {
 		for (const command of ["git status", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
 		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
-		for (const action of ["publish", "list", "delete", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
+		for (const action of ["publish", "list", "delete", "preview", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
 	});
 });
 
