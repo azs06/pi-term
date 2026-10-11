@@ -143,6 +143,10 @@ export default {
 			return serveAttachmentDownload(env.FILES, url.pathname.slice("/runner/attachment/".length));
 		}
 
+		// The browser back from a connector's sign-in page: a plain navigation, so no bearer token before Access is set up.
+		// The one-time state the AgentDO issued is its credential; under Access, the user's login still guards the path.
+		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(request);
+
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =

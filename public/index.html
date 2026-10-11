@@ -235,7 +235,7 @@
 				<form id="connector-form" class="connector-form" novalidate>
 					<label>Server URL<input name="url" type="url" required placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false" /></label>
 					<label>Name<input name="name" required maxlength="32" placeholder="mail" autocomplete="off" autocapitalize="off" spellcheck="false" /><small>Lower-case letters, digits, - or _. The agent calls it by this.</small></label>
-					<label>Token<input name="token" type="password" placeholder="Optional: the server's API key or bearer token" autocomplete="off" /><small id="connector-token-note">Encrypted before it is stored; never shown again.</small></label>
+					<label>Token<input name="token" type="password" placeholder="Optional: the server's API key or bearer token" autocomplete="off" /><small id="connector-token-note">Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.</small></label>
 					<p id="connector-error" class="connector-error" role="alert" hidden></p>
 					<button type="submit" class="primary">Connect</button>
 				</form>

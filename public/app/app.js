@@ -1365,6 +1365,8 @@ const TOKEN_NOTE = connectorsUi.tokenNote.textContent;
 const connectorsOpen = new Set();
 /** Whether the user typed a name, so a URL no longer suggests one. */
 let connectorNameTyped = false;
+/** What a finished sign-in left to say, shown once the list has loaded. */
+let connectorNotice;
 
 const tag = (name, className, textContent) => Object.assign(document.createElement(name), { className, ...(textContent !== undefined && { textContent }) });
 
@@ -1378,12 +1380,15 @@ async function loadConnectors() {
 }
 
 function renderConnectors({ enabled, canStoreTokens, servers }) {
-	connectorsUi.note.hidden = enabled;
-	connectorsUi.note.textContent = enabled ? "" : 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
+	const notice = connectorNotice ?? (enabled ? undefined : { text: 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.' });
+	connectorNotice = undefined;
+	connectorsUi.note.hidden = notice === undefined;
+	connectorsUi.note.classList.toggle("connectors-ok", notice?.ok === true);
+	connectorsUi.note.textContent = notice?.text ?? "";
 	connectorField("token").disabled = !canStoreTokens;
 	connectorsUi.tokenNote.textContent = canStoreTokens
 		? TOKEN_NOTE
-		: "Saving a token needs an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need no token work now.";
+		: "Tokens and sign-ins need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need neither work now.";
 	connectorsUi.list.replaceChildren(...(servers.length > 0 ? servers.map(connectorRow) : [tag("li", "connector-empty", "None yet.")]));
 }
 
@@ -1408,6 +1413,27 @@ function connectorButton(label, run, className = "") {
 	return button;
 }
 
+/** A button that acts on a second tap within a few seconds, so a stray tap doesn't. */
+function confirmingButton(label, run, className = "") {
+	let armed;
+	return connectorButton(
+		label,
+		async (button) => {
+			if (!armed) {
+				button.textContent = `${label}?`;
+				armed = setTimeout(() => {
+					armed = undefined;
+					button.textContent = label;
+				}, 4000);
+				return false;
+			}
+			clearTimeout(armed);
+			await run();
+		},
+		className,
+	);
+}
+
 function connectorRow(server) {
 	const li = tag("li", "connector");
 	const head = tag("div", "setting");
@@ -1416,32 +1442,17 @@ function connectorRow(server) {
 	try {
 		where = new URL(server.url).host;
 	} catch {}
-	const facts = [where, server.source === "config" ? "from MCP_SERVERS" : "", server.hasToken ? "token saved" : ""].filter(Boolean).join(" · ");
-	text.append(tag("span", "", server.name), tag("small", "", facts));
+	const path = `/connectors/${encodeURIComponent(server.name)}`;
+	const signsIn = server.credential === "oauth";
+	const credential = server.signedOut ? "signed out" : server.signInNeeded ? "sign-in expired" : signsIn ? "signed in" : server.hasToken ? "token saved" : "";
+	const facts = [where, [server.source === "config" ? "from MCP_SERVERS" : "", credential].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+	text.append(tag("span", "", server.name), tag("small", server.signInNeeded && !server.signedOut ? "connector-expired" : "", facts));
 	text.title = server.url;
-	head.append(text, connectorButton("Refresh", () => api(`/connectors/${encodeURIComponent(server.name)}/refresh`, { method: "POST" })));
-	if (server.source === "settings") {
-		// A second tap within a few seconds removes it, so a stray tap doesn't.
-		let armed;
-		head.append(
-			connectorButton(
-				"Remove",
-				async (button) => {
-					if (!armed) {
-						button.textContent = "Remove?";
-						armed = setTimeout(() => {
-							armed = undefined;
-							button.textContent = "Remove";
-						}, 4000);
-						return false;
-					}
-					clearTimeout(armed);
-					await api(`/connectors/${encodeURIComponent(server.name)}`, { method: "DELETE" });
-				},
-				"danger",
-			),
-		);
-	}
+	head.append(text);
+	if (signsIn && (server.signedOut || server.signInNeeded)) head.append(connectorButton("Sign in", () => signIn(api(`${path}/sign-in`, { method: "POST" })), "primary"));
+	else head.append(connectorButton("Refresh", () => api(`${path}/refresh`, { method: "POST" })));
+	if (signsIn && !server.signedOut) head.append(confirmingButton("Sign out", () => api(`${path}/sign-out`, { method: "POST" })));
+	if (server.source === "settings") head.append(confirmingButton("Remove", () => api(path, { method: "DELETE" }), "danger"));
 	li.append(head);
 	if (server.tools === null) {
 		li.append(tag("p", "sheet-note", "Tools not listed yet: tap Refresh."));
@@ -1483,6 +1494,26 @@ function connectorRow(server) {
 	return li;
 }
 
+/** Off to the server's sign-in page, when the answer has one; it comes back to /connector-callback, then here. */
+async function signIn(answer) {
+	const { signIn: page } = await answer;
+	if (!page) return;
+	location.assign(page);
+	return false;
+}
+
+/** Back from a sign-in: open Settings on the connector, with what happened. */
+function signInReturn() {
+	const params = new URLSearchParams(location.search);
+	if (!params.has("connector") && !params.has("connector-error")) return;
+	const error = params.get("connector-error");
+	const name = params.get("connector");
+	history.replaceState(null, "", location.pathname);
+	if (name) connectorsOpen.add(name);
+	connectorNotice = error ? { text: `${name ? `${name}: ` : ""}${error}` } : { text: `Signed in to ${name}.`, ok: true };
+	settingsUi.open.click();
+}
+
 /** A name from the server's host: mcp.linear.app → linear. */
 function suggestedName(url) {
 	try {
@@ -1502,15 +1533,23 @@ connectorField("name").addEventListener("input", () => {
 connectorsUi.form.addEventListener("submit", async (event) => {
 	event.preventDefault();
 	const submit = connectorsUi.form.querySelector('button[type="submit"]');
+	let leaving = false;
 	submit.disabled = true;
 	submit.textContent = "Connecting…";
 	connectorsUi.error.hidden = true;
 	try {
 		const token = connectorField("token");
-		await api("/connectors", {
+		const answer = await api("/connectors", {
 			method: "POST",
 			body: JSON.stringify({ name: connectorField("name").value.trim(), url: connectorField("url").value.trim(), ...(token.disabled || !token.value ? {} : { token: token.value }) }),
 		});
+		// The server wants a sign-in: its page, then back here.
+		if (answer.signIn) {
+			leaving = true;
+			submit.textContent = "Opening sign-in…";
+			location.assign(answer.signIn);
+			return;
+		}
 		connectorsUi.form.reset();
 		connectorNameTyped = false;
 		connectorsUi.add.open = false;
@@ -1519,10 +1558,13 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 		connectorsUi.error.hidden = false;
 		connectorsUi.error.textContent = error.message;
 	} finally {
-		submit.disabled = false;
-		submit.textContent = "Connect";
+		if (!leaving) {
+			submit.disabled = false;
+			submit.textContent = "Connect";
+		}
 	}
 });
+signInReturn();
 
 /* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
 

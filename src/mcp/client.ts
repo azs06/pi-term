@@ -77,6 +77,8 @@ export class McpHttpError extends Error {
 	constructor(
 		message: string,
 		readonly status: number,
+		/** The 401's `WWW-Authenticate` header: where to sign in (src/mcp/oauth.ts). */
+		readonly challenge?: string,
 	) {
 		super(message);
 	}
@@ -89,13 +91,15 @@ export class McpClient {
 
 	constructor(
 		readonly config: McpServerConfig,
-		/** The bearer token, asked for on each request (a stored one may be renewed meanwhile). */
-		private readonly token: () => Promise<string | undefined>,
+		/**
+		 * The bearer token, asked for on each request (a stored one may be renewed meanwhile); `renew` after the server
+		 * refused it, for a renewed one if there is any.
+		 */
+		private readonly token: (renew?: boolean) => Promise<string | undefined>,
 		private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
 	) {}
 
-	private async headers(): Promise<Record<string, string>> {
-		const token = await this.token();
+	private headers(token: string | undefined): Record<string, string> {
 		return {
 			"content-type": "application/json",
 			accept: "application/json, text/event-stream",
@@ -107,17 +111,30 @@ export class McpClient {
 
 	private async rpc(method: string, params: unknown): Promise<unknown> {
 		const id = this.nextId++;
-		const response = await this.fetcher(this.config.url, {
-			method: "POST",
-			headers: await this.headers(),
-			body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-			signal: AbortSignal.timeout(TIMEOUT_MS),
-		});
+		const send = (token: string | undefined) =>
+			this.fetcher(this.config.url, {
+				method: "POST",
+				headers: this.headers(token),
+				body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+			});
+		const token = await this.token();
+		let response = await send(token);
+		// An expired sign-in: once more, if renewing gives another token.
+		if (response.status === 401 && token !== undefined) {
+			const renewed = await this.token(true);
+			if (renewed !== undefined && renewed !== token) {
+				await response.body?.cancel();
+				response = await send(renewed);
+			}
+		}
 		const session = response.headers.get("mcp-session-id");
 		if (session) this.session = session;
 		const body = await response.text();
 		// A web page's HTML says nothing useful in an error message.
-		if (!response.ok) throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${/^\s*</.test(body) ? "" : ` ${body.slice(0, 200)}`}`, response.status);
+		if (!response.ok) {
+			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${/^\s*</.test(body) ? "" : ` ${body.slice(0, 200)}`}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+		}
 		const answer = rpcAnswer(body, response.headers.get("content-type") ?? "", id);
 		if (answer === undefined) throw new Error(`${this.config.name}: no answer to ${method}`);
 		if (answer.error) throw new Error(`${this.config.name}: ${answer.error.message ?? "error"}`);
@@ -127,7 +144,7 @@ export class McpClient {
 	private async ready(): Promise<void> {
 		if (this.initialized) return;
 		await this.rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "pi-term", version: "1" } });
-		await this.fetcher(this.config.url, { method: "POST", headers: await this.headers(), body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).catch(() => undefined);
+		await this.fetcher(this.config.url, { method: "POST", headers: this.headers(await this.token()), body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).catch(() => undefined);
 		this.initialized = true;
 	}
 

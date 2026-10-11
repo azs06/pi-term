@@ -65,6 +65,7 @@ import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Approvals, type CiRepository } from "./approvals/approvals.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, GrantRefused, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
@@ -300,6 +301,12 @@ export type CloudMachine = {
 	touch(): Promise<void>;
 };
 
+/** Renew a signed-in connector's tokens this long before they expire. */
+const RENEW_EARLY_MS = 60_000;
+
+/** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
+type PendingSignIn = { name: string; url: string; plan: SignInPlan; client: Client; verifier: string; redirectUri: string };
+
 /** The bearer token a stored credential gives. */
 function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
 	if (secret === undefined) return undefined;
@@ -436,6 +443,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** Whether the agent has its connectors (only with approvals on). */
 	private connectorsEnabled = false;
 	private mcpFetch: typeof fetch | undefined;
+	/** Sign-in renewals in flight, by connector. */
+	private readonly renewals = new Map<string, Promise<string | undefined>>();
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -811,6 +820,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
+			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
 				const audio = new Uint8Array(await request.arrayBuffer());
@@ -1218,10 +1228,92 @@ export class AgentDO extends DurableObject<Env> {
 		return [...this.configServers, ...stored.map((c) => ({ name: c.name, url: c.url, fromSettings: true, revision: c.revision }))];
 	}
 
-	/** A connector's bearer token: its stored credential, or for an MCP_SERVERS one the Worker secret it names. */
-	private async mcpToken(server: McpServerConfig): Promise<string | undefined> {
+	/**
+	 * A connector's bearer token: its stored credential, or for an MCP_SERVERS one the Worker secret it names. A signed-in
+	 * connector's tokens are renewed when they are about to expire, or (`renew`) after the server refused them.
+	 */
+	private async mcpToken(server: McpServerConfig, renew = false): Promise<string | undefined> {
 		if (!server.fromSettings) return server.token ? ((this.env as unknown as Record<string, unknown>)[server.token] as string | undefined) : undefined;
-		return bearerOf(await this.connectors.secret(server.name));
+		const secret = await this.connectors.secret(server.name);
+		if (secret?.kind !== "oauth") return bearerOf(secret);
+		// A minute early, or half the token's life for a short-lived one (else every request would renew it).
+		const early = secret.expiresAt === undefined ? 0 : Math.min(RENEW_EARLY_MS, (secret.expiresAt - (secret.obtainedAt ?? secret.expiresAt - 2 * RENEW_EARLY_MS)) / 2);
+		const expiring = secret.expiresAt !== undefined && secret.expiresAt - early < Date.now();
+		if (!renew && !expiring) return secret.access;
+		// One renewal at a time per connector: a refresh token may be good for one use only.
+		let renewal = this.renewals.get(server.name);
+		if (renewal === undefined) {
+			const revision = this.connectors.get(server.name)?.revision;
+			renewal = (async () => {
+				try {
+					const renewed = await renewTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init)));
+					// Signed out, or signed in afresh, meanwhile: these tokens are not wanted.
+					if (revision === undefined || !(await this.connectors.setSecret(server.name, renewed, { revision }))) return undefined;
+					return renewed.access;
+				} catch (error) {
+					if (error instanceof GrantRefused) this.connectors.markSignInNeeded(server.name);
+					else console.error(`renewing ${server.name}'s sign-in:`, error);
+					return secret.access;
+				} finally {
+					this.renewals.delete(server.name);
+				}
+			})();
+			this.renewals.set(server.name, renewal);
+		}
+		return renewal;
+	}
+
+	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */
+	private signInRedirect(url: URL): string {
+		return `${(this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "")}/connector-callback`;
+	}
+
+	/**
+	 * Begin signing in to a server (src/mcp/oauth.ts): find its authorization server, register pi-term there, and keep
+	 * what the callback needs under a one-time state. Answers the page the user's browser should open.
+	 */
+	private async startSignIn(name: string, serverUrl: string, challenge: string | undefined, url: URL): Promise<string> {
+		if (!this.connectors.canStoreSecrets) throw new SignInUnsupported("signing in needs the CONNECTORS_KEY secret, to keep the tokens encrypted");
+		const fetcher = this.mcpFetch ?? ((input, init) => fetch(input, init));
+		const plan = await discoverSignIn(serverUrl, challenge, fetcher);
+		const redirectUri = this.signInRedirect(url);
+		const client = await registerClient(plan, redirectUri, fetcher);
+		const state = randomToken();
+		const verifier = randomToken();
+		await this.connectors.putPending(state, { name, url: serverUrl, plan, client, verifier, redirectUri } satisfies PendingSignIn);
+		return authorizeUrl(plan, client, redirectUri, state, verifier);
+	}
+
+	/**
+	 * The browser back from a server's sign-in page (`GET /connector-callback?code&state`): the one-time state is its
+	 * credential. Swaps the code for tokens, checks the server takes them, saves the connector, and returns to the app.
+	 */
+	private async connectorCallback(url: URL): Promise<Response> {
+		const back = (params: Record<string, string>) => new Response(null, { status: 302, headers: { location: `${(this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "")}/?${new URLSearchParams(params)}` } });
+		const state = url.searchParams.get("state");
+		const pending = state ? await this.connectors.takePending<PendingSignIn>(state) : undefined;
+		if (pending === undefined) return back({ "connector-error": "That sign-in has expired or was already used. Start it again in Settings." });
+		const refused = url.searchParams.get("error");
+		if (refused !== null) return back({ connector: pending.name, "connector-error": `Sign-in was not completed (${(url.searchParams.get("error_description") ?? refused).slice(0, 200)}).` });
+		const code = url.searchParams.get("code");
+		if (!code) return back({ connector: pending.name, "connector-error": "The server sent no sign-in code." });
+		const fetcher = this.mcpFetch ?? ((input, init) => fetch(input, init));
+		try {
+			const secret = await exchangeCode(pending.plan, pending.client, code, pending.verifier, pending.redirectUri, fetcher);
+			const tools = await new McpClient({ name: pending.name, url: pending.url }, async () => secret.access, this.mcpFetch).listTools();
+			const existing = this.connectors.get(pending.name);
+			if (existing !== undefined && existing.url === pending.url) {
+				await this.connectors.setSecret(pending.name, secret);
+			} else {
+				if (existing !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
+				await this.connectors.add(pending.name, pending.url, secret);
+				forgetServer(this.ctx.storage.kv, pending.name);
+			}
+			cacheTools(this.ctx.storage.kv, pending.name, tools);
+			return back({ connector: pending.name });
+		} catch (error) {
+			return back({ connector: pending.name, "connector-error": error instanceof Error ? error.message : String(error) });
+		}
 	}
 
 	/** What Settings shows of a connector: never its credential, only whether it has one. */
@@ -1233,6 +1325,12 @@ export class AgentDO extends DurableObject<Env> {
 			url: server.url,
 			source: server.fromSettings ? "settings" : "config",
 			hasToken: server.fromSettings ? this.connectors.get(server.name)?.secret !== undefined : Boolean(server.token),
+			...(server.fromSettings && {
+				credential: this.connectors.get(server.name)?.credential ?? null,
+				signInNeeded: this.connectors.get(server.name)?.signInNeeded === true,
+				// Signed out: it signs in, but holds no tokens now.
+				signedOut: this.connectors.get(server.name)?.credential === "oauth" && this.connectors.get(server.name)?.secret === undefined,
+			}),
 			tools:
 				cachedTools(kv, server.name)?.map((tool) => ({
 					...tool,
@@ -1272,6 +1370,15 @@ export class AgentDO extends DurableObject<Env> {
 			try {
 				tools = await new McpClient({ name, url: serverUrl }, async () => token || undefined, this.mcpFetch).listTools();
 			} catch (error) {
+				if (error instanceof McpHttpError && error.status === 401 && !token) {
+					// No token given: sign in, if the server says how.
+					try {
+						return Response.json({ signIn: await this.startSignIn(name, serverUrl, error.challenge, url) });
+					} catch (signInError) {
+						if (!(signInError instanceof SignInUnsupported)) return fail(`could not start signing in: ${failed(signInError)}`, 502);
+						return fail(`The server wants a token (HTTP 401). Signing in from here isn't possible: ${signInError.message}. Paste a token from its settings instead.`, 502);
+					}
+				}
 				if (error instanceof McpHttpError && (error.status === 401 || error.status === 403)) {
 					return fail(token ? `the server refused this token (HTTP ${error.status})` : `the server wants a token (HTTP ${error.status}): paste one from its settings`, 502);
 				}
@@ -1299,11 +1406,39 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
 			try {
-				cacheTools(kv, name, await new McpClient(server, () => this.mcpToken(server), this.mcpFetch).listTools());
+				cacheTools(kv, name, await new McpClient(server, (renew) => this.mcpToken(server, renew), this.mcpFetch).listTools());
 			} catch (error) {
+				if (error instanceof McpHttpError && error.status === 401 && this.connectors.get(name)?.credential === "oauth") {
+					this.connectors.markSignInNeeded(name);
+					return fail(`${name} refused its sign-in: sign in again`, 401);
+				}
 				return fail(`could not list its tools: ${failed(error)}`, 502);
 			}
 			return Response.json({ server: this.connectorView(server) });
+		}
+		if (part === "sign-out" && rawTool === undefined && request.method === "POST") {
+			const stored = this.connectors.get(name);
+			if (!server.fromSettings || stored?.credential !== "oauth") return fail(`${name} isn't signed in to: remove it instead`, 409);
+			const secret = await this.connectors.secret(name);
+			// Forgotten here first, so a failed revocation can't leave the tokens usable by pi-term.
+			this.connectors.clearSecret(name);
+			const revoked = secret?.kind === "oauth" ? await revokeTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init))).catch(() => false) : false;
+			return Response.json({ server: this.connectorView(server), revoked });
+		}
+		if (part === "sign-in" && rawTool === undefined && request.method === "POST") {
+			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: its token is a Worker secret`, 409);
+			// Ask without credentials, for the server's 401 and where it says to sign in.
+			let challenge: string | undefined;
+			try {
+				await new McpClient({ name, url: server.url }, async () => undefined, this.mcpFetch).listTools();
+			} catch (error) {
+				if (error instanceof McpHttpError) challenge = error.challenge;
+			}
+			try {
+				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url) });
+			} catch (error) {
+				return fail(error instanceof SignInUnsupported ? `${name} can't be signed in to here: ${error.message}` : `could not start signing in: ${failed(error)}`, 502);
+			}
 		}
 		if (part === "tools" && rawTool !== undefined && extra === undefined && request.method === "PUT") {
 			const tool = decodeURIComponent(rawTool);

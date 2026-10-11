@@ -1,6 +1,6 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { McpClient, type McpServerConfig, type McpTool } from "./client.ts";
+import { McpClient, McpHttpError, type McpServerConfig, type McpTool } from "./client.ts";
 
 /**
  * Connectors: remote MCP servers the user listed (wrangler var MCP_SERVERS, or added in the app's Settings), such as
@@ -81,7 +81,7 @@ function describeTool(tool: McpTool, skipsApproval: boolean): string {
 export function mcpExtension(
 	servers: () => readonly McpServerConfig[],
 	kv: SyncKvStorage,
-	token: (server: McpServerConfig) => Promise<string | undefined>,
+	token: (server: McpServerConfig, renew?: boolean) => Promise<string | undefined>,
 	fetcher?: typeof fetch,
 ) {
 	const clients = new Map<string, McpClient>();
@@ -91,7 +91,7 @@ export function mcpExtension(
 		let found = clients.get(name);
 		// Removed and added again, or its credential replaced: a new client, without the old session.
 		if (found === undefined || found.config.url !== config.url || found.config.revision !== config.revision) {
-			found = new McpClient(config, () => token(config), fetcher);
+			found = new McpClient(config, (renew) => token(config, renew), fetcher);
 			clients.set(name, found);
 		}
 		return found;
@@ -129,6 +129,9 @@ export function mcpExtension(
 					result.isError === true,
 				);
 			} catch (error) {
+				if (error instanceof McpHttpError && error.status === 401) {
+					return text(`${args.server} refused pi-term's credentials (HTTP 401). Ask the user to sign in again, or paste a new token, in the app's Settings under Connectors.`, true);
+				}
 				return text(error instanceof Error ? error.message : String(error), true);
 			}
 		},
