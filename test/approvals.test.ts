@@ -65,22 +65,33 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 
 it("keeps a push's approval open for a few minutes only", async () => {
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-window"));
-	await runInDurableObject(stub, (_instance, state) => {
+	await runInDurableObject(stub, async (_instance, state) => {
 		let now = 1000;
 		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {} });
-		expect(approvals.pushRecentlyApproved()).toBe(false);
+		expect(await approvals.pushRecentlyApproved()).toBe(false);
 		state.storage.kv.put("push-approved-until", now + PUSH_WINDOW_MS);
 		now += PUSH_WINDOW_MS - 1;
-		expect(approvals.pushRecentlyApproved()).toBe(true);
+		expect(await approvals.pushRecentlyApproved()).toBe(true);
 		now += 1;
-		expect(approvals.pushRecentlyApproved()).toBe(false);
-		// A push command still running keeps it open past the window (tests first, push at the end), but not forever.
-		state.storage.kv.put("push-running:task-1", now);
+		expect(await approvals.pushRecentlyApproved()).toBe(false);
+	});
+	await runInDurableObject(stub, async (_instance, state) => {
+		let now = 1000;
+		let running = true;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {}, toolRunning: async () => running });
+		// A push command still running keeps it open past the window (tests first, push at the end)...
+		state.storage.kv.put("push-running:7", { at: now, conversationId: "1" });
 		now += PUSH_WINDOW_MS * 3;
-		expect(approvals.pushRecentlyApproved()).toBe(true);
+		expect(await approvals.pushRecentlyApproved()).toBe(true);
+		// ...but not once the call stopped without saying so (cancelled, or cut short by a restart)...
+		running = false;
+		expect(await approvals.pushRecentlyApproved()).toBe(false);
+		expect(state.storage.kv.get("push-running:7")).toBeUndefined();
+		// ...nor forever.
+		running = true;
+		state.storage.kv.put("push-running:8", { at: now, conversationId: "1" });
 		now += PUSH_RUNNING_MAX_MS;
-		expect(approvals.pushRecentlyApproved()).toBe(false);
-		expect(state.storage.kv.get("push-running:task-1")).toBeUndefined();
+		expect(await approvals.pushRecentlyApproved()).toBe(false);
 	});
 });
 
@@ -89,7 +100,9 @@ describe("which calls need approval", () => {
 	it("flags pushes, GitHub writes, mutating requests, publishing, deploys, and remote shells", () => {
 		expect(bash("cd repo && git push -u origin pi/fix")).toBe("Push code");
 		// Options before the subcommand, some taking a separate value.
-		for (const command of ["git -C ~/proj push --force origin main", "git -c http.extraHeader=x push", "git --git-dir /x/.git push", "git --no-pager -C a push"]) expect(bash(command)).toBe("Push code");
+		for (const command of ["git -C ~/proj push --force origin main", "git -c http.extraHeader=x push", "git --git-dir /x/.git push", "git --no-pager -C a push", 'git -C "my project" push origin main', "git -c 'user.name=A B' push"]) {
+			expect(bash(command)).toBe("Push code");
+		}
 		expect(bash("gh pr create --title x --body y")).toBe("Change something on GitHub");
 		expect(bash("curl -s -X POST https://api.example.com/x -d '{}'")).toBe("Send a request that changes something");
 		expect(bash("npm publish")).toBe("Publish a package");
@@ -175,9 +188,12 @@ describe("waiting for the user", () => {
 		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
 	});
 
-	it("opens no write window for an approved command that only mentions git push", async () => {
-		main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: 'grep -rn "git push" docs/' })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
-		const stub = env.AGENT.get(env.AGENT.idFromName("mention-push"));
+	it.each([
+		["mention-push", 'grep -rn "git push" docs/'],
+		["dry-run-push", "git push -n origin main"],
+	])("opens no write window for an approved command that doesn't push (%s)", async (name, command) => {
+		main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
 		const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "find pushes" }) })).json()) as { submissionId: number };
 		let pending: { id: string }[] = [];
 		for (let i = 0; i < 100 && pending.length === 0; i++) {
@@ -186,7 +202,7 @@ describe("waiting for the user", () => {
 		}
 		await stub.fetch(`https://agent/approvals/${pending[0]!.id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
 		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
-		expect(await lend("mention-push", "write")).toMatchObject({ status: 403 });
+		expect(await lend(name, "write")).toMatchObject({ status: 403 });
 	});
 
 	it("refuses an artifact write to an unverified runner, and to anyone with approvals off", async () => {

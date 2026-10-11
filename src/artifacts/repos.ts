@@ -38,6 +38,7 @@ function parameters(writes: boolean) {
 		path: Type.Optional(Type.String({ description: "tree/read: a path inside the repo; tree defaults to the root. read needs a file path" })),
 		ref: Type.Optional(Type.String({ description: "tree/read/log: a branch, tag, or commit id; defaults to the repo's default branch" })),
 		limit: Type.Optional(Type.Number({ description: "list/log: how many to return (list defaults to 50, at most 200; log defaults to 20, at most 100)" })),
+		cursor: Type.Optional(Type.String({ description: "list: the cursor a previous list gave, for its next page" })),
 	});
 }
 
@@ -92,10 +93,11 @@ export function artifactsExtension(artifacts: ArtifactsBinding, { writes, approv
 			if (![...READS, ...WRITES].includes(action)) return text(`unknown action ${action}: use ${[...READS, ...(writes ? WRITES : [])].join(", ")}`, true);
 			if (action === "list") {
 				try {
-					const page = await artifacts.list({ limit: clamp(args.limit, 50, 200) });
-					if (page.repos.length === 0) return text(`No repos yet.${writes ? " Create one with create." : ""}`);
+					const page = await artifacts.list({ limit: clamp(args.limit, 50, 200), ...(args.cursor !== undefined && { cursor: args.cursor }) });
+					if (page.repos.length === 0) return text(args.cursor !== undefined ? "No more repos." : `No repos yet.${writes ? " Create one with create." : ""}`);
 					const lines = page.repos.map((repo) => `${repo.name} — ${repo.description ?? "no description"} (default ${repo.defaultBranch}, updated ${repo.updatedAt.slice(0, 10)}${repo.lastPushAt === null ? ", never pushed" : ""})`);
-					return text(`${page.total} ${page.total === 1 ? "repo" : "repos"}:\n${lines.join("\n")}`);
+					const more = page.cursor ? `\nMore: list again with cursor "${page.cursor}" for the next page.` : "";
+					return text(`${page.total} ${page.total === 1 ? "repo" : "repos"}${page.cursor || args.cursor !== undefined ? `, ${page.repos.length} on this page` : ""}:\n${lines.join("\n")}${more}`);
 				} catch (error) {
 					return text(explain(error), true);
 				}

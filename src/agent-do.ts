@@ -502,6 +502,11 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
+				toolRunning: async (conversationId, taskId) => {
+					// Approvals keep ids as text; the harness's are numbers.
+					const live = await this.harness.snapshot(LiveDoc, Number(conversationId) as ConversationId, context);
+					return live?.tools?.some((slot) => String(slot.taskId) === taskId && slot.status === "running") ?? false;
+				},
 				browserElement: (n) => {
 					const element = BrowserTab.element(ctx.storage.kv, n);
 					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
@@ -866,7 +871,7 @@ export class AgentDO extends DurableObject<Env> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
 		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
-		if (scope === "write" && !this.approvals.pushRecentlyApproved()) {
+		if (scope === "write" && !(await this.approvals.pushRecentlyApproved())) {
 			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
 		}
 		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };

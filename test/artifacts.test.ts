@@ -100,8 +100,8 @@ function fakeArtifacts() {
 	});
 
 	const namespace = {
-		async list() {
-			const list = [...repos.values()].map((repo) => ({
+		async list({ limit = 50, cursor }: { limit?: number; cursor?: string } = {}) {
+			const all = [...repos.values()].map((repo) => ({
 				name: repo.name,
 				description: repo.description,
 				defaultBranch: repo.branch,
@@ -109,7 +109,9 @@ function fakeArtifacts() {
 				updatedAt: "2026-10-02T00:00:00.000Z",
 				lastPushAt: repo.commits.length ? "2026-10-02T00:00:00.000Z" : null,
 			}));
-			return { repos: list as never, total: list.length };
+			const from = cursor === undefined ? 0 : Number(cursor);
+			const page = all.slice(from, from + limit);
+			return { repos: page as never, total: all.length, ...(from + limit < all.length && { cursor: String(from + limit) }) };
 		},
 		async create(name: string, opts: { description?: string; setDefaultBranch?: string } = {}) {
 			if (repos.has(name)) throw artifactsError("ALREADY_EXISTS");
@@ -164,6 +166,18 @@ it("lists no repos, then creates one and gives its clone URL, never the real rem
 
 	const listed = await body(await run(fake.namespace, { action: "list" }));
 	expect(listed).toContain("web-scrape — page dumps");
+});
+
+it("pages through a long list with its cursor", async () => {
+	const fake = fakeArtifacts();
+	for (let i = 0; i < 5; i++) fake.seed(`r${i}`, {});
+	const first = await body(await run(fake.namespace, { action: "list", limit: 2 }));
+	expect(first).toContain("5 repos, 2 on this page");
+	expect(first).toContain('cursor "2"');
+	const last = await body(await run(fake.namespace, { action: "list", limit: 2, cursor: "4" }));
+	expect(last).toContain("r4");
+	expect(last).not.toContain("cursor");
+	expect(await body(await run(fake.namespace, { action: "list", cursor: "9" }))).toBe("No more repos.");
 });
 
 it("refuses a bad repo name before it reaches the binding, and a repeat create says so", async () => {

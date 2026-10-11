@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
+import { gitPushes } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
@@ -28,13 +29,9 @@ const PUSH_RUNNING_PREFIX = "push-running:";
 /**
  * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
  * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
+ * This pattern asks wherever a push might be (even inside quotes); `gitPushes` (shell.ts) decides what really pushes.
  */
 const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
-/**
- * A command that really pushes: git in command position (the start, or after a separator), not a mention of "git
- * push" in a grep or a message, and not a dry run. Only an approved one of these opens the write window.
- */
-const REAL_PUSH = new RegExp(String.raw`(?:^|[;&|(\n])\s*git${GIT_OPTIONS}\s+push\b(?![^;&|\n]*--dry-run)`);
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 
@@ -101,6 +98,8 @@ export function outwardCall(
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
 		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };
+		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
+		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
 	}
 	return undefined;
 }
@@ -115,8 +114,16 @@ export type ApprovalDeps = {
 	readonly readOnly?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
+	/**
+	 * Whether a tool call is still running, so an approved push keeps its write window only while it really runs: a
+	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
+	 */
+	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
 	readonly now?: () => number;
 };
+
+/** An approved push command that started and hasn't been seen to end. */
+type RunningPush = { readonly at: number; readonly conversationId: string };
 
 export class Approvals {
 	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
@@ -162,21 +169,27 @@ export class Approvals {
 		return "requested";
 	}
 
-	/** Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). */
-	pushRecentlyApproved(): boolean {
+	/**
+	 * Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). A
+	 * running push counts only while its call still runs (and for at most `PUSH_RUNNING_MAX_MS`); one cancelled or cut
+	 * short is forgotten here.
+	 */
+	async pushRecentlyApproved(): Promise<boolean> {
 		if ((this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
-		for (const [key, startedAt] of this.deps.kv.list<number>({ prefix: PUSH_RUNNING_PREFIX })) {
-			if (this.now() - startedAt < PUSH_RUNNING_MAX_MS) return true;
+		for (const [key, running] of this.deps.kv.list<RunningPush>({ prefix: PUSH_RUNNING_PREFIX })) {
+			const taskId = key.slice(PUSH_RUNNING_PREFIX.length);
+			const live = this.now() - running.at < PUSH_RUNNING_MAX_MS && (await (this.deps.toolRunning?.(running.conversationId, taskId) ?? Promise.resolve(true)));
+			if (live) return true;
 			this.deps.kv.delete(key);
 		}
 		return false;
 	}
 
-	/** An approved call ran: if it was a real push, its window opens now and stays open while it runs, then a while. */
-	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string): void {
+	/** An approved call ran: if it really pushes (not a mention, not a dry run), its window opens, and stays open while it runs. */
+	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string): void {
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
-		if (call.name !== "bash" || typeof command !== "string" || !REAL_PUSH.test(command)) return;
-		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, this.now());
+		if (call.name !== "bash" || typeof command !== "string" || !gitPushes(command).some((push) => !push.dryRun)) return;
+		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId } satisfies RunningPush);
 		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 	}
 
@@ -275,7 +288,7 @@ export class Approvals {
 						}
 						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
 						if (answer === "approved") {
-							this.pushStarted(call, String(api.taskId));
+							this.pushStarted(call, String(api.taskId), String(api.conversationId));
 							return undefined;
 						}
 						return {
