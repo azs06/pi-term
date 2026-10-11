@@ -1,0 +1,119 @@
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
+
+/**
+ * Screenshots on the run's machine (tracker rank 24): headless Chromium opens a page, usually the agent's own dev
+ * server on localhost, and the picture comes back to the model. The cloud image ships Chromium (cloud/Dockerfile); on
+ * the Mac it uses Chromium or Google Chrome if one is installed. This complements the `browser` tool (Browser Run),
+ * which can't reach a machine's localhost.
+ */
+
+export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+
+/** Where to find a browser: the cloud image's Chromium, other Linux names, then Chrome on a Mac. */
+const BROWSERS = ["chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Runs on the machine (`node -e`, as Node is on both): start the browser with a DevTools port, set the viewport through
+ * DevTools (the window size flag can't go narrower than 500px, so phone widths would lay out wrong), load the page,
+ * let it settle, and write a PNG. Node's own WebSocket, so nothing to install. Arguments: browser, url, width,
+ * height, folder. `--no-sandbox`: Chromium's own sandbox needs user namespaces, which containers usually lack; the
+ * machine is the sandbox.
+ */
+export const SHOT_SCRIPT = `
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+const [browser, url, width, height, dir] = process.argv.slice(1);
+const fail = (message, code = 5) => { console.error(message); chrome?.kill("SIGKILL"); process.exit(code); };
+setTimeout(() => fail("timed out after 45 s"), 45_000).unref();
+const flags = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--remote-debugging-port=0", "--user-data-dir=" + dir + "/profile", "about:blank"];
+const portFile = dir + "/profile/DevToolsActivePort";
+rmSync(portFile, { force: true });
+const chrome = spawn(browser, flags, { stdio: "ignore" });
+chrome.on("error", (error) => fail("could not start the browser: " + error.message));
+for (let i = 0; i < 150 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
+if (!existsSync(portFile)) fail("the browser did not open its DevTools port");
+const [port, path] = readFileSync(portFile, "utf8").trim().split("\\n");
+const socket = new WebSocket("ws://127.0.0.1:" + port + path);
+await new Promise((resolve) => { socket.onopen = resolve; socket.onerror = () => fail("no DevTools connection"); });
+let next = 0;
+const waiting = new Map();
+let loaded;
+const load = new Promise((resolve) => (loaded = resolve));
+socket.onmessage = (event) => {
+	const message = JSON.parse(event.data);
+	if (message.id !== undefined) waiting.get(message.id)?.(message);
+	else if (message.method === "Page.loadEventFired") loaded();
+};
+const send = (method, params = {}, sessionId) => new Promise((resolve) => {
+	const id = ++next;
+	waiting.set(id, (message) => (message.error ? fail(method + ": " + message.error.message) : resolve(message.result)));
+	socket.send(JSON.stringify({ id, method, params, sessionId }));
+});
+const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height: Number(height), deviceScaleFactor: 1, mobile: Number(width) < 600 }, sessionId);
+await send("Page.enable", {}, sessionId);
+const navigated = await send("Page.navigate", { url }, sessionId);
+if (navigated.errorText) fail("could not open " + url + ": " + navigated.errorText);
+await Promise.race([load, new Promise((r) => setTimeout(r, 20_000))]);
+await new Promise((r) => setTimeout(r, 1_500));
+const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+writeFileSync(dir + "/shot.png", Buffer.from(data, "base64"));
+chrome.kill("SIGKILL");
+process.exit(0);
+`;
+
+/** The shell command: a throwaway profile and output folder, so a Chrome the user has open is never touched. */
+export function screenshotCommand(url: string, width: number, height: number, dir: string): string {
+	const find = BROWSERS.map((b) => (b.startsWith("/") ? `{ [ -x ${quote(b)} ] && echo ${quote(b)}; }` : `command -v ${b}`)).join(" || ");
+	return [
+		`browser=$(${find}) || { echo "no Chromium or Chrome on this machine" >&2; exit 3; }`,
+		`mkdir -p ${quote(dir)}`,
+		`node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(url)} ${width} ${height} ${quote(dir)}`,
+	].join("\n");
+}
+
+const Parameters = Type.Object({
+	url: Type.String({ description: "The page, usually your dev server: http://localhost:5173/" }),
+	width: Type.Optional(Type.Integer({ minimum: 320, maximum: 1920, description: "Viewport width in CSS pixels (default 1280; 390 for a phone)" })),
+	height: Type.Optional(Type.Integer({ minimum: 320, maximum: 2400, description: "Viewport height (default 800; 844 for a phone)" })),
+});
+
+export function screenshotExtension() {
+	const screenshot = defineTool({
+		name: "screenshot",
+		description:
+			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, or any http(s) page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too.",
+		parameters: Parameters,
+		async execute(args, api, context) {
+			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
+			if (!/^https?:\/\/[^\s]+$/.test(args.url)) return out("only http(s) URLs", true);
+			const width = args.width ?? 1280;
+			const height = args.height ?? 800;
+			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
+			let errors = "";
+			try {
+				const ran = await api.env.exec(screenshotCommand(args.url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
+				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
+				if (ran.value.exitCode !== 0) return out(`Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`, true);
+				const read = await api.env.readBinaryFile(`${dir}/shot.png`, context);
+				if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}`, true);
+				if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`The screenshot is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller viewport.`, true);
+				return { content: [{ type: "text" as const, text: `Screenshot of ${args.url} at ${width}×${height}:` }, { type: "image" as const, data: base64(read.value), mimeType: "image/png" }] };
+			} finally {
+				await api.env.exec(`rm -rf ${quote(dir)}`, { timeout: 10 }, context);
+			}
+		},
+	});
+	return defineExtension({ name: "screenshot", tools: [screenshot] });
+}
+
+function base64(bytes: Uint8Array): string {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return btoa(binary);
+}

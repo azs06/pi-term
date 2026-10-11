@@ -31,6 +31,13 @@ RUN case "${TARGETARCH:-amd64}" in \
 	&& tar -C /usr/local -xzf /tmp/go.tgz \
 	&& rm /tmp/go.tgz
 
+# Headless Chromium, for the screenshot tool and for Playwright scripts (playwright-core with executablePath
+# /usr/bin/chromium; no browser download). Fonts so text, emoji and Bengali render instead of boxes (CJK fonts would add 90 MB).
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends chromium fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-lohit-beng-bengali \
+	&& rm -rf /var/lib/apt/lists/*
+
 # uv, for Python projects and tools.
 COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /uvx /usr/local/bin/
 

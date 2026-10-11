@@ -10,7 +10,7 @@ const CLOUD_INSTANCE = "standard-1";
 export const CLOUD_SIZE = "half a CPU, 4 GiB memory, 8 GB disk";
 /** What cloud/Dockerfile installs, and where the agent can add more (cloud/entrypoint.sh), as the agent is told it. */
 export const CLOUD_TOOLS =
-	"Node (npm), Python 3 (uv, venv), Go, gcc/make, git, curl, jq, ripgrep, fd; no root, so install more with npm -g, go install, or uv tool (they land in ~/cloud/.local/bin, on PATH)";
+	"Node (npm), Python 3 (uv, venv), Go, gcc/make, git, curl, jq, ripgrep, fd, headless Chromium at /usr/bin/chromium (the screenshot tool uses it; for scripted clicks, npm install playwright-core in the project and launch it with executablePath /usr/bin/chromium); no root, so install more with npm -g, go install, or uv tool (they land in ~/cloud/.local/bin, on PATH)";
 
 /** A cloud machine nobody has used for this long is stopped; containers bill for every 10ms they run. */
 export const IDLE_STOP_MS = 5 * 60_000;
