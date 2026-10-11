@@ -122,9 +122,13 @@ export async function makeAppPrivate(bucket: R2Bucket, name: string): Promise<vo
 export async function createPreview(bucket: R2Bucket, name: string, now = Date.now()): Promise<{ app: AppManifest; token: string; expiresAt: number } | undefined> {
 	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
 	if (app === undefined) return undefined;
-	const old = await bucket.list({ prefix: `apps/${name}/previews/`, include: ["customMetadata"] });
-	const expired = old.objects.filter((o) => Number(o.customMetadata?.expiresAt ?? 0) <= now).map((o) => o.key);
-	if (expired.length > 0) await bucket.delete(expired);
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix: `apps/${name}/previews/`, include: ["customMetadata"], cursor });
+		const expired = page.objects.filter((o) => Number(o.customMetadata?.expiresAt ?? 0) <= now).map((o) => o.key);
+		if (expired.length > 0) await bucket.delete(expired);
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
 	const token = crypto.randomUUID().replaceAll("-", "");
 	const expiresAt = now + PREVIEW_MS;
 	await bucket.put(previewKey(name, token), JSON.stringify({ app, expiresAt } satisfies Preview), {

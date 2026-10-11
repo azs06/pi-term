@@ -4,8 +4,8 @@ import { type AppManifest, appContentType, currentApp, fileKey, listApps, PREVIE
  * The apps host (a separate Worker, apps/worker.ts, on its own origin behind Access): serves each app's files, and
  * passes requests an app's `worker.js` answers to it, run as a Dynamic Worker with no bindings, no network, and a small
  * CPU budget. Apps the user made public are also served at `/p/<name>/` without sign-in, and so are the agent's
- * 30-minute previews at `/preview/<name>/<token>/`. Every response forbids framing and limits scripts and requests to
- * the app's own origin.
+ * 30-minute previews at `/preview/<name>/<token>/` (both asked not to be indexed). Every response forbids framing and limits
+ * scripts and requests to the app's own origin. An app's worker sees `/<name>/…` whichever of these it was opened at.
  */
 
 export type AppsEnv = { readonly FILES: R2Bucket; readonly LOADER?: WorkerLoader };
@@ -16,6 +16,9 @@ const HEADERS = {
 	"referrer-policy": "no-referrer",
 	"cache-control": "no-store",
 };
+
+// Public links and previews are for whoever has the link, not for search engines.
+const UNLISTED = { "x-robots-tag": "noindex, nofollow, noarchive" };
 
 const page = (body: string, status = 200) => new Response(body, { status, headers: { ...HEADERS, "content-type": "text/html; charset=utf-8" } });
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -34,7 +37,7 @@ export async function handleApps(request: Request, env: AppsEnv): Promise<Respon
 /** `/p/<name>/…`, open to anyone: the version the user made public, or 404 (the apps Worker calls this before sign-in). */
 export async function handlePublicApps(request: Request, env: AppsEnv): Promise<Response> {
 	const [, , name = "", ...rest] = new URL(request.url).pathname.split("/");
-	return serveApp(request, env, await publicApp(env.FILES, name), `/${PUBLIC_PREFIX}/${name}/`, rest);
+	return serveApp(request, env, await publicApp(env.FILES, name), `/${PUBLIC_PREFIX}/${name}/`, rest, UNLISTED);
 }
 
 export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUBLIC_PREFIX}/`);
@@ -42,12 +45,20 @@ export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUB
 /** `/preview/<name>/<token>/…`, open to anyone with the link until it expires: the version current when it was made. */
 export async function handlePreviewApps(request: Request, env: AppsEnv, now = Date.now()): Promise<Response> {
 	const [, , name = "", token = "", ...rest] = new URL(request.url).pathname.split("/");
-	return serveApp(request, env, await previewApp(env.FILES, name, token, now), `/${PREVIEW_PREFIX}/${name}/${token}/`, rest);
+	return serveApp(request, env, await previewApp(env.FILES, name, token, now), `/${PREVIEW_PREFIX}/${name}/${token}/`, rest, UNLISTED);
 }
 
 export const isPreviewAppPath = (pathname: string) => pathname.startsWith(`/${PREVIEW_PREFIX}/`);
 
-async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[]): Promise<Response> {
+async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[], extra: Record<string, string> = {}): Promise<Response> {
+	const response = await serveAppFile(request, env, app, base, rest);
+	if (Object.keys(extra).length === 0) return response;
+	const headers = new Headers(response.headers);
+	for (const [key, value] of Object.entries(extra)) headers.set(key, value);
+	return new Response(response.body, { status: response.status, headers });
+}
+
+async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[]): Promise<Response> {
 	if (app === undefined) return page("<h1>No such app</h1>", 404);
 	const { name } = app;
 	if (rest.length === 0) return Response.redirect(`${new URL(request.url).origin}${base}`, 302);
@@ -68,7 +79,9 @@ async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undef
 		// No bindings, no network: an app's code can only answer its own requests.
 		return { compatibilityDate: "2026-08-15", mainModule: "worker.js", modules, env: {}, globalOutbound: null, limits: { cpuMs: 50, subRequests: 0 } };
 	});
-	const response = await worker.getEntrypoint().fetch(request);
+	// The same path the private app gets, so a worker routing on it works at /p/ and /preview/ too.
+	const url = new URL(request.url);
+	const response = await worker.getEntrypoint().fetch(new Request(`${url.origin}/${name}/${rest.join("/")}${url.search}`, request));
 	const headers = new Headers(response.headers);
 	for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
 	return new Response(response.body, { status: response.status, headers });
