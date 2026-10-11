@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall } from "../src/approvals/approvals.ts";
 
-const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", links: [] });
+const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", active: ["CI"], versions: [], links: [] });
 
 it("expires repository review buttons at the deadline, without expiring an approved grant", async () => {
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-expiry"));

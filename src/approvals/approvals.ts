@@ -27,7 +27,7 @@ export type Approval = {
 	readonly conversationId: string;
 	readonly at: number;
 	/** Server-owned scope: approving display text alone never grants repository access. */
-	readonly ci?: Pick<CiReview, "workflows" | "trees" | "links"> & { readonly repo: string };
+	readonly ci?: Pick<CiReview, "workflows" | "trees" | "active" | "versions" | "links"> & { readonly repo: string };
 	/** When a repository approval stops taking an answer (the agent's push asks again after). */
 	readonly expiresAt?: number;
 	readonly decision?: "approved" | "denied";
@@ -113,7 +113,7 @@ export class Approvals {
 	}
 
 	/** Refuse this push and ask once; the user can approve in the existing UI, then the agent retries. */
-	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "links">): CiRequest {
+	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "active" | "versions" | "links">): CiRequest {
 		repo = repo.toLowerCase();
 		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
 		this.prune();
@@ -129,7 +129,7 @@ export class Approvals {
 		const record: Approval = {
 			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail: review.detail,
 			conversationId: "root", at, expiresAt: at + APPROVAL_TIMEOUT_MS,
-			ci: { repo, workflows: review.workflows, trees: review.trees, links: review.links },
+			ci: { repo, workflows: review.workflows, trees: review.trees, active: review.active, versions: review.versions, links: review.links },
 		};
 		this.deps.kv.put(PREFIX + record.id, record);
 		this.deps.announce(this.pending(), record);

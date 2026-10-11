@@ -115,7 +115,11 @@ export type CiReview = {
 	readonly workflows: string;
 	/** Tree IDs of `.github/workflows`, sorted and distinct; "" stands for refs without the folder. */
 	readonly trees: readonly string[];
+	/** The whole review as text, for notifications. */
 	readonly detail: string;
+	/** The active workflows, by name; and one line per version of the folder (with the refs that have it). The app shows these. */
+	readonly active: readonly string[];
+	readonly versions: readonly string[];
 	/** Where to read each version on github.com. */
 	readonly links: readonly { readonly label: string; readonly url: string }[];
 };
@@ -225,7 +229,10 @@ export async function ciRefusal(
 		const folders = await workflowFolders(owner, name, headers, fetcher);
 		if (typeof folders === "string") return `pi-term could not read ${repo}'s workflow files (${folders}); no repository approval was requested`;
 		const versions = [...folders].sort(([, a], [, b]) => b.refs.length - a.refs.length);
-		const listed = versions.slice(0, 10).map(([tree, { refs }]) => `- ${tree === "" ? "no workflow files" : tree.slice(0, 7)} on ${refs.slice(0, 3).join(", ")}${refs.length > 3 ? ` and ${refs.length - 3} more` : ""}`);
+		const listed = versions.slice(0, 10).map(([tree, { refs }]) => `${tree === "" ? "no workflow files" : tree.slice(0, 7)} on ${refs.slice(0, 3).join(", ")}${refs.length > 3 ? ` and ${refs.length - 3} more` : ""}`);
+		if (versions.length > listed.length) listed.push(`and ${versions.length - listed.length} more`);
+		// Dependabot, Pages and CodeQL default setup run without a file in the repo.
+		const names = active.map((w) => (w.path.startsWith("dynamic/") ? `${w.name} (GitHub-managed)` : w.name));
 		const links = versions.filter(([tree]) => tree !== "").slice(0, 5)
 			.map(([, { refs, commit }]) => ({ label: refs[0], url: `https://github.com/${owner}/${name}/tree/${commit}/.github/workflows` }));
 		const review: CiReview = {
@@ -233,15 +240,15 @@ export async function ciRefusal(
 			trees: [...folders.keys()].sort(),
 			detail: [
 				"CI can run agent-written code with repository tokens or secrets. Review before approving.",
-				// Dependabot, Pages and CodeQL default setup run without a file in the repo.
-				`Active workflows: ${active.map((w) => (w.path.startsWith("dynamic/") ? `${w.name} (GitHub-managed)` : w.name)).join(", ")}`,
+				`Active workflows: ${names.join(", ")}`,
 				`Workflow files on branches and tags (${versions.length} version${versions.length === 1 ? "" : "s"}):`,
-				...listed,
-				...(versions.length > listed.length ? [`- and ${versions.length - listed.length} more`] : []),
+				...listed.map((line) => `- ${line}`),
 				"Approve only if CI does not run on pi/ branches/PRs, or uses a read-only token and no secrets.",
 				"Allows future pi/ pushes while every branch and tag has one of these versions. A new version asks again. Settings and secrets are not checked; revoke if those change.",
 			].join("\n"),
-			links: links.length > 0 ? links : [{ label: "Actions", url: `https://github.com/${owner}/${name}/actions` }],
+			active: names,
+			versions: listed,
+			links: links.length > 0 ? links : [{ label: "Actions page", url: `https://github.com/${owner}/${name}/actions` }],
 		};
 		const answer = await approveCi(repo, review);
 		if (answer !== "granted") return CI_REFUSALS[answer](repo);

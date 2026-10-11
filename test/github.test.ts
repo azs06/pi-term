@@ -292,9 +292,11 @@ describe("checking a repo's CI before a push", () => {
 		const refusal = await ciRefusal(route, "t", new Set(), fetcher, async (_repo, review) => (reviews.push(review), "requested"));
 		expect(refusal).toContain("A request is waiting there now");
 		expect(reviews[0].trees).toEqual([""]);
-		expect(reviews[0].links).toEqual([{ label: "Actions", url: "https://github.com/me/ci/actions" }]);
+		expect(reviews[0].links).toEqual([{ label: "Actions page", url: "https://github.com/me/ci/actions" }]);
 		expect(reviews[0].detail).toContain("Dependabot Updates (GitHub-managed)");
 		expect(reviews[0].detail).toContain("- no workflow files on main");
+		expect(reviews[0].active).toContain("Dependabot Updates (GitHub-managed)");
+		expect(reviews[0].versions).toEqual(["no workflow files on main"]);
 	});
 
 	it("reviews every branch and tag's workflow files, page by page, and links each version at a commit", async () => {
@@ -323,6 +325,7 @@ describe("checking a repo's CI before a push", () => {
 			{ label: "v1", url: `https://github.com/me/ci/tree/${"b".repeat(40)}/.github/workflows` },
 		]);
 		expect(review?.detail).toContain("- tree-ma on main, dev");
+		expect(review?.versions[0]).toBe("tree-ma on main, dev");
 	});
 
 	it("names a renamed repo by its current name, and refuses readably when the approval can't be asked", async () => {
