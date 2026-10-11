@@ -1,8 +1,11 @@
-# Deploy pi-term: only on request (the agent's `deploy` tool after the user approved it, or by hand), only a commit that
-# is already on main, and only after typecheck and tests pass. The `production` environment can require your review.
+# Deploy pi-term: on every push to main (a merged PR), or on request (the agent's `deploy` tool after the user approved
+# it, or by hand). Only a commit that is already on main, and only after typecheck and tests pass. The agent pushes only
+# pi/ branches, so its pushes and PRs never start this. The `production` environment can require your review.
 name: Deploy pi-term
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       sha:
@@ -28,7 +31,7 @@ jobs:
           fetch-depth: 0
       - name: Check the commit is on main
         env:
-          SHA: ${{ inputs.sha }}
+          SHA: ${{ inputs.sha || github.sha }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit sha"; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not on main"; exit 1; }
