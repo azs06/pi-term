@@ -846,6 +846,33 @@ body[data-mac="offline"] .log::before {
 	margin: 0 0 8px;
 }
 
+/* The shape of a reply while the agent works on one, until its first words stream in. */
+.item.loading {
+	display: grid;
+	gap: 10px;
+	padding-top: 14px;
+}
+
+.item.loading span {
+	height: 12px;
+	border-radius: 3px;
+	background: linear-gradient(90deg, var(--rule) 0%, var(--surface) 50%, var(--rule) 100%);
+	background-size: 200% 100%;
+	animation: sweep 1.4s linear infinite;
+}
+
+.item.loading span:nth-child(1) {
+	width: 72%;
+}
+
+.item.loading span:nth-child(2) {
+	width: 88%;
+}
+
+.item.loading span:nth-child(3) {
+	width: 56%;
+}
+
 /* Composer */
 /* A burst of tool calls: one muted line between the prose, Amp style; open, the calls as before. */
 .item.tools {
@@ -1217,6 +1244,15 @@ button.primary.danger {
 @keyframes beat {
 	50% {
 		opacity: 0.35;
+	}
+}
+
+@keyframes sweep {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -200% 0;
 	}
 }
 

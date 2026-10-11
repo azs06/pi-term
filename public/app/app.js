@@ -776,6 +776,12 @@ function renderItem(item) {
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
 
+// Where the agent's reply will go, while it is busy and has said nothing since the user's last message. The composer's
+// working line already says what it's doing, so this is only the shape of a reply, hidden from screen readers.
+const placeholder = Object.assign(document.createElement("li"), { className: "item loading" });
+placeholder.setAttribute("aria-hidden", "true");
+placeholder.append(...[1, 2, 3].map(() => document.createElement("span")));
+
 function renderTranscript() {
 	const items = groupTools(transcript(state));
 	const keep = new Set();
@@ -803,7 +809,11 @@ function renderTranscript() {
 			rendered.delete(key);
 		}
 	}
-	els.empty.hidden = items.length > 0;
+	const last = items.at(-1);
+	const waiting = state.busy && (last === undefined || last.kind === "user");
+	if (waiting) els.log.append(placeholder);
+	else placeholder.remove();
+	els.empty.hidden = items.length > 0 || waiting;
 }
 
 function renderStatus() {
