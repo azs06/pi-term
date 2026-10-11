@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall, PUSH_WINDOW_MS } from "../src/approvals/approvals.ts";
+import { APPROVAL_TIMEOUT_MS, Approvals, outwardCall, PUSH_RUNNING_MAX_MS, PUSH_WINDOW_MS } from "../src/approvals/approvals.ts";
 import type { LentRemote } from "../src/artifacts/git-proxy.ts";
 import { mintRunnerToken } from "./helpers.ts";
 
@@ -74,6 +74,13 @@ it("keeps a push's approval open for a few minutes only", async () => {
 		expect(approvals.pushRecentlyApproved()).toBe(true);
 		now += 1;
 		expect(approvals.pushRecentlyApproved()).toBe(false);
+		// A push command still running keeps it open past the window (tests first, push at the end), but not forever.
+		state.storage.kv.put("push-running:task-1", now);
+		now += PUSH_WINDOW_MS * 3;
+		expect(approvals.pushRecentlyApproved()).toBe(true);
+		now += PUSH_RUNNING_MAX_MS;
+		expect(approvals.pushRecentlyApproved()).toBe(false);
+		expect(state.storage.kv.get("push-running:task-1")).toBeUndefined();
 	});
 });
 
@@ -92,6 +99,11 @@ describe("which calls need approval", () => {
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });
+	});
+	it("reads a long run of git options in linear time", () => {
+		const started = Date.now();
+		for (const command of ["git" + " -c -c".repeat(2000) + " x", "git " + "-C ".repeat(2000) + "x", "git" + " -C --git-dir".repeat(2000) + " x"]) expect(bash(command)).toBeUndefined();
+		expect(Date.now() - started).toBeLessThan(500);
 	});
 	it("lets every artifact read through", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
@@ -161,6 +173,20 @@ describe("waiting for the user", () => {
 		expect(text()).toContain("The user denied this (push code)");
 		expect(await lend("deny", "write")).toMatchObject({ status: 403 });
 		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
+	});
+
+	it("opens no write window for an approved command that only mentions git push", async () => {
+		main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: 'grep -rn "git push" docs/' })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("mention-push"));
+		const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "find pushes" }) })).json()) as { submissionId: number };
+		let pending: { id: string }[] = [];
+		for (let i = 0; i < 100 && pending.length === 0; i++) {
+			pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: typeof pending }).pending;
+			if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		await stub.fetch(`https://agent/approvals/${pending[0]!.id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
+		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		expect(await lend("mention-push", "write")).toMatchObject({ status: 403 });
 	});
 
 	it("refuses an artifact write to an unverified runner, and to anyone with approvals off", async () => {

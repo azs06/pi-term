@@ -20,7 +20,21 @@ export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
  * is refused rather than run unasked.
  */
 export const PUSH_WINDOW_MS = 5 * 60_000;
+/** An approved push command still running keeps the window open, up to this long (a run that never ended, say). */
+export const PUSH_RUNNING_MAX_MS = 60 * 60_000;
 const PUSH_APPROVED_KEY = "push-approved-until";
+const PUSH_RUNNING_PREFIX = "push-running:";
+
+/**
+ * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
+ * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
+ */
+const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
+/**
+ * A command that really pushes: git in command position (the start, or after a separator), not a mention of "git
+ * push" in a grep or a message, and not a dry run. Only an approved one of these opens the write window.
+ */
+const REAL_PUSH = new RegExp(String.raw`(?:^|[;&|(\n])\s*git${GIT_OPTIONS}\s+push\b(?![^;&|\n]*--dry-run)`);
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 
@@ -43,8 +57,7 @@ export type Approval = {
 
 /** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
 const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
-	// Options before the subcommand, some with a separate value (-C <dir>, -c <key=value>, --git-dir <dir>).
-	[/\bgit(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-\S+))*\s+push\b/, "Push code"],
+	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+push\b`), "Push code"],
 	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
 	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
 	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
@@ -149,9 +162,28 @@ export class Approvals {
 		return "requested";
 	}
 
-	/** Whether the user approved a push in the last few minutes (`PUSH_WINDOW_MS`). */
+	/** Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). */
 	pushRecentlyApproved(): boolean {
-		return (this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now();
+		if ((this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
+		for (const [key, startedAt] of this.deps.kv.list<number>({ prefix: PUSH_RUNNING_PREFIX })) {
+			if (this.now() - startedAt < PUSH_RUNNING_MAX_MS) return true;
+			this.deps.kv.delete(key);
+		}
+		return false;
+	}
+
+	/** An approved call ran: if it was a real push, its window opens now and stays open while it runs, then a while. */
+	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string): void {
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		if (call.name !== "bash" || typeof command !== "string" || !REAL_PUSH.test(command)) return;
+		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, this.now());
+		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+	}
+
+	private pushEnded(taskId: string): void {
+		if (this.deps.kv.get(PUSH_RUNNING_PREFIX + taskId) === undefined) return;
+		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
+		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 	}
 
 	ciRepositories(): CiRepository[] {
@@ -242,14 +274,20 @@ export class Approvals {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 						}
 						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
-						if (answer === "approved" && outward.what === "Push code") this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
-						if (answer === "approved") return undefined;
+						if (answer === "approved") {
+							this.pushStarted(call, String(api.taskId));
+							return undefined;
+						}
 						return {
 							block:
 								answer === "denied"
 									? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
 									: `No answer from the user within ${APPROVAL_TIMEOUT_MS / 60_000} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
 						};
+					},
+					afterTool: (_call, _result, api) => {
+						this.pushEnded(String(api.taskId));
+						return undefined;
 					},
 				}),
 			],

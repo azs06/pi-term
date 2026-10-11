@@ -867,7 +867,7 @@ export class AgentDO extends DurableObject<Env> {
 		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
 		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
 		if (scope === "write" && !this.approvals.pushRecentlyApproved()) {
-			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command (not from a script), so the app asks them", status: 403 };
+			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
 		}
 		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
 		return lendArtifactsRemote(this.env.ARTIFACTS, repo, scope);
