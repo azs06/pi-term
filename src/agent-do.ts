@@ -63,8 +63,9 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { Approvals, type CiRepository } from "./approvals/approvals.ts";
-import { type McpServerConfig, parseServers } from "./mcp/client.ts";
-import { mcpExtension, mcpReadOnly } from "./mcp/extension.ts";
+import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
+import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -299,6 +300,12 @@ export type CloudMachine = {
 	touch(): Promise<void>;
 };
 
+/** The bearer token a stored credential gives. */
+function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
+	if (secret === undefined) return undefined;
+	return secret.kind === "token" ? secret.token : secret.access;
+}
+
 export type AgentDeps = {
 	models: MutableModels;
 	model: ModelRef;
@@ -325,6 +332,8 @@ export type AgentDeps = {
 	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
 	browserConnector?: BrowserConnector;
 	mcpFetch?: typeof fetch;
+	/** The key connector credentials are encrypted with (default: the CONNECTORS_KEY secret); tests supply one. */
+	connectorsKey?: string;
 	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
 	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
@@ -421,6 +430,12 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
+	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
+	private connectors!: Connectors;
+	private configServers: readonly McpServerConfig[] = [];
+	/** Whether the agent has its connectors (only with approvals on). */
+	private connectorsEnabled = false;
+	private mcpFetch: typeof fetch | undefined;
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -466,7 +481,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -497,7 +512,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
-				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
+				skipsApproval: (server, tool) => mcpSkipsApproval(ctx.storage.kv, server, tool),
 				browserElement: (n) => {
 					const element = BrowserTab.element(ctx.storage.kv, n);
 					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
@@ -527,15 +542,16 @@ export class AgentDO extends DurableObject<Env> {
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
-			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS), only with approvals on, since they reach out.
+			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
+			// on, since they reach out. Installed even with none yet: Settings may add one while the object runs.
 			// The interactive browser: only with approvals on, since it acts on pages.
 			const connector = browserConnector ?? (env.BROWSER ? browserRunConnector(env.BROWSER) : undefined);
 			const browserTools = connector === undefined || approvals === undefined ? undefined : browserExtension(() => (this.browserTab ??= new BrowserTab(connector, ctx.storage.kv)));
-			const servers = mcpServers ?? parseServers(env.MCP_SERVERS);
-			const connectors =
-				servers.length === 0 || approvals === undefined
-					? undefined
-					: mcpExtension(servers, ctx.storage.kv, (name) => (env as unknown as Record<string, unknown>)[name] as string | undefined, mcpFetch);
+			this.configServers = mcpServers ?? parseServers(env.MCP_SERVERS);
+			this.connectors = new Connectors(ctx.storage.kv, connectorsKey ?? env.CONNECTORS_KEY);
+			this.connectorsEnabled = approvals !== undefined;
+			this.mcpFetch = mcpFetch;
+			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server) => this.mcpToken(server), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
@@ -794,6 +810,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
+			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
 				const audio = new Uint8Array(await request.arrayBuffer());
@@ -1193,6 +1210,110 @@ export class AgentDO extends DurableObject<Env> {
 				: `A forget could not be done: ${(row.detail as { error?: string }).error ?? "unknown error"}`,
 		);
 		kv.put("forget-notices", notices);
+	}
+
+	/** Every connector: those in MCP_SERVERS, then those added in Settings (a name in both is the MCP_SERVERS one). */
+	private mcpServers(): McpServerConfig[] {
+		const stored = this.connectors.list().filter((c) => !this.configServers.some((s) => s.name === c.name));
+		return [...this.configServers, ...stored.map((c) => ({ name: c.name, url: c.url, fromSettings: true, revision: c.revision }))];
+	}
+
+	/** A connector's bearer token: its stored credential, or for an MCP_SERVERS one the Worker secret it names. */
+	private async mcpToken(server: McpServerConfig): Promise<string | undefined> {
+		if (!server.fromSettings) return server.token ? ((this.env as unknown as Record<string, unknown>)[server.token] as string | undefined) : undefined;
+		return bearerOf(await this.connectors.secret(server.name));
+	}
+
+	/** What Settings shows of a connector: never its credential, only whether it has one. */
+	private connectorView(server: McpServerConfig) {
+		const kv = this.ctx.storage.kv;
+		const overrides = askOverrides(kv, server.name);
+		return {
+			name: server.name,
+			url: server.url,
+			source: server.fromSettings ? "settings" : "config",
+			hasToken: server.fromSettings ? this.connectors.get(server.name)?.secret !== undefined : Boolean(server.token),
+			tools:
+				cachedTools(kv, server.name)?.map((tool) => ({
+					...tool,
+					ask: !mcpSkipsApproval(kv, server.name, tool.name),
+					...(overrides[tool.name] !== undefined && { chosen: true }),
+				})) ?? null,
+		};
+	}
+
+	/**
+	 * Settings → Connectors. `GET /connectors` lists them; `POST /connectors {name, url, token?}` adds one once it answers
+	 * with its tools; `POST /connectors/{name}/refresh` lists its tools again; `PUT /connectors/{name}/tools/{tool}
+	 * {ask: true|false|null}` chooses whether that tool waits for approval (null: as its server says); `DELETE
+	 * /connectors/{name}` removes one added here. The agent has no way to change this list.
+	 */
+	private async connectorsRoute(request: Request, url: URL): Promise<Response> {
+		const kv = this.ctx.storage.kv;
+		const [, , rawName, part, rawTool, extra] = url.pathname.split("/");
+		const fail = (error: string, status = 400) => Response.json({ error }, { status });
+		const failed = (error: unknown) => (error instanceof Error ? error.message : String(error));
+		if (rawName === undefined) {
+			if (request.method === "GET") {
+				return Response.json({ enabled: this.connectorsEnabled, canStoreTokens: this.connectors.canStoreSecrets, servers: this.mcpServers().map((s) => this.connectorView(s)) });
+			}
+			if (request.method !== "POST") return fail("not found", 404);
+			const body = (await request.json().catch(() => ({}))) as { name?: unknown; url?: unknown; token?: unknown };
+			const name = String(body.name ?? "").trim();
+			const serverUrl = String(body.url ?? "").trim();
+			const token = typeof body.token === "string" ? body.token.trim() : "";
+			const problem = serverProblem(name, serverUrl);
+			if (problem !== undefined) return fail(problem);
+			if (this.mcpServers().some((s) => s.name === name)) return fail(`a connector named ${name} already exists`, 409);
+			if (this.connectors.list().length >= MAX_CONNECTORS) return fail(`at most ${MAX_CONNECTORS} connectors`, 409);
+			if (token.length > MAX_TOKEN_CHARS) return fail("the token is too long");
+			if (token && !this.connectors.canStoreSecrets) return fail("saving a token needs the CONNECTORS_KEY secret", 409);
+			let tools;
+			try {
+				tools = await new McpClient({ name, url: serverUrl }, async () => token || undefined, this.mcpFetch).listTools();
+			} catch (error) {
+				if (error instanceof McpHttpError && (error.status === 401 || error.status === 403)) {
+					return fail(token ? `the server refused this token (HTTP ${error.status})` : `the server wants a token (HTTP ${error.status}): paste one from its settings`, 502);
+				}
+				return fail(`could not connect: ${failed(error)}`, 502);
+			}
+			try {
+				await this.connectors.add(name, serverUrl, token ? { kind: "token", token } : undefined);
+			} catch (error) {
+				return fail(failed(error), 409);
+			}
+			// Choices left from an earlier server of this name don't carry over; its tools are known at once, so a read-only
+			// one runs unasked from the first call.
+			forgetServer(kv, name);
+			cacheTools(kv, name, tools);
+			return Response.json({ server: this.connectorView(this.mcpServers().find((s) => s.name === name)!) }, { status: 201 });
+		}
+		const name = decodeURIComponent(rawName);
+		const server = this.mcpServers().find((s) => s.name === name);
+		if (server === undefined) return fail(`no connector named ${name}`, 404);
+		if (part === undefined && request.method === "DELETE") {
+			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: remove it there`, 409);
+			this.connectors.remove(name);
+			forgetServer(kv, name);
+			return Response.json({ removed: true });
+		}
+		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
+			try {
+				cacheTools(kv, name, await new McpClient(server, () => this.mcpToken(server), this.mcpFetch).listTools());
+			} catch (error) {
+				return fail(`could not list its tools: ${failed(error)}`, 502);
+			}
+			return Response.json({ server: this.connectorView(server) });
+		}
+		if (part === "tools" && rawTool !== undefined && extra === undefined && request.method === "PUT") {
+			const tool = decodeURIComponent(rawTool);
+			if (tool.length === 0 || tool.length > 128) return fail("not a tool name");
+			const body = (await request.json().catch(() => ({}))) as { ask?: unknown };
+			if (body.ask !== null && typeof body.ask !== "boolean") return fail("ask must be true, false or null");
+			setAskOverride(kv, name, tool, body.ask ?? undefined);
+			return Response.json({ server: this.connectorView(server) });
+		}
+		return fail("not found", 404);
 	}
 
 	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */

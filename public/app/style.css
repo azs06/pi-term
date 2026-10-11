@@ -2010,3 +2010,106 @@ a.side-row > * {
 .settings {
 	width: min(480px, 100vw);
 }
+
+/* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
+.settings-head {
+	margin: 16px 8px 0;
+	font: 500 13px/1.3 var(--body);
+	color: var(--muted);
+}
+.connectors-warn {
+	color: var(--danger);
+}
+.connectors-list,
+.connector-tool-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.connector-empty {
+	padding: 6px 8px;
+	font-size: 13px;
+	color: var(--muted);
+}
+.connector > .setting .setting-text small {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.connector-tools > summary,
+.connector-add > summary {
+	padding: 6px 8px;
+	border-radius: 6px;
+	font: 11px/1.5 var(--mono);
+	color: var(--muted);
+	cursor: pointer;
+}
+.connector-add > summary {
+	font: 500 13px/1.3 var(--body);
+	color: var(--text);
+}
+.connector-tools > summary:hover,
+.connector-add > summary:hover {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.connector-tool {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px 6px 20px;
+	cursor: pointer;
+}
+.connector-tool .setting-text small {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.connector-ask {
+	flex: none;
+	font: 11px var(--mono);
+	color: var(--muted);
+}
+.connector-tool input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--live);
+}
+.connector-form {
+	display: grid;
+	gap: 12px;
+	padding: 8px;
+}
+.connector-form label {
+	display: grid;
+	gap: 4px;
+	font: 13px/1.3 var(--body);
+}
+.connector-form input {
+	font: 14px/1.3 var(--body);
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	padding: 8px 10px;
+	min-width: 0;
+}
+.connector-form input:disabled {
+	opacity: 0.45;
+}
+.connector-form small {
+	font: 11px/1.5 var(--mono);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.connector-error {
+	margin: 0;
+	font: 12px/1.4 var(--mono);
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+.connector-form button[type="submit"] {
+	justify-self: start;
+}

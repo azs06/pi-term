@@ -54,6 +54,8 @@ export interface Env {
 	TELEGRAM_WEBHOOK_SECRET?: string;
 	/** Connectors: a JSON list of remote MCP servers, `[{"name":"mail","url":"https://…","token":"MCP_TOKEN_MAIL"}]` (token: a secret's name). */
 	MCP_SERVERS?: string;
+	/** Any long random string: the key connectors' credentials added in Settings are encrypted with (src/mcp/store.ts). */
+	CONNECTORS_KEY?: string;
 	/** The repo (owner/name) the agent may deploy pi-term from with its deploy tool (.github/workflows/deploy.yml); unset, no tool. */
 	SELF_DEPLOY_REPO?: string;
 	/** "off" lets outward actions (pushes, PRs, deploys…) run without the user's approval; default: ask. */
@@ -81,7 +83,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/helpers"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/helpers", "/connectors"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -144,7 +146,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/");
 		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
 
 		const identity = await authorizeClient(request, env);
@@ -154,7 +156,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/")) return agent();
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent();
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
 			if (route === undefined || env.FILES === undefined) return new Response("not found", { status: 404 });

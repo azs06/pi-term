@@ -225,6 +225,22 @@
 			<span class="setting-text"><span>Access token</span><small>Saved in this browser</small></span>
 			<button type="button" id="token-forget" class="danger">Forget</button>
 		</div>
+		<section class="connectors" aria-labelledby="connectors-title">
+			<h3 id="connectors-title" class="settings-head">Connectors</h3>
+			<p class="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>
+			<p id="connectors-note" class="sheet-note connectors-warn" hidden></p>
+			<ul id="connectors-list" class="connectors-list"></ul>
+			<details id="connector-add" class="connector-add">
+				<summary>Add a connector</summary>
+				<form id="connector-form" class="connector-form" novalidate>
+					<label>Server URL<input name="url" type="url" required placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false" /></label>
+					<label>Name<input name="name" required maxlength="32" placeholder="mail" autocomplete="off" autocapitalize="off" spellcheck="false" /><small>Lower-case letters, digits, - or _. The agent calls it by this.</small></label>
+					<label>Token<input name="token" type="password" placeholder="Optional: the server's API key or bearer token" autocomplete="off" /><small id="connector-token-note">Encrypted before it is stored; never shown again.</small></label>
+					<p id="connector-error" class="connector-error" role="alert" hidden></p>
+					<button type="submit" class="primary">Connect</button>
+				</form>
+			</details>
+		</section>
 	</dialog>
 
 	<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>

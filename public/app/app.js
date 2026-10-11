@@ -1335,6 +1335,7 @@ settingsUi.open.addEventListener("click", () => {
 	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
+	void loadConnectors();
 });
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
@@ -1354,6 +1355,174 @@ settingsUi.forget.addEventListener("click", () => {
 	location.reload();
 });
 applyTheme(readTheme());
+
+/* ---------- Settings → Connectors: the MCP servers the agent may use (src/mcp/) ---------- */
+
+const connectorsUi = { list: $("connectors-list"), note: $("connectors-note"), add: $("connector-add"), form: $("connector-form"), error: $("connector-error"), tokenNote: $("connector-token-note") };
+const connectorField = (name) => connectorsUi.form.elements.namedItem(name);
+const TOKEN_NOTE = connectorsUi.tokenNote.textContent;
+/** Which servers' tool lists are open, kept across refreshes. */
+const connectorsOpen = new Set();
+/** Whether the user typed a name, so a URL no longer suggests one. */
+let connectorNameTyped = false;
+
+const tag = (name, className, textContent) => Object.assign(document.createElement(name), { className, ...(textContent !== undefined && { textContent }) });
+
+async function loadConnectors() {
+	try {
+		renderConnectors(await api("/connectors"));
+	} catch (error) {
+		connectorsUi.note.hidden = false;
+		connectorsUi.note.textContent = `Could not load connectors: ${error.message}`;
+	}
+}
+
+function renderConnectors({ enabled, canStoreTokens, servers }) {
+	connectorsUi.note.hidden = enabled;
+	connectorsUi.note.textContent = enabled ? "" : 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
+	connectorField("token").disabled = !canStoreTokens;
+	connectorsUi.tokenNote.textContent = canStoreTokens
+		? TOKEN_NOTE
+		: "Saving a token needs an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need no token work now.";
+	connectorsUi.list.replaceChildren(...(servers.length > 0 ? servers.map(connectorRow) : [tag("li", "connector-empty", "None yet.")]));
+}
+
+/** A button in a connector's row; a failure shows under the add form's error line, then the list reloads. */
+function connectorButton(label, run, className = "") {
+	const button = tag("button", className, label);
+	button.type = "button";
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		try {
+			// false: nothing changed (a first tap on Remove), so no reload.
+			if ((await run(button)) === false) return;
+		} catch (error) {
+			connectorsUi.note.hidden = false;
+			connectorsUi.note.textContent = error.message;
+			return;
+		} finally {
+			button.disabled = false;
+		}
+		await loadConnectors();
+	});
+	return button;
+}
+
+function connectorRow(server) {
+	const li = tag("li", "connector");
+	const head = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	let where = server.url;
+	try {
+		where = new URL(server.url).host;
+	} catch {}
+	const facts = [where, server.source === "config" ? "from MCP_SERVERS" : "", server.hasToken ? "token saved" : ""].filter(Boolean).join(" · ");
+	text.append(tag("span", "", server.name), tag("small", "", facts));
+	text.title = server.url;
+	head.append(text, connectorButton("Refresh", () => api(`/connectors/${encodeURIComponent(server.name)}/refresh`, { method: "POST" })));
+	if (server.source === "settings") {
+		// A second tap within a few seconds removes it, so a stray tap doesn't.
+		let armed;
+		head.append(
+			connectorButton(
+				"Remove",
+				async (button) => {
+					if (!armed) {
+						button.textContent = "Remove?";
+						armed = setTimeout(() => {
+							armed = undefined;
+							button.textContent = "Remove";
+						}, 4000);
+						return false;
+					}
+					clearTimeout(armed);
+					await api(`/connectors/${encodeURIComponent(server.name)}`, { method: "DELETE" });
+				},
+				"danger",
+			),
+		);
+	}
+	li.append(head);
+	if (server.tools === null) {
+		li.append(tag("p", "sheet-note", "Tools not listed yet: tap Refresh."));
+		return li;
+	}
+	const asking = server.tools.filter((tool) => tool.ask).length;
+	const details = tag("details", "connector-tools");
+	details.open = connectorsOpen.has(server.name);
+	details.addEventListener("toggle", () => (details.open ? connectorsOpen.add(server.name) : connectorsOpen.delete(server.name)));
+	details.append(tag("summary", "", `${server.tools.length} ${server.tools.length === 1 ? "tool" : "tools"} · ${asking} ask first`));
+	const tools = tag("ul", "connector-tool-list");
+	for (const tool of server.tools) {
+		const row = tag("li");
+		const label = tag("label", "connector-tool");
+		const words = tag("span", "setting-text");
+		words.append(tag("span", "", tool.name), tag("small", "", [tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")));
+		const box = tag("input");
+		box.type = "checkbox";
+		box.checked = tool.ask;
+		box.addEventListener("change", async () => {
+			box.disabled = true;
+			// Back to the server's default when it matches, so a later change of the server's hint applies.
+			const ask = box.checked === !tool.readOnly ? null : box.checked;
+			try {
+				await api(`/connectors/${encodeURIComponent(server.name)}/tools/${encodeURIComponent(tool.name)}`, { method: "PUT", body: JSON.stringify({ ask }) });
+			} catch (error) {
+				box.checked = !box.checked;
+				connectorsUi.note.hidden = false;
+				connectorsUi.note.textContent = error.message;
+			}
+			await loadConnectors();
+		});
+		label.append(words, tag("span", "connector-ask", "Ask first"), box);
+		row.append(label);
+		tools.append(row);
+	}
+	details.append(tools);
+	li.append(details);
+	return li;
+}
+
+/** A name from the server's host: mcp.linear.app → linear. */
+function suggestedName(url) {
+	try {
+		const parts = new URL(url).hostname.split(".").filter((part) => !["mcp", "www", "api", "app"].includes(part));
+		return (parts.length > 1 ? parts[parts.length - 2] : parts[0] ?? "").toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z]+/, "").slice(0, 32);
+	} catch {
+		return "";
+	}
+}
+
+connectorField("url").addEventListener("input", () => {
+	if (!connectorNameTyped) connectorField("name").value = suggestedName(connectorField("url").value.trim());
+});
+connectorField("name").addEventListener("input", () => {
+	connectorNameTyped = connectorField("name").value !== "";
+});
+connectorsUi.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const submit = connectorsUi.form.querySelector('button[type="submit"]');
+	submit.disabled = true;
+	submit.textContent = "Connecting…";
+	connectorsUi.error.hidden = true;
+	try {
+		const token = connectorField("token");
+		await api("/connectors", {
+			method: "POST",
+			body: JSON.stringify({ name: connectorField("name").value.trim(), url: connectorField("url").value.trim(), ...(token.disabled || !token.value ? {} : { token: token.value }) }),
+		});
+		connectorsUi.form.reset();
+		connectorNameTyped = false;
+		connectorsUi.add.open = false;
+		await loadConnectors();
+	} catch (error) {
+		connectorsUi.error.hidden = false;
+		connectorsUi.error.textContent = error.message;
+	} finally {
+		submit.disabled = false;
+		submit.textContent = "Connect";
+	}
+});
 
 /* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
 

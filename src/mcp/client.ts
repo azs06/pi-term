@@ -6,9 +6,30 @@
 export type McpServerConfig = {
 	readonly name: string;
 	readonly url: string;
-	/** The name of the Worker secret holding this server's bearer token, if it needs one. */
+	/** The name of the Worker secret holding this server's bearer token, if it needs one (MCP_SERVERS only). */
 	readonly token?: string;
+	/** Added in the app's Settings (src/mcp/store.ts) rather than listed in MCP_SERVERS. */
+	readonly fromSettings?: boolean;
+	/** The stored connector's revision: a client made for an older one is not reused. */
+	readonly revision?: number;
 };
+
+/** Connector names: lower-case, short, usable in a URL path. */
+export const SERVER_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** Why a server's name or URL can't be used, or undefined when both are fine. */
+export function serverProblem(name: string, url: string): string | undefined {
+	if (!SERVER_NAME.test(name)) return "the name must be 1-32 lower-case letters, digits, - or _, starting with a letter";
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return "the URL is not valid";
+	}
+	if (parsed.protocol !== "https:") return "the URL must start with https://";
+	if (parsed.username || parsed.password) return "put credentials in the token, not the URL";
+	return undefined;
+}
 
 export type McpTool = {
 	readonly name: string;
@@ -51,6 +72,16 @@ export function rpcAnswer(body: string, contentType: string, id: number): { resu
 	return flat.find((m) => m?.id === id);
 }
 
+/** The server answered with an HTTP error (401: it wants a credential, or a better one). */
+export class McpHttpError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+	}
+}
+
 export class McpClient {
 	private session: string | undefined;
 	private initialized = false;
@@ -58,16 +89,18 @@ export class McpClient {
 
 	constructor(
 		readonly config: McpServerConfig,
-		private readonly token: string | undefined,
+		/** The bearer token, asked for on each request (a stored one may be renewed meanwhile). */
+		private readonly token: () => Promise<string | undefined>,
 		private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
 	) {}
 
-	private headers(): Record<string, string> {
+	private async headers(): Promise<Record<string, string>> {
+		const token = await this.token();
 		return {
 			"content-type": "application/json",
 			accept: "application/json, text/event-stream",
 			"mcp-protocol-version": PROTOCOL_VERSION,
-			...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
+			...(token ? { authorization: `Bearer ${token}` } : {}),
 			...(this.session ? { "mcp-session-id": this.session } : {}),
 		};
 	}
@@ -76,14 +109,15 @@ export class McpClient {
 		const id = this.nextId++;
 		const response = await this.fetcher(this.config.url, {
 			method: "POST",
-			headers: this.headers(),
+			headers: await this.headers(),
 			body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
 			signal: AbortSignal.timeout(TIMEOUT_MS),
 		});
 		const session = response.headers.get("mcp-session-id");
 		if (session) this.session = session;
 		const body = await response.text();
-		if (!response.ok) throw new Error(`${this.config.name}: HTTP ${response.status} ${body.slice(0, 200)}`);
+		// A web page's HTML says nothing useful in an error message.
+		if (!response.ok) throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${/^\s*</.test(body) ? "" : ` ${body.slice(0, 200)}`}`, response.status);
 		const answer = rpcAnswer(body, response.headers.get("content-type") ?? "", id);
 		if (answer === undefined) throw new Error(`${this.config.name}: no answer to ${method}`);
 		if (answer.error) throw new Error(`${this.config.name}: ${answer.error.message ?? "error"}`);
@@ -93,7 +127,7 @@ export class McpClient {
 	private async ready(): Promise<void> {
 		if (this.initialized) return;
 		await this.rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "pi-term", version: "1" } });
-		await this.fetcher(this.config.url, { method: "POST", headers: this.headers(), body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).catch(() => undefined);
+		await this.fetcher(this.config.url, { method: "POST", headers: await this.headers(), body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).catch(() => undefined);
 		this.initialized = true;
 	}
 
@@ -123,7 +157,7 @@ export function parseServers(raw: string | undefined): McpServerConfig[] {
 		const list = JSON.parse(raw) as unknown[];
 		return list.flatMap((s) => {
 			const { name, url, token } = (s ?? {}) as Partial<McpServerConfig>;
-			if (typeof name !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(name) || typeof url !== "string" || !url.startsWith("https://")) return [];
+			if (typeof name !== "string" || typeof url !== "string" || serverProblem(name, url) !== undefined) return [];
 			return [{ name, url, ...(typeof token === "string" && /^[A-Z][A-Z0-9_]*$/.test(token) ? { token } : {}) }];
 		});
 	} catch {
