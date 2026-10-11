@@ -28,7 +28,7 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Today, Memory, Alerts and repos">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Memory, Alerts and repos">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<span class="title">PiTerm</span>
@@ -51,6 +51,9 @@
 		<button type="button" id="tab-files" class="tab" role="tab" aria-selected="false" aria-controls="files" tabindex="-1">
 			<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z" /></svg><span>Files</span>
 		</button>
+		<button type="button" id="tab-today" class="tab" role="tab" aria-selected="false" aria-controls="today" tabindex="-1">
+			<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg><span>Today</span>
+		</button>
 	</nav>
 
 	<div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
@@ -64,9 +67,6 @@
 		<section id="git" class="sidebar-section git" aria-label="Repositories" hidden></section>
 		<p id="git-empty" class="sidebar-empty">Repos the agent works in show up here, with their branch and changes.</p>
 		<nav class="sidebar-dock" aria-label="Panels">
-			<button type="button" id="today-open" class="dock-button" hidden>
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg><span>Today</span>
-			</button>
 			<button type="button" id="memory-open" class="dock-button">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 3.5h8a1 1 0 0 1 1 1V17l-5-3-5 3V4.5a1 1 0 0 1 1-1Z" /></svg><span>Memory</span>
 			</button>
@@ -120,6 +120,21 @@
 			</section>
 		</div>
 	</section>
+
+	<section id="today" class="today" role="tabpanel" aria-labelledby="tab-today" hidden>
+		<section aria-labelledby="today-reminders-title">
+			<h3 id="today-reminders-title" class="today-heading"><span>Reminders</span><span id="today-reminders-count"></span></h3>
+			<ul id="today-reminders" class="today-list"></ul>
+		</section>
+		<section aria-labelledby="today-jobs-title">
+			<h3 id="today-jobs-title" class="today-heading"><span>Scheduled jobs</span><span id="today-spend"></span></h3>
+			<ul id="today-jobs" class="today-list"></ul>
+		</section>
+		<section aria-labelledby="today-inbox-title">
+			<h3 id="today-inbox-title" class="today-heading"><span>Inbox · notes/inbox.md</span><span id="today-inbox-count"></span></h3>
+			<ul id="today-inbox" class="today-list"></ul>
+		</section>
+	</section>
 	</main>
 
 	<section id="approvals" class="approvals" aria-label="Waiting for your approval" hidden></section>
@@ -154,27 +169,6 @@
 			</button>
 		</div>
 	</form>
-
-	<dialog id="today" class="today" aria-labelledby="today-title">
-		<header class="panel-head">
-			<h2 id="today-title">Today</h2>
-			<button type="button" id="today-close" class="icon-button" aria-label="Close" title="Close">
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
-			</button>
-		</header>
-		<section aria-labelledby="today-reminders-title">
-			<h3 id="today-reminders-title"><span>Reminders</span><span id="today-reminders-count"></span></h3>
-			<ul id="today-reminders" class="today-list"></ul>
-		</section>
-		<section aria-labelledby="today-jobs-title">
-			<h3 id="today-jobs-title"><span>Scheduled jobs</span><span id="today-spend"></span></h3>
-			<ul id="today-jobs" class="today-list"></ul>
-		</section>
-		<section aria-labelledby="today-inbox-title">
-			<h3 id="today-inbox-title"><span>Inbox · notes/inbox.md</span><span id="today-inbox-count"></span></h3>
-			<ul id="today-inbox" class="today-list"></ul>
-		</section>
-	</dialog>
 
 	<dialog id="token-dialog" class="token">
 		<form method="dialog" id="token-form">

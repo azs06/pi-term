@@ -111,44 +111,48 @@ sidebar.backdrop.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
 wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false }));
 
-/* ---------- Tabs: the chat, or the agent's folders in its place (Amp's Agent | Files) ---------- */
+/* ---------- Tabs: the chat, or the agent's folders or its day in its place (Amp's Agent | Files) ---------- */
 
-const tabs = { agent: $("tab-agent"), files: $("tab-files") };
+const tabs = { agent: $("tab-agent"), files: $("tab-files"), today: $("tab-today") };
 
-/** Whether the chat was pinned to its newest message when Files took its place. */
+/** Whether the chat was pinned to its newest message when another tab took its place. */
 let stuckBeforeFiles = true;
 
 function showTab(name) {
-	const onFiles = name === "files";
-	if (onFiles && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
+	const onAgent = name === "agent";
+	if (!onAgent && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
 	for (const [key, tab] of Object.entries(tabs)) {
 		tab.setAttribute("aria-selected", String(key === name));
 		tab.tabIndex = key === name ? 0 : -1;
 	}
-	els.scroller.hidden = onFiles;
-	files.panel.hidden = !onFiles;
-	// Approvals stay in view on both tabs: they have deadlines.
-	els.composer.hidden = onFiles;
+	els.scroller.hidden = !onAgent;
+	files.panel.hidden = name !== "files";
+	today.panel.hidden = name !== "today";
+	// Approvals stay in view on every tab: they have deadlines.
+	els.composer.hidden = !onAgent;
 	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
 	// the composer is back, which shortens it).
-	if (!onFiles) {
+	if (onAgent) {
 		stickToBottom = stuckBeforeFiles;
 		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 	}
 	document.body.dataset.tab = name;
-	// Listed afresh each time: the agent may have written files since, and the open folders reopen as they were.
-	if (onFiles) void loadTree();
+	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
+	// as they were.
+	if (name === "files") void loadTree();
+	if (name === "today") void refreshToday();
 }
 
-tabs.agent.addEventListener("click", () => showTab("agent"));
-tabs.files.addEventListener("click", () => showTab("files"));
-// Arrow keys move between the tabs, as in any tab list.
-for (const tab of Object.values(tabs)) {
+for (const [name, tab] of Object.entries(tabs)) tab.addEventListener("click", () => showTab(name));
+// Arrow keys move between the tabs, wrapping at the ends, as in any tab list.
+const tabOrder = Object.keys(tabs);
+for (const [name, tab] of Object.entries(tabs)) {
 	tab.addEventListener("keydown", (event) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-		const next = tab === tabs.agent ? tabs.files : tabs.agent;
-		showTab(next === tabs.files ? "files" : "agent");
-		next.focus();
+		const step = event.key === "ArrowRight" ? 1 : -1;
+		const next = tabOrder[(tabOrder.indexOf(name) + step + tabOrder.length) % tabOrder.length];
+		showTab(next);
+		tabs[next].focus();
 	});
 }
 
@@ -1457,12 +1461,10 @@ els.notify.addEventListener("click", async () => {
 	}
 });
 
-/* ---------- Today panel: reminders, scheduled jobs, notes waiting for the Mac ---------- */
+/* ---------- Today tab: reminders, scheduled jobs, notes waiting for the Mac ---------- */
 
 const today = {
-	dialog: $("today"),
-	open: $("today-open"),
-	close: $("today-close"),
+	panel: $("today"),
 	reminders: $("today-reminders"),
 	remindersCount: $("today-reminders-count"),
 	jobs: $("today-jobs"),
@@ -1537,14 +1539,6 @@ async function refreshToday() {
 	today.inboxCount.textContent = inbox ? (queued.length ? `${queued.length} waiting for the Mac` : "all written") : "unavailable";
 	today.inbox.replaceChildren(...(queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
 }
-
-today.open.addEventListener("click", () => {
-	today.dialog.showModal();
-	void refreshToday();
-});
-today.close.addEventListener("click", () => today.dialog.close());
-today.dialog.addEventListener("click", (event) => event.target === today.dialog && today.dialog.close());
-today.open.hidden = false;
 
 start();
 setupPush();
