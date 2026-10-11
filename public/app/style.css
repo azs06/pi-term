@@ -810,6 +810,49 @@ body[data-mac="offline"] .log::before {
 	margin: 0 0 8px;
 }
 
+/* Loading screen: fills the gap after sending, until the first words stream in. */
+.loading {
+	max-width: 720px;
+	margin: 18vh auto 0;
+	padding-left: var(--rail);
+}
+
+.loading-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 14px;
+	font: 400 18px/1.3 var(--mono);
+	font-variation-settings: "wdth" 75;
+	color: var(--text);
+}
+
+.loading-lines {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.loading-lines span {
+	height: 12px;
+	border-radius: 3px;
+	background: linear-gradient(90deg, var(--rule) 0%, var(--surface) 50%, var(--rule) 100%);
+	background-size: 200% 100%;
+	animation: sweep 1.4s linear infinite;
+}
+
+.loading-lines span:nth-child(1) {
+	width: 72%;
+}
+
+.loading-lines span:nth-child(2) {
+	width: 88%;
+}
+
+.loading-lines span:nth-child(3) {
+	width: 56%;
+}
+
 /* Composer */
 /* A burst of tool calls: one muted line between the prose, Amp style; open, the calls as before. */
 .item.tools {
@@ -1181,6 +1224,15 @@ button.primary.danger {
 @keyframes beat {
 	50% {
 		opacity: 0.35;
+	}
+}
+
+@keyframes sweep {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -200% 0;
 	}
 }
 

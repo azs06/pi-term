@@ -22,6 +22,8 @@ const els = {
 	voice: $("voice"),
 	stop: $("stop"),
 	working: $("working"),
+	loading: $("loading"),
+	loadingLabel: $("loading-label"),
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
@@ -835,12 +837,24 @@ function renderStatus() {
 	els.modelWrap.hidden = !connected;
 }
 
+/** True once the agent has produced anything to read: prose, thinking, or a tool call. */
+function hasLiveOutput() {
+	return transcript(state).length > 0;
+}
+
 function renderComposer() {
 	const busy = state.busy;
 	document.body.dataset.busy = String(busy);
 	els.working.hidden = !busy;
 	const running = [...state.tools.values()].find((t) => t.status === "running");
-	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
+	const workingText = running ? `Running ${running.name} on your Mac` : "Working";
+	els.workingLabel.textContent = workingText;
+	// A full loading screen only while the agent is busy and has not written anything yet, so it
+	// fills the quiet gap after sending instead of covering the transcript as it streams in.
+	els.loading.hidden = !(busy && !hasLiveOutput());
+	els.loadingLabel.textContent = workingText;
+	// The loading screen stands in for the empty state, so they never show at once.
+	if (!els.loading.hidden) els.empty.hidden = true;
 	els.send.textContent = busy ? "Steer" : "Send";
 	els.send.title = busy ? "Add this to the current task after its next step" : "";
 	els.queue.hidden = !busy;
