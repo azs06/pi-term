@@ -139,14 +139,23 @@ it("runs a background helper without waiting, and brings its answer back as a me
 	]);
 	cheap.setResponses([
 		async () => {
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			await new Promise((resolve) => setTimeout(resolve, 300));
 			return fauxAssistantMessage("Two: Phobos and Deimos.");
 		},
 	]);
 	const stub = agent("helper-background");
 	await ask(stub, "how many moons does Mars have? look it up in the background");
 	expect(seen[0]).toMatch(/^Started background helper /);
+	// The sidebar lists it while it runs, without its conversation.
+	const running = (await (await stub.fetch("https://agent/helpers")).json()) as { runs: Record<string, unknown>[] };
+	expect(running.runs).toEqual([expect.objectContaining({ title: "moons", task: "Count the moons of Mars.", machine: expect.any(Boolean), startedAt: expect.any(Number) })]);
+	expect(running.runs[0]).not.toHaveProperty("conversationId");
 	for (let i = 0; i < 200 && seen.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 25));
 	expect(seen[1]).toContain('[Background helper "moons" finished.');
 	expect(seen[1]).toContain("Two: Phobos and Deimos.");
+	for (let i = 0; i < 40; i++) {
+		if (!((await (await stub.fetch("https://agent/helpers")).json()) as { runs: unknown[] }).runs.length) break;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	expect(((await (await stub.fetch("https://agent/helpers")).json()) as { runs: unknown[] }).runs).toEqual([]);
 });

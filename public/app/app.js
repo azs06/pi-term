@@ -105,50 +105,59 @@ function closeDrawer() {
 	if (!wide.matches && document.body.dataset.sidebar === "open") setSidebar(false);
 }
 
-sidebar.toggle.addEventListener("click", () => setSidebar(document.body.dataset.sidebar !== "open"));
+sidebar.toggle.addEventListener("click", () => {
+	const open = document.body.dataset.sidebar !== "open";
+	setSidebar(open);
+	// Background runs come and go between the agent's turns: opening the sidebar lists them afresh.
+	if (open) refreshGitSoon();
+});
 sidebar.close.addEventListener("click", () => setSidebar(false));
 sidebar.backdrop.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
 wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false }));
 
-/* ---------- Tabs: the chat, or the agent's folders in its place (Amp's Agent | Files) ---------- */
+/* ---------- Tabs: the chat, or the agent's folders or its day in its place (Amp's Agent | Files) ---------- */
 
-const tabs = { agent: $("tab-agent"), files: $("tab-files") };
+const tabs = { agent: $("tab-agent"), files: $("tab-files"), today: $("tab-today") };
 
-/** Whether the chat was pinned to its newest message when Files took its place. */
+/** Whether the chat was pinned to its newest message when another tab took its place. */
 let stuckBeforeFiles = true;
 
 function showTab(name) {
-	const onFiles = name === "files";
-	if (onFiles && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
+	const onAgent = name === "agent";
+	if (!onAgent && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
 	for (const [key, tab] of Object.entries(tabs)) {
 		tab.setAttribute("aria-selected", String(key === name));
 		tab.tabIndex = key === name ? 0 : -1;
 	}
-	els.scroller.hidden = onFiles;
-	files.panel.hidden = !onFiles;
-	// Approvals stay in view on both tabs: they have deadlines.
-	els.composer.hidden = onFiles;
+	els.scroller.hidden = !onAgent;
+	files.panel.hidden = name !== "files";
+	today.panel.hidden = name !== "today";
+	// Approvals stay in view on every tab: they have deadlines.
+	els.composer.hidden = !onAgent;
 	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
 	// the composer is back, which shortens it).
-	if (!onFiles) {
+	if (onAgent) {
 		stickToBottom = stuckBeforeFiles;
 		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 	}
 	document.body.dataset.tab = name;
-	// Listed afresh each time: the agent may have written files since, and the open folders reopen as they were.
-	if (onFiles) void loadTree();
+	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
+	// as they were.
+	if (name === "files") void loadTree();
+	if (name === "today") void refreshToday();
 }
 
-tabs.agent.addEventListener("click", () => showTab("agent"));
-tabs.files.addEventListener("click", () => showTab("files"));
-// Arrow keys move between the tabs, as in any tab list.
-for (const tab of Object.values(tabs)) {
+for (const [name, tab] of Object.entries(tabs)) tab.addEventListener("click", () => showTab(name));
+// Arrow keys move between the tabs, wrapping at the ends, as in any tab list.
+const tabOrder = Object.keys(tabs);
+for (const [name, tab] of Object.entries(tabs)) {
 	tab.addEventListener("keydown", (event) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-		const next = tab === tabs.agent ? tabs.files : tabs.agent;
-		showTab(next === tabs.files ? "files" : "agent");
-		next.focus();
+		const step = event.key === "ArrowRight" ? 1 : -1;
+		const next = tabOrder[(tabOrder.indexOf(name) + step + tabOrder.length) % tabOrder.length];
+		showTab(next);
+		tabs[next].focus();
 	});
 }
 
@@ -1201,32 +1210,71 @@ function renderMemory() {
 	memoryUi.lines.replaceChildren(...shown.map(memoryRow));
 }
 
+const CHECK = "M4.5 10.5l3.5 3.5 7.5-8";
+const CROSS = "M5.5 5.5l9 9M14.5 5.5l-9 9";
+
+/** A small square button holding one icon, named for screen readers and on hover. */
+function memoryIcon(label, path, className = "") {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: `memory-icon ${className}`.trim(), title: label });
+	button.setAttribute("aria-label", label);
+	button.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${path}" /></svg>`;
+	return button;
+}
+
 function memoryRow(line) {
 	const li = document.createElement("li");
 	const text = Object.assign(document.createElement("p"), { textContent: line.text });
-	const meta = Object.assign(document.createElement("small"), { textContent: line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}` });
-	const fix = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Correct" });
-	const forget = Object.assign(document.createElement("button"), { type: "button", className: "ghost danger", textContent: "Forget" });
+	const metaText = line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}`;
+	const meta = () => Object.assign(document.createElement("small"), { textContent: metaText });
+	const fix = Object.assign(document.createElement("button"), { type: "button", textContent: "Correct" });
+	const forget = Object.assign(document.createElement("button"), { type: "button", className: "danger", textContent: "Forget" });
 	const actions = document.createElement("div");
 	actions.className = "memory-actions";
-	actions.append(meta, fix, forget);
+	actions.append(meta(), fix, forget);
 	li.append(text, actions);
+
+	/** Swaps the row's buttons for a cross and a check, keeping the message id where it was. */
+	function confirmRow(checkLabel, checkClass, onCheck) {
+		const note = meta();
+		const cancel = memoryIcon("Cancel", CROSS);
+		const check = memoryIcon(checkLabel, CHECK, checkClass);
+		cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
+		check.addEventListener("click", async () => {
+			check.disabled = cancel.disabled = true;
+			try {
+				await onCheck();
+			} catch (error) {
+				note.textContent = `Failed: ${error.message ?? error}`;
+				note.className = "memory-error";
+				check.disabled = cancel.disabled = false;
+			}
+		});
+		const box = document.createElement("div");
+		box.className = "memory-actions";
+		box.append(note, cancel, check);
+		return box;
+	}
 
 	fix.addEventListener("click", () => {
 		const area = Object.assign(document.createElement("textarea"), { rows: 3, value: line.text.replace(/^\w+: /, "") });
 		area.setAttribute("aria-label", "Corrected summary");
-		const save = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Save correction" });
-		save.addEventListener("click", async () => {
-			save.disabled = true;
-			try {
-				await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
-				await loadMemory();
-			} catch (error) {
-				save.textContent = `Failed: ${error.message ?? error}`;
-				save.disabled = false;
+		const box = confirmRow("Save correction", "", async () => {
+			await memoryApi("/memory/correct", { id: line.id, n: line.n, text: area.value.trim() });
+			await loadMemory();
+		});
+		// Esc puts the row back rather than closing the panel; Cmd/Ctrl+Enter saves.
+		area.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				li.replaceWith(memoryRow(line));
+			} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+				event.preventDefault();
+				box.lastElementChild.click();
 			}
 		});
-		li.replaceChildren(area, save);
+		li.className = "editing";
+		li.replaceChildren(area, box);
 		area.focus();
 	});
 
@@ -1237,19 +1285,13 @@ function memoryRow(line) {
 			const plan = await memoryApi("/memory/forget", { id: line.id, n: line.n, dryRun: true });
 			const day = (at) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
 			const what = `Erase ${plan.messages} message${plan.messages === 1 ? "" : "s"} (${day(plan.first)} – ${day(plan.last)})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
-			const confirm = Object.assign(document.createElement("button"), { type: "button", className: "primary danger", textContent: "Forget it" });
-			const cancel = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Keep" });
-			cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
-			confirm.addEventListener("click", async () => {
-				confirm.disabled = true;
+			const box = confirmRow("Forget it", "danger", async () => {
 				await memoryApi("/memory/forget", { id: line.id, n: line.n });
 				li.replaceChildren(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: "Forgetting. pi-term restarts for a moment once it is idle." }));
 			});
-			const box = document.createElement("div");
-			box.className = "memory-actions";
-			box.append(confirm, cancel);
-			li.append(Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
-			actions.remove();
+			li.replaceChildren(text, Object.assign(document.createElement("p"), { className: "sheet-note", textContent: what }), box);
+			// Focus lands on the cross, never on the erase.
+			box.children[1].focus();
 		} catch (error) {
 			forget.textContent = `Failed: ${error.message ?? error}`;
 		}
@@ -1264,6 +1306,54 @@ memoryUi.open.addEventListener("click", () => {
 memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
 memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
+
+/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+
+const THEME_KEY = "pi-term.theme";
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+/** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
+const THEME_COLORS = { dark: "#171513", light: "#edf1f6" };
+
+function applyTheme(theme) {
+	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+	else delete document.documentElement.dataset.theme;
+	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
+	}
+}
+
+function readTheme() {
+	try {
+		return localStorage.getItem(THEME_KEY) ?? "system";
+	} catch {
+		return "system";
+	}
+}
+
+settingsUi.open.addEventListener("click", () => {
+	const theme = readTheme();
+	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
+	settingsUi.token.hidden = !memoryToken;
+	settingsUi.dialog.showModal();
+});
+settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
+settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
+settingsUi.theme.addEventListener("change", (event) => {
+	const theme = event.target.value;
+	try {
+		if (theme === "system") localStorage.removeItem(THEME_KEY);
+		else localStorage.setItem(THEME_KEY, theme);
+	} catch {
+		// Private mode: the choice lasts for this page only.
+	}
+	applyTheme(theme);
+});
+// Forgetting the token asks for it again, as on a browser that never had it.
+settingsUi.forget.addEventListener("click", () => {
+	writeToken(undefined);
+	location.reload();
+});
+applyTheme(readTheme());
 
 /* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
 
@@ -1290,6 +1380,7 @@ async function refreshGit() {
 		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
 		const response = await fetch("/git", { headers });
 		if (response.ok) renderGit(await response.json());
+		await refreshSideLists(headers);
 	} catch {
 		// Offline: the bar keeps its last state.
 	} finally {
@@ -1350,6 +1441,84 @@ function renderGit({ machine, repos }) {
 		}),
 	);
 }
+
+/* ---------- Background and Apps: what the agent is doing now, and what it has made, in the sidebar ---------- */
+
+const runsSection = $("background");
+const appsSection = $("apps");
+/** The background runs last listed, kept to tick their elapsed time. */
+let runs = [];
+/** Which runs' tasks are open, kept across refreshes. */
+const runOpen = new Set();
+
+async function refreshSideLists(headers) {
+	const [helpers, apps] = await Promise.all(["/helpers", "/apps"].map((path) => fetch(path, { headers }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)));
+	if (helpers) renderRuns(helpers.runs ?? []);
+	if (apps) renderApps(apps.apps ?? []);
+}
+
+/** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge. */
+function sideRow(tag, iconPath, name, ...details) {
+	const row = document.createElement(tag);
+	row.className = "side-row";
+	const icon = document.createElement("span");
+	icon.className = "git-icon";
+	icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${iconPath}" /></svg>`;
+	const span = (className, text) => Object.assign(document.createElement("span"), { className, textContent: text });
+	row.append(icon, span("git-name", name), span("git-leader", ""), ...details.filter(Boolean).map(([className, text]) => span(className, text)));
+	return row;
+}
+
+function sideHeading(text, count) {
+	const h2 = Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: text });
+	if (count) h2.append(Object.assign(document.createElement("span"), { className: "sidebar-count", textContent: count }));
+	return h2;
+}
+
+function elapsed(since) {
+	const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
+	return minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function renderRuns(list) {
+	runs = list;
+	runsSection.hidden = !runs.length;
+	if (!runs.length) return runsSection.replaceChildren();
+	runsSection.replaceChildren(
+		sideHeading("Background", `${runs.length} running`),
+		...runs.map((run) => {
+			const details = document.createElement("details");
+			details.className = "git-repo run";
+			details.open = runOpen.has(run.id);
+			details.addEventListener("toggle", () => (details.open ? runOpen.add(run.id) : runOpen.delete(run.id)));
+			const summary = sideRow("summary", "M10 4v6l3.5 2", run.title, ["run-where", run.machine ? "Mac" : "cloud"], ["run-time", elapsed(run.startedAt)]);
+			summary.prepend(Object.assign(document.createElement("span"), { className: "run-pulse" }));
+			summary.querySelector(".git-icon").remove();
+			summary.title = run.task;
+			details.append(summary, Object.assign(document.createElement("p"), { className: "run-task", textContent: run.task }));
+			return details;
+		}),
+	);
+}
+
+function renderApps(list) {
+	appsSection.hidden = !list.length;
+	if (!list.length) return appsSection.replaceChildren();
+	appsSection.replaceChildren(
+		sideHeading("Apps"),
+		...list.map((app) => {
+			const link = sideRow("a", "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z", app.name, app.publicUrl ? ["app-public", "public"] : undefined, ["app-version", `v${app.version}`]);
+			link.href = app.url;
+			link.target = "_blank";
+			link.rel = "noopener";
+			link.title = `${app.name} v${app.version}${app.publicUrl ? `, public at ${app.publicUrl}` : ", private"}`;
+			return link;
+		}),
+	);
+}
+
+// The elapsed times move on while the sidebar is open.
+setInterval(() => runs.length && renderRuns(runs), 30_000);
 
 /* The diff view: one changed file's diff against HEAD, from the repos list. */
 const diffDialog = document.getElementById("diff");
@@ -1457,12 +1626,10 @@ els.notify.addEventListener("click", async () => {
 	}
 });
 
-/* ---------- Today panel: reminders, scheduled jobs, notes waiting for the Mac ---------- */
+/* ---------- Today tab: reminders, scheduled jobs, notes waiting for the Mac ---------- */
 
 const today = {
-	dialog: $("today"),
-	open: $("today-open"),
-	close: $("today-close"),
+	panel: $("today"),
 	reminders: $("today-reminders"),
 	remindersCount: $("today-reminders-count"),
 	jobs: $("today-jobs"),
@@ -1537,14 +1704,6 @@ async function refreshToday() {
 	today.inboxCount.textContent = inbox ? (queued.length ? `${queued.length} waiting for the Mac` : "all written") : "unavailable";
 	today.inbox.replaceChildren(...(queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
 }
-
-today.open.addEventListener("click", () => {
-	today.dialog.showModal();
-	void refreshToday();
-});
-today.close.addEventListener("click", () => today.dialog.close());
-today.dialog.addEventListener("click", (event) => event.target === today.dialog && today.dialog.close());
-today.open.hidden = false;
 
 start();
 setupPush();

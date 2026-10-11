@@ -818,6 +818,10 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
+			// The sidebar's Background list: what each running helper was asked, where, and since when.
+			if (request.method === "GET" && url.pathname === "/helpers") {
+				return Response.json({ runs: this.background.running().map(({ id, title, task, machine, startedAt }) => ({ id, title, task, machine, startedAt })) });
+			}
 			if (url.pathname === "/github-ci") {
 				if (request.method === "GET") return Response.json({ repositories: this.approvals.ciRepositories() });
 				if (request.method === "DELETE") {
