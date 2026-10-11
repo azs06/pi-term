@@ -38,6 +38,7 @@ import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { appsExtension } from "./apps/extension.ts";
+import { screenshotExtension } from "./screenshot.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
@@ -558,6 +559,7 @@ export class AgentDO extends DurableObject<Env> {
 				webTools,
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
+				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
 				...(approvals === undefined ? [] : [approvals]),
