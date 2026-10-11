@@ -82,6 +82,10 @@ describe("hosted apps", () => {
 		const route = (method: string, path: string) => appsRoute(new Request("https://pi.example", { method }), bucket(), "https://apps.example/", path);
 		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 1, publicVersion: null, publicUrl: null });
 		expect(await (await route("POST", "meds/public")).json()).toMatchObject({ version: 1, publicVersion: 1, publicUrl: "https://apps.example/p/meds/" });
+		// The sidebar's list: every app, each with its links.
+		const listed = (await (await route("GET", "")).json()) as { apps: { name: string }[] };
+		expect(listed.apps.find((app) => app.name === "meds")).toMatchObject({ version: 1, url: "https://apps.example/meds/", publicUrl: "https://apps.example/p/meds/" });
+		expect((await route("POST", "")).status).toBe(405);
 		const live = await pub("/p/meds/");
 		expect(await live.text()).toBe("<h1>v1</h1>");
 		expect(live.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
