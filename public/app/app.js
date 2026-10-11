@@ -105,7 +105,12 @@ function closeDrawer() {
 	if (!wide.matches && document.body.dataset.sidebar === "open") setSidebar(false);
 }
 
-sidebar.toggle.addEventListener("click", () => setSidebar(document.body.dataset.sidebar !== "open"));
+sidebar.toggle.addEventListener("click", () => {
+	const open = document.body.dataset.sidebar !== "open";
+	setSidebar(open);
+	// Background runs come and go between the agent's turns: opening the sidebar lists them afresh.
+	if (open) refreshGitSoon();
+});
 sidebar.close.addEventListener("click", () => setSidebar(false));
 sidebar.backdrop.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
@@ -1302,6 +1307,54 @@ memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
 memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 
+/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+
+const THEME_KEY = "pi-term.theme";
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+/** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
+const THEME_COLORS = { dark: "#171513", light: "#edf1f6" };
+
+function applyTheme(theme) {
+	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+	else delete document.documentElement.dataset.theme;
+	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
+	}
+}
+
+function readTheme() {
+	try {
+		return localStorage.getItem(THEME_KEY) ?? "system";
+	} catch {
+		return "system";
+	}
+}
+
+settingsUi.open.addEventListener("click", () => {
+	const theme = readTheme();
+	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
+	settingsUi.token.hidden = !memoryToken;
+	settingsUi.dialog.showModal();
+});
+settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
+settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
+settingsUi.theme.addEventListener("change", (event) => {
+	const theme = event.target.value;
+	try {
+		if (theme === "system") localStorage.removeItem(THEME_KEY);
+		else localStorage.setItem(THEME_KEY, theme);
+	} catch {
+		// Private mode: the choice lasts for this page only.
+	}
+	applyTheme(theme);
+});
+// Forgetting the token asks for it again, as on a browser that never had it.
+settingsUi.forget.addEventListener("click", () => {
+	writeToken(undefined);
+	location.reload();
+});
+applyTheme(readTheme());
+
 /* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
 
 /** Tools whose end may have changed a repo. */
@@ -1327,6 +1380,7 @@ async function refreshGit() {
 		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
 		const response = await fetch("/git", { headers });
 		if (response.ok) renderGit(await response.json());
+		await refreshSideLists(headers);
 	} catch {
 		// Offline: the bar keeps its last state.
 	} finally {
@@ -1387,6 +1441,84 @@ function renderGit({ machine, repos }) {
 		}),
 	);
 }
+
+/* ---------- Background and Apps: what the agent is doing now, and what it has made, in the sidebar ---------- */
+
+const runsSection = $("background");
+const appsSection = $("apps");
+/** The background runs last listed, kept to tick their elapsed time. */
+let runs = [];
+/** Which runs' tasks are open, kept across refreshes. */
+const runOpen = new Set();
+
+async function refreshSideLists(headers) {
+	const [helpers, apps] = await Promise.all(["/helpers", "/apps"].map((path) => fetch(path, { headers }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)));
+	if (helpers) renderRuns(helpers.runs ?? []);
+	if (apps) renderApps(apps.apps ?? []);
+}
+
+/** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge. */
+function sideRow(tag, iconPath, name, ...details) {
+	const row = document.createElement(tag);
+	row.className = "side-row";
+	const icon = document.createElement("span");
+	icon.className = "git-icon";
+	icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${iconPath}" /></svg>`;
+	const span = (className, text) => Object.assign(document.createElement("span"), { className, textContent: text });
+	row.append(icon, span("git-name", name), span("git-leader", ""), ...details.filter(Boolean).map(([className, text]) => span(className, text)));
+	return row;
+}
+
+function sideHeading(text, count) {
+	const h2 = Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: text });
+	if (count) h2.append(Object.assign(document.createElement("span"), { className: "sidebar-count", textContent: count }));
+	return h2;
+}
+
+function elapsed(since) {
+	const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
+	return minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function renderRuns(list) {
+	runs = list;
+	runsSection.hidden = !runs.length;
+	if (!runs.length) return runsSection.replaceChildren();
+	runsSection.replaceChildren(
+		sideHeading("Background", `${runs.length} running`),
+		...runs.map((run) => {
+			const details = document.createElement("details");
+			details.className = "git-repo run";
+			details.open = runOpen.has(run.id);
+			details.addEventListener("toggle", () => (details.open ? runOpen.add(run.id) : runOpen.delete(run.id)));
+			const summary = sideRow("summary", "M10 4v6l3.5 2", run.title, ["run-where", run.machine ? "Mac" : "cloud"], ["run-time", elapsed(run.startedAt)]);
+			summary.prepend(Object.assign(document.createElement("span"), { className: "run-pulse" }));
+			summary.querySelector(".git-icon").remove();
+			summary.title = run.task;
+			details.append(summary, Object.assign(document.createElement("p"), { className: "run-task", textContent: run.task }));
+			return details;
+		}),
+	);
+}
+
+function renderApps(list) {
+	appsSection.hidden = !list.length;
+	if (!list.length) return appsSection.replaceChildren();
+	appsSection.replaceChildren(
+		sideHeading("Apps"),
+		...list.map((app) => {
+			const link = sideRow("a", "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z", app.name, app.publicUrl ? ["app-public", "public"] : undefined, ["app-version", `v${app.version}`]);
+			link.href = app.url;
+			link.target = "_blank";
+			link.rel = "noopener";
+			link.title = `${app.name} v${app.version}${app.publicUrl ? `, public at ${app.publicUrl}` : ", private"}`;
+			return link;
+		}),
+	);
+}
+
+// The elapsed times move on while the sidebar is open.
+setInterval(() => runs.length && renderRuns(runs), 30_000);
 
 /* The diff view: one changed file's diff against HEAD, from the repos list. */
 const diffDialog = document.getElementById("diff");
