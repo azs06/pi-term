@@ -7,7 +7,7 @@ import { type AccessControl, scrubbedEnv } from "./access.ts";
 const HELPER = resolve(import.meta.dirname, "file-helper.ts");
 
 /** The agent's file methods, and the ones the runner asks for itself (notes media: runner/media-files.ts). */
-export type HelperMethod = CallMethod | "hashFile" | "downloadFile";
+export type HelperMethod = CallMethod | "hashFile" | "downloadFile" | "readPointerFiles";
 
 /**
  * One file helper process (runner/file-helper.ts), confined under the policy current when it started. Calls carry the

@@ -1,9 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
-import { isVideo, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
+import { isVideo, MAX_NOTE_BYTES, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -178,7 +178,7 @@ export class NotesSync {
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `notes are not synced on this machine: ${blocked}` }) : undefined;
 			const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
 			const excluded = [...this.excluded(), ...scan.excludes];
-			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !this.media?.changed(scan)) return undefined;
+			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !(await this.media?.changed(scan))) return undefined;
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no notes credentials from the agent" });
 			const git = this.git(credentials);
@@ -191,10 +191,19 @@ export class NotesSync {
 			}
 
 			// Videos go to R2 first, so their pointers are in this commit.
-			const skipped = [...scan.skipped, ...(await this.storeMedia(git, scan))];
+			const stored = await this.storeMedia(git, scan);
+			const skipped = [...scan.skipped, ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files.
 			await git(["add", "--all", "--", ".", ...excluded]);
+			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
+			// repo would be lost with this machine.
+			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
+				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded()]);
+			}
+			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
+			// (a video or a large file that appeared since the scan).
+			skipped.push(...(await this.unstage(git, stored.unusable)));
 			const staged = (await git(["diff", "--cached", "--name-status"])).trim();
 			if (staged) await git(["commit", "--quiet", "--message", commitMessage(staged)]);
 
@@ -213,7 +222,12 @@ export class NotesSync {
 				}
 				await this.checkout(git, localHead, target);
 			}
-			if (this.media !== undefined) skipped.push(...(await this.media.materialize()));
+			if (this.media !== undefined) {
+				const materialized = await this.media.materialize();
+				skipped.push(...materialized.problems);
+				// A video edited on two machines left its pointer conflicted: the next sync settles it.
+				if (materialized.conflicted) this.touched();
+			}
 
 			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			const pushed = head !== "" && head !== remoteHead;
@@ -236,27 +250,59 @@ export class NotesSync {
 		return this.protectedRoots().map((root) => `:(top,literal,exclude)${relative(dir, root)}`);
 	}
 
-	/** Whether anything here is not yet in the repo or R2: changed notes, or changed videos. */
+	/** Whether anything here is not yet in the repo or R2: changed notes, changed videos, or an unstaged pointer. */
 	private async pendingChanges(): Promise<boolean> {
 		const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
-		return (await this.hasChanges([...this.excluded(), ...scan.excludes])) || (this.media?.changed(scan) ?? false);
+		if (await this.hasChanges([...this.excluded(), ...scan.excludes])) return true;
+		if (this.media === undefined) return false;
+		if (await this.media.changed(scan)) return true;
+		// Pointers are left out of the status above; any usable one not committed as it is means a video could be lost.
+		const pointers = await this.media.pointers();
+		const git = this.git(undefined);
+		if (!existsSync(this.gitDir)) return pointers.valid.size > 0;
+		const untracked = new Set((await git(["ls-files", "--others", "-z", "--", `:(top,literal)${POINTERS}`])).split("\0").filter(Boolean));
+		const modified = (await git(["diff", "--name-only", "-z", "HEAD", "--", `:(top,literal)${POINTERS}`], { codes: [128] })).split("\0").filter(Boolean);
+		return modified.length > 0 || [...pointers.valid.keys()].some((rel) => untracked.has(`${POINTERS}/${rel}.json`));
+	}
+
+	/** Unstage what must not be committed: `unusable` pointers, videos, and files too large for the repo. */
+	private async unstage(git: Git, unusable: ReadonlySet<string>): Promise<string[]> {
+		const staged = (await git(["diff", "--cached", "--name-only", "-z", "--diff-filter=AM"])).split("\0").filter(Boolean);
+		const refused = staged.filter((path) => {
+			if (isVideo(path) || unusable.has(path)) return true;
+			try {
+				return lstatSync(join(this.dir, path)).size > MAX_NOTE_BYTES;
+			} catch {
+				return false;
+			}
+		});
+		if (refused.length === 0) return [];
+		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
+		for (let i = 0; i < refused.length; i += 200) {
+			const paths = refused.slice(i, i + 200).map((path) => `:(top,literal)${path}`);
+			await git(hasHead ? ["reset", "--quiet", "--", ...paths] : ["rm", "--cached", "--quiet", "--", ...paths]);
+		}
+		// Unusable pointers were reported when they were read.
+		return refused
+			.filter((path) => !unusable.has(path))
+			.map((path) => `${path} (${isVideo(path) ? "a video, appeared during the sync; stored at the next" : `over the ${MAX_NOTE_BYTES / 1024 ** 2} MB a note may be`})`);
 	}
 
 	/**
 	 * Store this machine's new and changed videos in R2 and write their pointers, then stop tracking any video the repo
 	 * still holds (from before this rule) once its pointer is there. Returns the problems, one per file.
 	 */
-	private async storeMedia(git: Git, scan: Scan): Promise<string[]> {
+	private async storeMedia(git: Git, scan: Scan): Promise<{ problems: string[]; unusable: Set<string> }> {
 		if (this.media === undefined) {
-			return [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`);
+			return { problems: [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`), unusable: new Set() };
 		}
-		const problems = await this.media.prepare(scan);
-		const pointers = this.media.pointers();
-		const tracked = (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path));
+		const { problems, unusable } = await this.media.prepare(scan);
+		const pointers = (await this.media.pointers()).valid;
+		const tracked = existsSync(this.gitDir) ? (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path)) : [];
 		for (let i = 0; i < tracked.length; i += 200) {
 			await git(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		}
-		return problems;
+		return { problems, unusable };
 	}
 
 	/** Exit code 1 means "no"; any other failure surfaces in the merge that follows. */

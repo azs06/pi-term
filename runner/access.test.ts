@@ -222,12 +222,21 @@ describe("runner calls", () => {
 		const bytes = Buffer.from("video\n");
 		const expected = { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
 		const url = `data:application/octet-stream;base64,${bytes.toString("base64")}`;
-		await files.download(url, join(granted, "clip.mp4"), expected);
+		await files.download(url, join(granted, "clip.mp4"), expected, null);
 		expect(await readFile(join(granted, "clip.mp4"), "utf8")).toBe("video\n");
 		// The sandbox refuses the runner's state, even for a file that would match.
-		await expect(files.download(url, join(dir, "state/clip.mp4"), expected)).rejects.toThrow();
-		await expect(files.download(url, join(granted, "bad.mp4"), { ...expected, sha256: "0".repeat(64) })).rejects.toThrow(/does not match/);
+		await expect(files.download(url, join(dir, "state/clip.mp4"), expected, null)).rejects.toThrow();
+		await expect(files.download(url, join(granted, "bad.mp4"), { ...expected, sha256: "0".repeat(64) }, null)).rejects.toThrow(/does not match/);
 		expect(existsSync(join(granted, "bad.mp4"))).toBe(false);
+		// A download never replaces a file that appeared, or changed, while it ran.
+		await expect(files.download(url, join(granted, "note.md"), expected, null)).rejects.toThrow();
+		await expect(files.download(url, join(granted, "note.md"), expected, { size: 6, mtimeMs: 1 })).rejects.toThrow(/changed here/);
+		expect(await readFile(join(granted, "note.md"), "utf8")).toBe("hello\n");
+		// Pointers are read confined too: a symlinked pointer is not followed.
+		await mkdir(join(granted, ".media"));
+		await writeFile(join(granted, ".media/a.mp4.json"), "{}\n");
+		await symlink(join(dir, "state/runner-token"), join(granted, ".media/leak.mp4.json"));
+		expect(await files.pointerFiles(join(granted, ".media"))).toEqual([{ rel: "a.mp4.json", size: 3, text: "{}\n" }]);
 	});
 
 	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {

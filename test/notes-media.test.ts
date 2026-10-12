@@ -53,5 +53,14 @@ it("refuses a request without the runner's credential, or with a bad hash, size,
 	await stub.fetch(`${begun.url}&part=1`, { method: "PUT", body: bytes, headers: { "content-length": String(bytes.length) } });
 	expect(await ask(stub, token, { op: "finish", token: begun.token, sha256: hash, size: 99, parts: 1 })).toMatchObject({ error: expect.stringContaining("expected 99") });
 	expect(await env.FILES!.head(MEDIA_PREFIX + hash)).toBeNull();
+
+	// Bytes that are not what the hash names (the file changed while uploading) are never stored under it.
+	const claimed = await sha256(new TextEncoder().encode("what was hashed"));
+	const other = new TextEncoder().encode("what arrived!!!");
+	const swapped = (await ask(stub, token, { op: "put", sha256: claimed, size: other.length })) as { token: string; url: string };
+	await stub.fetch(`${swapped.url}&part=1`, { method: "PUT", body: other, headers: { "content-length": String(other.length) } });
+	expect(await ask(stub, token, { op: "finish", token: swapped.token, sha256: claimed, size: other.length, parts: 1 })).toMatchObject({ error: expect.stringContaining("not kept") });
+	expect(await env.FILES!.head(MEDIA_PREFIX + claimed)).toBeNull();
+	expect((await env.FILES!.list({ prefix: "notes-media-staging/" })).objects).toEqual([]);
 	expect((await stub.fetch("https://agent/runner/media/not-a-token")).status).toBe(404);
 });

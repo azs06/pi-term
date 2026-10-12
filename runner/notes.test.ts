@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { downloadFile, hashFile } from "./media-files.ts";
+import { downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
 import { commitMessage, NotesSync } from "./notes.ts";
 
@@ -33,7 +33,7 @@ afterEach(async () => {
  * The Worker's media API and the confined helper's file operations, faked over `r2`: an upload copies the file into
  * it, and a download is a `data:` URL, fetched and checked by the real downloadFile.
  */
-function fakeMedia(): { remote: MediaRemote; files: MediaFiles } {
+function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFiles } {
 	const uploads = new Map<string, string>();
 	let next = 1;
 	const remote: MediaRemote = {
@@ -59,13 +59,19 @@ function fakeMedia(): { remote: MediaRemote; files: MediaFiles } {
 			return result.value;
 		},
 		upload: async (path, url) => {
+			onUpload?.();
 			const bytes = readFileSync(path);
 			r2.set(uploads.get(url.slice("fake://".length))!, bytes);
 			return { size: bytes.length, parts: 1 };
 		},
-		download: async (url, path, expected) => {
-			const result = await downloadFile(url, path, expected);
+		download: async (url, path, expected, destination) => {
+			const result = await downloadFile(url, path, expected, destination);
 			if (!result.ok) throw result.error;
+		},
+		pointerFiles: async (root) => {
+			const result = await readPointerFiles(root);
+			if (!result.ok) throw result.error;
+			return result.value;
 		},
 		write: async (path, text) => {
 			mkdirSync(dirname(path), { recursive: true });
@@ -76,7 +82,7 @@ function fakeMedia(): { remote: MediaRemote; files: MediaFiles } {
 	return { remote, files };
 }
 
-function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true) {
+function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true, onUpload?: () => void) {
 	const reports: NotesReport[] = [];
 	const flushed: NotesFlushed[] = [];
 	const dir = join(root, name, "notes");
@@ -87,7 +93,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const control = new AccessControl(config, state);
 	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
 	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
-	const { remote: mediaRemote, files } = fakeMedia();
+	const { remote: mediaRemote, files } = fakeMedia(onUpload);
 	const media = withMedia ? new MediaSync(dir, join(state, "notes-media.json"), files, mediaRemote, (path, mode) => access.check(path, mode)) : undefined;
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
@@ -110,6 +116,8 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		},
 		exists: (file: string) => existsSync(join(dir, file)),
 		remove: (file: string) => rmSync(join(dir, file), { force: true }),
+		/** Change this machine's protected paths (the access config is re-read on the next check). */
+		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: paths.map((path) => join(dir, path)) })),
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -265,6 +273,64 @@ it("keeps videos out of the repo even where R2 cannot be reached, and says so", 
 	mac.write("a.md", "a\n");
 	expect(await mac.sync()).toMatchObject({ ok: true, skipped: [expect.stringContaining("clip.webm")] });
 	expect(tree()).toEqual(["a.md"]);
+});
+
+it("keeps both versions of a video edited on two machines, and both machines agree", async () => {
+	const mac = machine("mac");
+	mac.write("clip.mp4", "original\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	mac.write("clip.mp4", "mac edit\n");
+	cloud.write("clip.mp4", "cloud edit\n");
+	await mac.sync();
+	expect(await cloud.sync()).toMatchObject({ ok: true, conflicts: [".media/clip.mp4.json"] });
+	for (let i = 0; i < 3; i++) {
+		await cloud.sync();
+		await mac.sync();
+	}
+	expect(tree().filter((path) => path.endsWith(".mp4.json")).length).toBe(2); // the kept one, and the other beside it
+	const copy = tree().find((path) => path.includes("(conflict"))!.slice(".media/".length, -".json".length);
+	for (const m of [mac, cloud]) {
+		expect(new Set([m.read("clip.mp4"), m.read(copy)])).toEqual(new Set(["mac edit\n", "cloud edit\n"]));
+	}
+	expect(mac.read("clip.mp4")).toBe(cloud.read("clip.mp4"));
+});
+
+it("never takes a protected or unreadable video for a deleted one", async () => {
+	const mac = machine("mac");
+	mac.write("clips/talk.mp4", "video\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	mac.protect(["clips"]); // the agent may no longer see it here: not a deletion
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	expect(tree()).toContain(".media/clips/talk.mp4.json");
+	await cloud.sync();
+	expect(cloud.read("clips/talk.mp4")).toBe("video\n");
+});
+
+it("commits pointers even where an ignore rule covers them", async () => {
+	const mac = machine("mac");
+	mac.write(".gitignore", ".media/\n");
+	mac.write("clip.mp4", "video\n");
+	await mac.sync();
+	expect(tree()).toContain(".media/clip.mp4.json");
+	expect(await mac.flush(1)).toMatchObject({ ok: true });
+});
+
+it("keeps a video that appears during a sync out of the repo, and anything too large under .media", async () => {
+	let mac: ReturnType<typeof machine>;
+	mac = machine("mac", [], false, true, () => mac.write("late.mp4", "late video\n"));
+	mac.write("clip.mp4", "video\n");
+	mac.write(".media/huge.mp4.json", "x".repeat(5000));
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual([".media/clip.mp4.json"]);
+	expect(report?.skipped).toEqual(expect.arrayContaining([expect.stringContaining("huge.mp4.json")]));
+	await mac.sync();
+	expect(tree()).toEqual([".media/clip.mp4.json", ".media/late.mp4.json"]);
 });
 
 it("reports a pointer the agent broke, and syncs everything else", async () => {

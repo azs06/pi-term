@@ -8,11 +8,17 @@ import { type FileShares, partSizeFor, randomId } from "../files/shares.ts";
  *
  * A runner asks with its own credential (`POST /runner/media`): whether a blob is here, where to send one (the parts
  * go to a one-time upload URL, as for shared files), and where to fetch one (a one-time `GET /runner/media/<token>`,
- * so the runner's sandboxed file helper, which holds no credential, can download it). The Worker cannot hash a
- * multipart upload, so it checks only the size; the machine that downloads a blob checks its hash.
+ * so the runner's sandboxed file helper, which holds no credential, can download it).
+ *
+ * The parts land under a staging key, and only bytes with the claimed hash are published under it: the staged object
+ * is copied to `notes-media/<sha256>` with R2 checking that SHA-256 as it writes. A file that changed while it was
+ * uploading is refused, never stored under the old hash (where every later download would fail its check).
  */
 
 export const MEDIA_PREFIX = "notes-media/";
+const STAGING_PREFIX = "notes-media-staging/";
+/** R2 writes a single object (the checked copy) of at most 5 GiB. */
+const MAX_MEDIA_BYTES = 5 * 1024 ** 3;
 export const SHA256 = /^[0-9a-f]{64}$/;
 /** A download link stops working after this long. */
 const DOWNLOAD_TTL_MS = 60 * 60_000;
@@ -46,6 +52,8 @@ export class NotesMedia {
 	private readonly tokens: TokenStore;
 	private readonly baseUrl: string;
 	private readonly agent: string;
+	/** Uploads in progress, by token: their staging key. */
+	private readonly staging = new Map<string, string>();
 
 	constructor(bucket: R2Bucket, shares: Pick<FileShares, "begin" | "finish" | "abort">, tokens: TokenStore, baseUrl: string, agent: string) {
 		this.bucket = bucket;
@@ -71,21 +79,35 @@ export class NotesMedia {
 			const head = await this.bucket.head(key);
 			if (head !== null && head.size === request.size) return { exists: true };
 			const partSize = partSizeFor(request.size);
-			if (partSize === undefined) return { error: `${request.size} bytes is too large to store` };
-			const { token, url } = await this.shares.begin(key, { httpMetadata: { contentType: "application/octet-stream" } });
+			if (partSize === undefined || request.size > MAX_MEDIA_BYTES) return { error: `${request.size} bytes is too large to store` };
+			const stagingKey = `${STAGING_PREFIX}${request.sha256}/${randomId()}`;
+			const { token, url } = await this.shares.begin(stagingKey, { httpMetadata: { contentType: "application/octet-stream" } });
+			this.staging.set(token, stagingKey);
 			return { token, url, partSize };
 		}
 		if (request.op === "finish") {
 			if (!Number.isSafeInteger(request.parts) || request.parts < 1) return { error: "parts must be a count" };
+			const stagingKey = this.staging.get(request.token);
+			this.staging.delete(request.token);
+			if (stagingKey === undefined || !stagingKey.startsWith(`${STAGING_PREFIX}${request.sha256}/`)) return { error: "unknown upload" };
 			try {
 				const size = await this.shares.finish(request.token, request.parts);
-				if (size !== request.size) {
-					await this.bucket.delete(key);
-					return { error: `stored ${size} bytes, expected ${request.size}` };
+				if (size !== request.size) return { error: `received ${size} bytes, expected ${request.size}` };
+				const staged = await this.bucket.get(stagingKey);
+				if (staged === null) return { error: "the upload is gone" };
+				try {
+					await this.bucket.put(key, staged.body.pipeThrough(new FixedLengthStream(staged.size)), {
+						sha256: request.sha256,
+						httpMetadata: { contentType: "application/octet-stream" },
+					});
+				} catch {
+					return { error: "the bytes that arrived do not have this hash (the file changed while uploading?); not kept" };
 				}
 				return { stored: true };
 			} catch (error) {
 				return { error: error instanceof Error ? error.message : String(error) };
+			} finally {
+				await this.bucket.delete(stagingKey).catch(() => {});
 			}
 		}
 		return { error: "unknown op" };

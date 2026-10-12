@@ -11,7 +11,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type CallFrame, type CancelFrame, decode, type ReaderHandle, type ResultFrame } from "../src/runner/protocol.ts";
 import { callArgs, toResultFrame } from "./results.ts";
 import type { HelperMethod } from "./confined-files.ts";
-import { downloadFile, type HashedFile, hashFile } from "./media-files.ts";
+import { type Destination, downloadFile, type HashedFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { readRange, uploadFile } from "./upload.ts";
 
 const MAX_CACHED_ENVS = 64;
@@ -62,12 +62,13 @@ async function serve(frame: CallFrame, context: Context): Promise<ResultFrame> {
 	}
 	// Notes media (runner/media.ts): asked by the runner itself, never by the agent.
 	const own = frame.method as HelperMethod;
-	if (own === "hashFile" || own === "downloadFile") {
-		const [path, url, expected] = (own === "hashFile" ? [args[0]] : [args[1], args[0], args[2]]) as [string, string, HashedFile];
+	if (own === "hashFile" || own === "downloadFile" || own === "readPointerFiles") {
+		const [path, url, expected, destination] = (own === "downloadFile" ? [args[1], args[0], args[2], args[3] ?? null] : [args[0]]) as [string, string, HashedFile, Destination];
 		const absolute = await env.absolutePath(path, context);
 		if (!absolute.ok) return toResultFrame(frame.id, absolute);
 		if (own === "hashFile") return toResultFrame(frame.id, await hashFile(absolute.value));
-		return toResultFrame(frame.id, await downloadFile(url, absolute.value, expected, context.abortSignal));
+		if (own === "readPointerFiles") return toResultFrame(frame.id, await readPointerFiles(absolute.value));
+		return toResultFrame(frame.id, await downloadFile(url, absolute.value, expected, destination, context.abortSignal));
 	}
 	if (frame.method === "uploadFile") {
 		const [path, url, partSize] = args as [string, string, number];
