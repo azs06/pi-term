@@ -1870,11 +1870,8 @@ els.notify.addEventListener("click", async () => {
 const today = {
 	panel: $("today"),
 	reminders: $("today-reminders"),
-	remindersCount: $("today-reminders-count"),
 	jobs: $("today-jobs"),
-	spend: $("today-spend"),
 	inbox: $("today-inbox"),
-	inboxCount: $("today-inbox-count"),
 };
 
 async function api(path, init = {}) {
@@ -1923,14 +1920,14 @@ async function refreshToday() {
 	const [reminders, jobs, inbox] = await Promise.all([api("/reminders").catch(() => undefined), api("/jobs").catch(() => undefined), api("/capture").catch(() => undefined)]);
 	const zone = reminders?.timeZone ?? jobs?.timeZone;
 	const pending = reminders?.reminders ?? [];
-	today.remindersCount.textContent = reminders ? `${pending.length} pending` : "unavailable";
 	today.reminders.replaceChildren(
-		...(pending.length ? pending.map((r) => row(r.text, localWhen(r.at, zone), [action("Cancel", () => api(`/reminders/${r.id}`, { method: "DELETE" }))])) : [empty("Nothing pending. Ask: remind me at 5 to…")]),
+		...(!reminders ? [empty("Couldn't load reminders.")] : pending.length ? pending.map((r) => row(r.text, localWhen(r.at, zone), [action("Cancel", () => api(`/reminders/${r.id}`, { method: "DELETE" }))])) : [empty("Nothing pending. Ask: remind me at 5 to…")]),
 	);
 	const list = jobs?.jobs ?? [];
-	today.spend.textContent = jobs ? `$${jobs.spentTodayUsd.toFixed(2)} of $${jobs.dailyCapUsd.toFixed(2)} today` : "unavailable";
 	today.jobs.replaceChildren(
-		...(list.length
+		...(!jobs
+			? [empty("Couldn't load scheduled jobs.")]
+			: list.length
 			? list.map((job) => {
 					const paused = job.status === "paused";
 					const toggle = action(paused ? "Resume" : "Pause", () => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" }));
@@ -1940,8 +1937,7 @@ async function refreshToday() {
 			: [empty("No scheduled jobs. Ask for a morning brief or a page watch.")]),
 	);
 	const queued = inbox?.queued ?? [];
-	today.inboxCount.textContent = inbox ? (queued.length ? `${queued.length} waiting for the Mac` : "all written") : "unavailable";
-	today.inbox.replaceChildren(...(queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
+	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
 }
 
 start();
