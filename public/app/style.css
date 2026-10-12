@@ -622,12 +622,10 @@ a.side-row:hover {
 	max-width: 720px;
 	font: 12px/1.45 var(--mono);
 	padding: 8px 10px;
-	border-left: 2px solid var(--muted);
 	color: var(--muted);
 }
 
 .notice[data-level="error"] {
-	border-color: var(--danger);
 	color: var(--danger);
 }
 
@@ -1523,7 +1521,7 @@ button.recording {
 	max-width: 760px;
 	margin: 0 auto 16px;
 }
-/* A heading trailing off into a rule, its count at the far end: the sidebar's Repos heading. */
+/* A heading trailing off into a rule: the sidebar's Repos heading. */
 .today-heading {
 	display: flex;
 	align-items: center;
@@ -1541,17 +1539,6 @@ button.recording {
 	height: 1px;
 	background: var(--rule);
 }
-.today-heading > span:last-child {
-	order: 2;
-	flex: 0 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: 11px var(--mono);
-	/* Numbers line up down the column: the spend figure changes every refresh. */
-	font-variant-numeric: tabular-nums;
-}
 .today-list {
 	list-style: none;
 	margin: 0;
@@ -1567,6 +1554,32 @@ button.recording {
 }
 .today-list li:not(.today-empty):hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+/* Scheduled jobs as cards, like Memory's lines: the text across the card, its buttons on a row beneath, at the end. */
+.today-cards {
+	display: grid;
+	gap: 10px;
+	margin: 6px 8px 0;
+}
+.today-cards li:not(.today-empty) {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 6px 4px;
+	padding: 12px 14px;
+	background: var(--surface);
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: 8px;
+}
+.today-cards li:not(.today-empty):hover {
+	background: var(--surface);
+	border-color: var(--rule);
+}
+.today-cards .today-text {
+	flex-basis: 100%;
+	gap: 4px;
+}
+.today-cards li.today-empty {
+	padding: 6px 0;
 }
 .today-text {
 	flex: 1;
