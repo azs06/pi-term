@@ -147,7 +147,13 @@ export function renderSplit(view: readonly Part[], tree: TreeReader, settled: nu
 	return [`<chat>\n${lines.slice(0, head).join("")}`, `${lines.slice(head).join("")}</chat>`];
 }
 
-/** Bare lines, no ids: the compactor's context must not show ids, or it copies them (spec §4.2). */
-export function renderBare(view: readonly Part[], tree: TreeReader): string {
-	return chatBlock(view.map((part) => (tree.text(part.l, part.i) ?? PLACEHOLDER).replace(/\s*\n\s*/g, " ")));
+/**
+ * Bare lines, no ids: the compactor's context must not show ids, or it copies them (spec §4.2). With `budget`, only the
+ * newest lines that fit in that many bytes.
+ */
+export function renderBare(view: readonly Part[], tree: TreeReader, budget = Infinity): string {
+	const lines = view.map((part) => (tree.text(part.l, part.i) ?? PLACEHOLDER).replace(/\s*\n\s*/g, " "));
+	let first = lines.length;
+	for (let size = 0; first > 0 && size + bytes(lines[first - 1]) + 1 <= budget; first--) size += bytes(lines[first - 1]) + 1;
+	return chatBlock(lines.slice(first));
 }

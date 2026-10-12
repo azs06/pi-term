@@ -64,6 +64,18 @@ export interface Env {
 	TIMEZONE?: string;
 	/** What all scheduled jobs together may spend a day, in US dollars. Default 0.25. */
 	JOBS_DAILY_CAP_USD?: string;
+	/**
+	 * The model that writes memory's summary lines, `provider/modelId` (deepseek, or anthropic once ANTHROPIC_API_KEY is
+	 * set). Default deepseek/deepseek-flash. One the Worker can't serve is ignored, with a logged line.
+	 */
+	COMPACTOR_MODEL?: string;
+	/**
+	 * Its reasoning level: off, minimal, low, medium, high, xhigh or max. Default off (a line still too long after
+	 * three tries gets one more at high). Models round levels they lack:
+	 * on DeepSeek Flash, minimal to medium become high; on Claude Haiku 5.5, off is its default (medium) and xhigh and
+	 * max become high.
+	 */
+	COMPACTOR_REASONING?: string;
 }
 
 /** Git traffic may request a repository approval, never decide it; both RPCs verify the runner's credential. */

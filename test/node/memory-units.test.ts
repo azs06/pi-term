@@ -2,11 +2,22 @@ import { expect, it } from "vitest";
 import { capText, entryToMessages } from "../../src/memory/log.ts";
 import { mergeSystemMessages, rewriteRequest } from "../../src/memory/extension.ts";
 import { cutBytes } from "../../src/memory/memory.ts";
-import { SCALE } from "../../src/memory/prompts.ts";
+import { compactRequest, SCALE } from "../../src/memory/prompts.ts";
 import { bytes } from "../../src/memory/view.ts";
 
 it("SCALE is exactly 512 UTF-8 bytes", () => {
 	expect(bytes(SCALE)).toBe(512);
+});
+
+it("asks the compactor for one stretch, tagged apart from its context", () => {
+	const text = (stretch: Parameters<typeof compactRequest>[0]) =>
+		(compactRequest(stretch, "<chat>\nolder\n</chat>", 512)[0].content as { text: string }[]).map((block) => block.text);
+	const [chat, leaf] = text("user: a long message");
+	expect(chat).toBe("<chat>\nolder\n</chat>");
+	expect(leaf).toContain(SCALE);
+	expect(leaf).toMatch(/Compress this message .*\n<stretch>\nuser: a long message\n<\/stretch>$/);
+	// Merge lines are one line each, however they were stored.
+	expect(text(["user: a\nb", "talk: c"])[1]).toMatch(/Merge these two lines .*\n<stretch>\nuser: a b\ntalk: c\n<\/stretch>$/);
 });
 
 it("cuts at a byte limit without splitting a character", () => {

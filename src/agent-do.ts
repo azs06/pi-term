@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { cleanupSessionResources } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, type Models, type ThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
@@ -94,6 +94,32 @@ export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId:
 
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
+ * no reasoning). A model the registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default:
+ * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts
+ * from <chat> into its lines about twice as often as Flash; see docs/compactor-eval.md.
+ */
+export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING">, models: Pick<Models, "getModel">): Pick<MemoryOptions, "compactor" | "compactorReasoning"> {
+	let { compactor, compactorReasoning } = DEFAULT_MEMORY_OPTIONS;
+	const wanted = env.COMPACTOR_MODEL?.trim();
+	if (wanted) {
+		const slash = wanted.indexOf("/");
+		const ref = { provider: wanted.slice(0, slash), modelId: wanted.slice(slash + 1) };
+		if (slash > 0 && models.getModel(ref.provider, ref.modelId) !== undefined) compactor = ref;
+		else console.error(`COMPACTOR_MODEL ${wanted} is not a model this Worker can use; memory is summarized by ${compactor.provider}/${compactor.modelId}`);
+	}
+	const level = env.COMPACTOR_REASONING?.trim();
+	if (level) {
+		if (level === "off") compactorReasoning = undefined;
+		else if ((THINKING_LEVELS as readonly string[]).includes(level)) compactorReasoning = level as ThinkingLevel;
+		else console.error(`COMPACTOR_REASONING ${level} is not off or one of ${THINKING_LEVELS.join(", ")}; using ${compactorReasoning ?? "off"}`);
+	}
+	return { compactor, compactorReasoning };
+}
 
 /** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
 function validTimeZone(name: string | undefined): string {
@@ -388,6 +414,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		model: DEFAULT_MODEL,
 		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL],
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : FALLBACK_MODEL,
+		memory: compactorFrom(env, models),
 	};
 };
 

@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages } from "./log.ts";
-import { COMPACT, SCALE } from "./prompts.ts";
+import { COMPACT, compactRequest } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
@@ -17,6 +17,8 @@ export type MemoryOptions = {
 	 * cached; the gap is how much it grows before the next fold.
 	 */
 	readonly floor: number;
+	/** Bytes of the view the compactor sees before its stretch, newest lines first (default: all of it). */
+	readonly context?: number;
 	/** Compactor calls at once (spec JOBS). */
 	readonly jobs: number;
 	/** Attempts per node to get under `node` (spec TRIES). */
@@ -29,6 +31,8 @@ export type MemoryOptions = {
 	readonly stallMs: number;
 	readonly compactor: ModelRef;
 	readonly compactorReasoning?: ThinkingLevel;
+	/** Reasoning for one more try when a line is still over `node` after `tries` (none: keep the shortest). */
+	readonly lastTryReasoning?: ThinkingLevel;
 };
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
@@ -42,9 +46,12 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	retryMs: 10_000,
 	settleMs: 90_000,
 	stallMs: 10 * 60_000,
+	// Checked 2026-10-12 on 53 real stretches (docs/compactor-eval.md): with the <stretch> tags, the filler scale line and
+	// 8 KB of context, Flash without reasoning wrote as few false lines as at high (once it summarized the context
+	// instead of the message), at a seventh of the cost. It overshoots the size more often, hence the last try at high.
+	context: 8_000,
 	compactor: { provider: "deepseek", modelId: "deepseek-flash" },
-	// Without reasoning, Flash summarized the context instead of the message (a reply tagged as the user's words).
-	compactorReasoning: "high",
+	lastTryReasoning: "high",
 };
 
 const context = BACKGROUND_CONTEXT;
@@ -256,19 +263,9 @@ export class Memory {
 			if (generation === this.generation) this.store.putNode(l, i, text);
 		};
 		const limit = this.options.node;
-		let source: string;
-		let step: string;
-		if (l === 0) {
-			const message = this.store.message(i)!;
-			source = `${message.kind}: ${message.text}`;
-			// Without the parenthesis, Flash folded neighbors from <chat> into a reply's line, tagging them as the user's.
-			step = `Compress this message into one line, in at most ${limit} bytes (your stretch is this message alone; <chat> is context):\n${source}`;
-		} else {
-			const a = this.store.text(l - 1, 2 * i)!;
-			const b = this.store.text(l - 1, 2 * i + 1)!;
-			source = `${a}\n${b}`;
-			step = `Merge these two lines into one, in at most ${limit} bytes:\n${a.replace(/\s*\n\s*/g, " ")}\n${b.replace(/\s*\n\s*/g, " ")}`;
-		}
+		const lines = l === 0 ? undefined : ([this.store.text(l - 1, 2 * i)!, this.store.text(l - 1, 2 * i + 1)!] as const);
+		const message = l === 0 ? this.store.message(i)! : undefined;
+		const source = lines ? `${lines[0]}\n${lines[1]}` : `${message!.kind}: ${message!.text}`;
 		// A source that already fits is its own node, verbatim: short user messages stay word for word.
 		if (bytes(source) <= limit) {
 			put(source);
@@ -276,22 +273,15 @@ export class Memory {
 		}
 		// Context: the view up to the node (level 0: messages before it; merge: up to its last message). No ids.
 		const contextEnd = l === 0 ? i : (i + 1) * 2 ** l;
-		const chat = renderBare(viewBefore(this.view, contextEnd), this.store);
-		const messages: Message[] = [
-			{
-				role: "user",
-				content: [
-					{ type: "text", text: chat },
-					{ type: "text", text: `For scale, this line is exactly ${limit} bytes:\n${SCALE}\n\n${step}` },
-				],
-				timestamp: Date.now(),
-			},
-		];
+		const chat = renderBare(viewBefore(this.view, contextEnd), this.store, this.options.context);
+		const messages = compactRequest(lines ?? source, chat, limit);
 		const model = this.compactorModel();
 		const tries: string[] = [];
+		const { tries: most, lastTryReasoning } = this.options;
 		for (;;) {
+			const last = tries.length === most;
 			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
-				reasoning: this.options.compactorReasoning,
+				reasoning: last ? lastTryReasoning : this.options.compactorReasoning,
 			});
 			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
 			this.addSpend(reply);
@@ -299,7 +289,7 @@ export class Memory {
 			if (!line) throw new Error("empty summary");
 			tries.push(line);
 			const size = bytes(line);
-			if (size <= limit || tries.length >= this.options.tries) break;
+			if (size <= limit || tries.length > most || (tries.length === most && lastTryReasoning === undefined)) break;
 			messages.push(reply, {
 				role: "user",
 				content: `That line is ${size} bytes; the limit is ${limit}. It must end where it is cut here:\n${cutBytes(line, limit)}| ← LIMIT`,
