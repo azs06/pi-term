@@ -85,10 +85,11 @@ The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on
 }
 ```
 
-To let the agent run coding-agent CLIs (pi, codex, claude) for reviews and delegated work, open their state to commands. This hands the agent those CLIs' sign-ins, so it is off by default:
+To let the agent run coding-agent CLIs (pi, codex, claude) for reviews and delegated work, open their state to commands. This hands the agent those CLIs' sign-ins, so it is off by default. Add these fields to your `access.jsonc`, next to `folders`:
 
 ```jsonc
 {
+  "folders": [ /* your folders, as above */ ],
   "toolPaths": ["~/.local/share/claude"],                                       // claude's binary (~/.local/bin/claude links here)
   "toolWritePaths": ["~/.pi-agent", "~/.codex", "~/.claude", "~/.claude.json"], // read-write for commands, not the file tools
   "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },                         // the agent's pi gets its own home
@@ -103,6 +104,7 @@ The agent's pi cannot use `~/.pi`: the runner relays models from there, and pi's
 - File tools also refuse to move or delete a folder holding a protected path, and temp file names must be plain names.
 - Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`. `toolWritePaths` may not name any of them; `"keychain": true` opens the keychains to commands, never to the file tools.
 - A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
+- Notes sync's git runs outside the sandbox, so it ignores your global and system git config, which the agent's commands may be able to write (a grant of `~`, or a tool path); it keeps only `core.excludesFile`.
 - Notes sync follows these rules too: a protected path inside `~/notes` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a notes folder the agent may not write is not synced on that machine.
 - Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login (with `"keychain": true` it can, as can anything else saved there); GitHub goes through the pi-term App instead (pi/ branches only).
 

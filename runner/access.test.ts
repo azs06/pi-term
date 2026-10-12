@@ -98,10 +98,17 @@ describe("policy", () => {
 		expect(policy({ folders: [], keychain: "yes" }).summary.error).toContain('"keychain"');
 	});
 
-	it("never opens the runner's state with the keychain, even when they are the same folder", () => {
-		const p = policyFrom(JSON.stringify({ folders: [], keychain: true }), "/cfg/access.jsonc", join(homedir(), "Library/Keychains"));
-		expect(p.summary.error).toContain("runner's own state");
-		expect(p.keychain).toBeUndefined();
+	it("opens nothing but the keychains with the keychain, refusing it when another protected path overlaps them", () => {
+		const keychains = canonical(join(homedir(), "Library/Keychains"));
+		// The runner's state kept there, or another protected path inside or around them (as a symlink would make it).
+		const inState = policyFrom(JSON.stringify({ folders: [], keychain: true }), "/cfg/access.jsonc", join(homedir(), "Library/Keychains"));
+		expect(inState.summary.error).toContain("overlaps the protected path");
+		expect(inState.keychain).toBeUndefined();
+		expect(policy({ folders: [], keychain: true, deny: ["~/Library/Keychains/x"] }).summary.error).toContain("overlaps the protected path");
+		expect(policy({ folders: [], keychain: true, deny: ["~/Library"] }).summary.error).toContain("overlaps the protected path");
+		const p = policy({ folders: [], keychain: true });
+		const rule = seatbeltProfile(p).split("\n").find((line) => line.startsWith("(deny file-read* file-write*"))!;
+		for (const path of p.deny) expect(rule.includes(`(subpath "${path}")`)).toBe(path !== keychains);
 	});
 
 	it("sets the configured variables for commands", () => {

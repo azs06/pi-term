@@ -229,7 +229,13 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		});
 		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
 		const keychains = absolute(KEYCHAINS);
-		if (config.keychain === true && within(absolute(stateDir), keychains)) throw new Error(`"keychain": ${KEYCHAINS} holds the runner's own state`);
+		if (config.keychain === true) {
+			// Opening the keychains must not open anything else: another protected path that resolves to, holds, or sits
+			// inside them (through a symlink, or the runner's state kept there) refuses the keychain instead.
+			const builtInKeychains = builtInDeny(stateDir).indexOf(KEYCHAINS);
+			const overlap = deny.find((path, i) => i !== builtInKeychains && (within(path, keychains) || within(keychains, path)));
+			if (overlap !== undefined) throw new Error(`"keychain": ${KEYCHAINS} overlaps the protected path ${overlap}`);
+		}
 		const shellEnv = config.shellEnv ?? {};
 		if (typeof shellEnv !== "object" || shellEnv === null || Array.isArray(shellEnv)) throw new Error(`"shellEnv" must be an object`);
 		for (const [name, value] of Object.entries(shellEnv)) {
@@ -343,6 +349,7 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
 	];
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
+	// Only the keychains' own entry matches: the policy refuses the keychain when another protected path overlaps it.
 	const denied = policy.deny.filter((path) => path !== policy.keychain);
 	if (denied.length > 0) lines.push(`(deny file-read* file-write* ${denied.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	return `${lines.join("\n")}\n`;
