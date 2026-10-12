@@ -1330,19 +1330,23 @@ button:disabled {
 	color: var(--muted);
 }
 .memory-lines {
+	display: grid;
+	gap: 10px;
 	list-style: none;
-	margin: 0;
+	margin: 8px 8px 0;
 	padding: 0;
 }
-/* Each remembered line a row, like a file in the tree: no box, a tint on hover. */
+/* Each remembered line a card: a light border on the raised surface, with room around and inside it. */
 .memory-lines li {
 	display: grid;
-	gap: 2px;
-	padding: 6px 8px;
-	border-radius: 6px;
+	gap: 6px;
+	padding: 12px 14px;
+	background: var(--surface);
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: 8px;
 }
 .memory-lines li:hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
+	border-color: var(--rule);
 }
 .memory-lines li > p:not(.sheet-note) {
 	margin: 0;
@@ -1353,8 +1357,7 @@ button:disabled {
 	padding: 0;
 }
 .memory-lines li.editing {
-	gap: 4px;
-	background: color-mix(in srgb, var(--text) 7%, transparent);
+	border-color: var(--rule);
 }
 .memory-lines textarea {
 	display: block;
