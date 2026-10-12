@@ -1139,7 +1139,7 @@ function renderMeter() {
 	if (m.context !== undefined) parts.push(`context ${tokens(m.context)}`);
 	if (m.lastCost !== undefined) parts.push(`last ${money(m.lastCost)}`);
 	const summary = parts.join(" · ");
-	const signature = summary + m.models.map((x) => x.key + x.cost).join();
+	const signature = summary + m.models.map((x) => x.key + x.cost).join() + m.memory;
 	if (signature === meterSignature) return;
 	meterSignature = signature;
 	els.meterSummary.textContent = summary;
@@ -1154,7 +1154,19 @@ function renderMeter() {
 			li.append(name, nums);
 			return li;
 		}),
+		...(m.memory > 0 ? [memoryRow(m.memory)] : []),
 	);
+}
+
+/** Memory's compactor: it summarizes every message in the background, outside the chat's own model calls. */
+function memoryRow(cost) {
+	const li = document.createElement("li");
+	const name = document.createElement("span");
+	name.textContent = "memory summaries";
+	const nums = document.createElement("span");
+	nums.textContent = money(cost);
+	li.append(name, nums);
+	return li;
 }
 
 function render() {

@@ -46,12 +46,13 @@ export function mergeSystemMessages(messages: readonly SystemMessage[]): SystemM
  * Rewrite one request of a run to the OptChat layout (spec §7, §8):
  *   [system] [view of everything before the run + the run's first message] [the rest of the run]
  * Everything before the run lives in the view instead; the run itself (tool loop, mid-run steers) stays verbatim.
+ * `view` is the view's text blocks (memory.ts `runView`).
  */
-export function rewriteRequest(messages: readonly Message[], runStart: number, view: string): Message[] {
+export function rewriteRequest(messages: readonly Message[], runStart: number, view: readonly string[]): Message[] {
 	const system = mergeSystemMessages(messages.slice(0, runStart).filter((m): m is SystemMessage => m.role === "system"));
 	const first = messages[runStart] as Extract<Message, { role: "user" }>;
 	const original = typeof first.content === "string" ? [{ type: "text" as const, text: first.content }] : first.content;
-	const withView: Message = { ...first, content: [{ type: "text", text: view }, ...original] };
+	const withView: Message = { ...first, content: [...view.map((text) => ({ type: "text" as const, text })), ...original] };
 	return [...(system ? [system] : []), withView, ...messages.slice(runStart + 1)];
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, meter, money, tokens } from "../public/app/state.js";
+import { emptyState, meter, money, reduce, tokens } from "../public/app/state.js";
 
 it("sums this chat's spend and reads the last request's context size", () => {
 	const state = {
@@ -24,7 +24,14 @@ it("sums this chat's spend and reads the last request's context size", () => {
 	expect(m.lastCost).toBe(0.002);
 	expect(m.lastModel).toBe("deepseek/deepseek-flash");
 	expect(m.models.map((x: { key: string }) => x.key)).toEqual(["anthropic/claude-sonnet-5-5", "deepseek/deepseek-flash"]);
-	expect(meter(emptyState() as never)).toMatchObject({ total: 0, context: undefined });
+	expect(meter(emptyState() as never)).toMatchObject({ total: 0, context: undefined, memory: 0 });
+});
+
+it("counts memory's summaries in the total, from the server's memory_spend message", () => {
+	const state = reduce({ ...emptyState(), usage: { models: { "deepseek/deepseek-flash": { input: 10, output: 1, cost: { total: 0.5 } } }, tools: {} } }, { type: "memory_spend", usd: 1.25 });
+	expect(meter(state)).toMatchObject({ total: 1.75, memory: 1.25 });
+	// A fresh snapshot keeps it until the next memory_spend arrives.
+	expect(reduce(state, { type: "snapshot", snapshot: { entries: [] } }).memorySpend).toBe(1.25);
 });
 
 it("formats money and token counts compactly", () => {

@@ -3,6 +3,8 @@
  * Keep them byte-identical across calls: they head every cached prefix (spec §7.2).
  */
 
+import type { Message } from "@earendil-works/pi-ai";
+
 export const AGENT = "pi-term";
 
 /** Spec §4.4. */
@@ -26,9 +28,11 @@ into the two lines it was made from, down to the messages, but only when
 the line's words show that what it needs is inside: what your line omits
 is lost to ${AGENT} and to every line above.
 
-<chat> is ${AGENT}'s view up to the last message of your stretch: use it to
-understand what was going on, to resolve references, and to recover
-detail your input lost.
+<chat> is ${AGENT}'s view up to the last message of your stretch: use it
+only to understand what was going on and to resolve references. Your
+line records what your stretch itself says, nothing else: never carry
+into it what only <chat> holds (earlier requests, the task's state,
+branches, test results), even when it seems to belong.
 
 Goal: let ${AGENT} work later as well as if it remembered the whole stretch.
 Space is scarce, so it goes by value:
@@ -66,13 +70,16 @@ never make anything look further along than it was. Refer to the user by
 name or as "the user", never with guessed pronouns. Output only the line;
 non-ASCII characters cost 2-4 bytes.`;
 
-/** A realistic, dense summary line of exactly NODE (512) bytes, so the compactor can feel the size (spec §4.2). */
+/**
+ * A line of exactly NODE (512) bytes, so the compactor can feel the size (spec §4.2). Filler words in the shape of a
+ * summary: a realistic example (the spec's) was copied into real lines, and its made-up facts then read as the user's.
+ */
 export const SCALE =
-	"user: wants the always-on agent's memory to start fresh from now; test chatter must never resurface; prefers graphite over navy " +
-	"in dark mode; talk: moved the runner to its own revocable credential, Access now fronts the Worker (email PIN, 30-day sessions, " +
-	"pt uses a service token); tool: wrangler deploy; echo: ok; tool: bash pt status; echo: mac online, relays 7 zai " +
-	"models, Codex refresh token rejected (401) until the user logs in to pi again; talk: phone showed Mac asleep: stale " +
-	"socket picked, fixed: newest";
+	"user: lorem ipsum dolor sit amet, consectetur adipiscing elit; sed do eiusmod tempor incididunt ut labore; talk: " +
+	"et dolore magna aliqua, ut enim ad minim veniam (quis nostrud exercitation, ullamco laboris); tool: nisi ut " +
+	"aliquip ex ea commodo; echo: ok; tool: duis aute irure dolor in reprehenderit; echo: in voluptate velit esse, " +
+	"cillum dolore eu fugiat nulla pariatur until excepteur sint occaecat; talk: cupidatat non proident, sunt in " +
+	"culpa qui officia deserunt mollit anim id est laborum sed ut perspiciatis";
 
 /** Spec §7.2 MASTER, without the subagent paragraph. */
 export const MASTER = `You are ${AGENT}, an AI agent that works for one user in a single chat that
@@ -105,3 +112,26 @@ you act, guess or ask. date(id) gives the date and time of message id.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 export const DATE_DESCRIPTION = "The date and time of message id.";
+
+/**
+ * The compactor's first message for one node (spec §4.2): the context, the scale line, and the step, with the stretch
+ * in <stretch> tags. Without the parenthesis, Flash folded neighbors from <chat> into a reply's line, tagging them as
+ * the user's; Haiku did the same with the task's state.
+ */
+export function compactRequest(stretch: string | readonly [string, string], chat: string, limit: number): Message[] {
+	const flat = (line: string) => line.replace(/\s*\n\s*/g, " ");
+	const step =
+		typeof stretch === "string"
+			? `Compress this message into one line, in at most ${limit} bytes (your stretch is this message alone; <chat> is context):\n<stretch>\n${stretch}\n</stretch>`
+			: `Merge these two lines into one, in at most ${limit} bytes (your stretch is these two lines alone; <chat> is context):\n<stretch>\n${flat(stretch[0])}\n${flat(stretch[1])}\n</stretch>`;
+	return [
+		{
+			role: "user",
+			content: [
+				{ type: "text", text: chat },
+				{ type: "text", text: `For scale only (filler words, not from this chat), this line is exactly ${limit} bytes:\n${SCALE}\n\n${step}` },
+			],
+			timestamp: Date.now(),
+		},
+	];
+}

@@ -3,15 +3,22 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages } from "./log.ts";
-import { COMPACT, SCALE } from "./prompts.ts";
+import { COMPACT, compactRequest } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
-import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, span, splitUnbuilt, start, viewBefore } from "./view.ts";
+import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
 export type MemoryOptions = {
 	/** Target bytes of one summary line (spec NODE). */
 	readonly node: number;
 	/** Byte budget of the view (spec VIEW). */
 	readonly view: number;
+	/**
+	 * What the view folds down to once over budget. Between folds it only grows at its end, so the lines before stay
+	 * cached; the gap is how much it grows before the next fold.
+	 */
+	readonly floor: number;
+	/** Bytes of the view the compactor sees before its stretch, newest lines first (default: all of it). */
+	readonly context?: number;
 	/** Compactor calls at once (spec JOBS). */
 	readonly jobs: number;
 	/** Attempts per node to get under `node` (spec TRIES). */
@@ -24,19 +31,27 @@ export type MemoryOptions = {
 	readonly stallMs: number;
 	readonly compactor: ModelRef;
 	readonly compactorReasoning?: ThinkingLevel;
+	/** Reasoning for one more try when a line is still over `node` after `tries` (none: keep the shortest). */
+	readonly lastTryReasoning?: ThinkingLevel;
 };
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	node: 512,
-	view: 128_000,
+	// Every turn sends the view: at 128 KB, ~35K tokens a message. Folding to 24 KB, the 8 KB above are the new lines
+	// sent uncached between folds.
+	view: 32_000,
+	floor: 24_000,
 	jobs: 8,
-	tries: 5,
+	tries: 3,
 	retryMs: 10_000,
 	settleMs: 90_000,
 	stallMs: 10 * 60_000,
+	// Checked 2026-10-12 on 53 real stretches (docs/compactor-eval.md): with the <stretch> tags, the filler scale line and
+	// 8 KB of context, Flash without reasoning wrote as few false lines as at high (once it summarized the context
+	// instead of the message), at a seventh of the cost. It overshoots the size more often, hence the last try at high.
+	context: 8_000,
 	compactor: { provider: "deepseek", modelId: "deepseek-flash" },
-	// Without reasoning, Flash summarized the context instead of the message (a reply tagged as the user's words).
-	compactorReasoning: "high",
+	lastTryReasoning: "high",
 };
 
 const context = BACKGROUND_CONTEXT;
@@ -78,7 +93,7 @@ export class Memory {
 		private readonly log: (message: string) => void = (message) => console.log(`[memory] ${message}`),
 	) {
 		this.store = new MemoryStore(storage);
-		this.view = this.store.view() ?? refold(this.store.total, this.store, options.view);
+		this.view = this.store.view() ?? refold(this.store.total, this.store, options.view, options.floor);
 		this.spend = Number(this.store.meta("compactor_spend") ?? 0);
 	}
 
@@ -171,7 +186,7 @@ export class Memory {
 		);
 		const newest = entries.at(-1)!.id as unknown as number;
 		const indexes = this.store.appendMessages(batch, newest);
-		for (const index of indexes) this.view = append(this.view, index, this.store, this.options.view);
+		for (const index of indexes) this.view = append(this.view, index, this.store, this.options.view, this.options.floor);
 		if (indexes.length > 0) {
 			this.viewChanged();
 			this.resume();
@@ -217,7 +232,7 @@ export class Memory {
 						this.busy.delete(k);
 						this.reported.delete(k);
 						this.lastProgressAt = Date.now();
-						this.view = fit(this.view, this.store.total, this.store, this.options.view);
+						this.view = fit(this.view, this.store.total, this.store, this.options.view, this.options.floor);
 						this.viewChanged();
 					},
 					(error) => {
@@ -248,19 +263,9 @@ export class Memory {
 			if (generation === this.generation) this.store.putNode(l, i, text);
 		};
 		const limit = this.options.node;
-		let source: string;
-		let step: string;
-		if (l === 0) {
-			const message = this.store.message(i)!;
-			source = `${message.kind}: ${message.text}`;
-			// Without the parenthesis, Flash folded neighbors from <chat> into a reply's line, tagging them as the user's.
-			step = `Compress this message into one line, in at most ${limit} bytes (your stretch is this message alone; <chat> is context):\n${source}`;
-		} else {
-			const a = this.store.text(l - 1, 2 * i)!;
-			const b = this.store.text(l - 1, 2 * i + 1)!;
-			source = `${a}\n${b}`;
-			step = `Merge these two lines into one, in at most ${limit} bytes:\n${a.replace(/\s*\n\s*/g, " ")}\n${b.replace(/\s*\n\s*/g, " ")}`;
-		}
+		const lines = l === 0 ? undefined : ([this.store.text(l - 1, 2 * i)!, this.store.text(l - 1, 2 * i + 1)!] as const);
+		const message = l === 0 ? this.store.message(i)! : undefined;
+		const source = lines ? `${lines[0]}\n${lines[1]}` : `${message!.kind}: ${message!.text}`;
 		// A source that already fits is its own node, verbatim: short user messages stay word for word.
 		if (bytes(source) <= limit) {
 			put(source);
@@ -268,22 +273,15 @@ export class Memory {
 		}
 		// Context: the view up to the node (level 0: messages before it; merge: up to its last message). No ids.
 		const contextEnd = l === 0 ? i : (i + 1) * 2 ** l;
-		const chat = renderBare(viewBefore(this.view, contextEnd), this.store);
-		const messages: Message[] = [
-			{
-				role: "user",
-				content: [
-					{ type: "text", text: chat },
-					{ type: "text", text: `For scale, this line is exactly ${limit} bytes:\n${SCALE}\n\n${step}` },
-				],
-				timestamp: Date.now(),
-			},
-		];
+		const chat = renderBare(viewBefore(this.view, contextEnd), this.store, this.options.context);
+		const messages = compactRequest(lines ?? source, chat, limit);
 		const model = this.compactorModel();
 		const tries: string[] = [];
+		const { tries: most, lastTryReasoning } = this.options;
 		for (;;) {
+			const last = tries.length === most;
 			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
-				reasoning: this.options.compactorReasoning,
+				reasoning: last ? lastTryReasoning : this.options.compactorReasoning,
 			});
 			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
 			this.addSpend(reply);
@@ -291,7 +289,7 @@ export class Memory {
 			if (!line) throw new Error("empty summary");
 			tries.push(line);
 			const size = bytes(line);
-			if (size <= limit || tries.length >= this.options.tries) break;
+			if (size <= limit || tries.length > most || (tries.length === most && lastTryReasoning === undefined)) break;
 			messages.push(reply, {
 				role: "user",
 				content: `That line is ${size} bytes; the limit is ${limit}. It must end where it is cut here:\n${cutBytes(line, limit)}| ← LIMIT`,
@@ -312,7 +310,11 @@ export class Memory {
 	private addSpend(reply: AssistantMessage): void {
 		this.spend += reply.usage?.cost?.total ?? 0;
 		this.store.setMeta("compactor_spend", String(this.spend));
+		this.onSpend();
 	}
+
+	/** Called after each compactor call is paid for (the AgentDO tells the app). */
+	onSpend: () => void = () => {};
 
 	/* ---------- Correcting (forgetting is erase.ts, applied at startup by the AgentDO) ---------- */
 
@@ -349,9 +351,10 @@ export class Memory {
 
 	/**
 	 * The view a run sees: the history before its first message, rendered once and reused for every step of the run so
-	 * the request prefix stays cacheable. Waits (bounded) until every line is a summary.
+	 * the request prefix stays cacheable. Waits (bounded) until every line is a summary. Two text blocks once the view
+	 * has folded: the settled lines, unchanged from run to run until the next fold, then the rest.
 	 */
-	async runView(run: number, firstEntry: number, signal?: AbortSignal): Promise<string> {
+	async runView(run: number, firstEntry: number, signal?: AbortSignal): Promise<string[]> {
 		const stored = this.store.runView(run);
 		if (stored !== undefined) return stored;
 		await this.index();
@@ -359,7 +362,7 @@ export class Memory {
 		this.resume();
 		const settled = await this.settle(cut, signal);
 		if (!settled) this.log(`run ${run}: view not fully summarized after ${this.options.settleMs / 1000}s; going ahead`);
-		const view = render(viewBefore(this.view, cut), this.store);
+		const view = renderSplit(viewBefore(this.view, cut), this.store, this.store.settled());
 		this.store.setRunView(run, view);
 		return view;
 	}

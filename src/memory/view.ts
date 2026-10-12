@@ -27,22 +27,26 @@ function partBytes(part: Part, tree: TreeReader): number {
 }
 
 /** Append message `index` (it must be the next one) and refit. Returns the new view. */
-export function append(view: readonly Part[], index: number, tree: TreeReader, budget: number): Part[] {
+export function append(view: readonly Part[], index: number, tree: TreeReader, budget: number, floor = budget): Part[] {
 	const last = view.at(-1);
 	if (last !== undefined && end(last) !== index) throw new Error(`view ends at ${end(last)}, cannot append message ${index}`);
 	if (last === undefined && index !== 0) throw new Error(`empty view cannot start at message ${index}`);
-	return fit([...view, { l: 0, i: index }], index + 1, tree, budget);
+	return fit([...view, { l: 0, i: index }], index + 1, tree, budget, floor);
 }
 
 /**
- * Merge the most due adjacent pair while over budget (spec §5.2). A pair qualifies when both are siblings at the same
- * level and their parent is built. "Due" = age / weight, so detail fades with age while each level keeps about as many
- * lines. Parts never split: the view only appends at its end and coarsens.
+ * Once over budget, merge the most due adjacent pair until at most `floor` (spec §5.2, folding in batches). A pair
+ * qualifies when both are siblings at the same level and their parent is built. "Due" = age / weight, so detail fades
+ * with age while each level keeps about as many lines. Parts never split: the view only appends at its end and
+ * coarsens. Between folds it only grows at its end, so its lines up to the last fold stay byte-identical turn after
+ * turn: a prefix the model provider can cache.
  */
-export function fit(view: readonly Part[], total: number, tree: TreeReader, budget: number): Part[] {
+export function fit(view: readonly Part[], total: number, tree: TreeReader, budget: number, floor = budget): Part[] {
 	const parts = [...view];
 	let size = parts.reduce((sum, part) => sum + partBytes(part, tree), 0);
-	while (size > budget) {
+	if (size <= budget) return parts;
+	const target = Math.min(floor, budget);
+	while (size > target) {
 		let best = -1;
 		let bestDue = -Infinity;
 		for (let k = 0; k + 1 < parts.length; k++) {
@@ -66,9 +70,9 @@ export function fit(view: readonly Part[], total: number, tree: TreeReader, budg
 }
 
 /** The view folded from scratch over `total` messages (bootstrap and recovery; spec §5.2 "at load"). */
-export function refold(total: number, tree: TreeReader, budget: number): Part[] {
+export function refold(total: number, tree: TreeReader, budget: number, floor = budget): Part[] {
 	let view: Part[] = [];
-	for (let index = 0; index < total; index++) view = append(view, index, tree, budget);
+	for (let index = 0; index < total; index++) view = append(view, index, tree, budget, floor);
 	return view;
 }
 
@@ -130,7 +134,26 @@ export function render(view: readonly Part[], tree: TreeReader): string {
 	return chatBlock(view.map((part) => renderLine(part, tree)));
 }
 
-/** Bare lines, no ids: the compactor's context must not show ids, or it copies them (spec §4.2). */
-export function renderBare(view: readonly Part[], tree: TreeReader): string {
-	return chatBlock(view.map((part) => (tree.text(part.l, part.i) ?? PLACEHOLDER).replace(/\s*\n\s*/g, " ")));
+/**
+ * `render`, cut in two after the parts that end by message `settled` (all summarized when the view last folded): that
+ * first piece stays byte-identical until the next fold, so it gets a cache breakpoint of its own. The pieces join to
+ * `render`'s text; with nothing settled there is one.
+ */
+export function renderSplit(view: readonly Part[], tree: TreeReader, settled: number): string[] {
+	const cut = view.findIndex((part) => end(part) > settled);
+	const head = cut < 0 ? view.length : cut;
+	if (head === 0) return [render(view, tree)];
+	const lines = view.map((part) => `${renderLine(part, tree)}\n`);
+	return [`<chat>\n${lines.slice(0, head).join("")}`, `${lines.slice(head).join("")}</chat>`];
+}
+
+/**
+ * Bare lines, no ids: the compactor's context must not show ids, or it copies them (spec §4.2). With `budget`, only the
+ * newest lines that fit in that many bytes.
+ */
+export function renderBare(view: readonly Part[], tree: TreeReader, budget = Infinity): string {
+	const lines = view.map((part) => (tree.text(part.l, part.i) ?? PLACEHOLDER).replace(/\s*\n\s*/g, " "));
+	let first = lines.length;
+	for (let size = 0; first > 0 && size + bytes(lines[first - 1]) + 1 <= budget; first--) size += bytes(lines[first - 1]) + 1;
+	return chatBlock(lines.slice(first));
 }
