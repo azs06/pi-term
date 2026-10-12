@@ -2007,8 +2007,21 @@ a.side-row > * {
 	opacity: 0;
 	pointer-events: none;
 }
+/* Settings fills the screen; on a wide one its content keeps a readable column, centered. */
 .settings {
-	width: min(480px, 100vw);
+	--pad: max(calc(var(--gutter) - 8px), calc((100vw - 720px) / 2));
+	width: 100vw;
+	height: 100dvh;
+	max-height: 100dvh;
+	margin: 0;
+	padding-inline: var(--pad);
+	border: 0;
+	border-radius: 0;
+}
+/* The title bar still spans the screen, clear of the notch, its title in line with the content. */
+.settings .panel-head {
+	margin-inline: calc(-1 * var(--pad));
+	padding: calc(8px + env(safe-area-inset-top)) var(--pad) 8px calc(var(--pad) + 8px);
 }
 
 /* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
