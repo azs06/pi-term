@@ -1,8 +1,59 @@
-# Compactor evaluation: Claude Haiku 5.5 against DeepSeek Flash
+# Compactor evaluation
 
-Checked 2026-10-12, before considering a switch of memory's compactor to Haiku to cut its cost. Result: Flash stays.
-Haiku cost a third to a sixth as much, but more of its lines would have given the agent false memories, at every
-effort level. `COMPACTOR_MODEL` and `COMPACTOR_REASONING` (README, "Memory") switch it without a code change.
+Checked 2026-10-12 to cut the compactor's cost, which had reached about $1.60 a day (Flash at reasoning high, ~184
+calls a day). Rounds 1–2 below compared models on the old prompt. Round 3 changed the prompt as well.
+
+**Result.** The compactor is now Flash without reasoning, with:
+
+- `SCALE` as filler words;
+- the stretch in `<stretch>` tags, with a rule that the line records only what the stretch says;
+- 8 KB of context;
+- one last try at high reasoning for a line still too long after 3 tries.
+
+That writes as few false lines as Flash at high, for about a quarter of the cost. Claude Haiku 5.5 stays off: it is
+cheap, but less faithful on every prompt. `COMPACTOR_MODEL` and `COMPACTOR_REASONING` (README, "Memory") switch the
+model or reasoning without a code change.
+
+## Round 3: prompt, context and reasoning
+
+- **Samples.** 53 stretches: round 1's 39 plus 6 long replies and 8 merges with the user's words.
+- **Contexts after a rebuild.** Copies of the old `SCALE` example ("memory fresh from now", "Access fronts the Worker", …) were stripped from the contexts and merge sources, as a rebuild would leave them. "Graphite over navy" was kept: the user said it.
+- **Both models on production code.** They ran through the Worker's providers and the 3-try loop. The new prompt is the shipped `compactRequest` and `renderBare`.
+- **Prompt variants:**
+  - V0: the old prompt;
+  - V1: V0 with the filler `SCALE`;
+  - V2: the new prompt (`<stretch>` tags, the stricter `<chat>` rule);
+  - V3: V2 with an 8 KB context.
+- **Judging.** Blind judges read packets of six candidates. A flagged flaw counted once two skeptics in turn confirmed it.
+  - Each sample had two packets, with Flash V0 in both as an anchor. Its two judgments agreed on 51 of 53 samples.
+  - Configs judged in both packets (Flash V0, Haiku medium V2) count a sample as false if either packet confirmed a flaw, which slightly inflates them.
+
+| Compactor | Lines with a false memory (of 53) | Coverage (1–5) | $ per call* | $ a day | Rebuild (~1,250 calls) |
+|---|---|---|---|---|---|
+| Flash high, V0 (the old default) | 9 | 4.29 | 0.0108 | ~1.6–2.0 | ~13 |
+| Flash high, V1 | 5 | 4.47 | 0.0085 | 1.57 | 11 |
+| Flash high, V3 | 5 | 4.47 | 0.0126 | 2.31 | 16 |
+| **Flash off, V3** | **5** | 3.72 | **0.0014** | **0.26 (+~0.1–0.2 last tries)** | **~2** |
+| Haiku medium, V3 | 10 | 3.98 | 0.0016 | 0.29 | 2 |
+| Haiku medium, V2 | 15 | 3.97 | 0.0024 | 0.44 | 3 |
+| Haiku low, V3 | 16 | 3.40 | 0.0005 | 0.09 | 0.6 |
+| Haiku medium, V1 | 21 | 3.23 | 0.0027 | 0.50 | 3.4 |
+| Haiku medium, V0 | 24 | 3.44 | 0.0025 | 0.46 | 3.1 |
+
+\* Per call, weighted 24% leaves and 76% merges, as in the live tree. A day is ~184 calls (0.95 per log message,
+194 messages a day). DeepSeek's prefix cache depends on the order calls arrive in, which the harness doesn't reproduce,
+so these are a few tenths of a cent off either way.
+
+- **The filler `SCALE` mattered most.** It cut Flash's false lines from 9 to 5 on its own.
+- **The shorter context barely changed Flash's cost.** Its input is cached; its cost is the reasoning, which rose with
+  V3. The context is Haiku's lever.
+- **Flash with reasoning off was as faithful as high** on V3, but kept less detail (coverage 3.7 against 4.5).
+- **Flash off overshot the size limit.** 6 of 53 lines were still over 512 bytes after 3 tries, up to 1,014. A fourth
+  try at high reasoning brought 5 of those 6 under the limit. It cost about $0.01 each.
+- **Flash's `low` level saved nothing.** It still reasoned about 4,000 tokens a call, like high.
+
+## Rounds 1–2: Haiku against Flash on the old prompt
+
 
 ## Method
 

@@ -99,9 +99,9 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "
 
 /**
  * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
- * reasoning high). A model the registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default:
- * the compactor would retry it forever, summarizing nothing. Checked 2026-10-12 on 39 real messages, Claude Haiku 5.5
- * cost a sixth as much but put facts from <chat> into a line twice as often as Flash; see docs/compactor-eval.md.
+ * no reasoning). A model the registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default:
+ * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts
+ * from <chat> into its lines about twice as often as Flash; see docs/compactor-eval.md.
  */
 export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING">, models: Pick<Models, "getModel">): Pick<MemoryOptions, "compactor" | "compactorReasoning"> {
 	let { compactor, compactorReasoning } = DEFAULT_MEMORY_OPTIONS;

@@ -70,7 +70,8 @@ export interface Env {
 	 */
 	COMPACTOR_MODEL?: string;
 	/**
-	 * Its reasoning level: off, minimal, low, medium, high, xhigh or max. Default high. Models round levels they lack:
+	 * Its reasoning level: off, minimal, low, medium, high, xhigh or max. Default off (a line still too long after
+	 * three tries gets one more at high). Models round levels they lack:
 	 * on DeepSeek Flash, minimal to medium become high; on Claude Haiku 5.5, off is its default (medium) and xhigh and
 	 * max become high.
 	 */

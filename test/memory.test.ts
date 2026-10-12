@@ -105,6 +105,24 @@ it("sends a folded view in two blocks, the settled one unchanged from turn to tu
 	expect(views.at(-1)!.join("")).toContain("|user: Question 12?");
 });
 
+it("gives a line still too long after its tries one more at high reasoning, and keeps the shortest", async () => {
+	const long = `Here is my plan in detail: ${"we migrate the database, then the API, then the clients. ".repeat(20)}`;
+	const reasoning: (string | undefined)[] = [];
+	const tooLong = (n: number) => (_context: unknown, options: { reasoning?: string } | undefined) => {
+		reasoning.push(options?.reasoning);
+		return fauxAssistantMessage(`user: plan ${"x".repeat(n)}`);
+	};
+	compactor.setResponses([tooLong(900), tooLong(700), tooLong(600), tooLong(550)]);
+	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-last-try"));
+	await ask(stub, long);
+	await ask(stub, "What comes first?");
+
+	// Memory's default: no reasoning, then high for the fourth and last try.
+	expect(reasoning).toEqual([undefined, undefined, undefined, "high"]);
+	expect(viewOf(requests[1])).toContain(`0+1|user: plan ${"x".repeat(550)}`);
+});
+
 it("compresses long messages with the compactor, enforcing the size with cut-at-limit feedback", async () => {
 	const long = `Here is my plan in detail: ${"we migrate the database, then the API, then the clients. ".repeat(20)}`;
 	const feedback: string[] = [];

@@ -14,8 +14,8 @@ function registry(claude: boolean) {
 
 afterEach(() => vi.restoreAllMocks());
 
-it("keeps DeepSeek Flash at high reasoning when nothing is set", () => {
-	expect(compactorFrom({}, registry(true))).toEqual({ compactor: { provider: "deepseek", modelId: "deepseek-flash" }, compactorReasoning: "high" });
+it("keeps DeepSeek Flash without reasoning when nothing is set", () => {
+	expect(compactorFrom({}, registry(true))).toEqual({ compactor: { provider: "deepseek", modelId: "deepseek-flash" }, compactorReasoning: undefined });
 });
 
 it("uses the model and reasoning the vars name", () => {
@@ -23,6 +23,7 @@ it("uses the model and reasoning the vars name", () => {
 		compactor: { provider: "anthropic", modelId: "claude-haiku-5-5" },
 		compactorReasoning: "medium",
 	});
+	expect(compactorFrom({ COMPACTOR_REASONING: "high" }, registry(false)).compactorReasoning).toBe("high");
 	expect(compactorFrom({ COMPACTOR_REASONING: "off" }, registry(false)).compactorReasoning).toBeUndefined();
 });
 
@@ -33,6 +34,6 @@ it("keeps the default for a model the Worker can't serve, and a level that doesn
 	expect(compactorFrom({ COMPACTOR_MODEL: "anthropic/claude-haiku-5-5" }, registry(false)).compactor).toEqual(flash);
 	expect(compactorFrom({ COMPACTOR_MODEL: "deepseek/no-such-model" }, registry(true)).compactor).toEqual(flash);
 	expect(compactorFrom({ COMPACTOR_MODEL: "claude-haiku-5-5" }, registry(true)).compactor).toEqual(flash);
-	expect(compactorFrom({ COMPACTOR_REASONING: "lots" }, registry(true)).compactorReasoning).toBe("high");
+	expect(compactorFrom({ COMPACTOR_REASONING: "lots" }, registry(true)).compactorReasoning).toBeUndefined();
 	expect(error).toHaveBeenCalledTimes(4);
 });
