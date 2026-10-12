@@ -654,6 +654,15 @@ export class AgentDO extends DurableObject<Env> {
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			this.clients.memorySpend = () => this.memory.compactorSpend;
+			// The compactor runs several calls at once: tell the app at most every few seconds.
+			let spendTold: ReturnType<typeof setTimeout> | undefined;
+			this.memory.onSpend = () => {
+				spendTold ??= setTimeout(() => {
+					spendTold = undefined;
+					this.clients.broadcastMemorySpend();
+				}, 3_000);
+			};
 			this.background = new BackgroundHelpers({ kv: ctx.storage.kv, harness: () => this.harness, root: () => this.root, agentFor: helperAgent, keepAlive: () => this.keepAlive() });
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,

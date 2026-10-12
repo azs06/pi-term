@@ -1,5 +1,5 @@
 import type { LogKind, LogMessage } from "./log.ts";
-import { bytes, type Part, type TreeReader } from "./view.ts";
+import { bytes, firstUnbuilt, type Part, type TreeReader } from "./view.ts";
 
 /**
  * OptChat storage in the AgentDO's SQLite, beside (not inside) pi-durable's tables. The log and tree are append-only
@@ -136,7 +136,7 @@ export class MemoryStore implements TreeReader {
 			this.storage.sql.exec("DELETE FROM optchat_messages");
 			this.storage.sql.exec("DELETE FROM optchat_nodes");
 			this.storage.sql.exec("DELETE FROM optchat_runs");
-			this.storage.sql.exec("DELETE FROM optchat_meta WHERE key IN ('view', 'last_entry')");
+			this.storage.sql.exec("DELETE FROM optchat_meta WHERE key IN ('view', 'settled', 'last_entry')");
 			this.setMeta("last_entry", String(fromEntry));
 		});
 		this.built = [];
@@ -226,18 +226,33 @@ export class MemoryStore implements TreeReader {
 		return stored === undefined ? undefined : (JSON.parse(stored) as [number, number][]).map(([l, i]) => ({ l, i }));
 	}
 
+	/**
+	 * Save the view. Any change but messages appended at its end (a fold, or lines opened after a forget) moves the
+	 * settled mark to where the summarized lines end then: the lines before it stay as they are until the next such change.
+	 */
 	setView(view: readonly Part[]): void {
+		const before = this.view() ?? [];
+		const appended = before.length <= view.length && before.every((part, k) => view[k].l === part.l && view[k].i === part.i);
+		if (!appended) this.setMeta("settled", String(firstUnbuilt(view, this.total, this)));
 		this.setMeta("view", JSON.stringify(view.map((part) => [part.l, part.i])));
 	}
 
-	runView(run: number): string | undefined {
+	/** Where the view's settled lines end (a message index; 0 before the first fold). */
+	settled(): number {
+		return Number(this.meta("settled") ?? 0);
+	}
+
+	/** The view a run was shown, as the text blocks it was sent in. */
+	runView(run: number): string[] | undefined {
 		const row = this.storage.sql.exec<{ view: string }>("SELECT view FROM optchat_runs WHERE run = ?", run).next();
-		return row.done ? undefined : row.value.view;
+		if (row.done) return undefined;
+		// Stored as one rendered string before views were sent in blocks.
+		return row.value.view.startsWith("[") ? (JSON.parse(row.value.view) as string[]) : [row.value.view];
 	}
 
 	/** Remember the view a run was shown (every step of the run reuses it, for caching); only recent runs are kept. */
-	setRunView(run: number, view: string): void {
-		this.storage.sql.exec("INSERT OR IGNORE INTO optchat_runs (run, view) VALUES (?, ?)", run, view);
+	setRunView(run: number, view: readonly string[]): void {
+		this.storage.sql.exec("INSERT OR IGNORE INTO optchat_runs (run, view) VALUES (?, ?)", run, JSON.stringify(view));
 		this.storage.sql.exec("DELETE FROM optchat_runs WHERE run NOT IN (SELECT run FROM optchat_runs ORDER BY run DESC LIMIT 20)");
 	}
 }

@@ -18,12 +18,13 @@
  *   choices: { value: string, label: string, viaMac: boolean }[],
  *   truncated: number,
  *   notices: { level: "info" | "error", text: string, at: number }[],
+ *   memorySpend: number,
  * }} State
  */
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], truncated: 0, notices: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], truncated: 0, notices: [], memorySpend: 0 };
 }
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
@@ -98,11 +99,16 @@ export function reduce(state, message) {
 		next.truncated = message.truncated ?? 0;
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
+		next.memorySpend = state.memorySpend ?? 0;
 		return Object.assign(state, next);
 	}
 	if (message.type === "runners") {
 		state.runners = message.runners;
 		if (message.choices) state.choices = message.choices;
+		return state;
+	}
+	if (message.type === "memory_spend") {
+		state.memorySpend = message.usd ?? 0;
 		return state;
 	}
 	if (message.type === "approvals") {
@@ -323,8 +329,8 @@ export function totalCost(usage) {
 }
 
 /**
- * What the footer shows: this chat's spend so far, by model, and how big the last request's context was (its input
- * plus cached tokens), which is what the next turn starts from.
+ * What the footer shows: this chat's spend so far, by model and on memory's summaries, and how big the last request's
+ * context was (its input plus cached tokens), which is what the next turn starts from.
  */
 export function meter(state) {
 	const models = Object.entries(state.usage?.models ?? {})
@@ -337,9 +343,11 @@ export function meter(state) {
 		if (entry.kind === "pi.assistant" && entry.model?.[0]?.usage) last = entry.model[0];
 	}
 	const u = last?.usage;
+	const memory = state.memorySpend ?? 0;
 	return {
-		total: totalCost(state.usage),
+		total: totalCost(state.usage) + memory,
 		models,
+		memory,
 		context: u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined,
 		lastCost: u?.cost?.total,
 		lastModel: last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined,

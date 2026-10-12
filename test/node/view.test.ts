@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { append, end, key, type Part, PLACEHOLDER, refold, render, renderBare, start, type TreeReader, viewBefore } from "../../src/memory/view.ts";
+import { append, end, firstUnbuilt, key, type Part, PLACEHOLDER, refold, render, renderBare, renderSplit, start, type TreeReader, viewBefore } from "../../src/memory/view.ts";
 
 /** A tree where every node exists, each line `size` bytes. */
 function fullTree(size = 100): TreeReader {
@@ -61,6 +61,26 @@ describe("fold", () => {
 		expect(median).toBeGreaterThan(0.5);
 	});
 
+	it("folds in batches down to the floor, and between folds only appends", () => {
+		const tree = fullTree(100);
+		let view: Part[] = [];
+		let folds = 0;
+		for (let index = 0; index < 1500; index++) {
+			const before = view;
+			view = append(view, index, tree, 5_000, 3_000);
+			tiles(view, index + 1);
+			expect(view.length * 100).toBeLessThanOrEqual(5_000);
+			const appended = before.every((part, k) => view[k].l === part.l && view[k].i === part.i);
+			if (!appended) {
+				folds++;
+				expect(view.length * 100).toBeLessThanOrEqual(3_000);
+			}
+		}
+		// About one fold per 20 messages (the 2,000 bytes between floor and budget), not one per message.
+		expect(folds).toBeLessThan(1500 / 15);
+		expect(refold(1500, tree, 5_000, 3_000)).toEqual(view);
+	});
+
 	it("waits over budget rather than merging unbuilt parents", () => {
 		const level0Only: TreeReader = { text: (l) => (l === 0 ? "y".repeat(100) : undefined) };
 		let view: Part[] = [];
@@ -92,6 +112,52 @@ describe("render", () => {
 		const view: Part[] = [{ l: 1, i: 0 }, { l: 0, i: 2 }];
 		expect(render(view, tree)).toBe(`<chat>\n0+2|user: a user: b\n2+1|${PLACEHOLDER}\n</chat>`);
 		expect(renderBare(view, tree)).toBe(`<chat>\nuser: a user: b\n${PLACEHOLDER}\n</chat>`);
+	});
+});
+
+describe("renderSplit", () => {
+	const tree = fullTree(10);
+	const view: Part[] = [{ l: 2, i: 0 }, { l: 1, i: 2 }, { l: 0, i: 6 }, { l: 0, i: 7 }];
+
+	it("cuts after the parts that end by the settled mark, joining back to the whole render", () => {
+		const pieces = renderSplit(view, tree, 6);
+		expect(pieces).toEqual([`<chat>\n0+4|${"x".repeat(10)}\n4+2|${"x".repeat(10)}\n`, `6+1|${"x".repeat(10)}\n7+1|${"x".repeat(10)}\n</chat>`]);
+		expect(pieces.join("")).toBe(render(view, tree));
+		// Everything settled: the second piece only closes the chat.
+		expect(renderSplit(view, tree, 8)).toEqual([render(view, tree).slice(0, -"</chat>".length), "</chat>"]);
+	});
+
+	it("is one piece while nothing is settled", () => {
+		expect(renderSplit(view, tree, 0)).toEqual([render(view, tree)]);
+		expect(renderSplit(view, tree, 3)).toEqual([render(view, tree)]); // the first part ends after it
+		expect(renderSplit([], tree, 5)).toEqual(["<chat>\n</chat>"]);
+	});
+
+	it("keeps the settled piece byte-identical from one fold to the next", () => {
+		const big = fullTree(100);
+		let view: Part[] = [];
+		let settled = 0;
+		let previous: string | undefined;
+		let folds = 0;
+		let changes = 0;
+		for (let index = 0; index < 800; index++) {
+			const before = view;
+			view = append(view, index, big, 5_000, 3_000);
+			const folded = !before.every((part, k) => view[k].l === part.l && view[k].i === part.i);
+			if (folded) {
+				folds++;
+				settled = firstUnbuilt(view, index + 1, big);
+			}
+			const [head, rest] = renderSplit(view, big, settled);
+			if (folds > 0) {
+				expect(rest).toBeDefined();
+				if (head !== previous) changes++;
+				if (!folded) expect(head).toBe(previous);
+			}
+			previous = head;
+		}
+		expect(folds).toBeGreaterThan(10);
+		expect(changes).toBe(folds);
 	});
 });
 

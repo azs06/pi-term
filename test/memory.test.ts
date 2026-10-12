@@ -46,10 +46,12 @@ async function ask(stub: DurableObjectStub, text: string) {
 }
 
 const textOf = (message: Msg) => JSON.stringify(message.content);
-const viewOf = (request: Msg[]) => {
-	const first = request.find((m) => m.role === "user")!;
-	return ((first.content as { text: string }[])[0]?.text ?? "") as string;
+/** The view's blocks: the first user message's text blocks up to the one closing the chat. */
+const viewBlocks = (request: Msg[]) => {
+	const blocks = (request.find((m) => m.role === "user")!.content as { text: string }[]).map((block) => block.text);
+	return blocks.slice(0, blocks.findIndex((text) => text.endsWith("</chat>")) + 1);
 };
+const viewOf = (request: Msg[]) => viewBlocks(request).join("");
 
 it("shows earlier turns only through the view, as summary lines with ids", async () => {
 	main.setResponses([reply("Paris is the capital of France."), reply("You asked about France.")]);
@@ -83,6 +85,24 @@ it("gives every step of a run the identical view, and logs tool calls and result
 	const memory = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string; messages: number };
 	expect(memory.messages).toBe(6); // user, talk, user, tool, echo, talk
 	expect(memory.view).toContain('|tool: date {"id":0}');
+});
+
+it("sends a folded view in two blocks, the settled one unchanged from turn to turn until the next fold", async () => {
+	// ~230 bytes a turn, and lines over 512 bytes summarized short: a fold about every three turns.
+	memoryOptions = { ...memoryOptions, view: 1_200, floor: 500 };
+	compactor.setResponses(Array.from({ length: 100 }, () => () => fauxAssistantMessage("user: asked numbered questions; talk: answered each")));
+	main.setResponses(Array.from({ length: 14 }, (_, k) => reply(`Answer ${k}.`)));
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-settled"));
+	for (let k = 0; k < 14; k++) expect((await ask(stub, `Question ${k}? ${"Some detail. ".repeat(15)}`)).status).toBe("done");
+
+	const views = requests.map(viewBlocks);
+	for (const blocks of views) expect(blocks.join("")).toMatch(/^<chat>\n[\s\S]*<\/chat>$/);
+	const split = views.filter((blocks) => blocks.length === 2);
+	expect(split.length).toBeGreaterThan(5);
+	// Between folds the next turn's settled block is the same text: what the provider can serve from its cache.
+	const reused = views.filter((blocks, k) => k > 0 && blocks.length === 2 && blocks[0] === views[k - 1][0]).length;
+	expect(reused).toBeGreaterThan(2);
+	expect(views.at(-1)!.join("")).toContain("|user: Question 12?");
 });
 
 it("compresses long messages with the compactor, enforcing the size with cut-at-limit feedback", async () => {
