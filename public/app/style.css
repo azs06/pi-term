@@ -41,6 +41,19 @@
 		color-scheme: light;
 	}
 }
+/* Light chosen in Settings, whatever the system says (dark chosen is the default above, kept by the :not). */
+:root[data-theme="light"] {
+	--bg: #edf1f6;
+	--surface: #f8fafc;
+	--text: #102c4a;
+	--muted: #4d6987;
+	--rule: #9db3c9;
+	--live: #a35f00;
+	--danger: #a83a26;
+	--added: #2f6f3a;
+	--on-live: #fff;
+	color-scheme: light;
+}
 
 * {
 	box-sizing: border-box;
@@ -217,8 +230,9 @@ body > .panels {
 	min-height: 0;
 	min-width: 0;
 }
-/* With the composer hidden on Files, nothing else keeps the page's foot clear of the home indicator. */
-body[data-tab="files"] {
+/* With the composer hidden on Files and Today, nothing else keeps the page's foot clear of the home indicator. */
+body[data-tab="files"],
+body[data-tab="today"] {
 	padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -381,13 +395,16 @@ body[data-tab="files"] {
 	}
 }
 
-.git {
+.git,
+.runs,
+.apps {
 	font: 500 11px/1.4 var(--mono);
 	color: var(--muted);
 }
 
 /* A repo: its name, a rule out to the far edge, then branch and state (Amp's sidebar rows). */
-.git-repo summary {
+.git-repo summary,
+a.side-row {
 	display: flex;
 	gap: 10px;
 	align-items: center;
@@ -398,7 +415,12 @@ body[data-tab="files"] {
 	cursor: pointer;
 	list-style: none;
 }
-.git-repo summary:hover {
+a.side-row {
+	color: inherit;
+	text-decoration: none;
+}
+.git-repo summary:hover,
+a.side-row:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 .git-repo[open] summary {
@@ -1247,85 +1269,156 @@ button:disabled {
 	cursor: default;
 }
 
-/* Sheets over the chat (the memory panel). */
+/*
+ * The Memory panel over the chat, opened from the sidebar's dock. Dressed like the Files tree: rows on the page
+ * background, 14px text, muted mono for the details, borderless text buttons, and small corners.
+ */
 .sheet {
-	width: min(640px, 100vw);
+	width: min(680px, 100vw);
 	max-width: 100vw;
 	max-height: 100dvh;
 	margin: auto auto 0;
-	padding: 16px var(--gutter) calc(20px + env(safe-area-inset-bottom));
+	padding: 0 calc(var(--gutter) - 8px) calc(20px + env(safe-area-inset-bottom));
 	box-sizing: border-box;
 	background: var(--bg);
 	color: var(--text);
 	border: 1px solid var(--rule);
-	border-radius: 18px 18px 0 0;
+	border-radius: 8px 8px 0 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 .sheet::backdrop {
 	background: rgb(0 0 0 / 0.55);
 }
-.sheet header {
+/* The title bar: the panel's name in the tabs' type, and a close button at the far end. */
+.panel-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
 	display: flex;
-	justify-content: space-between;
 	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 calc(8px - var(--gutter)) 8px;
+	padding: 8px calc(var(--gutter) - 8px) 8px var(--gutter);
+	background: var(--bg);
+	border-bottom: 1px solid var(--rule);
 }
-.sheet h2 {
+.panel-head h2 {
 	margin: 0;
-	font: 600 22px/1.2 var(--body);
+	font: 500 15px/1.3 var(--body);
 }
 .sheet-note {
+	margin: 0;
+	padding: 6px 8px;
+	font: 11px/1.5 var(--mono);
 	color: var(--muted);
-	font-size: 14px;
-	margin: 8px 0;
 }
 .sheet-filter {
-	width: 100%;
+	display: block;
+	width: calc(100% - 16px);
+	margin: 4px 8px 8px;
 	box-sizing: border-box;
-	font: 16px var(--body);
+	font: 14px/1.3 var(--body);
 	color: var(--text);
-	background: var(--surface);
+	background: transparent;
 	border: 1px solid var(--rule);
-	border-radius: 10px;
-	padding: 10px 12px;
+	border-radius: 6px;
+	padding: 8px 10px;
+}
+.sheet-filter::placeholder {
+	color: var(--muted);
 }
 .memory-lines {
 	list-style: none;
-	margin: 12px 0 0;
-	padding: 0;
-	display: grid;
-	gap: 8px;
-}
-.memory-lines li {
-	background: var(--surface);
-	border: 1px solid var(--rule);
-	border-radius: 12px;
-	padding: 10px 12px;
-	display: grid;
-	gap: 6px;
-}
-.memory-lines p {
 	margin: 0;
-	font-size: 15px;
+	padding: 0;
+}
+/* Each remembered line a row, like a file in the tree: no box, a tint on hover. */
+.memory-lines li {
+	display: grid;
+	gap: 2px;
+	padding: 6px 8px;
+	border-radius: 6px;
+}
+.memory-lines li:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.memory-lines li > p:not(.sheet-note) {
+	margin: 0;
+	font: 14px/1.4 var(--body);
 	overflow-wrap: anywhere;
 }
+.memory-lines li > .sheet-note {
+	padding: 0;
+}
+.memory-lines li.editing {
+	gap: 4px;
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
 .memory-lines textarea {
-	font: 15px/1.5 var(--body);
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	resize: vertical;
+	margin: 0;
+	font: 14px/1.4 var(--body);
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
-	border-radius: 8px;
-	padding: 8px;
+	border-radius: 6px;
+	padding: 6px 8px;
+}
+/* The composer's focus: the border lights up, no ring standing off it. */
+.memory-lines textarea:focus-visible {
+	outline: none;
+	border-color: var(--live);
 }
 .memory-actions {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 4px;
 	flex-wrap: wrap;
 }
 .memory-actions small {
 	flex: 1;
-	color: var(--muted);
+	min-width: 8ch;
 	font: 11px var(--mono);
+	color: var(--muted);
+}
+/* Text buttons, like the tree's Refresh. */
+.memory-lines button,
+.today-list button {
+	flex: none;
+	min-height: 0;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: 6px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+	color: var(--muted);
+}
+.memory-lines button:hover,
+.today-list button:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* A cross and a check in place of the text buttons while a row is being corrected or forgotten. */
+.memory-lines button.memory-icon {
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+}
+.memory-error {
+	flex: 1;
+	min-width: 8ch;
+	font: 11px var(--mono);
+	color: var(--danger);
+}
+.memory-lines button.danger {
+	color: var(--danger);
 }
 button.danger {
 	color: var(--danger);
@@ -1420,82 +1513,80 @@ button.recording {
 	border-color: var(--danger);
 }
 
-/* The Today panel: reminders, scheduled jobs, and notes waiting for the Mac, as a sheet over the chat. */
+/* The Today tab: reminders, scheduled jobs, and notes waiting for the Mac, in the Files tree's rows. */
 .today {
-	width: min(560px, 100vw);
-	max-width: 100vw;
-	max-height: 100dvh;
-	margin: auto auto 0;
-	padding: 16px var(--gutter) calc(20px + env(safe-area-inset-bottom));
-	box-sizing: border-box;
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--rule);
-	border-radius: 18px 18px 0 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 8px calc(var(--gutter) - 8px) 24px;
 }
-.today::backdrop {
-	background: rgb(0 0 0 / 0.55);
+.today > section {
+	max-width: 760px;
+	margin: 0 auto 16px;
 }
-.today header {
+/* A heading trailing off into a rule, its count at the far end: the sidebar's Repos heading. */
+.today-heading {
 	display: flex;
-	justify-content: space-between;
 	align-items: center;
-	margin-bottom: 8px;
-}
-.today h2 {
-	margin: 0;
-	font: 600 22px/1.2 var(--body);
-}
-.today section {
-	margin-top: 18px;
-}
-.today h3 {
-	display: flex;
-	justify-content: space-between;
-	gap: 12px;
-	margin: 0 0 8px;
-	font: 500 11px/1.4 var(--mono);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
+	gap: 10px;
+	margin: 0 0 2px;
+	padding: 6px 8px;
+	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
+}
+.today-heading::after {
+	content: "";
+	order: 1;
+	flex: 1 1 0;
+	min-width: 16px;
+	height: 1px;
+	background: var(--rule);
+}
+.today-heading > span:last-child {
+	order: 2;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 11px var(--mono);
+	/* Numbers line up down the column: the spend figure changes every refresh. */
+	font-variant-numeric: tabular-nums;
 }
 .today-list {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	border: 1px solid var(--rule);
-	border-radius: 12px;
-	background: var(--surface);
 }
 .today-list li {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	padding: 10px 12px;
-	border-top: 1px solid var(--rule);
+	gap: 4px;
+	min-height: 32px;
+	padding: 6px 8px;
+	border-radius: 6px;
 }
-.today-list li:first-child {
-	border-top: 0;
+.today-list li:not(.today-empty):hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 .today-text {
 	flex: 1;
 	min-width: 0;
 	display: grid;
 	gap: 2px;
+	font: 14px/1.3 var(--body);
 	overflow-wrap: anywhere;
 }
 .today-text small {
+	font: 11px var(--mono);
 	color: var(--muted);
-	font-size: 13px;
 }
 .today-empty {
+	font-size: 13px;
 	color: var(--muted);
-	font-size: 14px;
 }
 
 /*
- * The sidebar: the repos, then Today, Memory and Alerts in a dock along its foot (Amp's sidebar). Kept out of the
+ * The sidebar: the repos, then Memory and Alerts in a dock along its foot (Amp's sidebar). Kept out of the
  * page's column so the chat keeps its height: a floating card over the chat on a phone, docked beside it on a wide
  * screen.
  */
@@ -1571,12 +1662,18 @@ body[data-sidebar="open"] .sidebar {
 	gap: 2px;
 	min-width: 0;
 }
-.git {
+/* Background, Repos and Apps scroll together between the head and the dock. */
+.sidebar-scroll {
 	flex: 1 1 auto;
 	min-height: 0;
-	align-content: start;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
+}
+.sidebar-scroll > * {
+	flex: none;
 }
 .sidebar-heading {
 	margin: 0 0 4px;
@@ -1585,7 +1682,6 @@ body[data-sidebar="open"] .sidebar {
 	color: var(--muted);
 }
 .sidebar-empty {
-	flex: 1 1 auto;
 	margin: 0;
 	padding: 8px 10px;
 	font-size: 14px;
@@ -1628,19 +1724,19 @@ body[data-sidebar="open"] .sidebar {
 	height: 24px;
 	stroke-width: 1.4;
 }
-/* Alerts: a dot on the bell, lit while notifications are on. */
-.dock-icon {
+/* Alerts: a dot on the bell in the header, lit while notifications are on. */
+.bell-icon {
 	position: relative;
 	display: grid;
 }
-.dock-icon .dot {
+.bell-icon .dot {
 	position: absolute;
 	top: 0;
 	right: -2px;
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	border: 1.5px solid var(--surface);
+	border: 1.5px solid var(--bg);
 	background: transparent;
 }
 .bell[data-state="online"] {
@@ -1792,4 +1888,232 @@ body[data-sidebar="open"] .sidebar {
 }
 .item.user .photos {
 	justify-content: flex-end;
+}
+
+/* A heading's count sits past its rule, at the far edge. */
+.sidebar-heading .sidebar-count {
+	order: 2;
+	font: 11px var(--mono);
+}
+.sidebar-heading::after {
+	order: 1;
+}
+
+/* A background run: the sodium dot, because it is working right now, in the icon's place. */
+.run-pulse {
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	margin-right: -2px;
+}
+.run-pulse::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: run-pulse 1.6s ease-in-out infinite;
+}
+@keyframes run-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.run-pulse::before {
+		animation: none;
+	}
+}
+.run-time {
+	font-variant-numeric: tabular-nums;
+}
+.run-task {
+	margin: 0;
+	padding: 6px 10px 10px 40px;
+	font: 13px/1.4 var(--body);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.app-public {
+	color: var(--text);
+}
+a.side-row > * {
+	white-space: nowrap;
+}
+
+/* Settings: one row per setting, its name on the left and its control at the far edge (the Memory sheet's rows). */
+.setting {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 44px;
+	padding: 6px 8px;
+	border-radius: 6px;
+}
+.setting-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 2px;
+	font: 14px/1.3 var(--body);
+}
+.setting-text small {
+	font: 11px var(--mono);
+	color: var(--muted);
+}
+.setting > button {
+	flex: none;
+	min-height: 0;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: 6px;
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+}
+.setting > button:hover {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* Three choices in a row, the chosen one filled like the current tab. */
+.segmented {
+	flex: none;
+	display: flex;
+	gap: 2px;
+	margin: 0;
+	padding: 2px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+}
+.segmented label {
+	padding: 6px 10px;
+	border-radius: 6px;
+	font: 500 13px/1 var(--body);
+	color: var(--muted);
+	cursor: pointer;
+}
+.segmented label:hover {
+	color: var(--text);
+}
+.segmented label:has(:checked) {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.segmented label:has(:focus-visible) {
+	outline: 2px solid var(--live);
+	outline-offset: 1px;
+}
+.segmented input {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+.settings {
+	width: min(480px, 100vw);
+}
+
+/* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
+.settings-head {
+	margin: 16px 8px 0;
+	font: 500 13px/1.3 var(--body);
+	color: var(--muted);
+}
+.connectors-warn,
+.setting-text small.connector-expired {
+	color: var(--danger);
+}
+.connectors-warn.connectors-ok {
+	color: var(--live);
+}
+.connectors-list,
+.connector-tool-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.connector-empty {
+	padding: 6px 8px;
+	font-size: 13px;
+	color: var(--muted);
+}
+/* One fact a line (where, then whether it is signed in), wrapped rather than cut. */
+.connector > .setting .setting-text small {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.connector-tools > summary,
+.connector-add > summary {
+	padding: 6px 8px;
+	border-radius: 6px;
+	font: 11px/1.5 var(--mono);
+	color: var(--muted);
+	cursor: pointer;
+}
+.connector-add > summary {
+	font: 500 13px/1.3 var(--body);
+	color: var(--text);
+}
+.connector-tools > summary:hover,
+.connector-add > summary:hover {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.connector-tool {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px 6px 20px;
+	cursor: pointer;
+}
+.connector-tool .setting-text small {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.connector-ask {
+	flex: none;
+	font: 11px var(--mono);
+	color: var(--muted);
+}
+.connector-tool input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--live);
+}
+.connector-form {
+	display: grid;
+	gap: 12px;
+	padding: 8px;
+}
+.connector-form label {
+	display: grid;
+	gap: 4px;
+	font: 13px/1.3 var(--body);
+}
+.connector-form input {
+	font: 14px/1.3 var(--body);
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	padding: 8px 10px;
+	min-width: 0;
+}
+.connector-form input:disabled {
+	opacity: 0.45;
+}
+.connector-form small {
+	font: 11px/1.5 var(--mono);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.connector-error {
+	margin: 0;
+	font: 12px/1.4 var(--mono);
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+.connector-form button[type="submit"] {
+	justify-self: start;
 }
