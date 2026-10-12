@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv } from "./access.ts";
+import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { RunnerServer } from "./server.ts";
 
@@ -68,6 +68,39 @@ describe("policy", () => {
 		expect(protectedInside(p, repo)).toBe(join(repo, "src/private"));
 		expect(protectedInside(p, join(repo, "src/private"))).toBeUndefined(); // the rule itself covers that one
 		expect(protectedInside(p, join(repo, "runner"))).toBeUndefined();
+	});
+
+	it("opens agent CLIs' state to commands only, and lifts a built-in protection only when asked", () => {
+		const codex = canonical(join(homedir(), ".codex"));
+		const pi = canonical(join(homedir(), ".pi"));
+		const p = policy({ folders: [{ path: repo, access: "read" }], toolWritePaths: ["~/.codex", "~/.pi"], unprotect: ["~/.pi"] });
+		expect(p.toolWritePaths).toEqual([codex, pi]);
+		expect(p.deny).not.toContain(pi);
+		expect(seatbeltProfile(p)).toMatch(new RegExp(`\\(allow file-write\\* [^\\n]*\\(subpath "${pi}"\\)`));
+		// The file methods still refuse them: they are for the CLIs the agent runs.
+		expect(denial(p, join(pi, "agent/auth.json"), "read", "cfg")).toContain("outside the folders granted");
+		expect(denial(p, join(codex, "auth.json"), "read", "cfg")).toContain("outside the folders granted");
+		// Without "unprotect", ~/.pi stays denied even when named as a tool path.
+		expect(policy({ folders: [], toolWritePaths: ["~/.pi"] }).deny).toContain(pi);
+		expect(policy({ folders: [], unprotect: [join(dir, "state")] }).summary.error).toContain("runner's own credentials");
+		expect(policy({ folders: [], unprotect: ["~/code"] }).summary.error).toContain("not one of the built-in");
+		expect(policy({ folders: [], unprotect: ["~/Library/Keychains"] }).summary.error).toContain('"keychain": true');
+		expect(policy({ folders: [], keychain: "yes" }).summary.error).toContain('"keychain"');
+	});
+
+	it("keeps the keychain closed to commands unless the config opens it", () => {
+		const closed = seatbeltProfile(policy({ folders: [] }));
+		expect(closed).toContain('(literal "/usr/bin/security")');
+		expect(closed).toContain("(deny mach-lookup");
+		const p = policy({ folders: [], keychain: true });
+		const open = seatbeltProfile(p);
+		expect(open).not.toContain('(literal "/usr/bin/security")');
+		expect(open).not.toContain("(deny mach-lookup");
+		expect(open).toContain('(literal "/usr/bin/osascript")');
+		const keychains = canonical(join(homedir(), "Library/Keychains"));
+		expect(p.toolPaths).toContain(keychains);
+		expect(p.deny).not.toContain(keychains);
+		expect(denial(p, join(keychains, "login.keychain-db"), "read", "cfg")).toContain("outside the folders granted");
 	});
 
 	it("parses comments and trailing commas, keeping // inside strings", () => {
@@ -194,5 +227,11 @@ describe("runner calls", () => {
 		expect((await run("mv project moved")).output).toContain("Operation not permitted");
 		expect((await run("rm -rf project")).output).toContain("Operation not permitted");
 		expect(await run("touch project/new.md && rm project/new.md")).toMatchObject({ exitCode: 0 });
+	});
+
+	it.runIf(process.platform === "darwin")("lets commands use the keychain when the config opens it", async () => {
+		const granted = join(dir, "granted");
+		await writeFile(join(dir, "access.jsonc"), JSON.stringify({ folders: [{ path: granted, access: "read-write" }], keychain: true }));
+		expect(await call("exec", granted, "/usr/bin/security list-keychains > /dev/null")).toMatchObject({ ok: true, value: { exitCode: 0 } });
 	});
 });

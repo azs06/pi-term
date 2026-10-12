@@ -17,7 +17,10 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  *       { "path": "~/Documents/ref", "access": "read" }
  *     ],
  *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
- *     "toolPaths": ["~/.deno"]          // extra read-only paths commands need (toolchains); added to the defaults
+ *     "toolPaths": ["~/.deno"],         // extra read-only paths commands need (toolchains); added to the defaults
+ *     "toolWritePaths": ["~/.codex"],   // paths commands may read and write (agent CLIs' state); not the file methods
+ *     "unprotect": ["~/.pi"],           // built-in protected paths to open again, so a tool path can name them
+ *     "keychain": true                  // commands may use the login keychain (claude's sign-in, git's saved logins)
  *   }
  *
  * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
@@ -36,6 +39,10 @@ export type AccessPolicy = {
 	readonly deny: readonly string[];
 	/** Read-only paths shell commands need (toolchains, git config), canonical. Not open to the file methods. */
 	readonly toolPaths: readonly string[];
+	/** Read-write paths shell commands need (agent CLIs' sessions and sign-ins), canonical. Not open to the file methods. */
+	readonly toolWritePaths: readonly string[];
+	/** Commands may reach the login keychain: its files, the keychain service, and the `security` CLI. */
+	readonly keychain: boolean;
 	/** Read-write scratch every process shares (the temp dirs), canonical. */
 	readonly scratch: readonly string[];
 	/** How commands are confined: the macOS sandbox, or (on Linux, in a container) nothing beyond a separate user. */
@@ -46,6 +53,8 @@ export type AccessPolicy = {
 
 const home = homedir();
 
+const KEYCHAINS = "~/Library/Keychains";
+
 /** Credentials and keys, denied even inside a grant as broad as `~`. The runner itself still reads what it needs. */
 export function builtInDeny(stateDir: string): string[] {
 	return [
@@ -53,7 +62,7 @@ export function builtInDeny(stateDir: string): string[] {
 		"~/.pi",
 		"~/.ssh",
 		"~/.gnupg",
-		"~/Library/Keychains",
+		KEYCHAINS,
 		"~/Library/Preferences/.wrangler",
 		"~/.wrangler",
 		"~/.config/gh",
@@ -153,6 +162,8 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 		grants: [],
 		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
 		toolPaths: [],
+		toolWritePaths: [],
+		keychain: false,
 		scratch: [],
 		shell: "sandbox",
 		summary: { folders: [], error },
@@ -162,7 +173,16 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 /** Builds the policy from the config text. Anything malformed denies everything, with the reason. */
 export function policyFrom(text: string | undefined, file: string, stateDir: string): AccessPolicy {
 	if (text === undefined) return denyAll(`no access config: create ${file} to grant folders`, stateDir);
-	let config: { folders?: unknown; deny?: unknown; toolPaths?: unknown; shell?: unknown; shellUser?: unknown };
+	let config: {
+		folders?: unknown;
+		deny?: unknown;
+		toolPaths?: unknown;
+		toolWritePaths?: unknown;
+		unprotect?: unknown;
+		keychain?: unknown;
+		shell?: unknown;
+		shellUser?: unknown;
+	};
 	try {
 		config = parseJsonc(text) as typeof config;
 		if (config === null || typeof config !== "object") throw new Error("expected an object");
@@ -190,8 +210,20 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			if (!expanded.startsWith("/")) throw new Error(`path "${path}" must be absolute or start with ~/`);
 			return canonical(expanded);
 		};
-		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
-		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute);
+		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
+		const keychain = config.keychain === true;
+		const builtIn = builtInDeny(stateDir).map(absolute);
+		const unprotect = strings(config.unprotect, "unprotect").map((path) => {
+			const real = absolute(path);
+			if (real === absolute(stateDir)) throw new Error(`"unprotect": ${path} holds the runner's own credentials and stays protected`);
+			if (real === absolute(KEYCHAINS)) throw new Error(`"unprotect": use "keychain": true for ${path}`);
+			if (!builtIn.includes(real)) throw new Error(`"unprotect": ${path} is not one of the built-in protected paths`);
+			return real;
+		});
+		if (keychain) unprotect.push(absolute(KEYCHAINS));
+		const deny = [...builtIn.filter((path) => !unprotect.includes(path)), ...strings(config.deny, "deny").map(absolute)];
+		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths"), ...(keychain ? [KEYCHAINS] : [])].map(absolute);
+		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map(absolute);
 		if (config.shell !== undefined && config.shell !== "sandbox" && config.shell !== "container") {
 			throw new Error(`"shell" must be "sandbox" or "container"`);
 		}
@@ -202,6 +234,8 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			grants: folders.map((folder) => folder.root),
 			deny,
 			toolPaths,
+			toolWritePaths,
+			keychain,
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
@@ -248,10 +282,11 @@ const sb = (path: string) => JSON.stringify(path);
  * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, and a folder
  * holding a protected path cannot itself be moved or deleted. Commands that hand work to a process outside the sandbox
  * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
- * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords.
+ * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords. `keychain` lifts the
+ * keychain rules (claude keeps its sign-in there, and reads it with the CLI).
  */
 export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly string[] = []): string {
-	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.scratch, ...extraReads];
+	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.toolWritePaths, ...policy.scratch, ...extraReads];
 	const ancestors = new Set<string>(SYSTEM_LINKS);
 	for (const path of [...readable, ...SYSTEM_READ]) {
 		for (let dir = dirname(path); ; dir = dirname(dir)) {
@@ -259,7 +294,7 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 			if (dir === "/") break;
 		}
 	}
-	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.scratch];
+	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch];
 	// Folders between a writable root and a protected path inside it: entries may be added to them, but they stay put.
 	const holders = new Set<string>();
 	for (const denied of policy.deny) {
@@ -272,8 +307,10 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		"(version 1)",
 		"(allow default)",
 		"(deny appleevent-send)",
-		'(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/bin/security"))',
-		'(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.keychaind"))',
+		`(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl")${policy.keychain ? "" : ' (literal "/usr/bin/security")'})`,
+		...(policy.keychain
+			? []
+			: ['(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.keychaind"))']),
 		"(deny file-read*)",
 		`(allow file-read* (literal "/") ${SYSTEM_READ.map((path) => `(subpath ${sb(path)})`).join(" ")})`,
 		// Directory entries along the way, so `cd`, realpath, and getcwd work; not their contents.
