@@ -1154,12 +1154,12 @@ function renderMeter() {
 			li.append(name, nums);
 			return li;
 		}),
-		...(m.memory > 0 ? [memoryRow(m.memory)] : []),
+		...(m.memory > 0 ? [memorySpendRow(m.memory)] : []),
 	);
 }
 
 /** Memory's compactor: it summarizes every message in the background, outside the chat's own model calls. */
-function memoryRow(cost) {
+function memorySpendRow(cost) {
 	const li = document.createElement("li");
 	const name = document.createElement("span");
 	name.textContent = "memory summaries";
