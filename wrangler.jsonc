@@ -40,7 +40,7 @@
 		// pi-term checked 2026-10-10: its only workflow is manual-only and checks out a commit verified to be on main.
 		"GITHUB_CI_REPOS": "azs06/azs06.github.io,azs06/blog-template,azs06/copilot-bar,azs06/learning-notes,azs06/LuminaBar,azs06/my-pi,azs06/pi-menubar-app,azs06/svelte-lightbox,azs06/vibrant,azs06/staticly,azs06/staticly-evals,azs06/copilot-cowork,azs06/og-aws,azs06/pi-term"
 	},
-	// Git repos: "notes" is the repo ~/notes syncs through on every machine (created on first use).
+	// Git repos: "notes" is the repo the workspace (~/workspace) syncs through on every machine (created on first use).
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
 	// Files the agent shares with the user (share_file), kept until deleted; see src/files/.
 	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],

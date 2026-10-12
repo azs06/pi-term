@@ -1,6 +1,7 @@
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { contentTypeFor, fileName, randomId } from "./files/shares.ts";
+import { WORKSPACE_FOLDER } from "./runner/protocol.ts";
 
 /**
  * Files sent from the app (tracker rank 9): uploaded into R2 (`attachments/<id>/<name>`) and named in the message; the
@@ -54,7 +55,7 @@ const Parameters = Type.Object({
 export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
 	const attachment = defineTool({
 		name: "attachment",
-		description: "Save a file the user attached to their message (it names the id) onto the machine, so you can open or use it there. Choose a sensible place they'd expect (e.g. ~/notes/attachments/<name>), or the folder they asked for.",
+		description: `Save a file the user attached to their message (it names the id) onto the machine, so you can open or use it there. Choose a sensible place they'd expect (e.g. ~/${WORKSPACE_FOLDER}/attachments/<name>), or the folder they asked for.`,
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });

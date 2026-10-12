@@ -512,7 +512,7 @@ els.composer.addEventListener("submit", (event) => {
 els.queue.addEventListener("click", () => submit(false));
 els.stop.addEventListener("click", () => send({ type: "abort" }));
 
-/* Voice notes: record, then the agent transcribes it into notes/inbox.md (no model call beyond the transcription). */
+/* Voice notes: record, then the agent transcribes it into workspace/inbox.md (no model call beyond the transcription). */
 const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 const MAX_VOICE_MS = 2 * 60_000;
 let recording;
@@ -561,7 +561,7 @@ async function saveVoice(blob) {
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error ?? response.status);
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Voice note saved to notes/inbox.md." : "Voice note noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+		state.notices.push({ level: "info", text: result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
 	} catch (error) {
 		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
 	} finally {
@@ -581,7 +581,7 @@ els.voice.addEventListener("click", async () => {
 	}
 });
 
-/* Quick capture: straight into notes/inbox.md (and the chat), no model call. */
+/* Quick capture: straight into workspace/inbox.md (and the chat), no model call. */
 els.note.addEventListener("click", async () => {
 	const text = els.input.value.trim();
 	if (!text) return els.input.focus();
@@ -594,7 +594,7 @@ els.note.addEventListener("click", async () => {
 		els.input.value = "";
 		autosize();
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Saved to notes/inbox.md." : "Noted; it goes into notes/inbox.md when your Mac wakes.", at: Date.now() });
+		state.notices.push({ level: "info", text: result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
 	} catch (error) {
 		state.notices.push({ level: "error", text: `Could not save the note: ${error.message ?? error}`, at: Date.now() });
 	} finally {
@@ -640,7 +640,7 @@ function scheduleRender() {
 	});
 }
 
-// Strikethrough only with double tildes: the agent writes paths like ~/notes/a.gif, and single-tilde strikethrough would
+// Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
 window.marked?.use({
 	tokenizer: {
@@ -691,7 +691,7 @@ function sharedFileId(href) {
 }
 
 /**
- * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/notes/a.gif`, `file://…`)
+ * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
  * shared get a control to make a public link.
  */
@@ -1937,7 +1937,7 @@ async function refreshToday() {
 			: [empty("No scheduled jobs. Ask for a morning brief or a page watch.")]),
 	);
 	const queued = inbox?.queued ?? [];
-	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in notes/inbox.md.")]));
+	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in workspace/inbox.md.")]));
 }
 
 start();

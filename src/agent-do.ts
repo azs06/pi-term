@@ -45,7 +45,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, type ToRunner } from "./runner/protocol.ts";
+import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, type ToRunner, WORKSPACE_FOLDER } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
@@ -243,10 +243,11 @@ function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
 	pinned: (conversationId: ConversationId) => string | undefined,
 	takeNotices: () => { code: string; message: string }[],
+	keepsCloud: () => boolean,
 ) {
 	return defineExtension({
 		name: "machine",
-		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER)))],
+		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), keepsCloud()))],
 		hooks: [
 			hook(ToolTask, {
 				afterTool(call, result, api) {
@@ -261,7 +262,8 @@ function machineExtension(
 	});
 }
 
-function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefined): string {
+/** `keepsCloud`: the cloud machine's ~/cloud is saved when it stops and restored when it starts. */
+function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefined, keepsCloud: boolean): string {
 	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
 	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
 	const lines = [
@@ -270,13 +272,13 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ~/notes is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. It starts empty each time it starts.`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ~/${WORKSPACE_FOLDER} is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. ${keepsCloud ? "~/cloud is kept between its starts; the rest starts empty each time." : "It starts empty each time it starts."}`,
 		);
 	}
 	lines.push(
 		rule,
 		`If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`,
-		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/notes/chart.png) or ![clip](${mac?.home ?? "/Users/name"}/notes/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
+		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/${WORKSPACE_FOLDER}/chart.png) or ![clip](${mac?.home ?? "/Users/name"}/${WORKSPACE_FOLDER}/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
 }
@@ -314,7 +316,7 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 			try {
 				repo = await artifacts.get(NOTES_REPO);
 			} catch {
-				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
+				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "pi-term workspace, synced with every machine" });
 				repo = await artifacts.get(NOTES_REPO);
 			}
 			const { remote } = await repo.info();
@@ -596,6 +598,7 @@ export class AgentDO extends DurableObject<Env> {
 						if (notices.length > 0) ctx.storage.kv.delete(`${code}-notices`);
 						return notices.map((message) => ({ code, message }));
 					}),
+				() => this.keepsWorkspace,
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
@@ -1202,8 +1205,9 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.kv.put(key, { ...pin, restarted: true } satisfies Pin);
 			await this.startCloud(signal);
 			if (!this.link(CLOUD_RUNNER)?.alive) return;
-			const notice =
-				"The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and notes not yet synced). Check before relying on earlier results.";
+			const notice = this.keepsWorkspace
+				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: what this task made there is gone (changes in ~/cloud since it was last saved, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`
+				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.ctx.storage.kv.put("machine-notices", [...(this.ctx.storage.kv.get<string[]>("machine-notices") ?? []), notice].slice(-10));
 		})().finally(() => (this.restartingCloud = undefined));
 		return this.restartingCloud;
@@ -1230,7 +1234,7 @@ export class AgentDO extends DurableObject<Env> {
 			repeating: plan.repeating.length,
 			first: plan.first,
 			last: plan.last,
-			// The standing instructions are a file (~/notes/pi-term/USER.md); forgetting the chat leaves them as they are.
+			// The standing instructions are a file (~/workspace/pi-term/USER.md); forgetting the chat leaves them as they are.
 			inInstructions: plan.strings.some((text) => instructions.includes(text)),
 		};
 	}
@@ -1672,12 +1676,12 @@ export class AgentDO extends DurableObject<Env> {
 		await this.restoreCloudWorkspace();
 	}
 
-	/** Whether the cloud machine's workspace is kept between starts (src/cloud/workspace.ts); CLOUD_WORKSPACE=off stops it. */
+	/** Whether the cloud machine's ~/cloud is kept between starts (src/cloud/workspace.ts); CLOUD_WORKSPACE=off stops it. */
 	private get keepsWorkspace(): boolean {
 		return this.shares !== undefined && this.env.FILES !== undefined && this.env.PUBLIC_URL !== undefined && this.env.CLOUD_WORKSPACE !== "off";
 	}
 
-	/** Unpack the saved workspace on a freshly started machine, before its first tool call. */
+	/** Unpack the saved ~/cloud on a freshly started machine, before its first tool call. */
 	private async restoreCloudWorkspace(): Promise<void> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
@@ -1688,8 +1692,8 @@ export class AgentDO extends DurableObject<Env> {
 		const restored = await restoreWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), home, url);
 		this.ctx.storage.kv.delete(`workspace-token:${token}`);
 		if (!restored.restored) {
-			console.warn(`cloud workspace not restored: ${restored.error}`);
-			const notice = `The cloud machine started with an empty ~/cloud: its saved workspace could not be restored (${restored.error}).`;
+			console.warn(`~/cloud not restored: ${restored.error}`);
+			const notice = `The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}).`;
 			this.ctx.storage.kv.put("machine-notices", [...(this.ctx.storage.kv.get<string[]>("machine-notices") ?? []), notice].slice(-10));
 		}
 	}
@@ -1701,7 +1705,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		const result = await saveWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home);
 		if (result.saved) this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size });
-		else console.warn(`cloud workspace not saved: ${result.error}`);
+		else console.warn(`~/cloud not saved: ${result.error}`);
 		return result;
 	}
 
@@ -1720,13 +1724,13 @@ export class AgentDO extends DurableObject<Env> {
 		return Response.json(await this.media.answer(body));
 	}
 
-	/** The saved workspace for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
+	/** The saved ~/cloud for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
 	private async serveWorkspace(token: string): Promise<Response> {
 		const expires = this.ctx.storage.kv.get<number>(`workspace-token:${token}`);
 		if (expires === undefined || expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
 		this.ctx.storage.kv.delete(`workspace-token:${token}`);
 		const object = await this.env.FILES.get(WORKSPACE_KEY);
-		if (object === null) return new Response("no saved workspace", { status: 404 });
+		if (object === null) return new Response("no saved ~/cloud", { status: 404 });
 		return new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } });
 	}
 
@@ -1753,9 +1757,9 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async sendNotes(socket: WebSocket, sync: boolean, flush?: number): Promise<string | undefined> {
 		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
-		if (this.notes === undefined) return "no notes repo";
+		if (this.notes === undefined) return "no workspace repo";
 		if (author === undefined) {
-			console.warn("notes sync waits for the Mac to report the user's git identity");
+			console.warn("workspace sync waits for the Mac to report the user's git identity");
 			return "the user's git identity is not known yet";
 		}
 		try {
@@ -1763,8 +1767,8 @@ export class AgentDO extends DurableObject<Env> {
 			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync, ...(flush !== undefined && { flush }) } satisfies NotesFrame));
 			return undefined;
 		} catch (error) {
-			console.error(`notes credentials failed: ${String(error)}`);
-			return `notes credentials failed: ${String(error)}`;
+			console.error(`workspace credentials failed: ${String(error)}`);
+			return `workspace credentials failed: ${String(error)}`;
 		}
 	}
 
@@ -1793,22 +1797,22 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The Box stopped the cloud machine without confirming its notes were pushed: the agent and the user hear about it. */
 	async cloudNotesUnsaved(reason: string): Promise<void> {
-		const notice = `The cloud machine was stopped before its notes could be saved (${reason}). Notes written there since its last sync may be lost. Tell the user.`;
+		const notice = `The cloud machine was stopped before its workspace could be saved (${reason}). Changes made to ~/${WORKSPACE_FOLDER} there since its last sync may be lost. Tell the user.`;
 		this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
 		this.clients.broadcastNotice(notice);
 	}
 
 	/** A runner pushed: the other connected machines pull. A conflict is passed on to the agent and the user. */
 	private async notesReported(runnerId: string, report: NotesReport): Promise<void> {
-		if (!report.ok) console.warn(`notes sync failed on ${runnerId}: ${report.error}`);
-		else console.log(`notes sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}`);
+		if (!report.ok) console.warn(`workspace sync failed on ${runnerId}: ${report.error}`);
+		else console.log(`workspace sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}`);
 		const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 		const tell = (notice: string) => {
 			this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
 			this.clients.broadcastNotice(notice);
 		};
 		if (report.conflicts.length > 0) {
-			tell(`Notes sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`);
+			tell(`Workspace sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`);
 		}
 		// Files left out of the repo: told once, and again only when the list changes.
 		if (report.ok) {
@@ -1816,7 +1820,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (skipped !== (this.ctx.storage.kv.get<string>(`notes-skipped:${runnerId}`) ?? "")) {
 				this.ctx.storage.kv.put(`notes-skipped:${runnerId}`, skipped);
 				const shown = (report.skipped ?? []).slice(0, 10).join("; ") + ((report.skipped?.length ?? 0) > 10 ? `; and ${report.skipped!.length - 10} more` : "");
-				if (skipped !== "") tell(`Notes sync on ${where} left these out of the notes repo: ${shown}. Videos are kept in R2 instead; package caches and other large files do not belong in ~/notes. Tell the user if this was not expected.`);
+				if (skipped !== "") tell(`Workspace sync on ${where} left these out of the workspace repo: ${shown}. Videos are kept in R2 instead; package caches and other large files do not belong in ~/${WORKSPACE_FOLDER}. Tell the user if this was not expected.`);
 			}
 		}
 		if (!report.pushed) return;

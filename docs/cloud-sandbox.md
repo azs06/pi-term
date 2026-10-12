@@ -7,7 +7,7 @@ Status: **plan, for approval**. Nothing here is built yet except the spike (`spi
 The brain (AgentDO) is always on, but its tools only run on the Mac, which sleeps with the lid closed. When the Mac is
 asleep, tools should run on a cloud machine instead, so that:
 
-- "write a note" works, and the note shows up in `~/notes` on the Mac when it wakes;
+- "write a note" works, and the note shows up in `~/workspace` on the Mac when it wakes;
 - coding on a GitHub repo works, and the result lands on a branch for review;
 - nothing the user hasn't granted becomes reachable from the cloud.
 
@@ -17,13 +17,13 @@ asleep, tools should run on a cloud machine instead, so that:
 |---|---|
 | Fallback | Automatic: the Mac when it is awake, else the cloud. |
 | Billing | Workers Paid (Containers). |
-| Synced folder | Only `~/notes` for now: Markdown notes, a git repo. |
+| Synced folder | Only `~/workspace` (the workspace) for now: Markdown notes and other files, a git repo. |
 | Sync hub | A Cloudflare Artifacts repo. The Mac and the cloud are both clones. |
 | Authorship | Commits are the user's own (their git name and email, plain messages, no pi-term branding). |
 | Conflicts | Merge, never force. Leave conflict markers and tell the user. Rare: the user seldom hand-edits agent notes. |
 | Code while asleep | Clone GitHub repos in the sandbox; push a branch for review, never the default branch. |
 | R2 mount | Dropped for now: notes go through git. |
-| Access | The Mac's `access.jsonc` stays the only authority over the Mac. The cloud machine holds only granted content (the notes repo, plus GitHub repos the user names). |
+| Access | The Mac's `access.jsonc` stays the only authority over the Mac. The cloud machine holds only granted content (the workspace repo, plus GitHub repos the user names). |
 
 ## Design
 
@@ -45,26 +45,26 @@ asleep, tools should run on a cloud machine instead, so that:
   the spike.
 - Implements the same `ExecutionEnv` surface as the runner (file methods + `exec`), so tools don't care which machine
   they're on. File methods go through `Files` (or `exec` if simpler); `exec` streams output like the runner does.
-- Same path layout as the Mac: notes live at `/Users/<user>/notes`, so a path in the transcript means the same file on
-  either machine. GitHub clones go under `/Users/<user>/cloud/<owner>/<repo>`.
-- Its own allowlist, enforced in `Box` like the runner's: the notes path (read-write), the cloud clones (read-write),
-  temp. Everything else fails with `permission_denied` and the same wording as on the Mac.
+- Same path layout as the Mac: the workspace lives at `/Users/<user>/workspace`, so a path in the transcript means
+  the same file on either machine. GitHub clones go under `/Users/<user>/cloud/<owner>/<repo>`.
+- Its own allowlist, enforced in `Box` like the runner's: the workspace path (read-write), the cloud clones
+  (read-write), temp. Everything else fails with `permission_denied` and the same wording as on the Mac.
 
-### Notes sync through Artifacts
+### Workspace sync through Artifacts
 
-- One Artifacts repo, `notes`, in namespace `pi-term`. `AgentDO` holds the binding and mints short-lived tokens
-  (`createToken(scope, ttl)`; default 1 day, min 60 s, max 1 year).
+- One Artifacts repo, `notes` (the name predates the workspace), in namespace `pi-term`. `AgentDO` holds the binding
+  and mints short-lived tokens (`createToken(scope, ttl)`; default 1 day, min 60 s, max 1 year).
 - **Credentials never sit on disk.** The DO passes a fresh token per sync; git gets it through an `http.extraHeader`
   from the environment, not in the remote URL or a credential store. (Preferred, to verify: the container's outbound
   HTTPS is intercepted by the Worker, which adds the token, so the container never sees it at all.)
-- **Cloud side:** on box start, clone or pull. After each tool call that changed something under the notes path,
+- **Cloud side:** on box start, clone or pull. After each tool call that changed something under the workspace path,
   commit (as the user) and push. Push again before the box stops.
-- **Mac side (runner):** after each agent write under `~/notes`, commit and push. On every (re)connect: commit anything
-  pending, `git pull --no-rebase`, push. A merge conflict leaves markers, gets committed, and the agent is told so it
-  can tell the user.
+- **Mac side (runner):** after each agent write under `~/workspace`, commit and push. On every (re)connect: commit
+  anything pending, `git pull --no-rebase`, push. A merge conflict leaves markers, gets committed, and the agent is
+  told so it can tell the user.
 - **Author identity:** the runner sends the user's `git config user.name/user.email` in its hello; the DO keeps it and
   the cloud commits with it.
-- **Bootstrap:** the first sync turns the existing `~/notes` into a clone of the Artifacts repo (or pushes it as the
+- **Bootstrap:** the first sync turns the existing `~/workspace` into a clone of the Artifacts repo (or pushes it as the
   first commit when the repo is empty).
 
 ### Coding on GitHub repos while the Mac sleeps
@@ -83,9 +83,9 @@ asleep, tools should run on a cloud machine instead, so that:
 Self-modification (tiers 1–3), the workspace panel, attachments, and artifacts previews. They build on this but are
 separate PRs.
 
-## Notes beyond `~/notes`: the `artifact` tool
+## Beyond `~/workspace`: the `artifact` tool
 
-Notes are one Artifacts repo; the same namespace holds the agent's own repos through the `artifact` tool
+The workspace is one Artifacts repo; the same namespace holds the agent's own repos through the `artifact` tool
 (`src/artifacts/repos.ts`), so a project or a long task keeps its files where a restarted cloud machine cannot lose
 them (`~/cloud` is kept as a tarball, but only from its last save) and where they can be read with every machine
 asleep. Reads (`list`, `info`, `tree`, `read`, `log`) are answered by the binding in the Worker, so they need no
@@ -101,7 +101,7 @@ remote. A write token is minted only while a `git push` the user approved is run
 short stops counting as running), so the command check isn't the only gate: a push from a script, which that check can't see, is refused, and with approvals off
 every push is. A token that lived in the chat would have reached the model provider, memory, the approval card for the push,
 and its push and Telegram notifications; this way it stays in the Worker. A runner older than this doesn't know the
-host, so git says it can't resolve it. The `notes` repo is not reachable this way: the runner's notes sync owns it.
+host, so git says it can't resolve it. The `notes` repo is not reachable this way: the runner's workspace sync owns it.
 
 ## Spike
 
@@ -145,29 +145,31 @@ parser split off, so tool output must redact tokens (the build will pass them on
   event timing.
 - In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
   the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.
-  `~/notes` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by both.
+  `~/workspace` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by
+  both.
 - The test pool's bundled wrangler (4.124) rejects DO-managed containers, so `vitest.config.ts` loads `wrangler.jsonc`
   without `containers` and the `BOX` binding; tests use a fake cloud machine.
 
-- **Phase 2 is built.** Notes sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
+- **Phase 2 is built.** Workspace sync lives in the runner (`runner/notes.ts`), so the Mac and the cloud machine run the
   same code. The AgentDO only hands out credentials (an hour-long Artifacts write token, and the user's git identity
   from the Mac's hello) and, after a push, asks the other connected machine to pull.
   - The git directory is in the runner's protected state folder (`~/.config/pi-term/notes.git` on the Mac,
-    `/var/lib/pi-term/notes.git` in the container), not `~/notes/.git`: the agent can write `~/notes`, and a hook or
-    config it planted there would run with the runner's rights (root, in the container). Hooks are off regardless.
+    `/var/lib/pi-term/notes.git` in the container), not `~/workspace/.git`: the agent can write `~/workspace`, and a
+    hook or config it planted there would run with the runner's rights (root, in the container). Hooks are off
+    regardless.
   - The token reaches git only through its environment (`GIT_CONFIG_*`), never arguments (other users can read those)
     or disk.
   - Triggers: on connect and on the agent's nudge (fetch, merge, push); after any write or command, a local check that
     commits and pushes only if something changed (no network otherwise); every 15 minutes while connected. A tool
-    call waits (up to 30 s) for a sync in progress, so it sees freshly pulled notes.
+    call waits (up to 30 s) for a sync in progress, so it sees freshly pulled files.
   - Conflicts: the merge is finished with both sides between markers, the agent gets a notice in its next tool result,
     and clients show it.
-  - Merges run without touching the folder (`git merge-tree`, then only the changed notes are checked out), so the
+  - Merges run without touching the folder (`git merge-tree`, then only the changed files are checked out), so the
     access rules hold: a path the agent may not write on that machine is neither uploaded nor written by a pull, and
-    the repo keeps its copy there. A notes folder the agent may not write is not synced on that machine.
-  - Before an idle stop, the Box asks the cloud machine to push its notes and waits for its confirmation (asking again
-    each minute, up to 5 times); if it never confirms, the machine is stopped and the agent tells the user notes may be
-    lost. A failed sync is retried after 30 s, backing off to 5 minutes.
+    the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
+  - Before an idle stop, the Box asks the cloud machine to push its workspace and waits for its confirmation
+    (asking again each minute, up to 5 times); if it never confirms, the machine is stopped and the agent tells the user
+    changes to the workspace may be lost. A failed sync is retried after 30 s, backing off to 5 minutes.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)
@@ -183,7 +185,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 ## Answered
 
-1. Idle stop after 5 minutes, once the cloud machine's notes are pushed.
+1. Idle stop after 5 minutes, once the cloud machine's workspace is pushed.
 2. Instance type `standard-1` (1/2 vCPU, 4 GiB, 8 GB disk). It started as `lite` (1/16 vCPU, 256 MiB), which ran out of
    memory during `npm ci` of pi-term itself. Billing is per 10ms while running.
 3. GitHub access is a GitHub App, not a PAT: its own bot identity, hour-long tokens, repos chosen at install. No

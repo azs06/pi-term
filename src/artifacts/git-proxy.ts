@@ -1,3 +1,4 @@
+import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 import { NOTES_REPO, REPO_NAME } from "./names.ts";
 
 /**
@@ -47,7 +48,7 @@ type TokenMinter = {
 
 /** The repo's remote and a token for one request, minted by the binding. The AgentDO checks the runner before this. */
 export async function lendArtifactsRemote(artifacts: TokenMinter, repo: string, scope: "read" | "write"): Promise<LentRemote> {
-	if (repo === NOTES_REPO) return { error: `${NOTES_REPO} syncs on its own (~/notes); the agent's git does not reach it`, status: 403 };
+	if (repo === NOTES_REPO) return { error: `${NOTES_REPO} syncs on its own (~/${WORKSPACE_FOLDER}); the agent's git does not reach it`, status: 403 };
 	try {
 		const handle = await artifacts.get(repo);
 		try {

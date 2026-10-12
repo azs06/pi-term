@@ -1,5 +1,6 @@
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 import { NOTES_REPO, REPO_NAME } from "./names.ts";
 
 export { NOTES_REPO, REPO_NAME };
@@ -82,7 +83,7 @@ export function artifactsExtension(artifacts: ArtifactsBinding, { writes, approv
 				? `Files get in with plain git on a machine: git clone ${cloneUrl("<name>")}, commit, then git push as its own command, which waits for the user's approval like any push (a push from inside a script is refused).`
 				: `Clone with git clone ${cloneUrl("<name>")} to work on a machine; pushing needs approvals, which are off here, so a push is refused.`,
 			"The machine adds the credential on the way; there is no token to handle. If git cannot resolve artifacts.pi-term, that machine's runner predates this and needs updating.",
-			`${NOTES_REPO} is the user's synced notes: read it here, but work in ~/notes instead of cloning it.`,
+			`${NOTES_REPO} is the user's synced workspace: read it here, but work in ~/${WORKSPACE_FOLDER} instead of cloning it.`,
 		]
 			.filter(Boolean)
 			.join(" "),
@@ -106,7 +107,7 @@ export function artifactsExtension(artifacts: ArtifactsBinding, { writes, approv
 			const name = args.name;
 			if (!REPO_NAME.test(name)) return text(`"${name}" is not a repo name: use letters, digits, dots, hyphens, underscores (at most 64).`, true);
 			if (action === "create" || action === "delete") {
-				if (name === NOTES_REPO) return text(`${NOTES_REPO} is the user's synced notes; it is not the agent's to ${action}. Pick another name.`, true);
+				if (name === NOTES_REPO) return text(`${NOTES_REPO} is the user's synced workspace; it is not the agent's to ${action}. Pick another name.`, true);
 				try {
 					if (action === "delete") {
 						const deleted = await artifacts.delete(name);

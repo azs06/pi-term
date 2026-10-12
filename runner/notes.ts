@@ -105,7 +105,7 @@ export class NotesSync {
 		await this.sync("remote");
 		let error = this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
-		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "notes changed during the sync";
+		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }) });
 	}
 
@@ -134,9 +134,9 @@ export class NotesSync {
 					this.behind = !report.ok;
 					this.lastError = report.error;
 					this.send(report);
-					if (!report.ok) this.log(`notes sync failed: ${report.error}`);
-					else if (report.skipped?.length) this.log(`notes sync: left out ${report.skipped.join("; ")}`);
-					else if (report.conflicts.length > 0) this.log(`notes sync: conflicts in ${report.conflicts.join(", ")}`);
+					if (!report.ok) this.log(`workspace sync failed: ${report.error}`);
+					else if (report.skipped?.length) this.log(`workspace sync: left out ${report.skipped.join("; ")}`);
+					else if (report.conflicts.length > 0) this.log(`workspace sync: conflicts in ${report.conflicts.join(", ")}`);
 					this.retryLater(!report.ok);
 				}
 				next = this.again;
@@ -175,12 +175,12 @@ export class NotesSync {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
 		try {
 			const blocked = this.access.check(this.dir, "write");
-			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `notes are not synced on this machine: ${blocked}` }) : undefined;
+			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
 			const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
 			const excluded = [...this.excluded(), ...scan.excludes];
 			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !(await this.media?.changed(scan))) return undefined;
 			const credentials = await this.credentialsNow();
-			if (credentials === undefined) return report({ ok: false, error: "no notes credentials from the agent" });
+			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
 			mkdirSync(this.dir, { recursive: true });
 			if (!existsSync(this.gitDir)) {
@@ -218,7 +218,7 @@ export class NotesSync {
 					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
 					const [tree, ...conflicted] = out.split("\n").filter(Boolean);
 					conflicts = [...new Set(conflicted)];
-					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge notes"])).trim();
+					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				await this.checkout(git, localHead, target);
 			}
@@ -405,7 +405,7 @@ export class NotesSync {
 	}
 }
 
-/** A plain message like the user's own: "Add groceries.md", "Update 3 notes". */
+/** A plain message like the user's own: "Add groceries.md", "Update 3 files". */
 export function commitMessage(nameStatus: string): string {
 	const changes = nameStatus.split("\n").map((line) => line.split("\t"));
 	if (changes.length === 1) {
@@ -413,7 +413,7 @@ export function commitMessage(nameStatus: string): string {
 		const verb = status.startsWith("A") ? "Add" : status.startsWith("D") ? "Delete" : "Update";
 		return `${verb} ${basename(path)}`;
 	}
-	return `Update ${changes.length} notes`;
+	return `Update ${changes.length} files`;
 }
 
 function redact(text: string, token: string): string {

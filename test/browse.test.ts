@@ -9,16 +9,16 @@ const hello: RunnerHello = {
 	platform: "darwin",
 	home: "/Users/me",
 	version: "t",
-	access: { folders: [{ path: "/Users/me/code", access: "read" }, { path: "/Users/me/notes", access: "read-write", note: "your notes" }] },
+	access: { folders: [{ path: "/Users/me/code", access: "read" }, { path: "/Users/me/workspace", access: "read-write", note: "your workspace" }] },
 };
 
 const files: Record<string, { kind: "file" | "directory"; text?: string; size?: number }> = {
-	"/Users/me/notes": { kind: "directory" },
-	"/Users/me/notes/inbox.md": { kind: "file", text: "- milk" },
-	"/Users/me/notes/.git": { kind: "directory" },
-	"/Users/me/notes/journal": { kind: "directory" },
-	"/Users/me/notes/big.log": { kind: "file", size: MAX_TEXT_BYTES + 1 },
-	"/Users/me/notes/pic.bin": { kind: "file", text: "a\u0000b" },
+	"/Users/me/workspace": { kind: "directory" },
+	"/Users/me/workspace/inbox.md": { kind: "file", text: "- milk" },
+	"/Users/me/workspace/.git": { kind: "directory" },
+	"/Users/me/workspace/journal": { kind: "directory" },
+	"/Users/me/workspace/big.log": { kind: "file", size: MAX_TEXT_BYTES + 1 },
+	"/Users/me/workspace/pic.bin": { kind: "file", text: "a\u0000b" },
 };
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const env = {
@@ -28,17 +28,17 @@ const env = {
 	readTextFile: async (path: string) => ok(files[path].text ?? ""),
 } as never;
 
-it("starts at the agent's folders, notes first", async () => {
-	expect(await browse(env, hello, "mac", null, false)).toEqual({ machine: "mac", roots: [{ path: "/Users/me/notes", access: "read-write", note: "your notes" }, { path: "/Users/me/code", access: "read" }] });
+it("starts at the agent's folders, the workspace first", async () => {
+	expect(await browse(env, hello, "mac", null, false)).toEqual({ machine: "mac", roots: [{ path: "/Users/me/workspace", access: "read-write", note: "your workspace" }, { path: "/Users/me/code", access: "read" }] });
 	await expect(browse(undefined, undefined, "mac", null, false)).rejects.toBeInstanceOf(BrowseError);
 });
 
 it("lists folders first and hides dotfiles; reads text files only, within the size limit", async () => {
-	const listed = (await browse(env, hello, "mac", "~/notes", false)) as unknown as { entries: { name: string }[] };
+	const listed = (await browse(env, hello, "mac", "~/workspace", false)) as unknown as { entries: { name: string }[] };
 	expect(listed.entries.map((e) => e.name)).toEqual(["journal", "big.log", "inbox.md", "pic.bin"]);
-	expect(await browse(env, hello, "mac", "~/notes/inbox.md", true)).toEqual({ path: "/Users/me/notes/inbox.md", text: "- milk", size: 6 });
-	await expect(browse(env, hello, "mac", "~/notes/big.log", true)).rejects.toMatchObject({ status: 413 });
-	await expect(browse(env, hello, "mac", "~/notes/pic.bin", true)).rejects.toMatchObject({ status: 415 });
-	await expect(browse(env, hello, "mac", "~/notes/missing.md", true)).rejects.toMatchObject({ status: 404 });
+	expect(await browse(env, hello, "mac", "~/workspace/inbox.md", true)).toEqual({ path: "/Users/me/workspace/inbox.md", text: "- milk", size: 6 });
+	await expect(browse(env, hello, "mac", "~/workspace/big.log", true)).rejects.toMatchObject({ status: 413 });
+	await expect(browse(env, hello, "mac", "~/workspace/pic.bin", true)).rejects.toMatchObject({ status: 415 });
+	await expect(browse(env, hello, "mac", "~/workspace/missing.md", true)).rejects.toMatchObject({ status: 404 });
 	await expect(browse(env, hello, "mac", "relative/path", false)).rejects.toMatchObject({ status: 400 });
 });

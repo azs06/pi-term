@@ -86,7 +86,10 @@ export type NotesFrame = {
 
 export type NotesRequest = { readonly type: "notes-request" };
 
-/** Where the user's standing instructions live, relative to the notes folder (so they are synced to every machine). */
+/** The workspace: the folder synced with every machine, relative to the home folder. */
+export const WORKSPACE_FOLDER = "workspace";
+
+/** Where the user's standing instructions live, relative to the workspace folder (so they are synced to every machine). */
 export const INSTRUCTIONS_FILE = "pi-term/USER.md";
 
 /** Instructions beyond this many characters are cut: they go into every request. */
@@ -98,12 +101,12 @@ export const MAX_INSTRUCTIONS_CHARS = 16_000;
  */
 export type InstructionsFrame = { readonly type: "instructions"; readonly text: string; readonly mtime: number };
 
-/** Where the user's skills live, relative to the notes folder: one folder per skill, each with a SKILL.md. */
+/** Where the user's skills live, relative to the workspace folder: one folder per skill, each with a SKILL.md. */
 export const SKILLS_DIR = "pi-term/skills";
 export const MAX_SKILLS = 50;
 export const MAX_SKILL_DESCRIPTION = 300;
 
-/** One skill as listed in the prompt; the agent reads `file` (relative to the notes folder) when it needs the rest. */
+/** One skill as listed in the prompt; the agent reads `file` (relative to the workspace folder) when it needs the rest. */
 export type SkillSummary = { readonly name: string; readonly description: string; readonly file: string };
 
 /** The skills found on a machine, sent after the hello and whenever the skills folder changes. */

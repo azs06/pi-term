@@ -11,6 +11,7 @@ import {
 	section,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { INSTRUCTIONS_FILE, WORKSPACE_FOLDER } from "../runner/protocol.ts";
 import type { Memory } from "./memory.ts";
 import { DATE_DESCRIPTION, MASTER, VIEW_DOC, ZOOM_DESCRIPTION } from "./prompts.ts";
 
@@ -127,7 +128,7 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 	const forgetTool = defineTool({
 		name: "forget",
 		description:
-			"Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (notes, the standing instructions in ~/notes/pi-term/USER.md, shared files) are separate: change those with your file tools if the user wants.",
+			`Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (the workspace, the standing instructions in ~/${WORKSPACE_FOLDER}/${INSTRUCTIONS_FILE}, shared files) are separate: change those with your file tools if the user wants.`,
 		parameters: ForgetParameters,
 		async execute(args, api) {
 			if (!isRoot(api.conversationId) || propose === undefined) return { content: [{ type: "text", text: "Forgetting is only available in the main chat." }], isError: true };

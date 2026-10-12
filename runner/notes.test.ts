@@ -429,5 +429,5 @@ it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");
 	expect(commitMessage("D\told.md")).toBe("Delete old.md");
-	expect(commitMessage("A\ta.md\nM\tb.md")).toBe("Update 2 notes");
+	expect(commitMessage("A\ta.md\nM\tb.md")).toBe("Update 2 files");
 });

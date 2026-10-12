@@ -5,7 +5,7 @@
  *   ln -s ~/code/temp/pi-term/extensions/pi/pi-term.ts ~/.pi/agent/extensions/pi-term.ts
  *
  *   /pt send <message>   ask the always-on agent something (its answer arrives in the app, on push, or Telegram)
- *   /pt note <text>      save a quick note to notes/inbox.md (no model call)
+ *   /pt note <text>      save a quick note to workspace/inbox.md (no model call)
  *   /pt handoff [goal]   summarize this session (you edit it first) and hand it to the always-on agent to carry on,
  *                        e.g. from your phone; it lands in pi-term's memory either way
  *   /pt pull [n]         bring the always-on agent's recent memory (its last n summary lines) into this session
@@ -96,7 +96,7 @@ export default function (pi: ExtensionAPI) {
 				}
 				if (sub === "note" && text) {
 					const saved = await call("/capture", { text });
-					return ctx.ui.notify(saved.written ? "Saved to notes/inbox.md." : "Noted; it goes into notes/inbox.md when the Mac syncs.", "info");
+					return ctx.ui.notify(saved.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when the Mac syncs.", "info");
 				}
 				if (sub === "handoff") {
 					ctx.ui.notify("Writing the handoff note…", "info");

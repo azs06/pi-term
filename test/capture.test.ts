@@ -17,7 +17,7 @@ it("writes one inbox line per capture, later lines indented", () => {
 	expect(inboxLine("Buy milk", at, "Asia/Dhaka")).toBe("- 2026-10-10 09:15 Buy milk\n");
 	expect(inboxLine("Idea:\nship push\nthen reminders\n", at, "UTC")).toBe("- 2026-10-10 03:15 Idea:\n  ship push\n  then reminders\n");
 	const entry = { kind: CAPTURE_KIND, data: { captureId: "c", text: "Buy milk", at } } as never;
-	expect(entryToMessages(entry)).toEqual([{ kind: "user", text: "(quick note the user saved to notes/inbox.md; not a request) Buy milk" }]);
+	expect(entryToMessages(entry)).toEqual([{ kind: "user", text: "(quick note the user saved to workspace/inbox.md; not a request) Buy milk" }]);
 });
 
 describe("quick capture", () => {
@@ -72,7 +72,7 @@ describe("quick capture", () => {
 		// The fake Mac records the append when the call arrives, before the agent has its answer and empties the queue.
 		for (let i = 0; i < 250 && (appended.length === 0 || (await queued(stub)).length > 0); i++) await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(appended).toHaveLength(1);
-		expect(appended[0].path).toBe("/Users/test/notes/inbox.md");
+		expect(appended[0].path).toBe("/Users/test/workspace/inbox.md");
 		expect(appended[0].content).toMatch(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} Buy milk\n$/);
 		expect(await queued(stub)).toEqual([]);
 

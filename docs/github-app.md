@@ -70,7 +70,7 @@ npx wrangler secret put GITHUB_APP_CLIENT_ID     # paste the Client ID at the pr
 rm ~/Downloads/pi-term-*.private-key.pem ~/Downloads/pi-term-app.pem
 ```
 
-Don't put the key in a chat, the repo, or `~/notes`. Check that both secrets are there (this lists names only, never
+Don't put the key in a chat, the repo, or `~/workspace`. Check that both secrets are there (this lists names only, never
 values):
 
 ```sh

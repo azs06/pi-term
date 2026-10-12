@@ -18,18 +18,18 @@ mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
 # The folders the agent may use; everything else is denied. Written once, never overwritten.
 ACCESS="$HOME/.config/pi-term/access.jsonc"
 if [ ! -e "$ACCESS" ]; then
-	mkdir -p "$HOME/notes"
+	mkdir -p "$HOME/workspace"
 	cat > "$ACCESS" <<ACCESS
 {
   // Folders the agent may use: "read" or "read-write". Everything else is denied. Edits apply to the next tool call.
   // "note" (optional) tells the agent what a folder is, e.g. "note": "your own source code".
   "folders": [
-    { "path": "~/notes", "access": "read-write" }
+    { "path": "~/workspace", "access": "read-write" }
   ]
 }
 ACCESS
 	chmod 600 "$ACCESS"
-	echo "wrote $ACCESS (grants ~/notes only; edit it to grant more)"
+	echo "wrote $ACCESS (grants ~/workspace only; edit it to grant more)"
 fi
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -309,7 +309,7 @@ export class MediaSync {
 			if (rel !== undefined && isVideo(rel)) present.add(rel);
 			const sides = file.text === undefined ? [] : parsePointers(file.text);
 			if (!usable) {
-				problems.push(`${shown}: not a pointer to a video in the notes folder`);
+				problems.push(`${shown}: not a pointer to a video in the workspace`);
 			} else if (file.text !== undefined && file.text.includes("<<<<<<<") && sides.length > 0) {
 				conflicted.set(rel, sides);
 			} else if (file.text !== undefined && sides.length === 1 && !file.text.includes("<<<<<<<")) {

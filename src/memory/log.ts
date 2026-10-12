@@ -1,8 +1,9 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
-import { CAPTURE_KIND, type CaptureData } from "../capture.ts";
+import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
 import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
+import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 
 /**
  * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
@@ -45,7 +46,7 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	}
 	if (entry.kind === CAPTURE_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<CaptureData>;
-		return typeof text === "string" && text.trim() ? [{ kind: "user", text: `(quick note the user saved to notes/inbox.md; not a request) ${text.trim()}` }] : [];
+		return typeof text === "string" && text.trim() ? [{ kind: "user", text: `(quick note the user saved to ${WORKSPACE_FOLDER}/${INBOX_FILE}; not a request) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === GITHUB_EVENT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<GitHubEventData>;
