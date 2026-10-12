@@ -1826,23 +1826,39 @@ function renderBell(on) {
 	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
 }
 
+function bellNotice(level, text) {
+	state.notices.push({ level, text, at: Date.now() });
+	render();
+}
+
 els.notify.addEventListener("click", async () => {
+	// Safari shows the permission prompt only inside the tap itself, so ask before anything is awaited: asked after the
+	// subscription lookup, it was refused without a prompt and the bell did nothing.
+	const permission = Notification.permission === "default" ? Notification.requestPermission() : Promise.resolve(Notification.permission);
 	els.notify.disabled = true;
 	try {
 		const current = await pushRegistration.pushManager.getSubscription();
 		if (current) {
 			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
 			await current.unsubscribe();
+			bellNotice("info", "Notifications off on this device.");
 			return renderBell(false);
 		}
-		if ((await Notification.requestPermission()) !== "granted") return renderBell(false);
+		const answer = await permission;
+		if (answer !== "granted") {
+			bellNotice("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
+			return renderBell(false);
+		}
 		const response = await fetch("/push", { headers: authHeaders() });
+		if (!response.ok) throw new Error(`/push: ${response.status}`);
 		const { publicKey } = await response.json();
 		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
 		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
+		bellNotice("info", "Notifications on: you'll get one when your agent has news.");
 		renderBell(true);
 	} catch (error) {
 		console.warn("notifications:", error);
+		bellNotice("error", `Could not change notifications: ${error.message ?? error}`);
 		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
 	} finally {
 		els.notify.disabled = false;
