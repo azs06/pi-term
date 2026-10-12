@@ -89,17 +89,19 @@ To let the agent run coding-agent CLIs (pi, codex, claude) for reviews and deleg
 
 ```jsonc
 {
-  "toolPaths": ["~/.local/share/claude"],                                    // claude's binary (~/.local/bin/claude links here)
-  "toolWritePaths": ["~/.pi", "~/.codex", "~/.claude", "~/.claude.json"],    // read-write for commands, not the file tools
-  "unprotect": ["~/.pi"],                                                    // lift a built-in protection (never ~/.config/pi-term)
-  "keychain": true                                                           // claude's sign-in lives in the keychain
+  "toolPaths": ["~/.local/share/claude"],                                       // claude's binary (~/.local/bin/claude links here)
+  "toolWritePaths": ["~/.pi-agent", "~/.codex", "~/.claude", "~/.claude.json"], // read-write for commands, not the file tools
+  "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },                         // the agent's pi gets its own home
+  "keychain": true                                                              // claude's sign-in lives in the keychain
 }
 ```
+
+The agent's pi cannot use `~/.pi`: the runner relays models from there, and pi's config can name commands to run, so a command that could write it would run as the runner. Sign in to the agent's pi once with `PI_CODING_AGENT_DIR=~/.pi-agent pi` and `/login`. Use a separate login rather than copying `~/.pi/agent/auth.json`, since a subscription's refresh token works only once and the two copies would sign each other out.
 
 - File tools resolve the real path (following symlinks) and refuse anything outside the grants with `permission_denied`. The operations themselves then run in a helper process under the same sandbox as `bash` (`runner/file-helper.ts`), so a symlink swapped in after the check still cannot reach a protected file.
 - `bash` runs under the macOS sandbox (`sandbox-exec`) with a profile generated from the same file (`~/.config/pi-term/sandbox/shell.sb`). Reads are denied by default: commands can read granted folders, tool paths (nvm, cargo, `~/.gitconfig`, …), the temp folders, and the system folders programs need (`/usr`, `/bin`, `/System`, `/etc`, Homebrew, the developer tools); nothing else, such as `/Library/Application Support` or `/opt`. Add others to `toolPaths`. Commands can write only in read-write grants and the temp folders, and cannot move or delete a folder that holds a `deny` path. AppleScript, `open`, `launchctl`, `security`, and the keychain service are blocked (`"keychain": true` unblocks `security`, the keychain service, and `~/Library/Keychains`), and credential-like environment variables are removed.
 - File tools also refuse to move or delete a folder holding a protected path, and temp file names must be plain names.
-- Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`. `unprotect` lifts one of these by name (never `~/.config/pi-term`), and `"keychain": true` lifts the keychains.
+- Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`. `toolWritePaths` may not name any of them; `"keychain": true` opens the keychains to commands, never to the file tools.
 - A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
 - Notes sync follows these rules too: a protected path inside `~/notes` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a notes folder the agent may not write is not synced on that machine.
 - Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login (with `"keychain": true` it can, as can anything else saved there); GitHub goes through the pi-term App instead (pi/ branches only).

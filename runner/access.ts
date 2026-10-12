@@ -19,9 +19,13 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
  *     "toolPaths": ["~/.deno"],         // extra read-only paths commands need (toolchains); added to the defaults
  *     "toolWritePaths": ["~/.codex"],   // paths commands may read and write (agent CLIs' state); not the file methods
- *     "unprotect": ["~/.pi"],           // built-in protected paths to open again, so a tool path can name them
+ *     "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },  // variables for every command (~/ expanded)
  *     "keychain": true                  // commands may use the login keychain (claude's sign-in, git's saved logins)
  *   }
+ *
+ * Protected paths stay protected: the runner itself trusts what is in them (it relays models from ~/.pi, whose config
+ * can name commands to run), so a command able to write there could act as the runner. The agent's own pi gets its own
+ * folder through `shellEnv` instead.
  *
  * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
  * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS.
@@ -41,8 +45,13 @@ export type AccessPolicy = {
 	readonly toolPaths: readonly string[];
 	/** Read-write paths shell commands need (agent CLIs' sessions and sign-ins), canonical. Not open to the file methods. */
 	readonly toolWritePaths: readonly string[];
-	/** Commands may reach the login keychain: its files, the keychain service, and the `security` CLI. */
-	readonly keychain: boolean;
+	/**
+	 * The keychain folder commands may read, canonical, when the config opens the keychain to them (with the keychain
+	 * service and the `security` CLI). It stays in `deny`, so the file methods never reach it.
+	 */
+	readonly keychain?: string;
+	/** Variables set for every command, after the runner's own. */
+	readonly shellEnv: Readonly<Record<string, string>>;
 	/** Read-write scratch every process shares (the temp dirs), canonical. */
 	readonly scratch: readonly string[];
 	/** How commands are confined: the macOS sandbox, or (on Linux, in a container) nothing beyond a separate user. */
@@ -163,7 +172,7 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
 		toolPaths: [],
 		toolWritePaths: [],
-		keychain: false,
+		shellEnv: {},
 		scratch: [],
 		shell: "sandbox",
 		summary: { folders: [], error },
@@ -178,7 +187,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		deny?: unknown;
 		toolPaths?: unknown;
 		toolWritePaths?: unknown;
-		unprotect?: unknown;
+		shellEnv?: unknown;
 		keychain?: unknown;
 		shell?: unknown;
 		shellUser?: unknown;
@@ -210,20 +219,22 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			if (!expanded.startsWith("/")) throw new Error(`path "${path}" must be absolute or start with ~/`);
 			return canonical(expanded);
 		};
-		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
-		const keychain = config.keychain === true;
-		const builtIn = builtInDeny(stateDir).map(absolute);
-		const unprotect = strings(config.unprotect, "unprotect").map((path) => {
+		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
+		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute);
+		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
 			const real = absolute(path);
-			if (real === absolute(stateDir)) throw new Error(`"unprotect": ${path} holds the runner's own credentials and stays protected`);
-			if (real === absolute(KEYCHAINS)) throw new Error(`"unprotect": use "keychain": true for ${path}`);
-			if (!builtIn.includes(real)) throw new Error(`"unprotect": ${path} is not one of the built-in protected paths`);
+			const inside = deny.find((denied) => within(real, denied));
+			if (inside !== undefined) throw new Error(`"toolWritePaths": ${path} is protected (${inside}); commands may not write there`);
 			return real;
 		});
-		if (keychain) unprotect.push(absolute(KEYCHAINS));
-		const deny = [...builtIn.filter((path) => !unprotect.includes(path)), ...strings(config.deny, "deny").map(absolute)];
-		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths"), ...(keychain ? [KEYCHAINS] : [])].map(absolute);
-		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map(absolute);
+		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
+		const keychains = absolute(KEYCHAINS);
+		if (config.keychain === true && within(absolute(stateDir), keychains)) throw new Error(`"keychain": ${KEYCHAINS} holds the runner's own state`);
+		const shellEnv = config.shellEnv ?? {};
+		if (typeof shellEnv !== "object" || shellEnv === null || Array.isArray(shellEnv)) throw new Error(`"shellEnv" must be an object`);
+		for (const [name, value] of Object.entries(shellEnv)) {
+			if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof value !== "string") throw new Error(`"shellEnv": ${name} must be a variable name with a text value`);
+		}
 		if (config.shell !== undefined && config.shell !== "sandbox" && config.shell !== "container") {
 			throw new Error(`"shell" must be "sandbox" or "container"`);
 		}
@@ -235,7 +246,8 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			deny,
 			toolPaths,
 			toolWritePaths,
-			keychain,
+			keychain: config.keychain === true ? keychains : undefined,
+			shellEnv: Object.fromEntries(Object.entries(shellEnv as Record<string, string>).map(([name, value]) => [name, expandHome(value)])),
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
@@ -284,9 +296,19 @@ const sb = (path: string) => JSON.stringify(path);
  * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
  * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords. `keychain` lifts the
  * keychain rules (claude keeps its sign-in there, and reads it with the CLI).
+ *
+ * The file helper's profile leaves out what only commands get (`toolWritePaths`, the keychain): the helper serves the
+ * file methods, which may use the grants and nothing more, even when a path is swapped after the runner's check.
  */
 export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly string[] = []): string {
-	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.toolWritePaths, ...policy.scratch, ...extraReads];
+	const readable = [
+		...policy.grants.map((grant) => grant.path),
+		...policy.toolPaths,
+		...policy.toolWritePaths,
+		...(policy.keychain !== undefined ? [policy.keychain] : []),
+		...policy.scratch,
+		...extraReads,
+	];
 	const ancestors = new Set<string>(SYSTEM_LINKS);
 	for (const path of [...readable, ...SYSTEM_READ]) {
 		for (let dir = dirname(path); ; dir = dirname(dir)) {
@@ -321,7 +343,8 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
 	];
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
-	if (policy.deny.length > 0) lines.push(`(deny file-read* file-write* ${policy.deny.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
+	const denied = policy.deny.filter((path) => path !== policy.keychain);
+	if (denied.length > 0) lines.push(`(deny file-read* file-write* ${denied.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	return `${lines.join("\n")}\n`;
 }
 
@@ -428,9 +451,11 @@ export class AccessControl {
 		renameSync(temp, this.profilePath);
 		// node itself, and the runner code and packages the helper loads.
 		const runtime = [dirname(dirname(process.execPath)), ...["runner", "src", "node_modules", "package.json"].map((part) => join(RUNNER_ROOT, part))];
-		writeFileSync(temp, seatbeltProfile(policy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
+		const helperPolicy = { ...policy, toolWritePaths: [], keychain: undefined };
+		writeFileSync(temp, seatbeltProfile(helperPolicy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
 		renameSync(temp, this.helperProfilePath);
-		const quoted = `'${this.profilePath.replaceAll("'", `'\\''`)}'`;
+		const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+		const quoted = quote(this.profilePath);
 		const user = policy.shellUser;
 		const command =
 			policy.shell === "container" && process.platform !== "darwin"
@@ -438,7 +463,8 @@ export class AccessControl {
 					? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"`
 					: `exec /bin/bash "$@"`
 				: `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
-		writeFileSync(this.shellPath, `#!/bin/sh\n${command}\n`, { mode: 0o700 });
+		const exports = Object.entries(policy.shellEnv).map(([name, value]) => `export ${name}=${quote(value)}\n`);
+		writeFileSync(this.shellPath, `#!/bin/sh\n${exports.join("")}${command}\n`, { mode: 0o700 });
 		chmodSync(this.shellPath, 0o700);
 	}
 }
