@@ -344,6 +344,18 @@ it("reports a pointer the agent broke, and syncs everything else", async () => {
 	expect(mac.exists("notes.md")).toBe(false);
 });
 
+it("restores a missing folder from the repo instead of deleting every file", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	mac.write("clip.mp4", "video\n");
+	await mac.sync();
+	rmSync(mac.dir, { recursive: true, force: true });
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: false });
+	expect(tree()).toEqual([".media/clip.mp4.json", "a.md"]);
+	expect(mac.read("a.md")).toBe("a\n");
+	expect(mac.read("clip.mp4")).toBe("video\n");
+});
+
 it("reports a failure instead of throwing", async () => {
 	const mac = machine("mac");
 	execFileSync("rm", ["-rf", remote]);

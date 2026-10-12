@@ -182,12 +182,20 @@ export class NotesSync {
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
+			const missing = !existsSync(this.dir);
 			mkdirSync(this.dir, { recursive: true });
 			if (!existsSync(this.gitDir)) {
 				await git(["init", "--quiet", "--initial-branch=main"]);
 				await git(["remote", "add", "origin", credentials.remote]);
 			} else {
 				await git(["remote", "set-url", "origin", credentials.remote]);
+				// The folder is gone (moved, or not made yet on a new path) while the repo has notes: bring them back
+				// rather than commit every one as deleted, and let the videos download again.
+				if (missing && (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "") {
+					this.log(`workspace sync: ${this.dir} was missing; restoring it from the repo`);
+					await git(["checkout", "--quiet", "HEAD", "--", ".", ...this.excluded()]);
+					this.media?.forget();
+				}
 			}
 
 			// Videos go to R2 first, so their pointers are in this commit.

@@ -323,6 +323,11 @@ export class MediaSync {
 		return { valid, conflicted, present, unusable, problems };
 	}
 
+	/** Forget what was in step: every pointed-to video is then fetched again, and none counts as deleted here. */
+	forget(): void {
+		this.save({});
+	}
+
 	/** Gone for sure: absent, in a folder that could be read, at a path the agent may write. */
 	private missing(rel: string): boolean {
 		const absolute = join(this.dir, rel);
