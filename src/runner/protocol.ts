@@ -119,6 +119,8 @@ export type NotesReport = {
 	readonly pushed: boolean;
 	/** Notes left with conflict markers by a merge. */
 	readonly conflicts: readonly string[];
+	/** Files left out of the repo, with why: package caches, files too large, videos not yet stored in R2. */
+	readonly skipped?: readonly string[];
 	readonly error?: string;
 };
 

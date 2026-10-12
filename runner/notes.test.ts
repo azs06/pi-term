@@ -1,21 +1,26 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
+import { downloadFile, hashFile } from "./media-files.ts";
+import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
 import { commitMessage, NotesSync } from "./notes.ts";
 
 let root: string;
 let remote: string;
+/** The fake R2 behind every machine's media: blobs by SHA-256. */
+let r2: Map<string, Buffer>;
 
 const author = { name: "Test User", email: "test@example.com" };
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "pi-term-notes-"));
 	remote = join(root, "remote.git");
+	r2 = new Map();
 	execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
 });
 
@@ -24,7 +29,54 @@ afterEach(async () => {
 });
 
 /** One machine: its notes folder (granted read-write, minus `deny`), its protected git dir, and the reports it sent. */
-function machine(name: string, deny: string[] = [], readOnly = false) {
+/**
+ * The Worker's media API and the confined helper's file operations, faked over `r2`: an upload copies the file into
+ * it, and a download is a `data:` URL, fetched and checked by the real downloadFile.
+ */
+function fakeMedia(): { remote: MediaRemote; files: MediaFiles } {
+	const uploads = new Map<string, string>();
+	let next = 1;
+	const remote: MediaRemote = {
+		put: async (sha256) => {
+			if (r2.has(sha256)) return { exists: true };
+			const token = `t${next++}`;
+			uploads.set(token, sha256);
+			return { token, url: `fake://${token}`, partSize: 1 << 30 };
+		},
+		finish: async (token, sha256) => {
+			if (uploads.get(token) !== sha256 || !r2.has(sha256)) throw new Error("nothing arrived");
+		},
+		get: async (sha256) => {
+			const blob = r2.get(sha256);
+			if (blob === undefined) throw new Error(`no media ${sha256}`);
+			return { url: `data:application/octet-stream;base64,${blob.toString("base64")}`, size: blob.length };
+		},
+	};
+	const files: MediaFiles = {
+		hash: async (path) => {
+			const result = await hashFile(path);
+			if (!result.ok) throw result.error;
+			return result.value;
+		},
+		upload: async (path, url) => {
+			const bytes = readFileSync(path);
+			r2.set(uploads.get(url.slice("fake://".length))!, bytes);
+			return { size: bytes.length, parts: 1 };
+		},
+		download: async (url, path, expected) => {
+			const result = await downloadFile(url, path, expected);
+			if (!result.ok) throw result.error;
+		},
+		write: async (path, text) => {
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, text);
+		},
+		remove: async (path) => rmSync(path, { force: true }),
+	};
+	return { remote, files };
+}
+
+function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true) {
 	const reports: NotesReport[] = [];
 	const flushed: NotesFlushed[] = [];
 	const dir = join(root, name, "notes");
@@ -35,10 +87,12 @@ function machine(name: string, deny: string[] = [], readOnly = false) {
 	const control = new AccessControl(config, state);
 	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
 	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
+	const { remote: mediaRemote, files } = fakeMedia();
+	const media = withMedia ? new MediaSync(dir, join(state, "notes-media.json"), files, mediaRemote, (path, mode) => access.check(path, mode)) : undefined;
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
-	}, () => {});
+	}, () => {}, media);
 	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
@@ -55,6 +109,7 @@ function machine(name: string, deny: string[] = [], readOnly = false) {
 			writeFileSync(join(dir, file), text);
 		},
 		exists: (file: string) => existsSync(join(dir, file)),
+		remove: (file: string) => rmSync(join(dir, file), { force: true }),
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -148,6 +203,79 @@ it("ignores the user's global git config, which the agent may be able to write, 
 		if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
 		else process.env.GIT_CONFIG_GLOBAL = saved;
 	}
+});
+
+it("keeps videos in R2 with a pointer in the repo, and brings them to the other machine", async () => {
+	const mac = machine("mac");
+	const video = Buffer.from("not really a video, but named like one\n");
+	mac.write("clips/talk.MP4", video.toString());
+	mac.write("talk.md", "notes on the talk\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual([".media/clips/talk.MP4.json", "talk.md"]); // no video in the repo
+	const pointer = JSON.parse(show(".media/clips/talk.MP4.json"));
+	expect(r2.get(pointer.sha256)?.equals(video)).toBe(true);
+
+	const cloud = machine("cloud");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(cloud.read("clips/talk.MP4")).toBe(video.toString());
+
+	// A video deleted on one machine is deleted on the other; R2 keeps the blob for the history.
+	cloud.remove("clips/talk.MP4");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual(["talk.md"]);
+	await mac.sync();
+	expect(mac.exists("clips/talk.MP4")).toBe(false);
+	expect(r2.has(pointer.sha256)).toBe(true);
+});
+
+it("moves a video the repo already tracks into R2, without deleting it on the other machine", async () => {
+	// The repo as it was before this rule: a video committed like a note.
+	const seed = join(root, "seed");
+	execFileSync("git", ["clone", "--quiet", remote, seed]);
+	writeFileSync(join(seed, "old.mov"), "old video\n");
+	execFileSync("git", ["-C", seed, "add", "old.mov"]);
+	execFileSync("git", ["-C", seed, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "--quiet", "-m", "seed"]);
+	execFileSync("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:main"]);
+
+	const mac = machine("mac");
+	const cloud = machine("cloud");
+	await mac.sync();
+	await cloud.sync();
+	expect(cloud.read("old.mov")).toBe("old video\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual([".media/old.mov.json"]);
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(cloud.read("old.mov")).toBe("old video\n");
+});
+
+it("leaves package caches and oversized files out of the repo, and reports them", async () => {
+	const mac = machine("mac");
+	mac.write("app/node_modules/pkg/index.js", "module.exports = 1;\n");
+	mac.write("app/.npmcache/blob", "cache\n");
+	mac.write("app/index.js", "console.log(1);\n");
+	mac.write("big.bin", "x".repeat(31 * 1024 * 1024));
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true, skipped: [expect.stringContaining("big.bin")] });
+	expect(tree()).toEqual(["app/index.js"]);
+});
+
+it("keeps videos out of the repo even where R2 cannot be reached, and says so", async () => {
+	const mac = machine("mac", [], false, false);
+	mac.write("clip.webm", "video\n");
+	mac.write("a.md", "a\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, skipped: [expect.stringContaining("clip.webm")] });
+	expect(tree()).toEqual(["a.md"]);
+});
+
+it("reports a pointer the agent broke, and syncs everything else", async () => {
+	const mac = machine("mac");
+	mac.write(".media/x.mp4.json", "{\"sha256\": \"../../etc\", \"size\": 1}\n");
+	mac.write(".media/notes.md.json", `{"sha256": "${"a".repeat(64)}", "size": 1}\n`);
+	mac.write("a.md", "a\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect([...(report?.skipped ?? [])].sort()).toEqual([expect.stringContaining("notes.md.json: not a pointer to a video"), expect.stringContaining("x.mp4.json: not a valid pointer")]);
+	expect(mac.exists("notes.md")).toBe(false);
 });
 
 it("reports a failure instead of throwing", async () => {

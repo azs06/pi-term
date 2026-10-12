@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
+import { isVideo, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -34,6 +35,9 @@ type Git = (args: string[], options?: { codes?: number[] }) => Promise<string>;
  * The sync follows the agent's access rules on this machine: a folder the agent may not write is skipped entirely, and
  * inside it, a protected path is neither uploaded nor written by a pull. The repo keeps whatever it already has there,
  * so another machine's copy is not deleted; the local files simply stay as they are.
+ *
+ * Videos never enter the repo: they go to R2, with a pointer in the repo (runner/media.ts). Package caches, build
+ * output, and other files too large for the repo are left out and reported.
  */
 export class NotesSync {
 	private credentials: Credentials | undefined;
@@ -56,13 +60,16 @@ export class NotesSync {
 	private readonly send: (frame: FromRunner) => void;
 	private readonly log: (message: string) => void;
 	private readonly access: NotesAccess;
+	/** Videos to and from R2; without it, videos are still kept out of the repo, and reported. */
+	private readonly media: MediaSync | undefined;
 
-	constructor(dir: string, gitDir: string, access: NotesAccess, send: (frame: FromRunner) => void, log: (message: string) => void) {
+	constructor(dir: string, gitDir: string, access: NotesAccess, send: (frame: FromRunner) => void, log: (message: string) => void, media?: MediaSync) {
 		this.dir = dir;
 		this.gitDir = gitDir;
 		this.access = access;
 		this.send = send;
 		this.log = log;
+		this.media = media;
 	}
 
 	/** While connected, also pull now and then. */
@@ -97,7 +104,8 @@ export class NotesSync {
 	private async flush(id: number): Promise<void> {
 		await this.sync("remote");
 		let error = this.behind ? (this.lastError ?? "the last sync failed") : undefined;
-		if (error === undefined && (await this.hasChanges(this.excluded()).catch(() => true))) error = "notes changed during the sync";
+		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
+		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "notes changed during the sync";
 		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }) });
 	}
 
@@ -127,6 +135,7 @@ export class NotesSync {
 					this.lastError = report.error;
 					this.send(report);
 					if (!report.ok) this.log(`notes sync failed: ${report.error}`);
+					else if (report.skipped?.length) this.log(`notes sync: left out ${report.skipped.join("; ")}`);
 					else if (report.conflicts.length > 0) this.log(`notes sync: conflicts in ${report.conflicts.join(", ")}`);
 					this.retryLater(!report.ok);
 				}
@@ -167,8 +176,9 @@ export class NotesSync {
 		try {
 			const blocked = this.access.check(this.dir, "write");
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `notes are not synced on this machine: ${blocked}` }) : undefined;
-			const excluded = this.excluded();
-			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded))) return undefined;
+			const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
+			const excluded = [...this.excluded(), ...scan.excludes];
+			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !this.media?.changed(scan)) return undefined;
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no notes credentials from the agent" });
 			const git = this.git(credentials);
@@ -180,8 +190,10 @@ export class NotesSync {
 				await git(["remote", "set-url", "origin", credentials.remote]);
 			}
 
+			// Videos go to R2 first, so their pointers are in this commit.
+			const skipped = [...scan.skipped, ...(await this.storeMedia(git, scan))];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
-			// keeps the repo's version).
+			// keeps the repo's version). So are videos and skipped files.
 			await git(["add", "--all", "--", ".", ...excluded]);
 			const staged = (await git(["diff", "--cached", "--name-status"])).trim();
 			if (staged) await git(["commit", "--quiet", "--message", commitMessage(staged)]);
@@ -201,23 +213,50 @@ export class NotesSync {
 				}
 				await this.checkout(git, localHead, target);
 			}
+			if (this.media !== undefined) skipped.push(...(await this.media.materialize()));
 
 			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			const pushed = head !== "" && head !== remoteHead;
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-			return report({ pushed, conflicts });
+			return report({ pushed, conflicts, ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
 	}
 
+	/** The protected paths inside the notes folder, absolute and canonical. */
+	private protectedRoots(): string[] {
+		const dir = canonical(this.dir);
+		return this.access.policy().deny.filter((root) => root !== dir && within(root, dir));
+	}
+
 	/** Pathspecs leaving out the protected paths inside the notes folder. */
 	private excluded(): string[] {
 		const dir = canonical(this.dir);
-		return this.access
-			.policy()
-			.deny.filter((root) => root !== dir && within(root, dir))
-			.map((root) => `:(top,literal,exclude)${relative(dir, root)}`);
+		return this.protectedRoots().map((root) => `:(top,literal,exclude)${relative(dir, root)}`);
+	}
+
+	/** Whether anything here is not yet in the repo or R2: changed notes, or changed videos. */
+	private async pendingChanges(): Promise<boolean> {
+		const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
+		return (await this.hasChanges([...this.excluded(), ...scan.excludes])) || (this.media?.changed(scan) ?? false);
+	}
+
+	/**
+	 * Store this machine's new and changed videos in R2 and write their pointers, then stop tracking any video the repo
+	 * still holds (from before this rule) once its pointer is there. Returns the problems, one per file.
+	 */
+	private async storeMedia(git: Git, scan: Scan): Promise<string[]> {
+		if (this.media === undefined) {
+			return [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`);
+		}
+		const problems = await this.media.prepare(scan);
+		const pointers = this.media.pointers();
+		const tracked = (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path));
+		for (let i = 0; i < tracked.length; i += 200) {
+			await git(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		}
+		return problems;
 	}
 
 	/** Exit code 1 means "no"; any other failure surfaces in the merge that follows. */
@@ -237,9 +276,12 @@ export class NotesSync {
 		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-status", base, to])).split("\0");
 		const update: string[] = [];
 		const removed: string[] = [];
+		// A video the repo stops tracking because it moved to R2 stays: its pointer is in the new commit.
+		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [status, path] = [fields[i], fields[i + 1]];
 			if (this.access.check(join(this.dir, path), "write") !== undefined) continue;
+			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
 			(status === "D" ? removed : update).push(path);
 		}
 		for (let i = 0; i < update.length; i += 200) await git(["checkout", "--quiet", to, "--", ...update.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);

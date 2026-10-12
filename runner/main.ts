@@ -23,6 +23,9 @@ import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
 import { SkillsWatch } from "./skills.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { confinedFiles } from "./confined-files.ts";
+import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RunnerServer, relayableModels, setShellEnv } from "./server.ts";
 
@@ -59,7 +62,15 @@ const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 /** Frames go to whichever connection is current. */
 let sendCurrent: (frame: FromRunner) => void = () => {};
 const notesDir = expandHome(process.env.PI_TERM_NOTES ?? "~/notes");
-const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log);
+// Videos in the notes go to R2, read and written by the confined file helper.
+const media = new MediaSync(
+	notesDir,
+	join(stateDir, "notes-media.json"),
+	helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT)),
+	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	(path, mode) => access.check(path, mode),
+);
+const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media);
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
 

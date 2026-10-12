@@ -108,6 +108,8 @@ export default {
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
 		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/")) return agent();
+		// Notes videos (src/notes/media.ts): requests carry the runner's credential, downloads a one-time token.
+		if (url.pathname === "/runner/media" || url.pathname.startsWith("/runner/media/")) return agent();
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
 		// runner's credential and lends the App's token, which stays here.
