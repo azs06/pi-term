@@ -46,10 +46,10 @@ const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
 ];
 
-/** Why a call needs the user's approval, or undefined when it doesn't. `readOnly` says which connector tools only read. */
+/** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
 export function outwardCall(
 	call: Pick<ToolCall, "name" | "arguments">,
-	readOnly: (server: string, tool: string) => boolean = () => false,
+	skipsApproval: (server: string, tool: string) => boolean = () => false,
 	/** The browser element the agent saw as number n (src/browser/): a link click needs no approval. */
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
 ): { what: string; detail: string } | undefined {
@@ -65,7 +65,7 @@ export function outwardCall(
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
 		const tool = String(args.tool ?? "");
-		if (readOnly(server, tool)) return undefined;
+		if (skipsApproval(server, tool)) return undefined;
 		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
 	}
 	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
@@ -85,8 +85,8 @@ export type ApprovalDeps = {
 	readonly unattended: (conversationId: ConversationId) => boolean;
 	/** Tell the user: the app's pending list changed, and (for a new one) a notification. */
 	readonly announce: (pending: readonly Approval[], added?: Approval) => void;
-	/** Connector tools their server marks read-only (src/mcp/), which need no approval. */
-	readonly readOnly?: (server: string, tool: string) => boolean;
+	/** Connector tools that need no approval (src/mcp/): read-only by their server, or so chosen in Settings. */
+	readonly skipsApproval?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	readonly now?: () => number;
@@ -218,7 +218,7 @@ export class Approvals {
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: async (call, api, context) => {
-						const outward = outwardCall(call, this.deps.readOnly, this.deps.browserElement);
+						const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement);
 						if (outward === undefined) return undefined;
 						if (this.deps.unattended(api.conversationId)) {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
