@@ -10,8 +10,9 @@ import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.mode
 /**
  * Claude Haiku 5.5 (released 2026-10-07), from docs/models/haiku-5-5: adaptive thinking steered by effort (default
  * medium), no sampling parameters, 1M context, 128K output. Prices are the tier for prompts up to 100K tokens; prompts
- * over that cost five times as much, which pi-term's requests stay well under. Mid-conversation effort and system
- * messages are not documented for it, so they stay off.
+ * over that cost five times as much, which pi-term's requests stay well under. Its docs list mid-conversation effort and
+ * system messages too; they stay off here, untried. pi-ai sends no thinking block for "off" (so Haiku thinks at its
+ * default, medium) and sends effort high for xhigh and max.
  */
 const HAIKU_5_5: Model<Api> = {
 	...ANTHROPIC_MODELS["claude-sonnet-5-5"],
