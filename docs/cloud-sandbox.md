@@ -83,6 +83,26 @@ asleep, tools should run on a cloud machine instead, so that:
 Self-modification (tiers 1–3), the workspace panel, attachments, and artifacts previews. They build on this but are
 separate PRs.
 
+## Notes beyond `~/notes`: the `artifact` tool
+
+Notes are one Artifacts repo; the same namespace holds the agent's own repos through the `artifact` tool
+(`src/artifacts/repos.ts`), so a project or a long task keeps its files where a restarted cloud machine cannot lose
+them (`~/cloud` is kept as a tarball, but only from its last save) and where they can be read with every machine
+asleep. Reads (`list`, `info`, `tree`, `read`, `log`) are answered by the binding in the Worker, so they need no
+machine at all; `create` and `delete` round it out, behind an approval (and absent when approvals are off).
+
+Writes are ordinary git, and no credential is ever handed to the model. The agent clones and pushes
+`https://artifacts.pi-term/<repo>.git`; that host exists only in the agent's shell, where the runner's git forwarder
+(`runner/git-proxy.ts`, the one GitHub traffic already goes through) sends it to the Worker's `/runner/artifacts/`.
+There the AgentDO checks the runner's credential and mints a token for that one request (`src/artifacts/git-proxy.ts`:
+five minutes; write scope only for a push, read otherwise), and the Worker passes the request on to the repo's real
+remote. A write token is minted only while a `git push` the user approved is running and for five minutes after
+(`PUSH_WINDOW_MS`; a command that merely mentions `git push`, or a dry run, opens nothing, and a push cancelled or cut
+short stops counting as running), so the command check isn't the only gate: a push from a script, which that check can't see, is refused, and with approvals off
+every push is. A token that lived in the chat would have reached the model provider, memory, the approval card for the push,
+and its push and Telegram notifications; this way it stays in the Worker. A runner older than this doesn't know the
+host, so git says it can't resolve it. The `notes` repo is not reachable this way: the runner's notes sync owns it.
+
 ## Spike
 
 Throwaway Worker in `spike/cloud-sandbox/`, deployed as `pi-term-spike`, deleted afterwards. It answers:

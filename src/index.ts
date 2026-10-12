@@ -6,6 +6,7 @@ import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
 import type { CiRepository } from "./approvals/approvals.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
+import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 
@@ -71,6 +72,8 @@ type GitHubLender = {
 	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }>;
 	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
 };
+/** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
+type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
@@ -109,6 +112,18 @@ export default {
 			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
 			return proxyGit(request, route, lent.token, fetch, checkedCi, async (repo, review) =>
 				covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review));
+		}
+
+		// The agent's git traffic to its Artifacts repos, forwarded by its runner (Access bypasses /runner): the AgentDO
+		// checks the runner's credential and mints a token for this one request, which stays here.
+		if (url.pathname.startsWith("/runner/artifacts/")) {
+			const route = artifactsGitRoute(url.pathname.slice("/runner/artifacts/".length));
+			if (route === undefined) return new Response("pi-term: not an artifact repo path\n", { status: 404 });
+			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as ArtifactsLender;
+			const lent = await stub.artifactsRemote(url.searchParams.get("runner") ?? "", runnerToken ?? "", route.repo, gitScope(route, url.searchParams));
+			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
+			return proxyArtifactsGit(request, route, lent, fetch);
 		}
 
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.

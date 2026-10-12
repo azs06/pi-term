@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CiRequest, type CiReview, gitRoute, proxyGit } from "../src/github/git-proxy.ts";
+import { artifactsGitRoute, gitScope, proxyArtifactsGit } from "../src/artifacts/git-proxy.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 
 const run = promisify(execFile);
@@ -84,12 +85,30 @@ let ciSha = "1".repeat(40);
 let ciApproval: ((repo: string, review: CiReview) => Promise<CiRequest>) | undefined;
 const workerSeen: { url: string; authorization: string | undefined }[] = [];
 
-/** The Worker's side: checks the runner's credential, then the real proxy with the App's token. */
+const ARTIFACTS_REMOTE = "https://acct.artifacts.cloudflare.net/git/pi-term/";
+const artifactsSeen: { method: string; url: string; authorization: string | null }[] = [];
+
+/** The Artifacts remotes: `source` can be cloned, and any repo accepts a push (GitHub's fake answers those). */
+const artifactsRemote = (async (input: RequestInfo | URL, init?: RequestInit) => {
+	const request = new Request(input, { ...init, duplex: "half" } as RequestInit);
+	artifactsSeen.push({ method: request.method, url: request.url, authorization: request.headers.get("authorization") });
+	if (request.url.startsWith(`${ARTIFACTS_REMOTE}source.git/`) && /info\/refs\?service=git-upload-pack$|\/git-upload-pack$/.test(request.url)) {
+		return uploadPack(join(dir, "source.git"), request, request.body ? Buffer.from(await request.arrayBuffer()) : Buffer.alloc(0));
+	}
+	return github.fetcher(request);
+}) as typeof fetch;
+
+/** The Worker's side: checks the runner's credential, then the real proxy with the App's token (or an Artifacts one). */
 const worker = (async (input: RequestInfo | URL, init?: RequestInit) => {
 	const request = new Request(input, init);
 	const url = new URL(request.url);
 	workerSeen.push({ url: request.url, authorization: request.headers.get("authorization") ?? undefined });
 	if (request.headers.get("authorization") !== "Bearer runner-token") return new Response("unauthorized runner", { status: 403 });
+	if (url.pathname.startsWith("/runner/artifacts/")) {
+		const route = artifactsGitRoute(url.pathname.slice("/runner/artifacts/".length));
+		if (route === undefined) return new Response("not a repo", { status: 404 });
+		return proxyArtifactsGit(request, route, { remote: `${ARTIFACTS_REMOTE}${route.repo}.git`, token: `art_${gitScope(route, url.searchParams)}` }, artifactsRemote);
+	}
 	const route = gitRoute(url.pathname.slice("/runner/github/".length));
 	if (route === undefined) return new Response("not a repo", { status: 404 });
 	return proxyGit(request, route, "ghs_app", github.fetcher, checkedCi, ciApproval);
@@ -118,6 +137,25 @@ beforeAll(async () => {
 afterAll(() => {
 	proxy.close();
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the agent's git to its Artifacts repos, through the runner and the Worker", () => {
+	it("clones with a read token and pushes any branch with a write one, which the machine never sees", async () => {
+		artifactsSeen.length = 0;
+		await git(["clone", "-q", "https://artifacts.pi-term/source.git", join(dir, "art-clone")], dir);
+		expect((await git(["log", "--format=%s"], join(dir, "art-clone"))).stdout.trim()).toBe("first");
+		// The clone keeps the pi-term URL, not the forwarder's port and prefix or the real remote.
+		expect((await git(["config", "remote.origin.url"], join(dir, "art-clone"))).stdout.trim()).toBe("https://artifacts.pi-term/source.git");
+		expect(artifactsSeen.length).toBeGreaterThan(0);
+		expect(artifactsSeen.every((request) => request.authorization === "Bearer art_read")).toBe(true);
+
+		artifactsSeen.length = 0;
+		await git(["push", "https://artifacts.pi-term/dumps.git", "main"]);
+		const post = artifactsSeen.find((request) => request.method === "POST");
+		expect(post?.url).toBe(`${ARTIFACTS_REMOTE}dumps.git/git-receive-pack`);
+		expect(artifactsSeen.every((request) => request.authorization === "Bearer art_write")).toBe(true);
+		expect(workerSeen.at(-1)?.url).toContain("/runner/artifacts/dumps.git/git-receive-pack");
+	});
 });
 
 describe("the agent's git through the runner and the Worker", () => {

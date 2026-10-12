@@ -38,6 +38,8 @@ import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { appsExtension } from "./apps/extension.ts";
+import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
+import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { screenshotExtension } from "./screenshot.ts";
 import { FileShares } from "./files/shares.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -283,10 +285,10 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 		async credentials() {
 			let repo: ArtifactsRepo;
 			try {
-				repo = await artifacts.get("notes");
+				repo = await artifacts.get(NOTES_REPO);
 			} catch {
-				await artifacts.create("notes", { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
-				repo = await artifacts.get("notes");
+				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "pi-term notes, synced with every machine" });
+				repo = await artifacts.get(NOTES_REPO);
 			}
 			const { remote } = await repo.info();
 			const token = await repo.createToken("write", NOTES_TOKEN_TTL_S);
@@ -446,6 +448,8 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
+	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
+	private approvalsOn = false;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
 	private connectors!: Connectors;
 	private configServers: readonly McpServerConfig[] = [];
@@ -531,6 +535,11 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				skipsApproval: (server, tool) => mcpSkipsApproval(ctx.storage.kv, server, tool),
+				toolRunning: async (conversationId, taskId) => {
+					// Approvals keep ids as text; the harness's are numbers.
+					const live = await this.harness.snapshot(LiveDoc, Number(conversationId) as ConversationId, context);
+					return live?.tools?.some((slot) => String(slot.taskId) === taskId && slot.status === "running") ?? false;
+				},
 				browserElement: (n) => {
 					const element = BrowserTab.element(ctx.storage.kv, n);
 					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
@@ -543,6 +552,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.pendingApprovals = () => this.approvals.pending();
 			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
+			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? webAccess(env));
 			const instructions = instructionsExtension(ctx.storage.kv);
 			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
@@ -579,6 +589,8 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
+					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
+					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 					instructions,
 					...(withMachine ? [machine] : []),
 					// A helper's outward actions wait for the user too.
@@ -596,6 +608,8 @@ export class AgentDO extends DurableObject<Env> {
 				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
+				// Creating and deleting repos only with approvals on: without them they would run unasked.
+				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),
@@ -890,6 +904,18 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
+	}
+
+	/** A runner's git request to one of the agent's Artifacts repos (src/artifacts/git-proxy.ts): its remote and a token. */
+	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
+		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
+		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
+		if (scope === "write" && !(await this.approvals.pushRecentlyApproved())) {
+			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
+		}
+		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
+		return lendArtifactsRemote(this.env.ARTIFACTS, repo, scope);
 	}
 
 	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */

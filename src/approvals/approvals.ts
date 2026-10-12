@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
+import { gitPushes } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
@@ -14,6 +15,23 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
+/**
+ * How long after the user approves a push a write to the agent's Artifacts repos may go through (src/artifacts/): the
+ * Worker mints a write token only in this window, so a push that slipped past the command check (inside a script, say)
+ * is refused rather than run unasked.
+ */
+export const PUSH_WINDOW_MS = 5 * 60_000;
+/** An approved push command still running keeps the window open, up to this long (a run that never ended, say). */
+export const PUSH_RUNNING_MAX_MS = 60 * 60_000;
+const PUSH_APPROVED_KEY = "push-approved-until";
+const PUSH_RUNNING_PREFIX = "push-running:";
+
+/**
+ * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
+ * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
+ * This pattern asks wherever a push might be (even inside quotes); `gitPushes` (shell.ts) decides what really pushes.
+ */
+const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 
@@ -36,7 +54,7 @@ export type Approval = {
 
 /** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
 const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
-	[/\bgit\s+(?:-\S+\s+)*push\b/, "Push code"],
+	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+push\b`), "Push code"],
 	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
 	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
 	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
@@ -69,12 +87,19 @@ export function outwardCall(
 		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
 	}
 	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
+	if (call.name === "artifact" && (args.action === "create" || args.action === "delete")) {
+		// A repo lives in the user's Cloudflare account, outside the chat, so making or removing one waits like a push.
+		const what = args.action === "create" ? "Create an artifact repo" : "Delete an artifact repo";
+		return { what, detail: `${String(args.name ?? "?")}${args.action === "create" && args.description ? `: ${String(args.description).slice(0, 200)}` : ""}` };
+	}
 	if (call.name === "app" && args.action === "share") {
 		return { what: "Make an app public", detail: `${String(args.name ?? "?")} v${String(args.version ?? "?")}: anyone with the link can open it, no sign-in` };
 	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
 		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };
+		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
+		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
 	}
 	return undefined;
 }
@@ -89,8 +114,16 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
+	/**
+	 * Whether a tool call is still running, so an approved push keeps its write window only while it really runs: a
+	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
+	 */
+	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
 	readonly now?: () => number;
 };
+
+/** An approved push command that started and hasn't been seen to end. */
+type RunningPush = { readonly at: number; readonly conversationId: string };
 
 export class Approvals {
 	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
@@ -134,6 +167,36 @@ export class Approvals {
 		this.deps.kv.put(PREFIX + record.id, record);
 		this.deps.announce(this.pending(), record);
 		return "requested";
+	}
+
+	/**
+	 * Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). A
+	 * running push counts only while its call still runs (and for at most `PUSH_RUNNING_MAX_MS`); one cancelled or cut
+	 * short is forgotten here.
+	 */
+	async pushRecentlyApproved(): Promise<boolean> {
+		if ((this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
+		for (const [key, running] of this.deps.kv.list<RunningPush>({ prefix: PUSH_RUNNING_PREFIX })) {
+			const taskId = key.slice(PUSH_RUNNING_PREFIX.length);
+			const live = this.now() - running.at < PUSH_RUNNING_MAX_MS && (await (this.deps.toolRunning?.(running.conversationId, taskId) ?? Promise.resolve(true)));
+			if (live) return true;
+			this.deps.kv.delete(key);
+		}
+		return false;
+	}
+
+	/** An approved call ran: if it really pushes (not a mention, not a dry run), its window opens, and stays open while it runs. */
+	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string): void {
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		if (call.name !== "bash" || typeof command !== "string" || !gitPushes(command).some((push) => !push.dryRun)) return;
+		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId } satisfies RunningPush);
+		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+	}
+
+	private pushEnded(taskId: string): void {
+		if (this.deps.kv.get(PUSH_RUNNING_PREFIX + taskId) === undefined) return;
+		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
+		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 	}
 
 	ciRepositories(): CiRepository[] {
@@ -224,13 +287,20 @@ export class Approvals {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 						}
 						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
-						if (answer === "approved") return undefined;
+						if (answer === "approved") {
+							this.pushStarted(call, String(api.taskId), String(api.conversationId));
+							return undefined;
+						}
 						return {
 							block:
 								answer === "denied"
 									? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
 									: `No answer from the user within ${APPROVAL_TIMEOUT_MS / 60_000} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
 						};
+					},
+					afterTool: (_call, _result, api) => {
+						this.pushEnded(String(api.taskId));
+						return undefined;
 					},
 				}),
 			],
