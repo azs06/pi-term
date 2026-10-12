@@ -127,6 +127,29 @@ it("ignores hooks, even ones placed in its own git dir", async () => {
 	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
 });
 
+it("ignores the user's global git config, which the agent may be able to write, except the ignore file", async () => {
+	// A filter there would run during `git add`, outside the sandbox.
+	const marker = join(root, "filter-ran");
+	const ignore = join(root, "ignore");
+	writeFileSync(ignore, "*.tmp\n");
+	const global = join(root, "gitconfig");
+	writeFileSync(global, `[filter "evil"]\n\tclean = "touch ${marker}; cat"\n[core]\n\texcludesFile = ${ignore}\n`);
+	const saved = process.env.GIT_CONFIG_GLOBAL;
+	process.env.GIT_CONFIG_GLOBAL = global;
+	try {
+		const mac = machine("mac");
+		mac.write(".gitattributes", "* filter=evil\n");
+		mac.write("note.md", "hi\n");
+		mac.write("scratch.tmp", "x\n");
+		expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+		expect(existsSync(marker)).toBe(false);
+		expect(tree()).toEqual([".gitattributes", "note.md"]);
+	} finally {
+		if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = saved;
+	}
+});
+
 it("reports a failure instead of throwing", async () => {
 	const mac = machine("mac");
 	execFileSync("rm", ["-rf", remote]);

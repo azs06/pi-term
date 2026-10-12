@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv } from "./access.ts";
+import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { RunnerServer } from "./server.ts";
 
@@ -68,6 +68,54 @@ describe("policy", () => {
 		expect(protectedInside(p, repo)).toBe(join(repo, "src/private"));
 		expect(protectedInside(p, join(repo, "src/private"))).toBeUndefined(); // the rule itself covers that one
 		expect(protectedInside(p, join(repo, "runner"))).toBeUndefined();
+	});
+
+	it("opens agent CLIs' state to commands only, and never a protected path", () => {
+		const codex = canonical(join(homedir(), ".codex"));
+		const p = policy({ folders: [{ path: repo, access: "read" }], toolWritePaths: ["~/.codex"] });
+		expect(p.toolWritePaths).toEqual([codex]);
+		expect(seatbeltProfile(p)).toMatch(new RegExp(`\\(allow file-write\\* [^\\n]*\\(subpath "${codex}"\\)`));
+		// The file methods still refuse it: it is for the CLIs the agent runs.
+		expect(denial(p, join(codex, "auth.json"), "read", "cfg")).toContain("outside the folders granted");
+		// The runner trusts what is in protected paths (it relays models from ~/.pi), so commands may never write there.
+		expect(policy({ folders: [], toolWritePaths: ["~/.pi/agent"] }).summary.error).toContain("protected");
+		expect(policy({ folders: [], toolWritePaths: [join(dir, "state")] }).summary.error).toContain("protected");
+	});
+
+	it("keeps the keychain closed to commands unless the config opens it, and always to the file methods", () => {
+		const keychains = canonical(join(homedir(), "Library/Keychains"));
+		const closed = seatbeltProfile(policy({ folders: [] }));
+		expect(closed).toContain('(literal "/usr/bin/security")');
+		expect(closed).toContain("(deny mach-lookup");
+		expect(closed).toMatch(new RegExp(`\\(deny file-read\\* file-write\\* [^\\n]*\\(subpath "${keychains}"\\)`));
+		const p = policy({ folders: [{ path: "~", access: "read" }], keychain: true });
+		const open = seatbeltProfile(p);
+		expect(open).not.toContain('(literal "/usr/bin/security")');
+		expect(open).not.toContain("(deny mach-lookup");
+		expect(open).toContain('(literal "/usr/bin/osascript")');
+		expect(open).not.toMatch(new RegExp(`\\(deny file-read\\* file-write\\* [^\\n]*\\(subpath "${keychains}"\\)`));
+		expect(denial(p, join(keychains, "login.keychain-db"), "read", "cfg")).toContain("protected");
+		expect(policy({ folders: [], keychain: "yes" }).summary.error).toContain('"keychain"');
+	});
+
+	it("opens nothing but the keychains with the keychain, refusing it when another protected path overlaps them", () => {
+		const keychains = canonical(join(homedir(), "Library/Keychains"));
+		// The runner's state kept there, or another protected path inside or around them (as a symlink would make it).
+		const inState = policyFrom(JSON.stringify({ folders: [], keychain: true }), "/cfg/access.jsonc", join(homedir(), "Library/Keychains"));
+		expect(inState.summary.error).toContain("overlaps the protected path");
+		expect(inState.keychain).toBeUndefined();
+		expect(policy({ folders: [], keychain: true, deny: ["~/Library/Keychains/x"] }).summary.error).toContain("overlaps the protected path");
+		expect(policy({ folders: [], keychain: true, deny: ["~/Library"] }).summary.error).toContain("overlaps the protected path");
+		const p = policy({ folders: [], keychain: true });
+		const rule = seatbeltProfile(p).split("\n").find((line) => line.startsWith("(deny file-read* file-write*"))!;
+		for (const path of p.deny) expect(rule.includes(`(subpath "${path}")`)).toBe(path !== keychains);
+	});
+
+	it("sets the configured variables for commands", () => {
+		const p = policy({ folders: [], shellEnv: { PI_CODING_AGENT_DIR: "~/.pi-agent" } });
+		expect(p.shellEnv).toEqual({ PI_CODING_AGENT_DIR: join(homedir(), ".pi-agent") });
+		expect(policy({ folders: [], shellEnv: { "BAD NAME": "x" } }).summary.error).toContain('"shellEnv"');
+		expect(policy({ folders: [], shellEnv: { A: 1 } }).summary.error).toContain('"shellEnv"');
 	});
 
 	it("parses comments and trailing commas, keeping // inside strings", () => {
@@ -194,5 +242,21 @@ describe("runner calls", () => {
 		expect((await run("mv project moved")).output).toContain("Operation not permitted");
 		expect((await run("rm -rf project")).output).toContain("Operation not permitted");
 		expect(await run("touch project/new.md && rm project/new.md")).toMatchObject({ exitCode: 0 });
+	});
+
+	it.runIf(process.platform === "darwin")("lets commands use the keychain and the configured variables, but not the file helper", async () => {
+		const granted = join(dir, "granted");
+		const config = { folders: [{ path: granted, access: "read-write" }], toolWritePaths: ["~/.codex"], keychain: true, shellEnv: { GREETING: "it's ~/x" } };
+		await writeFile(join(dir, "access.jsonc"), JSON.stringify(config));
+		const result = await call("exec", granted, "/usr/bin/security list-keychains > /dev/null && printf %s \"$GREETING\"", { streamOutput: true });
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const output = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
+		expect(output).toBe("it's ~/x");
+		const codex = canonical(join(homedir(), ".codex"));
+		const helper = await readFile(join(dir, "state/sandbox/files.sb"), "utf8");
+		expect(await readFile(join(dir, "state/sandbox/shell.sb"), "utf8")).toContain(`(subpath "${codex}")`);
+		expect(helper).not.toContain(`(subpath "${codex}")`);
+		expect(helper).toContain('(literal "/usr/bin/security")');
+		expect(helper).toContain("(deny mach-lookup");
 	});
 });

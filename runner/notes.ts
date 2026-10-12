@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
@@ -266,9 +266,29 @@ export class NotesSync {
 		return status.trim() !== "";
 	}
 
+	/** The user's global ignore file, so notes sync skips what their other repos skip (`.DS_Store`, ...). */
+	private excludesFile: string | undefined | null = null;
+
 	/** git against the notes work tree and the protected git dir, authenticated and authored through the environment. */
 	private git(credentials: Credentials | undefined): Git {
 		const token = credentials?.token ?? "";
+		if (this.excludesFile === null) {
+			try {
+				this.excludesFile = execFileSync("git", ["config", "--global", "--path", "core.excludesFile"], { encoding: "utf8" }).trim() || undefined;
+			} catch {
+				this.excludesFile = undefined; // not set
+			}
+		}
+		// Config through the environment: the token never appears in arguments or on disk. The user's global and system
+		// config do not apply: the agent's commands may be able to write them (a grant of ~, or a tool path), and a filter
+		// or helper named there would run here, outside the sandbox. Only the ignore file is carried over.
+		const config: [string, string][] = [
+			["core.hooksPath", "/dev/null"],
+			["commit.gpgSign", "false"],
+			["core.fsmonitor", "false"],
+			["http.extraHeader", credentials ? `Authorization: Bearer ${credentials.token}` : ""],
+			...(this.excludesFile !== undefined ? [["core.excludesFile", this.excludesFile] as [string, string]] : []),
+		];
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
 			GIT_DIR: this.gitDir,
@@ -280,17 +300,10 @@ export class NotesSync {
 				GIT_COMMITTER_NAME: credentials.author.name,
 				GIT_COMMITTER_EMAIL: credentials.author.email,
 			}),
-			// Config through the environment: the token never appears in arguments or on disk. The user's own git config
-			// still applies, minus what would break or slow unattended commits (signing, fsmonitor) or run hooks.
-			GIT_CONFIG_COUNT: "4",
-			GIT_CONFIG_KEY_0: "core.hooksPath",
-			GIT_CONFIG_VALUE_0: "/dev/null",
-			GIT_CONFIG_KEY_1: "commit.gpgSign",
-			GIT_CONFIG_VALUE_1: "false",
-			GIT_CONFIG_KEY_2: "core.fsmonitor",
-			GIT_CONFIG_VALUE_2: "false",
-			GIT_CONFIG_KEY_3: "http.extraHeader",
-			GIT_CONFIG_VALUE_3: credentials ? `Authorization: Bearer ${credentials.token}` : "",
+			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_NOSYSTEM: "1",
+			GIT_CONFIG_COUNT: String(config.length),
+			...Object.fromEntries(config.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
 		};
 		return (args, options) =>
 			new Promise((resolve, reject) => {

@@ -17,8 +17,15 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  *       { "path": "~/Documents/ref", "access": "read" }
  *     ],
  *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
- *     "toolPaths": ["~/.deno"]          // extra read-only paths commands need (toolchains); added to the defaults
+ *     "toolPaths": ["~/.deno"],         // extra read-only paths commands need (toolchains); added to the defaults
+ *     "toolWritePaths": ["~/.codex"],   // paths commands may read and write (agent CLIs' state); not the file methods
+ *     "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },  // variables for every command (~/ expanded)
+ *     "keychain": true                  // commands may use the login keychain (claude's sign-in, git's saved logins)
  *   }
+ *
+ * Protected paths stay protected: the runner itself trusts what is in them (it relays models from ~/.pi, whose config
+ * can name commands to run), so a command able to write there could act as the runner. The agent's own pi gets its own
+ * folder through `shellEnv` instead.
  *
  * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
  * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS.
@@ -36,6 +43,15 @@ export type AccessPolicy = {
 	readonly deny: readonly string[];
 	/** Read-only paths shell commands need (toolchains, git config), canonical. Not open to the file methods. */
 	readonly toolPaths: readonly string[];
+	/** Read-write paths shell commands need (agent CLIs' sessions and sign-ins), canonical. Not open to the file methods. */
+	readonly toolWritePaths: readonly string[];
+	/**
+	 * The keychain folder commands may read, canonical, when the config opens the keychain to them (with the keychain
+	 * service and the `security` CLI). It stays in `deny`, so the file methods never reach it.
+	 */
+	readonly keychain?: string;
+	/** Variables set for every command, after the runner's own. */
+	readonly shellEnv: Readonly<Record<string, string>>;
 	/** Read-write scratch every process shares (the temp dirs), canonical. */
 	readonly scratch: readonly string[];
 	/** How commands are confined: the macOS sandbox, or (on Linux, in a container) nothing beyond a separate user. */
@@ -46,6 +62,8 @@ export type AccessPolicy = {
 
 const home = homedir();
 
+const KEYCHAINS = "~/Library/Keychains";
+
 /** Credentials and keys, denied even inside a grant as broad as `~`. The runner itself still reads what it needs. */
 export function builtInDeny(stateDir: string): string[] {
 	return [
@@ -53,7 +71,7 @@ export function builtInDeny(stateDir: string): string[] {
 		"~/.pi",
 		"~/.ssh",
 		"~/.gnupg",
-		"~/Library/Keychains",
+		KEYCHAINS,
 		"~/Library/Preferences/.wrangler",
 		"~/.wrangler",
 		"~/.config/gh",
@@ -153,6 +171,8 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 		grants: [],
 		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
 		toolPaths: [],
+		toolWritePaths: [],
+		shellEnv: {},
 		scratch: [],
 		shell: "sandbox",
 		summary: { folders: [], error },
@@ -162,7 +182,16 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 /** Builds the policy from the config text. Anything malformed denies everything, with the reason. */
 export function policyFrom(text: string | undefined, file: string, stateDir: string): AccessPolicy {
 	if (text === undefined) return denyAll(`no access config: create ${file} to grant folders`, stateDir);
-	let config: { folders?: unknown; deny?: unknown; toolPaths?: unknown; shell?: unknown; shellUser?: unknown };
+	let config: {
+		folders?: unknown;
+		deny?: unknown;
+		toolPaths?: unknown;
+		toolWritePaths?: unknown;
+		shellEnv?: unknown;
+		keychain?: unknown;
+		shell?: unknown;
+		shellUser?: unknown;
+	};
 	try {
 		config = parseJsonc(text) as typeof config;
 		if (config === null || typeof config !== "object") throw new Error("expected an object");
@@ -192,6 +221,26 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		};
 		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
 		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute);
+		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
+			const real = absolute(path);
+			const inside = deny.find((denied) => within(real, denied));
+			if (inside !== undefined) throw new Error(`"toolWritePaths": ${path} is protected (${inside}); commands may not write there`);
+			return real;
+		});
+		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
+		const keychains = absolute(KEYCHAINS);
+		if (config.keychain === true) {
+			// Opening the keychains must not open anything else: another protected path that resolves to, holds, or sits
+			// inside them (through a symlink, or the runner's state kept there) refuses the keychain instead.
+			const builtInKeychains = builtInDeny(stateDir).indexOf(KEYCHAINS);
+			const overlap = deny.find((path, i) => i !== builtInKeychains && (within(path, keychains) || within(keychains, path)));
+			if (overlap !== undefined) throw new Error(`"keychain": ${KEYCHAINS} overlaps the protected path ${overlap}`);
+		}
+		const shellEnv = config.shellEnv ?? {};
+		if (typeof shellEnv !== "object" || shellEnv === null || Array.isArray(shellEnv)) throw new Error(`"shellEnv" must be an object`);
+		for (const [name, value] of Object.entries(shellEnv)) {
+			if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof value !== "string") throw new Error(`"shellEnv": ${name} must be a variable name with a text value`);
+		}
 		if (config.shell !== undefined && config.shell !== "sandbox" && config.shell !== "container") {
 			throw new Error(`"shell" must be "sandbox" or "container"`);
 		}
@@ -202,6 +251,9 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			grants: folders.map((folder) => folder.root),
 			deny,
 			toolPaths,
+			toolWritePaths,
+			keychain: config.keychain === true ? keychains : undefined,
+			shellEnv: Object.fromEntries(Object.entries(shellEnv as Record<string, string>).map(([name, value]) => [name, expandHome(value)])),
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
@@ -248,10 +300,21 @@ const sb = (path: string) => JSON.stringify(path);
  * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, and a folder
  * holding a protected path cannot itself be moved or deleted. Commands that hand work to a process outside the sandbox
  * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
- * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords.
+ * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords. `keychain` lifts the
+ * keychain rules (claude keeps its sign-in there, and reads it with the CLI).
+ *
+ * The file helper's profile leaves out what only commands get (`toolWritePaths`, the keychain): the helper serves the
+ * file methods, which may use the grants and nothing more, even when a path is swapped after the runner's check.
  */
 export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly string[] = []): string {
-	const readable = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.scratch, ...extraReads];
+	const readable = [
+		...policy.grants.map((grant) => grant.path),
+		...policy.toolPaths,
+		...policy.toolWritePaths,
+		...(policy.keychain !== undefined ? [policy.keychain] : []),
+		...policy.scratch,
+		...extraReads,
+	];
 	const ancestors = new Set<string>(SYSTEM_LINKS);
 	for (const path of [...readable, ...SYSTEM_READ]) {
 		for (let dir = dirname(path); ; dir = dirname(dir)) {
@@ -259,7 +322,7 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 			if (dir === "/") break;
 		}
 	}
-	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.scratch];
+	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch];
 	// Folders between a writable root and a protected path inside it: entries may be added to them, but they stay put.
 	const holders = new Set<string>();
 	for (const denied of policy.deny) {
@@ -272,8 +335,10 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		"(version 1)",
 		"(allow default)",
 		"(deny appleevent-send)",
-		'(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/bin/security"))',
-		'(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.keychaind"))',
+		`(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl")${policy.keychain ? "" : ' (literal "/usr/bin/security")'})`,
+		...(policy.keychain
+			? []
+			: ['(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.keychaind"))']),
 		"(deny file-read*)",
 		`(allow file-read* (literal "/") ${SYSTEM_READ.map((path) => `(subpath ${sb(path)})`).join(" ")})`,
 		// Directory entries along the way, so `cd`, realpath, and getcwd work; not their contents.
@@ -284,7 +349,9 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
 	];
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
-	if (policy.deny.length > 0) lines.push(`(deny file-read* file-write* ${policy.deny.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
+	// Only the keychains' own entry matches: the policy refuses the keychain when another protected path overlaps it.
+	const denied = policy.deny.filter((path) => path !== policy.keychain);
+	if (denied.length > 0) lines.push(`(deny file-read* file-write* ${denied.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	return `${lines.join("\n")}\n`;
 }
 
@@ -391,9 +458,11 @@ export class AccessControl {
 		renameSync(temp, this.profilePath);
 		// node itself, and the runner code and packages the helper loads.
 		const runtime = [dirname(dirname(process.execPath)), ...["runner", "src", "node_modules", "package.json"].map((part) => join(RUNNER_ROOT, part))];
-		writeFileSync(temp, seatbeltProfile(policy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
+		const helperPolicy = { ...policy, toolWritePaths: [], keychain: undefined };
+		writeFileSync(temp, seatbeltProfile(helperPolicy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
 		renameSync(temp, this.helperProfilePath);
-		const quoted = `'${this.profilePath.replaceAll("'", `'\\''`)}'`;
+		const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+		const quoted = quote(this.profilePath);
 		const user = policy.shellUser;
 		const command =
 			policy.shell === "container" && process.platform !== "darwin"
@@ -401,7 +470,8 @@ export class AccessControl {
 					? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"`
 					: `exec /bin/bash "$@"`
 				: `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
-		writeFileSync(this.shellPath, `#!/bin/sh\n${command}\n`, { mode: 0o700 });
+		const exports = Object.entries(policy.shellEnv).map(([name, value]) => `export ${name}=${quote(value)}\n`);
+		writeFileSync(this.shellPath, `#!/bin/sh\n${exports.join("")}${command}\n`, { mode: 0o700 });
 		chmodSync(this.shellPath, 0o700);
 	}
 }
