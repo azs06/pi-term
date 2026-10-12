@@ -1521,7 +1521,7 @@ button.recording {
 	max-width: 760px;
 	margin: 0 auto 16px;
 }
-/* A heading trailing off into a rule: the sidebar's Repos heading. */
+/* A section's name, quiet: no rule after it. */
 .today-heading {
 	display: flex;
 	align-items: center;
@@ -1530,14 +1530,6 @@ button.recording {
 	padding: 6px 8px;
 	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
-}
-.today-heading::after {
-	content: "";
-	order: 1;
-	flex: 1 1 0;
-	min-width: 16px;
-	height: 1px;
-	background: var(--rule);
 }
 .today-list {
 	list-style: none;
