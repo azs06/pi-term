@@ -17,7 +17,7 @@ it("writes one inbox line per capture, later lines indented", () => {
 	expect(inboxLine("Buy milk", at, "Asia/Dhaka")).toBe("- 2026-10-10 09:15 Buy milk\n");
 	expect(inboxLine("Idea:\nship push\nthen reminders\n", at, "UTC")).toBe("- 2026-10-10 03:15 Idea:\n  ship push\n  then reminders\n");
 	const entry = { kind: CAPTURE_KIND, data: { captureId: "c", text: "Buy milk", at } } as never;
-	expect(entryToMessages(entry)).toEqual([{ kind: "user", text: "(quick note the user saved to notes/inbox.md; not a request) Buy milk" }]);
+	expect(entryToMessages(entry)).toEqual([{ kind: "user", text: "(quick note the user saved to workspace/inbox.md; not a request) Buy milk" }]);
 });
 
 describe("quick capture", () => {
@@ -38,7 +38,7 @@ describe("quick capture", () => {
 		(await (await stub.fetch("https://agent/capture", { method: "POST", body: JSON.stringify({ text, requestId }) })).json()) as any;
 	const queued = async (stub: DurableObjectStub) => ((await (await stub.fetch("https://agent/capture")).json()) as any).queued as unknown[];
 
-	async function connectMac(stub: DurableObjectStub) {
+	async function connectMac(stub: DurableObjectStub, hello: RunnerHello = HELLO) {
 		const socket = await openRunnerSocket(stub, "mac");
 		const send = (frame: FromRunner) => socket.send(JSON.stringify(frame));
 		socket.addEventListener("message", (event) => {
@@ -48,8 +48,8 @@ describe("quick capture", () => {
 			appended.push({ path: frame.args[0] as string, content: frame.args[1] as string });
 			send({ type: "result", id: frame.id, ok: true, value: undefined });
 		});
-		send(HELLO);
-		await waitForRunner(stub, HELLO.hostname);
+		send(hello);
+		await waitForRunner(stub, hello.hostname);
 		return socket;
 	}
 
@@ -72,7 +72,7 @@ describe("quick capture", () => {
 		// The fake Mac records the append when the call arrives, before the agent has its answer and empties the queue.
 		for (let i = 0; i < 250 && (appended.length === 0 || (await queued(stub)).length > 0); i++) await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(appended).toHaveLength(1);
-		expect(appended[0].path).toBe("/Users/test/notes/inbox.md");
+		expect(appended[0].path).toBe("/Users/test/workspace/inbox.md");
 		expect(appended[0].content).toMatch(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} Buy milk\n$/);
 		expect(await queued(stub)).toEqual([]);
 
@@ -80,6 +80,14 @@ describe("quick capture", () => {
 		expect(await capture(stub, "Call Sam", "c2")).toEqual({ id: "c2", written: true });
 		expect(await capture(stub, "Buy milk", "c1")).toEqual({ id: "c1", written: true });
 		expect(appended.map((a) => a.content.split(" ").slice(3).join(" "))).toEqual(["Buy milk\n", "Call Sam\n"]);
+	});
+
+	it("writes to the folder the Mac says it syncs", async () => {
+		const stub = agent("capture-elsewhere");
+		await capture(stub, "Water plants", "c3");
+		await connectMac(stub, { ...HELLO, hostname: "capture-mac-2", workspace: "/Users/test/notes" });
+		for (let i = 0; i < 250 && appended.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(appended.at(-1)?.path).toBe("/Users/test/notes/inbox.md");
 	});
 
 	it("refuses an empty capture", async () => {

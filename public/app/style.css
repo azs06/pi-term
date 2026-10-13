@@ -1499,7 +1499,7 @@ button.primary.danger {
 }
 
 
-/* A quick note the user saved to notes/inbox.md: their words, set off like the cards. */
+/* A quick note the user saved to workspace/inbox.md: their words, set off like the cards. */
 .item.capture {
 	border-left: 2px solid var(--rule);
 	padding-left: 12px;

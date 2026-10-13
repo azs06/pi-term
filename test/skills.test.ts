@@ -21,7 +21,7 @@ it("keeps a runner's skills, dropping entries that point outside the skills fold
 
 it("lists skills in the prompt with where to read them, and says how to teach one", () => {
 	const text = skillsText([{ name: "weekly", description: "Friday review", file: "pi-term/skills/weekly/SKILL.md" }]);
-	expect(text).toContain("- weekly: Friday review (~/notes/pi-term/skills/weekly/SKILL.md)");
-	expect(text).toContain("~/notes/pi-term/skills/<short-name>/SKILL.md");
+	expect(text).toContain("- weekly: Friday review (~/workspace/pi-term/skills/weekly/SKILL.md)");
+	expect(text).toContain("~/workspace/pi-term/skills/<short-name>/SKILL.md");
 	expect(skillsText(undefined)).toMatch(/^Skills: none saved yet/);
 });

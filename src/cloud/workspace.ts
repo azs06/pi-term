@@ -23,7 +23,7 @@ export type WorkspaceMachine = Pick<RemoteExecutionEnv, "exec" | "fileInfo" | "u
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** Pack ~/cloud and store it; a failure leaves the last saved workspace in place. */
+/** Pack ~/cloud and store it; a failure leaves the last saved copy in place. */
 export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string }> {
 	const tarball = `${home}/cloud/${TARBALL}`;
 	const packed = await machine.exec(
@@ -36,7 +36,7 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 	try {
 		const info = await machine.fileInfo(tarball, context);
 		if (!info.ok) return { saved: false, error: info.error.message };
-		if (info.value.size > MAX_WORKSPACE_BYTES) return { saved: false, error: `the workspace is ${Math.round(info.value.size / 1024 ** 2)} MB, over the ${MAX_WORKSPACE_BYTES / 1024 ** 3} GB kept` };
+		if (info.value.size > MAX_WORKSPACE_BYTES) return { saved: false, error: `~/cloud is ${Math.round(info.value.size / 1024 ** 2)} MB, over the ${MAX_WORKSPACE_BYTES / 1024 ** 3} GB kept` };
 		const uploader = {
 			absolutePath: machine.absolutePath.bind(machine),
 			fileInfo: machine.fileInfo.bind(machine),
@@ -51,7 +51,7 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 	}
 }
 
-/** Unpack the saved workspace into ~/cloud, fetched by the machine from a one-time URL. */
+/** Unpack the saved copy into ~/cloud, fetched by the machine from a one-time URL. */
 export async function restoreWorkspace(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string): Promise<{ restored: boolean; error?: string }> {
 	// Into ~/cloud, without its own entry: the folder is root's (the agent only writes inside it), so tar can't set its times.
 	const into = `${home}/cloud`;

@@ -11,6 +11,8 @@ const DEBOUNCE_MS = 2_000;
 const PERIODIC_MS = 15 * 60_000;
 /** Credentials are renewed this long before they expire. */
 const RENEW_BEFORE_MS = 5 * 60_000;
+/** The folder the git dir last synced, kept in its own config, so a new folder is restored rather than emptied. */
+const WORKTREE_KEY = "pi-term.worktree";
 /** A tool call waits at most this long for a sync in progress (so it sees pulled notes). */
 const SYNC_WAIT_MS = 30_000;
 /** A failed sync is retried after this long, doubling up to RETRY_MAX_MS: unpushed notes should not wait for the next pull. */
@@ -105,7 +107,7 @@ export class NotesSync {
 		await this.sync("remote");
 		let error = this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
-		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "notes changed during the sync";
+		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }) });
 	}
 
@@ -134,9 +136,9 @@ export class NotesSync {
 					this.behind = !report.ok;
 					this.lastError = report.error;
 					this.send(report);
-					if (!report.ok) this.log(`notes sync failed: ${report.error}`);
-					else if (report.skipped?.length) this.log(`notes sync: left out ${report.skipped.join("; ")}`);
-					else if (report.conflicts.length > 0) this.log(`notes sync: conflicts in ${report.conflicts.join(", ")}`);
+					if (!report.ok) this.log(`workspace sync failed: ${report.error}`);
+					else if (report.skipped?.length) this.log(`workspace sync: left out ${report.skipped.join("; ")}`);
+					else if (report.conflicts.length > 0) this.log(`workspace sync: conflicts in ${report.conflicts.join(", ")}`);
 					this.retryLater(!report.ok);
 				}
 				next = this.again;
@@ -175,20 +177,23 @@ export class NotesSync {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
 		try {
 			const blocked = this.access.check(this.dir, "write");
-			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `notes are not synced on this machine: ${blocked}` }) : undefined;
+			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
 			const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
 			const excluded = [...this.excluded(), ...scan.excludes];
 			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !(await this.media?.changed(scan))) return undefined;
 			const credentials = await this.credentialsNow();
-			if (credentials === undefined) return report({ ok: false, error: "no notes credentials from the agent" });
+			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
+			const missing = !existsSync(this.dir);
 			mkdirSync(this.dir, { recursive: true });
 			if (!existsSync(this.gitDir)) {
 				await git(["init", "--quiet", "--initial-branch=main"]);
 				await git(["remote", "add", "origin", credentials.remote]);
 			} else {
 				await git(["remote", "set-url", "origin", credentials.remote]);
+				await this.adoptFolder(git, missing);
 			}
+			await git(["config", "--local", WORKTREE_KEY, canonical(this.dir)]);
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
@@ -218,7 +223,7 @@ export class NotesSync {
 					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
 					const [tree, ...conflicted] = out.split("\n").filter(Boolean);
 					conflicts = [...new Set(conflicted)];
-					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge notes"])).trim();
+					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				await this.checkout(git, localHead, target);
 			}
@@ -236,6 +241,24 @@ export class NotesSync {
 		} catch (error) {
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
+	}
+
+	/**
+	 * The repo's files are restored, never committed as deleted, when this folder is not the one the git dir last synced
+	 * (the move from ~/notes to ~/workspace, a changed PI_TERM_NOTES, or a runner too old to have recorded it), or when
+	 * it is gone. Only missing files are written: anything already in the folder stays as it is and is committed as
+	 * this machine's change. The videos are then fetched again rather than taken for deleted.
+	 */
+	private async adoptFolder(git: Git, missing: boolean): Promise<void> {
+		const synced = (await git(["config", "--local", "--get", WORKTREE_KEY], { codes: [1] })).trim();
+		if (!missing && synced === canonical(this.dir)) return;
+		if ((await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() === "") return;
+		const absent = (await git(["ls-tree", "-r", "-z", "--name-only", "HEAD"]))
+			.split("\0")
+			.filter((path) => path !== "" && !existsSync(join(this.dir, path)) && this.access.check(join(this.dir, path), "write") === undefined);
+		this.log(`workspace sync: ${this.dir} is ${missing ? "new" : synced ? `not ${synced}, the folder last synced` : "not yet recorded"}; restoring ${absent.length} files from the repo`);
+		for (let i = 0; i < absent.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...absent.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		this.media?.forget();
 	}
 
 	/** The protected paths inside the notes folder, absolute and canonical. */
@@ -405,7 +428,7 @@ export class NotesSync {
 	}
 }
 
-/** A plain message like the user's own: "Add groceries.md", "Update 3 notes". */
+/** A plain message like the user's own: "Add groceries.md", "Update 3 files". */
 export function commitMessage(nameStatus: string): string {
 	const changes = nameStatus.split("\n").map((line) => line.split("\t"));
 	if (changes.length === 1) {
@@ -413,7 +436,7 @@ export function commitMessage(nameStatus: string): string {
 		const verb = status.startsWith("A") ? "Add" : status.startsWith("D") ? "Delete" : "Update";
 		return `${verb} ${basename(path)}`;
 	}
-	return `Update ${changes.length} notes`;
+	return `Update ${changes.length} files`;
 }
 
 function redact(text: string, token: string): string {

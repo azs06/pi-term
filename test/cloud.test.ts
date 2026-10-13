@@ -222,7 +222,8 @@ it("restarts the cloud machine once when it stops mid-run, and tells the agent i
 	expect(results[1].isError).toBe(true); // the call the machine died on
 	expect(second.calls).toHaveLength(1); // step 2 ran on the new machine
 	expect(text(results[2])).toContain("on cloud");
-	expect(text(results[2])).toContain("restarted empty");
+	expect(text(results[2])).toContain("was restarted: what this task made there is gone");
+	expect(text(results[2])).toContain("files in ~/workspace not yet synced");
 	expect(starts).toHaveLength(2);
 });
 

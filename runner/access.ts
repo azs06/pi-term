@@ -12,11 +12,11 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  *
  *   {
  *     "folders": [
- *       { "path": "~/notes", "access": "read-write" },
+ *       { "path": "~/workspace", "access": "read-write" },
  *       { "path": "~/code/pi-term", "access": "read-write", "note": "your own source code" },  // the note goes to the agent
  *       { "path": "~/Documents/ref", "access": "read" }
  *     ],
- *     "deny": ["~/notes/private"],      // carve-outs inside granted folders
+ *     "deny": ["~/workspace/private"],  // carve-outs inside granted folders
  *     "toolPaths": ["~/.deno"],         // extra read-only paths commands need (toolchains); added to the defaults
  *     "toolWritePaths": ["~/.codex"],   // paths commands may read and write (agent CLIs' state); not the file methods
  *     "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },  // variables for every command (~/ expanded)

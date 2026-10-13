@@ -309,7 +309,7 @@ export class MediaSync {
 			if (rel !== undefined && isVideo(rel)) present.add(rel);
 			const sides = file.text === undefined ? [] : parsePointers(file.text);
 			if (!usable) {
-				problems.push(`${shown}: not a pointer to a video in the notes folder`);
+				problems.push(`${shown}: not a pointer to a video in the workspace`);
 			} else if (file.text !== undefined && file.text.includes("<<<<<<<") && sides.length > 0) {
 				conflicted.set(rel, sides);
 			} else if (file.text !== undefined && sides.length === 1 && !file.text.includes("<<<<<<<")) {
@@ -321,6 +321,11 @@ export class MediaSync {
 			unusable.add(shown);
 		}
 		return { valid, conflicted, present, unusable, problems };
+	}
+
+	/** Forget what was in step: every pointed-to video is then fetched again, and none counts as deleted here. */
+	forget(): void {
+		this.save({});
 	}
 
 	/** Gone for sure: absent, in a folder that could be read, at a path the agent may write. */

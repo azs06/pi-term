@@ -5,7 +5,7 @@ import { localTime } from "./jobs/schedule.ts";
 
 /**
  * Quick capture: a thought the user jots down from the app goes into the main chat as a note (no model call, so it is
- * instant and free) and is appended to `notes/inbox.md` on the Mac, which the notes sync then carries to every
+ * instant and free) and is appended to `workspace/inbox.md` on the Mac, which the workspace sync then carries to every
  * machine. While the Mac sleeps, captures wait in a queue and are written when it connects.
  */
 
@@ -15,7 +15,7 @@ const context = BACKGROUND_CONTEXT;
 export const CAPTURE_KIND = "pt.capture";
 export type CaptureData = { readonly captureId: string; readonly text: string; readonly at: number };
 
-/** The inbox file, relative to the notes folder. */
+/** The inbox file, relative to the workspace folder. */
 export const INBOX_FILE = "inbox.md";
 export const MAX_CAPTURE_CHARS = 8_000;
 const QUEUE_KEY = "capture-queue";
@@ -29,7 +29,8 @@ export type CaptureDeps = {
 	readonly root: () => Conversation;
 	readonly timeZone: string;
 	/** The Mac's file access and its home folder, while it is connected. */
-	readonly mac: () => { env: Pick<RemoteExecutionEnv, "appendFile">; home: string } | undefined;
+	/** The Mac, with the folder it syncs (the inbox goes there). */
+	readonly mac: () => { env: Pick<RemoteExecutionEnv, "appendFile">; home: string; workspace: string } | undefined;
 	readonly now?: () => number;
 };
 
@@ -83,7 +84,7 @@ export class Captures {
 			const next = this.queued()[0];
 			const mac = this.deps.mac();
 			if (next === undefined || mac === undefined) return written;
-			const path = `${mac.home}/notes/${INBOX_FILE}`;
+			const path = `${mac.workspace}/${INBOX_FILE}`;
 			const result = await mac.env.appendFile(path, inboxLine(next.text, next.at, this.deps.timeZone), context).catch((error: unknown) => ({ ok: false as const, error }));
 			if (!result.ok) {
 				const why = result.error instanceof Error ? result.error.message : String((result.error as { message?: string })?.message ?? result.error);
