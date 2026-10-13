@@ -1171,9 +1171,6 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
-	dialog: $("memory"),
-	open: $("memory-open"),
-	close: $("memory-close"),
 	stats: $("memory-stats"),
 	filter: $("memory-filter"),
 	lines: $("memory-lines"),
@@ -1295,12 +1292,6 @@ function memoryRow(line) {
 	return li;
 }
 
-memoryUi.open.addEventListener("click", () => {
-	memoryUi.dialog.showModal();
-	void loadMemory();
-});
-memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
-memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 
 /* ---------- Settings: the theme, and the access token this browser keeps ---------- */
@@ -1332,6 +1323,7 @@ settingsUi.open.addEventListener("click", () => {
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
+	void loadMemory();
 });
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
@@ -1821,13 +1813,19 @@ function toast(level, text) {
 	els.toast.dataset.level = level;
 	els.toast.textContent = text;
 	els.toast.hidden = false;
-	toastTimer = setTimeout(() => (els.toast.hidden = true), level === "error" ? 8000 : 4000);
+	// A popover, so it shows over an open page (Settings, a diff) too: those sit above everything else on the page.
+	els.toast.hidePopover?.();
+	els.toast.showPopover?.();
+	toastTimer = setTimeout(hideToast, level === "error" ? 8000 : 4000);
 }
 
-els.toast.addEventListener("click", () => {
+function hideToast() {
 	clearTimeout(toastTimer);
+	els.toast.hidePopover?.();
 	els.toast.hidden = true;
-});
+}
+
+els.toast.addEventListener("click", hideToast);
 
 els.notify.addEventListener("click", async () => {
 	// Safari shows the permission prompt only inside the tap itself, so ask before anything is awaited: asked after the

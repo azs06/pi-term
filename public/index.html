@@ -32,15 +32,12 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, repos, apps, Memory and Settings">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, repos, apps, Alerts and Settings">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<span class="title">PiTerm</span>
 		</div>
 		<div class="bar-end">
-			<button type="button" id="notify" class="icon-button bell" data-state="unknown" hidden>
-				<span class="bell-icon"><svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 8a4 4 0 0 1 8 0c0 4 1.5 5.5 1.5 5.5h-11S6 12 6 8ZM8.5 16a1.5 1.5 0 0 0 3 0" /></svg><span class="dot" aria-hidden="true"></span></span><span id="notify-label" class="visually-hidden">Alerts</span>
-			</button>
 			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
 				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
 			</span>
@@ -77,8 +74,8 @@
 			<section id="apps" class="sidebar-section apps" aria-label="Apps" hidden></section>
 		</div>
 		<nav class="sidebar-dock" aria-label="Panels">
-			<button type="button" id="memory-open" class="dock-button">
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 3.5h8a1 1 0 0 1 1 1V17l-5-3-5 3V4.5a1 1 0 0 1 1-1Z" /></svg><span>Memory</span>
+			<button type="button" id="notify" class="dock-button bell" data-state="unknown" hidden>
+				<span class="bell-icon"><svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 8a4 4 0 0 1 8 0c0 4 1.5 5.5 1.5 5.5h-11S6 12 6 8ZM8.5 16a1.5 1.5 0 0 0 3 0" /></svg><span class="dot" aria-hidden="true"></span></span><span id="notify-label">Alerts</span>
 			</button>
 			<button type="button" id="settings-open" class="dock-button">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 14h12M7.5 4v4M12.5 12v4" /></svg><span>Settings</span>
@@ -97,7 +94,7 @@
 	</dialog>
 
 	<div id="notices" class="notices" role="status" aria-live="polite"></div>
-	<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+	<div id="toast" class="toast" role="status" aria-live="polite" popover="manual" hidden></div>
 
 	<main class="panels">
 	<div id="scroller" class="scroller" role="tabpanel" aria-labelledby="tab-agent">
@@ -142,7 +139,7 @@
 			<ul id="today-jobs" class="today-list today-cards"></ul>
 		</section>
 		<section aria-labelledby="today-inbox-title">
-			<h3 id="today-inbox-title" class="today-heading"><span>Inbox · workspace/inbox.md</span></h3>
+			<h3 id="today-inbox-title" class="today-heading"><span>Inbox</span><small>workspace/inbox.md</small></h3>
 			<ul id="today-inbox" class="today-list"></ul>
 		</section>
 	</section>
@@ -192,20 +189,7 @@
 		</form>
 	</dialog>
 
-	<dialog id="memory" class="sheet" aria-labelledby="memory-title">
-		<header class="panel-head">
-			<h2 id="memory-title">Memory</h2>
-			<button type="button" id="memory-close" class="icon-button" aria-label="Close" title="Close">
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
-			</button>
-		</header>
-		<p id="memory-stats" class="sheet-note"></p>
-		<label class="visually-hidden" for="memory-filter">Filter memory</label>
-		<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
-		<ol id="memory-lines" class="memory-lines"></ol>
-	</dialog>
-
-	<dialog id="settings" class="sheet settings" aria-labelledby="settings-title">
+	<dialog id="settings" class="sheet settings page" aria-labelledby="settings-title">
 		<header class="panel-head">
 			<h2 id="settings-title">Settings</h2>
 			<button type="button" id="settings-close" class="icon-button" aria-label="Close" title="Close">
@@ -240,6 +224,13 @@
 					<button type="submit" class="primary">Connect</button>
 				</form>
 			</details>
+		</section>
+		<section class="memory" aria-labelledby="memory-title">
+			<h3 id="memory-title" class="settings-head">Memory</h3>
+			<p id="memory-stats" class="sheet-note"></p>
+			<label class="visually-hidden" for="memory-filter">Filter memory</label>
+			<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
+			<ol id="memory-lines" class="memory-lines"></ol>
 		</section>
 	</dialog>
 
