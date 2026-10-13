@@ -83,14 +83,18 @@
 		</nav>
 	</aside>
 
-	<dialog id="diff" class="diff" aria-labelledby="diff-title">
-		<header>
+	<dialog id="diff" class="diff" aria-labelledby="diff-title" data-view="diff">
+		<header class="diff-head">
+			<button type="button" class="ghost files-back diff-back">Files</button>
 			<h2 id="diff-title" class="diff-title"></h2>
 			<button type="button" class="icon-button diff-close" aria-label="Close" title="Close">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<div class="diff-body"></div>
+		<div class="diff-panes">
+			<nav class="diff-files" aria-label="Changed files"><p class="diff-repo"></p><p class="diff-more" hidden>… more not shown</p></nav>
+			<div class="diff-body"></div>
+		</div>
 	</dialog>
 
 	<div id="notices" class="notices" role="status" aria-live="polite"></div>
@@ -112,7 +116,7 @@
 					<p id="tree-machine" class="files-machine" hidden></p>
 					<button type="button" id="tree-refresh" class="ghost files-refresh" title="Reload the folders">Refresh</button>
 				</div>
-				<ul id="tree" class="tree" aria-label="Folders"></ul>
+				<div id="tree" class="tree" role="region" aria-label="Folders"></div>
 			</div>
 			<section class="files-view" aria-label="File">
 				<div class="files-view-head">

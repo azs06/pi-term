@@ -25,6 +25,8 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20261004.1",
+    "@pierre/diffs": "1.5.1",
+    "@pierre/trees": "1.0.0-beta.6",
     "@types/node": "^24.19.1",
     "dompurify": "3.2.4",
     "esbuild": "0.28.2",

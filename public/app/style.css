@@ -440,48 +440,114 @@ a.side-row:hover {
 	color: var(--text);
 }
 
-/* The diff view: a changed file's diff, opened from the repos list. */
-.git-file {
-	display: flex;
-	gap: 8px;
-	width: 100%;
-	text-align: left;
-	background: none;
-	border: 0;
-	padding: 2px 0;
-	color: inherit;
-	font: inherit;
-	cursor: pointer;
+/*
+ * Changed files as a tree (@pierre/trees, in its own shadow root): its height set to its rows from app.js, its type and
+ * colors the page's. Long names scroll it sideways (app.js's TREE_CSS).
+ */
+.changed-tree {
+	--trees-font-family-override: var(--mono);
+	--trees-font-size-override: 12px;
+	--trees-bg-override: var(--surface);
+	--trees-fg-override: var(--text);
+	--trees-border-radius-override: var(--radius);
 }
+.git-more {
+	margin: 0;
+	padding: 2px 10px 6px 20px;
+	font: 12px var(--mono);
+	color: var(--muted);
+}
+/* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {
-	width: min(900px, 100vw);
-	max-width: 100vw;
-	height: min(92dvh, 1000px);
-	max-height: 100dvh;
-	margin: auto auto 0;
-	padding: 14px var(--gutter) calc(18px + env(safe-area-inset-bottom));
-	box-sizing: border-box;
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
 	background: var(--bg);
 	color: var(--text);
-	border: 1px solid var(--rule);
-	border-radius: 18px 18px 0 0;
-	overflow: auto;
+	border: 0;
+	border-radius: 0;
 }
-.diff::backdrop {
-	background: rgb(0 0 0 / 0.55);
-}
-.diff header {
+.diff[open] {
 	display: flex;
-	justify-content: space-between;
+	flex-direction: column;
+}
+.diff-head {
+	flex: none;
+	display: flex;
 	align-items: center;
 	gap: 12px;
+	padding: calc(6px + env(safe-area-inset-top)) var(--gutter) 6px;
+	border-bottom: 1px solid var(--rule);
 }
-.diff h2 {
+.diff-title {
+	flex: 1;
+	min-width: 0;
 	margin: 0;
 	font: 500 13px var(--mono);
 	overflow-wrap: anywhere;
 }
+.diff-panes {
+	flex: 1;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
+.diff-files,
+.diff-body {
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.diff-files {
+	padding: 8px 0 calc(16px + env(safe-area-inset-bottom));
+	background: var(--surface);
+}
+.diff-body {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.diff[data-view="files"] .diff-body,
+.diff[data-view="files"] .diff-back,
+.diff[data-view="diff"] .diff-files {
+	display: none;
+}
+.diff-repo {
+	margin: 0;
+	padding: 4px var(--gutter) 6px;
+	font: 500 10px/1.4 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+.diff-more,
+.diff-note {
+	padding: 8px var(--gutter);
+	font: 12px/1.45 var(--mono);
+	color: var(--muted);
+}
+.diff-note {
+	margin: 0;
+}
+@media (min-width: 720px) {
+	.diff-panes {
+		grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+	}
+	/* Both panes always show here. */
+	.diff[data-view] .diff-files,
+	.diff[data-view] .diff-body {
+		display: block;
+	}
+	.diff-files {
+		border-right: 1px solid var(--rule);
+	}
+}
 .diff-text {
+	margin: 0;
+	padding: 12px var(--gutter);
 	font: 12px/1.45 var(--mono);
 	white-space: pre;
 	overflow-x: auto;
@@ -497,24 +563,6 @@ a.side-row:hover {
 }
 .diff-meta {
 	color: var(--muted);
-}
-
-.git-files {
-	list-style: none;
-	margin: 6px 0 4px;
-	padding: 0;
-}
-
-.git-files li {
-	display: flex;
-	gap: 8px;
-	overflow-wrap: anywhere;
-}
-
-.git-files .code {
-	flex: none;
-	width: 2.5em;
-	color: var(--text);
 }
 
 /* Notices */
@@ -1717,9 +1765,6 @@ body[data-sidebar="open"] .sidebar {
 	font-size: 14px;
 	color: var(--muted);
 }
-.git-files {
-	padding: 0 10px 0 20px;
-}
 
 /* The dock: icon over label, evenly spread, on a rule across the sidebar's foot. */
 .sidebar-dock {
@@ -1779,92 +1824,14 @@ body[data-sidebar="open"] .sidebar {
 	color: var(--danger);
 }
 
-.tree summary:hover,
-.tree-file button:hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-.tree-file button[aria-current="true"] {
-	background: color-mix(in srgb, var(--text) 12%, transparent);
-	font-weight: 600;
-}
-
-/* The folder tree: each folder a disclosure, each level indented under its parent. */
-.tree,
-.tree ul {
-	list-style: none;
-	margin: 0;
-	padding: 0;
+/* The folder tree (app.js's `folders`): the tree package's rows, in the page's type a little larger than in the repos. */
+.tree {
 	min-width: 0;
 }
-.tree ul {
-	margin-left: 13px;
-	padding-left: 6px;
-	border-left: 1px solid var(--rule);
-}
-.tree summary,
-.tree-file button {
-	display: flex;
-	align-items: baseline;
-	gap: 6px;
-	min-width: 0;
-	min-height: 32px;
-	padding: 6px 8px;
-	border-radius: 6px;
-	font: 14px/1.3 var(--body);
-	color: var(--text);
-	cursor: pointer;
-}
-.tree summary {
-	list-style: none;
-}
-.tree summary::-webkit-details-marker {
-	display: none;
-}
-.tree summary::before {
-	content: "▸";
-	flex: none;
-	width: 1em;
-	color: var(--muted);
-}
-.tree details[open] > summary::before {
-	content: "▾";
-}
-/* A long name keeps its place first; a root's access note is what gets cut. */
-.tree-name {
-	flex: 0 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.tree summary small {
-	flex: 1 1 0;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: 11px var(--mono);
-	color: var(--muted);
-}
-.tree-file button {
-	display: block;
-	width: 100%;
-	border: 0;
-	background: none;
-	text-align: left;
-	letter-spacing: 0;
-	/* Lines up with the folder names, past where a folder's caret sits. */
-	padding-left: calc(8px + 1em + 6px);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.tree-note {
-	margin: 0;
-	padding: 6px 10px;
-	font-size: 13px;
-	color: var(--muted);
-	overflow-wrap: anywhere;
+.folders-tree {
+	--trees-font-family-override: var(--body);
+	--trees-font-size-override: 14px;
+	--trees-bg-override: var(--bg);
 }
 
 /* No tree yet (listing, no machine, no folders) and no file picked: an icon over a muted line, centered (Amp). */
