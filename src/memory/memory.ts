@@ -436,6 +436,18 @@ export class Memory {
 		return render(this.view, this.store);
 	}
 
+	/**
+	 * Fold the view now, down to `target` bytes (default: half the floor), rather than waiting for it to outgrow the
+	 * budget: every later turn sends less. Like any fold, it merges only lines whose summary is already built, so it can
+	 * stop short of the target; the next turn's settled block starts afresh, so that one turn is sent uncached.
+	 */
+	compact(target = Math.floor(this.options.floor / 2)): { before: number; after: number } {
+		const before = this.viewStats().bytes;
+		this.view = fit(this.view, this.store.total, this.store, target, target);
+		this.viewChanged();
+		return { before, after: this.viewStats().bytes };
+	}
+
 	viewStats(): { lines: number; bytes: number; messages: number; unbuilt: number } {
 		const unbuilt = this.view.filter((part) => this.store.text(part.l, part.i) === undefined).length;
 		const size = this.view.reduce((sum, part) => sum + bytes(this.store.text(part.l, part.i) ?? PLACEHOLDER), 0);

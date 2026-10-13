@@ -1232,6 +1232,7 @@ import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
 	stats: $("memory-stats"),
+	compact: $("memory-compact"),
 	filter: $("memory-filter"),
 	lines: $("memory-lines"),
 };
@@ -1353,6 +1354,20 @@ function memoryRow(line) {
 }
 
 memoryUi.filter.addEventListener("input", renderMemory);
+memoryUi.compact.addEventListener("click", async () => {
+	memoryUi.compact.disabled = true;
+	try {
+		const { before, after } = await memoryApi("/memory/compact", {});
+		const kb = (n) => `${Math.max(1, Math.round(n / 1024))} KB`;
+		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet.
+		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
+		await loadMemory();
+	} catch (error) {
+		toast("error", `Could not compact memory: ${error.message ?? error}`);
+	} finally {
+		memoryUi.compact.disabled = false;
+	}
+});
 
 /* ---------- Settings: the theme, and the access token this browser keeps ---------- */
 

@@ -1401,6 +1401,24 @@ button:disabled {
 .sheet-filter::placeholder {
 	color: var(--muted);
 }
+/* The memory's size, and the button that folds it now. */
+.memory-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.memory-head button {
+	flex: none;
+	min-height: 0;
+	padding: 6px 10px;
+	border: 1px solid var(--rule);
+	font: 500 13px/1 var(--body);
+	letter-spacing: 0;
+}
+.memory-head button:hover {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
 .memory-lines {
 	display: grid;
 	gap: 10px;

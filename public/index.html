@@ -231,7 +231,10 @@
 		</section>
 		<section class="memory" aria-labelledby="memory-title">
 			<h3 id="memory-title" class="settings-head">Memory</h3>
-			<p id="memory-stats" class="sheet-note"></p>
+			<div class="memory-head">
+				<p id="memory-stats" class="sheet-note"></p>
+				<button type="button" id="memory-compact" class="ghost" title="Fold what the agent remembers into fewer, shorter lines now, instead of waiting until it grows past its budget: every message after sends less">Compact now</button>
+			</div>
 			<label class="visually-hidden" for="memory-filter">Filter memory</label>
 			<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
 			<ol id="memory-lines" class="memory-lines"></ol>

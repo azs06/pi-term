@@ -144,6 +144,25 @@ it("compresses long messages with the compactor, enforcing the size with cut-at-
 	expect(viewOf(requests[1])).not.toContain("we migrate the database, then the API, then the clients. we migrate");
 });
 
+it("compacts the view on request, folding summarized lines down to half the floor", async () => {
+	// A budget the turns never reach: without the request the view would not fold.
+	memoryOptions = { ...memoryOptions, view: 100_000, floor: 600 };
+	compactor.setResponses(Array.from({ length: 100 }, () => () => fauxAssistantMessage("user: asked a question; talk: answered it")));
+	main.setResponses(Array.from({ length: 8 }, (_, k) => reply(`Answer ${k}.`)));
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-compact"));
+	for (let k = 0; k < 8; k++) expect((await ask(stub, `Question ${k}? ${"Some detail. ".repeat(15)}`)).status).toBe("done");
+	const stats = async () => (await (await stub.fetch("https://agent/memory")).json()) as { lines: number; bytes: number; unbuilt: number };
+	for (let k = 0; k < 50 && (await stats()).unbuilt > 0; k++) await new Promise((resolve) => setTimeout(resolve, 100));
+	const before = await stats();
+
+	const result = (await (await stub.fetch("https://agent/memory/compact", { method: "POST" })).json()) as { before: number; after: number; lines: number };
+	expect(result.before).toBe(before.bytes);
+	expect(result.after).toBeLessThan(result.before);
+	expect(result.after).toBeLessThanOrEqual(300);
+	expect(result.lines).toBeLessThan(before.lines);
+	expect((await stats()).lines).toBe(result.lines);
+});
+
 it("zooms a line back to the whole message", async () => {
 	const long = `Exact spec: ${"field-a=1; field-b=2; ".repeat(40)}END`;
 	compactor.setResponses([() => fauxAssistantMessage("user: gave an exact spec of fields a and b")]);
