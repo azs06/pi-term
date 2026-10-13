@@ -109,7 +109,7 @@ The agent's pi cannot use `~/.pi`: the runner relays models from there, and pi's
 - Workspace sync follows these rules too: a protected path inside `~/workspace` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a workspace folder the agent may not write is not synced on that machine.
 - Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login (with `"keychain": true` it can, as can anything else saved there); GitHub goes through the pi-term App instead (pi/ branches only).
 
-The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
+The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. On a Mac set up before the synced folder was renamed, `install.sh` also moves `~/notes` to `~/workspace` (with the runner stopped) and points `access.jsonc`'s grants and deny paths at it, keeping the old file as `access.jsonc.bak`; it stops if both folders exist. A runner whose synced folder changes, or is missing, restores the repo's files into it rather than committing them as deleted. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
 
 ## Cloud machine
 

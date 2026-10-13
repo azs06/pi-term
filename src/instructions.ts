@@ -10,7 +10,6 @@ import { type InstructionsFrame, INSTRUCTIONS_FILE, MAX_INSTRUCTIONS_CHARS, WORK
 export type Instructions = { readonly text: string; readonly mtime: number; readonly runnerId: string };
 
 const KEY = "instructions";
-const PATH = `~/${WORKSPACE_FOLDER}/${INSTRUCTIONS_FILE}`;
 
 /** Store a runner's report if it is newer than what is kept. Returns whether it changed what the agent sees. */
 export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: InstructionsFrame): boolean {
@@ -23,7 +22,9 @@ export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: In
 	return kept?.text !== text;
 }
 
-export function instructionsText(instructions: Instructions | undefined): string {
+/** `workspace`: the synced folder as the agent should name it (`~/workspace` unless the Mac syncs another). */
+export function instructionsText(instructions: Instructions | undefined, workspace = `~/${WORKSPACE_FOLDER}`): string {
+	const PATH = `${workspace}/${INSTRUCTIONS_FILE}`;
 	const text = instructions?.text.trim() ?? "";
 	const editing = `When the user asks you to remember a preference or a rule for the future, add it to ${PATH} (create it if needed) with your file tools, keep it short and organized, and tell them you did. Change it only when the user asks.`;
 	if (text === "") return `Standing instructions: the user keeps standing instructions for you in ${PATH}; it is empty or missing for now. ${editing}`;
@@ -34,6 +35,6 @@ export function instructionsText(instructions: Instructions | undefined): string
 	].join("\n");
 }
 
-export function instructionsExtension(kv: SyncKvStorage) {
-	return defineExtension({ name: "standing-instructions", sections: [section("standing-instructions", () => instructionsText(kv.get<Instructions>(KEY)))] });
+export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`) {
+	return defineExtension({ name: "standing-instructions", sections: [section("standing-instructions", () => instructionsText(kv.get<Instructions>(KEY), workspace()))] });
 }

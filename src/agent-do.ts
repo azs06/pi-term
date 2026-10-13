@@ -45,7 +45,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, type ToRunner, WORKSPACE_FOLDER } from "./runner/protocol.ts";
+import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
@@ -187,6 +187,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		models: Array.isArray(hello.models) ? hello.models.filter((m) => typeof m === "string").map((m) => plain(m, 80)).slice(0, 64) : [],
 		access: sanitizeAccess(hello.access, plain),
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
+		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
 	};
 }
@@ -272,13 +273,13 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ~/${WORKSPACE_FOLDER} is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. ${keepsCloud ? "~/cloud is kept between its starts; the rest starts empty each time." : "It starts empty each time it starts."}`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with the user's computer (it arrives there when the computer wakes); anything else you create there stays on the cloud machine, so say so when it matters. ${keepsCloud ? "~/cloud is kept between its starts; the rest starts empty each time." : "It starts empty each time it starts."}`,
 		);
 	}
 	lines.push(
 		rule,
 		`If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`,
-		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac?.home ?? "/Users/name"}/${WORKSPACE_FOLDER}/chart.png) or ![clip](${mac?.home ?? "/Users/name"}/${WORKSPACE_FOLDER}/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
+		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/chart.png) or ![clip](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
 }
@@ -587,8 +588,13 @@ export class AgentDO extends DurableObject<Env> {
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? webAccess(env));
-			const instructions = instructionsExtension(ctx.storage.kv);
-			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER]);
+			// Where the Mac's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
+			const workspace = () => {
+				const mac = ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`);
+				return mac === undefined ? `~/${WORKSPACE_FOLDER}` : shownPath(workspacePath(mac), mac.home);
+			};
+			const instructions = instructionsExtension(ctx.storage.kv, workspace);
+			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER], workspace);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
@@ -731,7 +737,9 @@ export class AgentDO extends DurableObject<Env> {
 				timeZone,
 				mac: () => {
 					const hello = this.link(DEFAULT_RUNNER)?.alive ? this.link(DEFAULT_RUNNER)?.hello : undefined;
-					return hello === undefined ? undefined : { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home };
+					return hello === undefined
+						? undefined
+						: { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home, workspace: workspacePath(hello) };
 				},
 			});
 			await this.memory.startFreshIfNew();

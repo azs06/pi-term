@@ -82,10 +82,10 @@ function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFi
 	return { remote, files };
 }
 
-function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true, onUpload?: () => void) {
+function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true, onUpload?: () => void, folder = "notes") {
 	const reports: NotesReport[] = [];
 	const flushed: NotesFlushed[] = [];
-	const dir = join(root, name, "notes");
+	const dir = join(root, name, folder);
 	const state = join(root, name, "state");
 	mkdirSync(state, { recursive: true });
 	const config = join(root, name, "access.jsonc");
@@ -342,6 +342,24 @@ it("reports a pointer the agent broke, and syncs everything else", async () => {
 	expect(report).toMatchObject({ ok: true, pushed: true });
 	expect([...(report?.skipped ?? [])].sort()).toEqual([expect.stringContaining("notes.md.json: not a pointer to a video"), expect.stringContaining("x.mp4.json: not a valid pointer")]);
 	expect(mac.exists("notes.md")).toBe(false);
+});
+
+it("restores the repo into a new folder (the move to ~/workspace) instead of deleting every file", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	mac.write("clip.mp4", "video\n");
+	await mac.sync();
+	// The same git dir, now syncing another folder that already exists and holds one file of its own.
+	const moved = machine("mac", [], false, true, undefined, "workspace");
+	moved.write("new.md", "new\n");
+	expect(await moved.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual([".media/clip.mp4.json", "a.md", "new.md"]);
+	expect(moved.read("a.md")).toBe("a\n");
+	expect(moved.read("clip.mp4")).toBe("video\n");
+	// From then on it is the folder synced: a deletion there is a deletion.
+	moved.remove("a.md");
+	await moved.sync();
+	expect(tree()).toEqual([".media/clip.mp4.json", "new.md"]);
 });
 
 it("restores a missing folder from the repo instead of deleting every file", async () => {

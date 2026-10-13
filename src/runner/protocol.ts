@@ -65,6 +65,8 @@ export type RunnerHello = {
 	};
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
+	/** The folder this runner keeps in sync (absolute): `~/workspace` unless set otherwise (PI_TERM_NOTES). */
+	readonly workspace?: string;
 	/** The user's git identity on this machine, so notes commits are theirs on every machine. */
 	readonly git?: GitIdentity;
 };
@@ -88,6 +90,16 @@ export type NotesRequest = { readonly type: "notes-request" };
 
 /** The workspace: the folder synced with every machine, relative to the home folder. */
 export const WORKSPACE_FOLDER = "workspace";
+
+/** The folder a runner syncs: what it reported, or the default for a runner too old to say. */
+export function workspacePath(hello: Pick<RunnerHello, "home" | "workspace">): string {
+	return hello.workspace || `${hello.home}/${WORKSPACE_FOLDER}`;
+}
+
+/** A path as the agent should read it: under the home folder as `~/...`. */
+export function shownPath(path: string, home: string): string {
+	return home && path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+}
 
 /** Where the user's standing instructions live, relative to the workspace folder (so they are synced to every machine). */
 export const INSTRUCTIONS_FILE = "pi-term/USER.md";

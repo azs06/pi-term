@@ -193,6 +193,7 @@ function connect(): void {
 			models,
 			access: summary,
 			defaultCwd: defaultCwd(summary),
+			workspace: notesDir,
 			git,
 		});
 		notes.connected();

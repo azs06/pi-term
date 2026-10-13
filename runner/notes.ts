@@ -11,6 +11,8 @@ const DEBOUNCE_MS = 2_000;
 const PERIODIC_MS = 15 * 60_000;
 /** Credentials are renewed this long before they expire. */
 const RENEW_BEFORE_MS = 5 * 60_000;
+/** The folder the git dir last synced, kept in its own config, so a new folder is restored rather than emptied. */
+const WORKTREE_KEY = "pi-term.worktree";
 /** A tool call waits at most this long for a sync in progress (so it sees pulled notes). */
 const SYNC_WAIT_MS = 30_000;
 /** A failed sync is retried after this long, doubling up to RETRY_MAX_MS: unpushed notes should not wait for the next pull. */
@@ -189,14 +191,9 @@ export class NotesSync {
 				await git(["remote", "add", "origin", credentials.remote]);
 			} else {
 				await git(["remote", "set-url", "origin", credentials.remote]);
-				// The folder is gone (moved, or not made yet on a new path) while the repo has notes: bring them back
-				// rather than commit every one as deleted, and let the videos download again.
-				if (missing && (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "") {
-					this.log(`workspace sync: ${this.dir} was missing; restoring it from the repo`);
-					await git(["checkout", "--quiet", "HEAD", "--", ".", ...this.excluded()]);
-					this.media?.forget();
-				}
+				await this.adoptFolder(git, missing);
 			}
+			await git(["config", "--local", WORKTREE_KEY, canonical(this.dir)]);
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
@@ -244,6 +241,24 @@ export class NotesSync {
 		} catch (error) {
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
+	}
+
+	/**
+	 * The repo's files are restored, never committed as deleted, when this folder is not the one the git dir last synced
+	 * (the move from ~/notes to ~/workspace, a changed PI_TERM_NOTES, or a runner too old to have recorded it), or when
+	 * it is gone. Only missing files are written: anything already in the folder stays as it is and is committed as
+	 * this machine's change. The videos are then fetched again rather than taken for deleted.
+	 */
+	private async adoptFolder(git: Git, missing: boolean): Promise<void> {
+		const synced = (await git(["config", "--local", "--get", WORKTREE_KEY], { codes: [1] })).trim();
+		if (!missing && synced === canonical(this.dir)) return;
+		if ((await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() === "") return;
+		const absent = (await git(["ls-tree", "-r", "-z", "--name-only", "HEAD"]))
+			.split("\0")
+			.filter((path) => path !== "" && !existsSync(join(this.dir, path)) && this.access.check(join(this.dir, path), "write") === undefined);
+		this.log(`workspace sync: ${this.dir} is ${missing ? "new" : synced ? `not ${synced}, the folder last synced` : "not yet recorded"}; restoring ${absent.length} files from the repo`);
+		for (let i = 0; i < absent.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...absent.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		this.media?.forget();
 	}
 
 	/** The protected paths inside the notes folder, absolute and canonical. */

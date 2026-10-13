@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { FileInfo } from "@earendil-works/pi-durable/env";
 import { machinePath } from "./file-route.ts";
 import type { RemoteExecutionEnv } from "./runner/remote-env.ts";
-import { type RunnerHello, WORKSPACE_FOLDER } from "./runner/protocol.ts";
+import { type RunnerHello, workspacePath } from "./runner/protocol.ts";
 
 /**
  * The app's read-only file browser: the agent's folders on the connected machine (the workspace first), a folder's entries,
@@ -37,7 +37,9 @@ export async function browse(env: BrowseSource | undefined, hello: RunnerHello |
 	if (env === undefined || hello === undefined) throw new BrowseError("no machine is connected (the Mac is asleep and the cloud machine isn't running)", 503);
 	if (rawPath === null || rawPath === "") {
 		const folders = hello.access?.folders ?? [];
-		const workspace = (path: string) => Number(path.endsWith(`/${WORKSPACE_FOLDER}`));
+		// The folder the runner syncs comes first, however the config names it (`~/workspace` or its absolute path).
+		const synced = workspacePath(hello);
+		const workspace = (path: string) => Number((path.startsWith("~/") ? `${hello.home}/${path.slice(2)}` : path).replace(/\/$/, "") === synced);
 		const roots = [...folders].sort((a, b) => workspace(b.path) - workspace(a.path) || a.path.localeCompare(b.path));
 		return { machine, roots: roots.map((f) => ({ path: f.path, access: f.access, ...(f.note && { note: f.note }) })) };
 	}

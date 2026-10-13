@@ -2,7 +2,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Conversation } from "@earendil-works/pi-durable";
 import type { RemoteExecutionEnv } from "./runner/remote-env.ts";
 import { localTime } from "./jobs/schedule.ts";
-import { WORKSPACE_FOLDER } from "./runner/protocol.ts";
 
 /**
  * Quick capture: a thought the user jots down from the app goes into the main chat as a note (no model call, so it is
@@ -30,7 +29,8 @@ export type CaptureDeps = {
 	readonly root: () => Conversation;
 	readonly timeZone: string;
 	/** The Mac's file access and its home folder, while it is connected. */
-	readonly mac: () => { env: Pick<RemoteExecutionEnv, "appendFile">; home: string } | undefined;
+	/** The Mac, with the folder it syncs (the inbox goes there). */
+	readonly mac: () => { env: Pick<RemoteExecutionEnv, "appendFile">; home: string; workspace: string } | undefined;
 	readonly now?: () => number;
 };
 
@@ -84,7 +84,7 @@ export class Captures {
 			const next = this.queued()[0];
 			const mac = this.deps.mac();
 			if (next === undefined || mac === undefined) return written;
-			const path = `${mac.home}/${WORKSPACE_FOLDER}/${INBOX_FILE}`;
+			const path = `${mac.workspace}/${INBOX_FILE}`;
 			const result = await mac.env.appendFile(path, inboxLine(next.text, next.at, this.deps.timeZone), context).catch((error: unknown) => ({ ok: false as const, error }));
 			if (!result.ok) {
 				const why = result.error instanceof Error ? result.error.message : String((result.error as { message?: string })?.message ?? result.error);
