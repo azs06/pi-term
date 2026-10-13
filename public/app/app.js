@@ -604,9 +604,11 @@ els.note.addEventListener("click", async () => {
 	}
 });
 
+// Enter sends, Shift+Enter breaks the line. A phone's keyboard has no Shift+Enter, so there Enter breaks the line and
+// the button sends; a tablet counts as touch even with a keyboard attached, so it sends like a computer.
+const phone = matchMedia("(pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 500px)");
 els.input.addEventListener("keydown", (event) => {
-	const touch = matchMedia("(pointer: coarse)").matches;
-	if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !touch) {
+	if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !phone.matches) {
 		event.preventDefault();
 		els.composer.requestSubmit();
 	}
@@ -1306,7 +1308,7 @@ memoryUi.filter.addEventListener("input", renderMemory);
 const THEME_KEY = "pi-term.theme";
 const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
-const THEME_COLORS = { dark: "#171513", light: "#edf1f6" };
+const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
 function applyTheme(theme) {
 	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;

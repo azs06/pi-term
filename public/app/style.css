@@ -1,29 +1,33 @@
 /*
- * Two photographic rooms. Dark: the darkroom, warm graphite under an amber safelight. Light: the cyanotype print,
- * Prussian ink on pale paper. In both, the sodium-amber accent only ever means "working right now".
+ * Dark: deep navy, cool pale text, a clear blue accent. Light: Prussian ink on pale paper, an amber accent. In both,
+ * the accent only ever means "working right now".
  */
 :root {
-	--graphite: #171513;
-	--graphite-up: #221f1c;
-	--line: #4a433d;
-	--paper: #ede6dd;
-	--paper-dim: #a59c91;
-	--sodium: #ffb238;
-	--brick: #ec8468;
-	--bg: var(--graphite);
-	--surface: var(--graphite-up);
-	--text: var(--paper);
-	--muted: var(--paper-dim);
+	--navy: #0b1424;
+	--navy-up: #13213a;
+	--line: #2b3e5e;
+	--frost: #e4ebf6;
+	--frost-dim: #93a6c2;
+	--signal: #5b9dff;
+	--coral: #f08a7a;
+	--bg: var(--navy);
+	--surface: var(--navy-up);
+	--text: var(--frost);
+	--muted: var(--frost-dim);
 	--rule: var(--line);
-	--live: var(--sodium);
-	--danger: var(--brick);
-	/* Added lines in a diff: a green that sits with the warm graphite. */
-	--added: #8fbf7a;
-	--on-live: #1c1300;
+	--live: var(--signal);
+	--danger: var(--coral);
+	/* Added lines in a diff: a green that reads on the navy. */
+	--added: #7fcf9a;
+	--on-live: #06101f;
+	/* The tint of the user's own messages. */
+	--mine: var(--signal);
 
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
 	--gutter: 16px;
+	/* One corner for everything that has one: barely rounded. Round dots keep 50%. */
+	--radius: 3px;
 	color-scheme: dark;
 }
 
@@ -38,6 +42,7 @@
 		--danger: #a83a26;
 		--added: #2f6f3a;
 		--on-live: #fff;
+		--mine: #2f6f3a;
 		color-scheme: light;
 	}
 }
@@ -52,6 +57,7 @@
 	--danger: #a83a26;
 	--added: #2f6f3a;
 	--on-live: #fff;
+	--mine: #2f6f3a;
 	color-scheme: light;
 }
 
@@ -144,7 +150,7 @@ body {
 	min-height: 40px;
 	padding: 0;
 	border: 0;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	color: var(--muted);
 }
 .icon-button:hover {
@@ -166,7 +172,7 @@ body {
 	min-height: 38px;
 	padding: 0 14px;
 	border: 0;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	font: 500 15px/1 var(--body);
 	letter-spacing: 0;
 	color: var(--muted);
@@ -249,7 +255,7 @@ body[data-tab="today"] {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 6%, transparent);
 	border: 0;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	padding: 9px 12px;
 	text-overflow: ellipsis;
 	cursor: pointer;
@@ -309,7 +315,7 @@ body[data-tab="today"] {
 	min-height: 0;
 	padding: 8px 12px;
 	border: 0;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 	color: var(--muted);
@@ -324,7 +330,7 @@ body[data-tab="today"] {
 	flex: none;
 	min-height: 0;
 	padding: 8px 12px;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 }
@@ -383,7 +389,7 @@ a.side-row {
 	min-width: 0;
 	min-height: 44px;
 	padding: 0 10px;
-	border-radius: 10px;
+	border-radius: var(--radius);
 	cursor: pointer;
 	list-style: none;
 }
@@ -527,7 +533,7 @@ a.side-row:hover {
 }
 .approval {
 	border: 1px solid var(--live);
-	border-radius: 12px;
+	border-radius: var(--radius);
 	padding: 10px 12px;
 	background: var(--surface);
 	display: grid;
@@ -614,7 +620,7 @@ a.side-row:hover {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 12px;
+	border-radius: var(--radius);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 	cursor: pointer;
 	animation: toast-in 0.18s ease-out;
@@ -681,9 +687,9 @@ a.side-row:hover {
 .item.user .body {
 	max-width: min(85%, 560px);
 	padding: 10px 16px;
-	border-radius: 20px;
-	background: color-mix(in srgb, var(--added) 14%, var(--surface));
-	border: 1px solid color-mix(in srgb, var(--added) 35%, var(--rule));
+	border-radius: var(--radius);
+	background: color-mix(in srgb, var(--mine) 14%, var(--surface));
+	border: 1px solid color-mix(in srgb, var(--mine) 35%, var(--rule));
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
@@ -709,13 +715,13 @@ a.side-row:hover {
 	font: 0.82em/1.4 var(--mono);
 	background: var(--surface);
 	padding: 1px 5px;
-	border-radius: 3px;
+	border-radius: var(--radius);
 }
 
 .body pre {
 	background: var(--surface);
 	padding: 12px;
-	border-radius: 4px;
+	border-radius: var(--radius);
 	overflow-x: auto;
 }
 
@@ -729,7 +735,7 @@ a.side-row:hover {
 	display: block;
 	max-width: 100%;
 	height: auto;
-	border-radius: 4px;
+	border-radius: var(--radius);
 }
 
 .body audio {
@@ -754,7 +760,7 @@ a.side-row:hover {
 	color: inherit;
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 4px;
+	border-radius: var(--radius);
 	padding: 1px 8px;
 	cursor: pointer;
 }
@@ -880,7 +886,7 @@ a.side-row:hover {
 	overflow-wrap: anywhere;
 	color: var(--muted);
 	background: var(--surface);
-	border-radius: 4px;
+	border-radius: var(--radius);
 	padding: 10px 12px;
 }
 
@@ -1013,7 +1019,7 @@ a.side-row:hover {
 	margin: 4px auto calc(10px + env(safe-area-inset-bottom));
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 20px;
+	border-radius: var(--radius);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
@@ -1076,7 +1082,7 @@ a.side-row:hover {
 	width: 72px;
 	height: 72px;
 	object-fit: cover;
-	border-radius: 8px;
+	border-radius: var(--radius);
 	border: 1px solid var(--rule);
 	display: block;
 }
@@ -1086,7 +1092,7 @@ a.side-row:hover {
 	right: -6px;
 	width: 24px;
 	height: 24px;
-	border-radius: 50%;
+	border-radius: var(--radius);
 	border: 1px solid var(--rule);
 	background: var(--surface);
 	color: var(--text);
@@ -1108,7 +1114,7 @@ a.side-row:hover {
 	height: 40px;
 	padding: 0 18px 0 10px;
 	border: 1px solid var(--rule);
-	border-radius: 8px;
+	border-radius: var(--radius);
 	background: var(--surface);
 	font: 12px var(--mono);
 }
@@ -1144,7 +1150,7 @@ textarea {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 6px;
+	border-radius: var(--radius);
 	padding: 10px 12px;
 }
 
@@ -1161,6 +1167,27 @@ textarea {
 .composer:focus-within {
 	border-color: var(--live);
 }
+/* Empty and not being typed in: one row, the buttons beside the input. Keyed to the input's focus, not the form's, so
+   pressing a button doesn't reflow the row under the pointer. */
+.composer:has(textarea:placeholder-shown:not(:focus)) {
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	padding: 6px 6px 6px 10px;
+}
+.composer:has(textarea:placeholder-shown:not(:focus)) textarea {
+	grid-column: 1;
+	min-height: 0;
+	/* Over the height autosize() left inline from the last message. */
+	height: calc(1.45em + 8px) !important;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.composer:has(textarea:placeholder-shown:not(:focus)) .actions {
+	grid-column: 2;
+}
+.composer:has(textarea:placeholder-shown:not(:focus)) .actions-gap {
+	display: none;
+}
 
 textarea::placeholder {
 	color: var(--muted);
@@ -1174,7 +1201,7 @@ textarea::placeholder {
 .actions-gap {
 	flex: 1;
 }
-/* Send and Stop: round, filled. */
+/* Send and Stop: filled, with softened corners. */
 .round {
 	display: inline-grid;
 	place-items: center;
@@ -1182,7 +1209,7 @@ textarea::placeholder {
 	height: 40px;
 	min-height: 0;
 	padding: 0;
-	border-radius: 50%;
+	border-radius: var(--radius);
 }
 .round .icon {
 	stroke-width: 2;
@@ -1194,7 +1221,7 @@ textarea::placeholder {
 .pill {
 	min-height: 36px;
 	padding: 0 14px;
-	border-radius: 18px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 }
@@ -1218,7 +1245,7 @@ button.icon-button.recording {
 button {
 	font: 600 12px/1 var(--mono);
 	letter-spacing: 0.04em;
-	border-radius: 6px;
+	border-radius: var(--radius);
 	padding: 12px 14px;
 	cursor: pointer;
 	border: 1px solid var(--rule);
@@ -1258,7 +1285,7 @@ button:disabled {
 	background: var(--bg);
 	color: var(--text);
 	border: 1px solid var(--rule);
-	border-radius: 8px 8px 0 0;
+	border-radius: var(--radius) var(--radius) 0 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -1298,7 +1325,7 @@ button:disabled {
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
-	border-radius: 6px;
+	border-radius: var(--radius);
 	padding: 8px 10px;
 }
 .sheet-filter::placeholder {
@@ -1318,7 +1345,7 @@ button:disabled {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: 8px;
+	border-radius: var(--radius);
 }
 .memory-lines li:hover {
 	border-color: var(--rule);
@@ -1344,7 +1371,7 @@ button:disabled {
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
-	border-radius: 6px;
+	border-radius: var(--radius);
 	padding: 6px 8px;
 }
 /* The composer's focus: the border lights up, no ring standing off it. */
@@ -1371,7 +1398,7 @@ button:disabled {
 	min-height: 0;
 	padding: 6px 10px;
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 	color: var(--muted);
@@ -1409,7 +1436,7 @@ button.primary.danger {
 /* Token dialog (only before Cloudflare Access is set up) */
 .token {
 	border: 1px solid var(--rule);
-	border-radius: 8px;
+	border-radius: var(--radius);
 	background: var(--surface);
 	color: var(--text);
 	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
@@ -1417,7 +1444,7 @@ button.primary.danger {
 }
 
 .token::backdrop {
-	background: rgb(10 8 6 / 0.72);
+	background: rgb(4 9 18 / 0.72);
 }
 
 .token-title {
@@ -1434,7 +1461,7 @@ button.primary.danger {
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
-	border-radius: 4px;
+	border-radius: var(--radius);
 }
 
 .token-error {
@@ -1513,7 +1540,7 @@ button.recording {
 	gap: 4px;
 	min-height: 32px;
 	padding: 6px 8px;
-	border-radius: 6px;
+	border-radius: var(--radius);
 }
 .today-list li:not(.today-empty):hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
@@ -1531,7 +1558,7 @@ button.recording {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: 8px;
+	border-radius: var(--radius);
 }
 .today-cards li:not(.today-empty):hover {
 	background: var(--surface);
@@ -1582,7 +1609,7 @@ button.recording {
 	overflow: hidden;
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: 18px;
+	border-radius: var(--radius);
 	box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 	transform: translateX(calc(-100% - 16px));
 	/* Hidden once it has slid away, so its shadow doesn't darken the screen's edge. */
@@ -1686,7 +1713,7 @@ body[data-sidebar="open"] .sidebar {
 	min-height: 56px;
 	padding: 6px 4px;
 	border: 0;
-	border-radius: 12px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 	color: var(--muted);
@@ -1875,7 +1902,7 @@ body[data-sidebar="open"] .sidebar {
 	order: 1;
 }
 
-/* A background run: the sodium dot, because it is working right now, in the icon's place. */
+/* A background run: the accent dot, because it is working right now, in the icon's place. */
 .run-pulse {
 	display: grid;
 	place-items: center;
@@ -1925,7 +1952,7 @@ a.side-row > * {
 	gap: 12px;
 	min-height: 44px;
 	padding: 6px 8px;
-	border-radius: 6px;
+	border-radius: var(--radius);
 }
 .setting-text {
 	flex: 1;
@@ -1943,7 +1970,7 @@ a.side-row > * {
 	min-height: 0;
 	padding: 6px 10px;
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	letter-spacing: 0;
 }
@@ -1958,11 +1985,11 @@ a.side-row > * {
 	margin: 0;
 	padding: 2px;
 	border: 1px solid var(--rule);
-	border-radius: 8px;
+	border-radius: var(--radius);
 }
 .segmented label {
 	padding: 6px 10px;
-	border-radius: 6px;
+	border-radius: var(--radius);
 	font: 500 13px/1 var(--body);
 	color: var(--muted);
 	cursor: pointer;
@@ -2032,7 +2059,7 @@ a.side-row > * {
 .connector-tools > summary,
 .connector-add > summary {
 	padding: 6px 8px;
-	border-radius: 6px;
+	border-radius: var(--radius);
 	font: 11px/1.5 var(--mono);
 	color: var(--muted);
 	cursor: pointer;
@@ -2085,7 +2112,7 @@ a.side-row > * {
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
-	border-radius: 6px;
+	border-radius: var(--radius);
 	padding: 8px 10px;
 	min-width: 0;
 }
