@@ -95,6 +95,10 @@ export function outwardCall(
 	if (call.name === "app" && args.action === "share") {
 		return { what: "Make an app public", detail: `${String(args.name ?? "?")} v${String(args.version ?? "?")}: anyone with the link can open it, no sign-in` };
 	}
+	if (call.name === "github_comment") {
+		// The whole text, not a prefix: approving it publishes all of it, so all of it is what the user approves.
+		return { what: "Comment on GitHub", detail: `${String(args.repo ?? "?")}#${String(args.number ?? "?")}:\n\n${String(args.body ?? "")}` };
+	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
 		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };

@@ -580,7 +580,9 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(pending);
-					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${added.detail}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
+					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
+					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
+					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
 				},
 			});
 			this.clients.pendingApprovals = () => this.approvals.pending();
@@ -607,7 +609,7 @@ export class AgentDO extends DurableObject<Env> {
 				() => this.keepsWorkspace,
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
-			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github);
+			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github, { comments: approvals !== undefined });
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
