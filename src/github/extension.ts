@@ -49,8 +49,10 @@ export const GITHUB_TEXT = [
 	"GitHub: you work on GitHub as the user's pi-term GitHub App. git in your shell reaches github.com through pi-term, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
 	"You may push only branches named pi/<topic>; a push to any other branch (the default branch, the user's branches, tags) is refused. To change a repo: work on a pi/ branch, commit, push it, and open a pull request with github_pr for the user to review and merge.",
 	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered until its workflow files change; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
-	"Read issues, pull requests, review comments, and CI results with github_api (GET only). Comment on an issue or a pull request with github_comment; the user approves each comment first.",
+	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
 ].join("\n");
+
+const COMMENT_TEXT = "Comment on an issue or a pull request with github_comment; the user reads and approves each comment first.";
 
 /**
  * The characters [offset, offset + size) of a body, holding only those. `total` is the length when the body ended
@@ -95,7 +97,11 @@ async function message(response: Response): Promise<string> {
 	}
 }
 
-export function githubExtension(github: () => GitHubApp | undefined) {
+/**
+ * `comments`: whether github_comment is offered. Only with approvals on: a comment is published as the App, and text the
+ * agent read (a PR's description, an issue) could otherwise have it post anything without the user seeing it first.
+ */
+export function githubExtension(github: () => GitHubApp | undefined, options: { comments: boolean } = { comments: false }) {
 	const pullRequest = defineTool({
 		name: "github_pr",
 		description: "Open a pull request on GitHub for a pi/ branch you pushed. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
@@ -190,5 +196,9 @@ export function githubExtension(github: () => GitHubApp | undefined) {
 		},
 	});
 
-	return defineExtension({ name: "github", sections: [section("github", () => GITHUB_TEXT)], tools: [pullRequest, comment, api] });
+	return defineExtension({
+		name: "github",
+		sections: [section("github", () => (options.comments ? `${GITHUB_TEXT}\n${COMMENT_TEXT}` : GITHUB_TEXT))],
+		tools: options.comments ? [pullRequest, comment, api] : [pullRequest, api],
+	});
 }

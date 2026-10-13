@@ -377,6 +377,20 @@ it("finishes an interrupted restore at the next sync instead of committing the r
 	expect(mac.read("b.md")).toBe("b\n");
 });
 
+it("never takes a remade folder for one in step when the sync stops before the restore", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	rmSync(mac.dir, { recursive: true, force: true });
+	const lock = join(root, "mac", "state", "notes.git", "config.lock");
+	writeFileSync(lock, ""); // git config can't be written: the sync stops right after the folder check
+	expect(await mac.sync()).toMatchObject({ ok: false });
+	rmSync(lock);
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: false });
+	expect(tree()).toEqual(["a.md"]);
+	expect(mac.read("a.md")).toBe("a\n");
+});
+
 it("restores a missing folder from the repo instead of deleting every file", async () => {
 	const mac = machine("mac");
 	mac.write("a.md", "a\n");

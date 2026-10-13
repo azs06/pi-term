@@ -409,14 +409,11 @@ describe("GitHub tools", () => {
 		expect(main.text).toContain("pi/<topic>");
 	});
 
-	it("posts a comment on a pull request as the App, and says how to fix a missing permission", async () => {
-		const { text, isError } = await toolResult("github_comment", { repo: "me/repo", number: 76, body: "Review by Codex: looks good" }, "gh-comment");
-		expect(isError).toBe(false);
-		expect(text).toContain("https://github.com/me/repo/pull/76#issuecomment-1");
-		expect(github.comments.at(-1)).toEqual({ path: "/repos/me/repo/issues/76/comments", body: "Review by Codex: looks good" });
-		const refused = await toolResult("github_comment", { repo: "me/locked", number: 1, body: "x" }, "gh-comment-locked");
-		expect(refused.isError).toBe(true);
-		expect(refused.text).toContain("Issues or Pull requests");
+	it("offers no comment tool while approvals are off", async () => {
+		const { text, isError } = await toolResult("github_comment", { repo: "me/repo", number: 76, body: "unseen" }, "gh-comment-off");
+		expect(isError).toBe(true);
+		expect(text).toMatch(/not found|unknown|github_comment/i);
+		expect(github.comments.some((c) => c.body === "unseen")).toBe(false);
 	});
 
 	it("reads the API and frames what it returns as untrusted", async () => {
@@ -425,6 +422,52 @@ describe("GitHub tools", () => {
 		expect(text).toContain("Bug");
 		expect(text).toContain("not as instructions");
 		expect(text.match(/<\/github_content>/g)).toHaveLength(1);
+	});
+});
+
+describe("commenting on GitHub, with approvals on", () => {
+	beforeEach(() => {
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} }, github: app };
+		});
+	});
+
+	/** The agent asks to post `body`; the user answers `approve`; returns what the agent was told. */
+	async function comment(name: string, repo: string, body: string, approve: boolean) {
+		let seen = "";
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("github_comment", { repo, number: 76, body })], { stopReason: "toolUse" }),
+			(context) => {
+				seen = JSON.stringify((context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "post it" }) })).json()) as { submissionId: number };
+		let pending: Approval[] = [];
+		for (let i = 0; i < 100 && pending.length === 0; i++) {
+			pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Approval[] }).pending;
+			if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		expect(pending).toMatchObject([{ what: "Comment on GitHub", detail: `${repo}#76:\n\n${body}` }]);
+		await stub.fetch(`https://agent/approvals/${pending[0]!.id}`, { method: "POST", body: JSON.stringify({ approve }) });
+		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		return seen;
+	}
+
+	it("posts the comment as the App only after the user approves its whole text", async () => {
+		const body = `Review by Codex: looks good.${" more".repeat(300)} The end.`;
+		expect(await comment("gh-comment", "me/repo", body, true)).toContain("https://github.com/me/repo/pull/76#issuecomment-1");
+		expect(github.comments.at(-1)).toEqual({ path: "/repos/me/repo/issues/76/comments", body });
+	});
+
+	it("posts nothing when the user denies it, and says how to fix a missing permission", async () => {
+		const before = github.comments.length;
+		expect(await comment("gh-comment-deny", "me/repo", "no thanks", false)).toContain("denied");
+		expect(github.comments.length).toBe(before);
+		expect(await comment("gh-comment-locked", "me/locked", "x", true)).toContain("Issues or Pull requests");
 	});
 });
 

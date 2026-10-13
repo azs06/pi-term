@@ -24,7 +24,7 @@ type Credentials = Omit<NotesFrame, "type" | "sync">;
 /** What the sync needs from the access policy: the same rules the agent's tools follow. */
 export type NotesAccess = Pick<AccessControl, "check" | "policy">;
 
-type Git = (args: string[], options?: { codes?: number[] }) => Promise<string>;
+type Git = (args: string[], options?: { codes?: number[]; cwd?: string }) => Promise<string>;
 
 /**
  * Keeps the notes folder in step with the notes repo (an Artifacts repo every machine syncs through): commits local
@@ -185,6 +185,9 @@ export class NotesSync {
 			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
 			const missing = !existsSync(this.dir);
+			// Before the folder is made again: from here until the restore finishes it must not pass for one in step,
+			// whatever stops the sync in between (or its files not restored yet would be committed as deleted).
+			if (missing && existsSync(this.gitDir)) await git(["config", "--local", "--unset-all", WORKTREE_KEY], { codes: [5], cwd: this.gitDir });
 			mkdirSync(this.dir, { recursive: true });
 			if (!existsSync(this.gitDir)) {
 				await git(["init", "--quiet", "--initial-branch=main"]);
@@ -421,7 +424,7 @@ export class NotesSync {
 		};
 		return (args, options) =>
 			new Promise((resolve, reject) => {
-				execFile("git", args, { cwd: this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+				execFile("git", args, { cwd: options?.cwd ?? this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
 					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
 					if (error && !(typeof error.code === "number" && options?.codes?.includes(error.code))) {
 						reject(new Error(`git ${args[0]}: ${(token ? redact(stderr || error.message, token) : stderr || error.message).trim()}`));
