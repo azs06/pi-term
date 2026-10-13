@@ -233,7 +233,7 @@ async function makeFolders() {
 			return sub ? { text: sub, title: folderKeys.get(item.path).path } : null;
 		},
 		unsafeCSS: `${TREE_CSS}
-[data-item-section="decoration"] { color: var(--muted); font-size: 11px; padding-left: 8px; }`,
+[data-item-section="decoration"] { color: var(--muted); font: var(--type-hint); padding-left: 8px; }`,
 	});
 	folders.render({ containerWrapper: foldersMount });
 	folders.subscribe(() => {

@@ -200,19 +200,22 @@
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<div class="setting">
-			<span class="setting-text"><span>Theme</span><small>This browser only</small></span>
-			<fieldset id="theme" class="segmented">
-				<legend class="visually-hidden">Theme</legend>
-				<label><input type="radio" name="theme" value="system" checked />System</label>
-				<label><input type="radio" name="theme" value="light" />Light</label>
-				<label><input type="radio" name="theme" value="dark" />Dark</label>
-			</fieldset>
-		</div>
-		<div id="setting-token" class="setting" hidden>
-			<span class="setting-text"><span>Access token</span><small>Saved in this browser</small></span>
-			<button type="button" id="token-forget" class="danger">Forget</button>
-		</div>
+		<section aria-labelledby="browser-title">
+			<h3 id="browser-title" class="settings-head">This browser</h3>
+			<div class="setting">
+				<span class="setting-text"><span>Theme</span><small>System follows this device's setting</small></span>
+				<fieldset id="theme" class="segmented">
+					<legend class="visually-hidden">Theme</legend>
+					<label><input type="radio" name="theme" value="system" checked />System</label>
+					<label><input type="radio" name="theme" value="light" />Light</label>
+					<label><input type="radio" name="theme" value="dark" />Dark</label>
+				</fieldset>
+			</div>
+			<div id="setting-token" class="setting" hidden>
+				<span class="setting-text"><span>Access token</span><small>Saved here; Forget signs this browser out</small></span>
+				<button type="button" id="token-forget" class="danger">Forget</button>
+			</div>
+		</section>
 		<section class="connectors" aria-labelledby="connectors-title">
 			<h3 id="connectors-title" class="settings-head">Connectors</h3>
 			<p class="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>

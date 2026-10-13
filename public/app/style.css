@@ -28,6 +28,26 @@
 	--gutter: 16px;
 	/* The one corner, everywhere: barely there. Only round dots keep 50%. */
 	--radius: 2px;
+	/*
+	 * The type scale: each kind of text has one role, the same on every page. The chat's own reading text (body, 17px)
+	 * stands apart; everything around it takes one of these.
+	 *   page     a page's or dialog's title
+	 *   section  a section's name: Connectors, Memory, Reminders, Repos
+	 *   label    an item's name: a setting, a job, a connector, a form field
+	 *   text     a paragraph, or an item's content; muted when it explains
+	 *   hint     the small line under a label, counts and states; always muted
+	 *   code     paths, ids, commands, diffs
+	 *   control  buttons, tabs' kin, toggles
+	 *   eyebrow  the chat's small capital labels (You, Thinking, a tool's name)
+	 */
+	--type-page: 600 18px/1.3 var(--body);
+	--type-section: 600 15px/1.3 var(--body);
+	--type-label: 500 14px/1.35 var(--body);
+	--type-text: 400 14px/1.5 var(--body);
+	--type-hint: 400 12px/1.45 var(--body);
+	--type-code: 400 12px/1.5 var(--mono);
+	--type-control: 500 13px/1 var(--body);
+	--type-eyebrow: 500 10px/1.2 var(--mono);
 	color-scheme: dark;
 }
 
@@ -227,10 +247,10 @@ body[data-tab="today"] {
 }
 
 .chip {
+	font: var(--type-control);
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font: 500 13px/1 var(--body);
 	color: var(--muted);
 	white-space: nowrap;
 }
@@ -259,11 +279,11 @@ body[data-tab="today"] {
 }
 
 .model select {
+	font: var(--type-control);
 	appearance: none;
 	min-width: 0;
 	max-width: min(42vw, 100%);
 	overflow: hidden;
-	font: 500 13px/1 var(--body);
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 6%, transparent);
 	border: 0;
@@ -312,24 +332,23 @@ body[data-tab="today"] {
 	padding: 0 0 6px 10px;
 }
 .files-machine {
+	font: var(--type-hint);
+	color: var(--muted);
 	flex: 1;
 	min-width: 0;
 	margin: 0;
-	font-size: 13px;
-	color: var(--muted);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .files-refresh {
+	font: var(--type-control);
 	flex: none;
 	margin-left: auto;
 	min-height: 0;
 	padding: 8px 12px;
 	border: 0;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 	color: var(--muted);
 }
 .files-view-head {
@@ -339,29 +358,28 @@ body[data-tab="today"] {
 	margin-bottom: 12px;
 }
 .files-back {
+	font: var(--type-control);
 	flex: none;
 	min-height: 0;
 	padding: 8px 12px;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 }
 .files-back::before {
 	content: "‹ ";
 }
 .files-path {
+	font: var(--type-code);
+	color: var(--muted);
 	margin: 0;
 	min-width: 0;
-	font: 12px var(--mono);
-	color: var(--muted);
 	overflow-wrap: anywhere;
 }
 .files-note {
+	font: var(--type-text);
 	color: var(--muted);
-	font-size: 14px;
 }
 .files-text {
-	font: 12px/1.5 var(--mono);
+	font: var(--type-code);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
@@ -381,6 +399,7 @@ body[data-tab="today"] {
 		padding-left: 32px;
 	}
 	.files-back {
+	font: var(--type-control);
 		display: none;
 	}
 }
@@ -388,7 +407,7 @@ body[data-tab="today"] {
 .git,
 .runs,
 .apps {
-	font: 500 11px/1.4 var(--mono);
+	font: var(--type-code);
 	color: var(--muted);
 }
 
@@ -426,8 +445,8 @@ a.side-row:hover {
 }
 
 .git-name {
+	font: var(--type-label);
 	min-width: min(8ch, 40%);
-	font: 16px/1.2 var(--body);
 	color: var(--text);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -464,10 +483,10 @@ a.side-row:hover {
 	--trees-border-radius-override: var(--radius);
 }
 .git-more {
+	font: var(--type-hint);
+	color: var(--muted);
 	margin: 0;
 	padding: 2px 10px 6px 20px;
-	font: 12px var(--mono);
-	color: var(--muted);
 }
 /* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {
@@ -497,10 +516,11 @@ a.side-row:hover {
 	border-bottom: 1px solid var(--rule);
 }
 .diff-title {
+	font: var(--type-code);
+	color: var(--text);
 	flex: 1;
 	min-width: 0;
 	margin: 0;
-	font: 500 13px var(--mono);
 	overflow-wrap: anywhere;
 }
 .diff-panes {
@@ -528,18 +548,18 @@ a.side-row:hover {
 	display: none;
 }
 .diff-repo {
-	margin: 0;
-	padding: 4px var(--gutter) 6px;
-	font: 500 10px/1.4 var(--mono);
+	font: var(--type-eyebrow);
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
 	color: var(--muted);
+	margin: 0;
+	padding: 4px var(--gutter) 6px;
 }
 .diff-more,
 .diff-note {
-	padding: 8px var(--gutter);
-	font: 12px/1.45 var(--mono);
+	font: var(--type-hint);
 	color: var(--muted);
+	padding: 8px var(--gutter);
 }
 .diff-note {
 	margin: 0;
@@ -558,9 +578,9 @@ a.side-row:hover {
 	}
 }
 .diff-text {
+	font: var(--type-code);
 	margin: 0;
 	padding: 12px var(--gutter);
-	font: 12px/1.45 var(--mono);
 	white-space: pre;
 	overflow-x: auto;
 }
@@ -600,39 +620,38 @@ a.side-row:hover {
 	gap: 6px;
 }
 .approval-what {
+	font: var(--type-label);
 	margin: 0;
-	font-weight: 600;
 }
 .approval-detail {
+	font: var(--type-code);
+	color: var(--muted);
 	margin: 0;
-	font: 12px/1.4 var(--mono);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	max-height: 7.5em;
 	overflow-y: auto;
-	color: var(--muted);
 }
 .approval-note {
+	font: var(--type-text);
 	margin: 0;
-	font-size: 14px;
-	line-height: 1.45;
 }
 .approval-muted {
+	font: var(--type-hint);
 	color: var(--muted);
-	font-size: 13px;
 }
 .approval-links {
-	margin: 0;
-	font-size: 14px;
+	font: var(--type-text);
 	color: var(--muted);
+	margin: 0;
 	overflow-wrap: anywhere;
 }
 .approval-links a {
 	color: var(--live);
 }
 .approval-ci summary {
+	font: var(--type-hint);
 	color: var(--muted);
-	font-size: 13px;
 	cursor: pointer;
 }
 .approval-ci .approval-detail {
@@ -648,7 +667,7 @@ a.side-row:hover {
 	border-color: var(--rule);
 }
 .approval-gone .approval-what {
-	font-weight: 400;
+	font: var(--type-text);
 }
 
 .notices {
@@ -656,11 +675,11 @@ a.side-row:hover {
 }
 
 .notice {
+	font: var(--type-hint);
+	color: var(--muted);
 	margin: 8px auto 0;
 	max-width: 720px;
-	font: 12px/1.45 var(--mono);
 	padding: 8px 10px;
-	color: var(--muted);
 }
 
 .notice[data-level="error"] {
@@ -668,6 +687,7 @@ a.side-row:hover {
 }
 
 .toast {
+	font: var(--type-text);
 	position: fixed;
 	z-index: 30;
 	/* Over the popover defaults (centered, inset on every side). */
@@ -680,7 +700,6 @@ a.side-row:hover {
 	width: max-content;
 	max-width: min(520px, calc(100vw - 2 * var(--gutter)));
 	padding: 10px 14px;
-	font: 12px/1.45 var(--mono);
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
@@ -725,10 +744,10 @@ a.side-row:hover {
 }
 
 .item-label {
-	display: block;
-	font: 500 10px/1 var(--mono);
+	font: var(--type-eyebrow);
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
+	display: block;
 	color: var(--muted);
 	margin-bottom: 6px;
 }
@@ -848,10 +867,10 @@ a.side-row:hover {
 }
 
 .item.thinking summary {
-	cursor: pointer;
-	font: 500 10px/1 var(--mono);
+	font: var(--type-eyebrow);
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
+	cursor: pointer;
 	list-style: none;
 }
 
@@ -910,15 +929,15 @@ a.side-row:hover {
 }
 
 .tool-name {
-	flex: none;
-	font: 600 10px/1 var(--mono);
+	font: var(--type-eyebrow);
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
+	flex: none;
 	color: var(--muted);
 }
 
 .tool-cmd {
-	font: 13px/1.4 var(--mono);
+	font: var(--type-code);
 	font-variation-settings: "wdth" 87.5;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -941,10 +960,10 @@ a.side-row:hover {
 }
 
 .tool-output {
+	font: var(--type-code);
 	margin: 8px 0 0;
 	max-height: 320px;
 	overflow: auto;
-	font: 12px/1.5 var(--mono);
 	font-variation-settings: "wdth" 87.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -974,8 +993,8 @@ a.side-row:hover {
 }
 
 .item.error .body {
+	font: var(--type-code);
 	color: var(--danger);
-	font: 13px/1.5 var(--mono);
 }
 
 /* A scheduled job's report: pi-term speaking on its own, set off with a rule in the live color. */
@@ -1020,7 +1039,7 @@ a.side-row:hover {
 }
 
 .empty-title {
-	font: 600 22px/1.3 var(--body);
+	font: var(--type-page);
 	color: var(--text);
 	margin: 0 0 8px;
 }
@@ -1088,9 +1107,9 @@ a.side-row:hover {
 }
 
 .meter {
-	grid-column: 1 / -1;
-	font: 400 10px/1.4 var(--mono);
+	font: var(--type-code);
 	color: var(--muted);
+	grid-column: 1 / -1;
 	font-variant-numeric: tabular-nums;
 }
 .meter summary {
@@ -1119,13 +1138,13 @@ a.side-row:hover {
 }
 
 .working {
+	font: var(--type-eyebrow);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
 	grid-column: 1 / -1;
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	font: 500 10px/1 var(--mono);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
 	color: var(--live);
 }
 
@@ -1172,6 +1191,7 @@ a.side-row:hover {
 	padding-top: 6px;
 }
 .tray .file-chip {
+	font: var(--type-code);
 	display: flex;
 	align-items: center;
 	max-width: 240px;
@@ -1180,7 +1200,6 @@ a.side-row:hover {
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
 	background: var(--surface);
-	font: 12px var(--mono);
 }
 .tray .file-chip span {
 	overflow: hidden;
@@ -1283,11 +1302,10 @@ textarea::placeholder {
 	border-color: var(--danger);
 }
 .pill {
+	font: var(--type-control);
 	min-height: 36px;
 	padding: 0 14px;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 }
 /* While recording, the microphone shows the time beside it. */
 #voice {
@@ -1299,7 +1317,7 @@ textarea::placeholder {
 	display: none;
 }
 .voice-label {
-	font: 500 12px/1 var(--mono);
+	font: var(--type-code);
 	font-variant-numeric: tabular-nums;
 }
 button.icon-button.recording {
@@ -1307,8 +1325,7 @@ button.icon-button.recording {
 }
 
 button {
-	font: 600 12px/1 var(--mono);
-	letter-spacing: 0.04em;
+	font: var(--type-control);
 	border-radius: var(--radius);
 	padding: 12px 14px;
 	cursor: pointer;
@@ -1389,21 +1406,21 @@ button:disabled {
 	border-bottom: 1px solid var(--rule);
 }
 .panel-head h2 {
+	font: var(--type-page);
 	margin: 0;
-	font: 500 15px/1.3 var(--body);
 }
 .sheet-note {
+	font: var(--type-text);
+	color: var(--muted);
 	margin: 0;
 	padding: 6px 8px;
-	font: 11px/1.5 var(--mono);
-	color: var(--muted);
 }
 .sheet-filter {
+	font: var(--type-text);
 	display: block;
 	width: calc(100% - 16px);
 	margin: 4px 8px 8px;
 	box-sizing: border-box;
-	font: 14px/1.3 var(--body);
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
@@ -1419,14 +1436,15 @@ button:disabled {
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
+	/* In line with the cards' edge below. */
+	padding-right: 8px;
 }
 .memory-head button {
+	font: var(--type-control);
 	flex: none;
 	min-height: 0;
 	padding: 6px 10px;
 	border: 1px solid var(--rule);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 }
 .memory-head button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
@@ -1451,23 +1469,26 @@ button:disabled {
 	border-color: var(--rule);
 }
 .memory-lines li > p:not(.sheet-note) {
+	font: var(--type-text);
+	color: var(--text);
 	margin: 0;
-	font: 14px/1.4 var(--body);
 	overflow-wrap: anywhere;
 }
 .memory-lines li > .sheet-note {
+	font: var(--type-hint);
+	color: var(--muted);
 	padding: 0;
 }
 .memory-lines li.editing {
 	border-color: var(--rule);
 }
 .memory-lines textarea {
+	font: var(--type-text);
 	display: block;
 	width: 100%;
 	box-sizing: border-box;
 	resize: vertical;
 	margin: 0;
-	font: 14px/1.4 var(--body);
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
@@ -1486,21 +1507,20 @@ button:disabled {
 	flex-wrap: wrap;
 }
 .memory-actions small {
+	font: var(--type-hint);
+	color: var(--muted);
 	flex: 1;
 	min-width: 8ch;
-	font: 11px var(--mono);
-	color: var(--muted);
 }
 /* Text buttons, like the tree's Refresh. */
 .memory-lines button,
 .today-list button {
+	font: var(--type-control);
 	flex: none;
 	min-height: 0;
 	padding: 6px 10px;
 	border: 0;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 	color: var(--muted);
 }
 .memory-lines button:hover,
@@ -1517,10 +1537,10 @@ button:disabled {
 	padding: 0;
 }
 .memory-error {
+	font: var(--type-hint);
+	color: var(--danger);
 	flex: 1;
 	min-width: 8ch;
-	font: 11px var(--mono);
-	color: var(--danger);
 }
 .memory-lines button.danger {
 	color: var(--danger);
@@ -1548,14 +1568,14 @@ button.primary.danger {
 }
 
 .token-title {
-	font: 400 20px/1.3 var(--mono);
+	font: var(--type-page);
 	font-variation-settings: "wdth" 75;
 	margin: 0 0 8px;
 }
 
 .token input {
+	font: var(--type-code);
 	width: 100%;
-	font: 14px var(--mono);
 	padding: 10px;
 	margin: 8px 0 12px;
 	color: var(--text);
@@ -1565,8 +1585,8 @@ button.primary.danger {
 }
 
 .token-error {
+	font: var(--type-text);
 	color: var(--danger);
-	font-size: 14px;
 }
 
 @keyframes beat {
@@ -1622,16 +1642,16 @@ button.recording {
 /* A section's name: in the text color and heavier than anything under it, so a heading never reads as an empty
    list's hint. Where its items live, if anywhere, follows small and muted. */
 .today-heading {
+	font: var(--type-section);
+	color: var(--text);
 	display: flex;
 	align-items: baseline;
 	gap: 10px;
 	margin: 0 0 4px;
 	padding: 6px 8px;
-	font: 600 16px/1.3 var(--body);
-	color: var(--text);
 }
 .today-heading small {
-	font: 400 11px var(--mono);
+	font: var(--type-code);
 	color: var(--muted);
 }
 .today-list {
@@ -1677,19 +1697,19 @@ button.recording {
 	padding: 6px 0;
 }
 .today-text {
+	font: var(--type-label);
 	flex: 1;
 	min-width: 0;
 	display: grid;
 	gap: 2px;
-	font: 14px/1.3 var(--body);
 	overflow-wrap: anywhere;
 }
 .today-text small {
-	font: 11px var(--mono);
+	font: var(--type-hint);
 	color: var(--muted);
 }
 .today-empty {
-	font-size: 13px;
+	font: var(--type-text);
 	color: var(--muted);
 }
 
@@ -1784,16 +1804,16 @@ body[data-sidebar="open"] .sidebar {
 	flex: none;
 }
 .sidebar-heading {
+	font: var(--type-section);
+	color: var(--text);
 	margin: 0 0 4px;
 	padding: 0 10px;
-	font: 500 13px/1.4 var(--body);
-	color: var(--muted);
 }
 .sidebar-empty {
+	font: var(--type-text);
+	color: var(--muted);
 	margin: 0;
 	padding: 8px 10px;
-	font-size: 14px;
-	color: var(--muted);
 }
 
 /* The dock: icon over label, evenly spread, on a rule across the sidebar's foot. */
@@ -1807,6 +1827,7 @@ body[data-sidebar="open"] .sidebar {
 	border-top: 1px solid var(--rule);
 }
 .dock-button {
+	font: var(--type-control);
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -1816,8 +1837,6 @@ body[data-sidebar="open"] .sidebar {
 	padding: 6px 4px;
 	border: 0;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 	color: var(--muted);
 }
 .dock-button:hover {
@@ -1876,8 +1895,9 @@ body[data-sidebar="open"] .sidebar {
 }
 .tree-state p,
 .files-pick p {
+	font: var(--type-text);
+	color: var(--muted);
 	margin: 0;
-	font-size: 15px;
 }
 .tree-state .icon,
 .files-pick .icon {
@@ -1893,6 +1913,8 @@ body[data-sidebar="open"] .sidebar {
 
 /* Sidebar headings trail off into a rule, like the repo rows under them. */
 .sidebar-heading {
+	font: var(--type-section);
+	color: var(--text);
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -1919,8 +1941,9 @@ body[data-sidebar="open"] .sidebar {
 
 /* A heading's count sits past its rule, at the far edge. */
 .sidebar-heading .sidebar-count {
+	font: var(--type-hint);
+	color: var(--muted);
 	order: 2;
-	font: 11px var(--mono);
 }
 .sidebar-heading::after {
 	order: 1;
@@ -1956,10 +1979,10 @@ body[data-sidebar="open"] .sidebar {
 	font-variant-numeric: tabular-nums;
 }
 .run-task {
+	font: var(--type-text);
+	color: var(--muted);
 	margin: 0;
 	padding: 6px 10px 10px 40px;
-	font: 13px/1.4 var(--body);
-	color: var(--muted);
 	overflow-wrap: anywhere;
 }
 .app-public {
@@ -1979,24 +2002,23 @@ a.side-row > * {
 	border-radius: var(--radius);
 }
 .setting-text {
+	font: var(--type-label);
 	flex: 1;
 	min-width: 0;
 	display: grid;
 	gap: 2px;
-	font: 14px/1.3 var(--body);
 }
 .setting-text small {
-	font: 11px var(--mono);
+	font: var(--type-hint);
 	color: var(--muted);
 }
 .setting > button {
+	font: var(--type-control);
 	flex: none;
 	min-height: 0;
 	padding: 6px 10px;
 	border: 0;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
-	letter-spacing: 0;
 }
 .setting > button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
@@ -2012,9 +2034,9 @@ a.side-row > * {
 	border-radius: var(--radius);
 }
 .segmented label {
+	font: var(--type-control);
 	padding: 6px 10px;
 	border-radius: var(--radius);
-	font: 500 13px/1 var(--body);
 	color: var(--muted);
 	cursor: pointer;
 }
@@ -2035,11 +2057,15 @@ a.side-row > * {
 	pointer-events: none;
 }
 /* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
+/* The first section starts right under the page's title bar. */
+.panel-head + section > .settings-head {
+	margin-top: 12px;
+}
 /* A section's name, as on Today: in the text color and heavier than what follows. */
 .settings-head {
-	margin: 24px 8px 4px;
-	font: 600 16px/1.3 var(--body);
+	font: var(--type-section);
 	color: var(--text);
+	margin: 24px 8px 4px;
 }
 .connectors-warn,
 .setting-text small.connector-expired {
@@ -2055,9 +2081,9 @@ a.side-row > * {
 	padding: 0;
 }
 .connector-empty {
-	padding: 6px 8px;
-	font-size: 13px;
+	font: var(--type-text);
 	color: var(--muted);
+	padding: 6px 8px;
 }
 /* One fact a line (where, then whether it is signed in), wrapped rather than cut. */
 .connector > .setting .setting-text small {
@@ -2066,14 +2092,14 @@ a.side-row > * {
 }
 .connector-tools > summary,
 .connector-add > summary {
+	font: var(--type-hint);
+	color: var(--muted);
 	padding: 6px 8px;
 	border-radius: var(--radius);
-	font: 11px/1.5 var(--mono);
-	color: var(--muted);
 	cursor: pointer;
 }
 .connector-add > summary {
-	font: 500 13px/1.3 var(--body);
+	font: var(--type-label);
 	color: var(--text);
 }
 .connector-tools > summary:hover,
@@ -2094,8 +2120,8 @@ a.side-row > * {
 	overflow: hidden;
 }
 .connector-ask {
+	font: var(--type-hint);
 	flex: none;
-	font: 11px var(--mono);
 	color: var(--muted);
 }
 .connector-tool input {
@@ -2111,12 +2137,12 @@ a.side-row > * {
 	padding: 8px;
 }
 .connector-form label {
+	font: var(--type-label);
 	display: grid;
 	gap: 4px;
-	font: 13px/1.3 var(--body);
 }
 .connector-form input {
-	font: 14px/1.3 var(--body);
+	font: var(--type-text);
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
@@ -2128,14 +2154,14 @@ a.side-row > * {
 	opacity: 0.45;
 }
 .connector-form small {
-	font: 11px/1.5 var(--mono);
+	font: var(--type-hint);
 	color: var(--muted);
 	overflow-wrap: anywhere;
 }
 .connector-error {
-	margin: 0;
-	font: 12px/1.4 var(--mono);
+	font: var(--type-text);
 	color: var(--danger);
+	margin: 0;
 	overflow-wrap: anywhere;
 }
 .connector-form button[type="submit"] {
