@@ -1490,7 +1490,7 @@ button:disabled {
 .sheet::backdrop {
 	background: rgb(0 0 0 / 0.55);
 }
-/* A sheet that opens as a page of its own: the whole screen, its content in a reading column from the left edge. */
+/* A sheet that opens as a page of its own: the whole screen, its content in a reading column in the middle. */
 .sheet.page {
 	position: fixed;
 	inset: 0;
@@ -1502,11 +1502,14 @@ button:disabled {
 	border: 0;
 	border-radius: 0;
 }
+/* The title bar spans the screen, its title and close button in line with the column's edges. */
 .sheet.page .panel-head {
 	padding-top: calc(8px + env(safe-area-inset-top));
+	padding-inline: max(var(--gutter), calc(var(--gutter) - 8px + (100% - 760px) / 2));
 }
 .sheet.page > :not(.panel-head) {
 	max-width: 760px;
+	margin-inline: auto;
 }
 /* The title bar: the panel's name in the tabs' type, and a close button at the far end. */
 .panel-head {

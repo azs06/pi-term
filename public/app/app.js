@@ -1889,13 +1889,15 @@ const gitTrees = new Map();
 let treesLib;
 /**
  * Inside the tree's shadow root: a long name scrolls the tree sideways rather than being cut short, the git letters
- * staying at the visible edge; the page's corners and type.
+ * staying at the visible edge; the page's corners and type. The tree splits a name in two to cut it in the middle; each
+ * half's grid is laid out as a block, or its columns stay 0px wide and the half after them draws over what follows.
  */
 const TREE_CSS = `
 [data-file-tree-virtualized-list], [data-file-tree-virtualized-sticky] { min-width: 100%; width: max-content; }
 [data-type="item"] { min-width: 100%; width: max-content; }
 [data-item-section="content"], [data-item-section="content"] * { overflow: visible !important; flex-shrink: 0 !important; min-width: max-content !important; }
 [data-truncate-marker-cell], [data-truncate-content="overflow"] { display: none !important; }
+[data-item-section="content"] [data-truncate-grid] { display: block !important; }
 [data-item-section="git"] { position: sticky; right: 0; z-index: 1; padding-left: 6px; background: var(--surface); }
 `;
 
