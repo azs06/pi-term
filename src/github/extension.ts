@@ -34,6 +34,12 @@ const PullRequestParameters = Type.Object({
 	draft: Type.Optional(Type.Boolean({ description: "Open as a draft (default false)" })),
 });
 
+const CommentParameters = Type.Object({
+	repo: Type.String({ description: "owner/name, e.g. azs06/pi-term" }),
+	number: Type.Integer({ minimum: 1, description: "The issue or pull request number" }),
+	body: Type.String({ minLength: 1, maxLength: 60000, description: "The comment (Markdown). Say who wrote it if it is another model's, e.g. a review by Codex." }),
+});
+
 const ApiParameters = Type.Object({
 	path: Type.String({ description: "An api.github.com path with its query, e.g. /repos/owner/name/pulls/3/comments or /repos/owner/name/actions/jobs/123/logs", minLength: 2 }),
 	offset: Type.Optional(Type.Integer({ description: "Character offset to continue a long answer from (default 0)", minimum: 0 })),
@@ -43,7 +49,7 @@ export const GITHUB_TEXT = [
 	"GitHub: you work on GitHub as the user's pi-term GitHub App. git in your shell reaches github.com through pi-term, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
 	"You may push only branches named pi/<topic>; a push to any other branch (the default branch, the user's branches, tags) is refused. To change a repo: work on a pi/ branch, commit, push it, and open a pull request with github_pr for the user to review and merge.",
 	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered until its workflow files change; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
-	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
+	"Read issues, pull requests, review comments, and CI results with github_api (GET only). Comment on an issue or a pull request with github_comment; the user approves each comment first.",
 ].join("\n");
 
 /**
@@ -127,6 +133,29 @@ export function githubExtension(github: () => GitHubApp | undefined) {
 		},
 	});
 
+	const comment = defineTool({
+		name: "github_comment",
+		description: "Post a comment on a GitHub issue or pull request as the pi-term App (e.g. a review the user asked you to post). The user approves it first. Returns the comment's URL.",
+		parameters: CommentParameters,
+		async execute(args, api, context) {
+			// Like a pull request: something the world sees, so never from an unattended run.
+			if (api.conversationId !== ROOT_CONVERSATION_ID) return error("Comments can only be posted from the main chat.");
+			const app = github();
+			if (app === undefined) return error("GitHub access is not set up on this deployment.");
+			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);
+			const posted = await app.api(`/repos/${args.repo}/issues/${args.number}/comments`, { method: "POST", body: { body: args.body }, signal: context.abortSignal });
+			if (posted.ok) {
+				const { html_url: url } = (await posted.json()) as { html_url: string };
+				return { content: [{ type: "text", text: `Posted: ${url}` }], details: { url } };
+			}
+			const why = await message(posted);
+			if (posted.status === 403) {
+				return error(`GitHub refused the comment (${why}). The pi-term App needs read and write access to Issues or Pull requests on ${args.repo}: the user can grant it in the App's settings on GitHub, then accept the new permissions.`);
+			}
+			return error(`GitHub refused the comment: ${why}`);
+		},
+	});
+
 	const api = defineTool({
 		name: "github_api",
 		description: "Read from the GitHub API (GET only), as the pi-term App: issues, pull requests, reviews and comments, check runs, workflow runs, job logs. Returns the response text.",
@@ -161,5 +190,5 @@ export function githubExtension(github: () => GitHubApp | undefined) {
 		},
 	});
 
-	return defineExtension({ name: "github", sections: [section("github", () => GITHUB_TEXT)], tools: [pullRequest, api] });
+	return defineExtension({ name: "github", sections: [section("github", () => GITHUB_TEXT)], tools: [pullRequest, comment, api] });
 }

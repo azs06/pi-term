@@ -256,6 +256,9 @@ export class NotesSync {
 		const absent = (await git(["ls-tree", "-r", "-z", "--name-only", "HEAD"]))
 			.split("\0")
 			.filter((path) => path !== "" && !existsSync(join(this.dir, path)) && this.access.check(join(this.dir, path), "write") === undefined);
+		// Until the restore finishes, the folder is not recorded as synced: one interrupted is done again next time, rather
+		// than its folder (made already) taken for one in step, and the files not yet restored committed as deleted.
+		await git(["config", "--local", "--unset-all", WORKTREE_KEY], { codes: [5] });
 		this.log(`workspace sync: ${this.dir} is ${missing ? "new" : synced ? `not ${synced}, the folder last synced` : "not yet recorded"}; restoring ${absent.length} files from the repo`);
 		for (let i = 0; i < absent.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...absent.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		this.media?.forget();

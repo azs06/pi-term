@@ -109,6 +109,7 @@ describe("which calls need approval", () => {
 		expect(bash("npx wrangler deploy")).toBe("Deploy or change a hosted service");
 		expect(bash("ssh host uptime")).toBe("Connect to another machine");
 		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", title: "Fix" } as never })).toEqual({ what: "Open a pull request", detail: "azs06/pi-term: Fix" });
+		expect(outwardCall({ name: "github_comment", arguments: { repo: "azs06/pi-term", number: 76, body: "Looks good" } as never })).toEqual({ what: "Comment on GitHub", detail: "azs06/pi-term#76: Looks good" });
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });

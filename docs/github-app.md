@@ -31,7 +31,8 @@ It does this as a **GitHub App** that you create and install on your account, no
    | Permission | Access | Why |
    |---|---|---|
    | Contents | Read and write | clone, and push the agent's branches |
-   | Pull requests | Read and write | open and update a pull request for its branch |
+   | Pull requests | Read and write | open and update a pull request for its branch, and comment on pull requests (`github_comment`, after your approval) |
+   | Issues | Read and write (optional) | comment on issues too; without it, `github_comment` works on pull requests only |
    | Checks | Read-only | see whether CI passed on its branch |
    | Actions | Read-only | read CI logs when a run fails |
    | Metadata | Read-only | added by GitHub automatically |
