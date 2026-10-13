@@ -21,6 +21,9 @@ function testConfig(): string {
 	config.compatibility_date = "2026-08-15";
 	config.durable_objects.bindings = config.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
 	delete config.$schema;
+	// No test serves the built app, so tests don't wait on a build; the source folder stands in for dist/.
+	delete config.build;
+	config.assets.directory = "./public";
 	writeFileSync("./.wrangler.test.json", `${JSON.stringify(config, null, "\t")}\n`);
 	return "./.wrangler.test.json";
 }

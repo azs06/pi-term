@@ -7,8 +7,10 @@
 	"compatibility_flags": ["nodejs_compat"],
 	// Version preview URLs would serve the Worker outside the Access app on the main hostname.
 	"preview_urls": false,
-	// The web app. `run_worker_first` makes every asset request pass the Worker's auth check too.
-	"assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+	// The web app, built from public/ into dist/ (scripts/build.ts) before every dev and deploy. `run_worker_first` makes
+	// every asset request pass the Worker's auth check too.
+	"build": { "command": "node scripts/build.ts", "watch_dir": "public" },
+	"assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
 	"durable_objects": {
 		"bindings": [
 			{ "name": "AGENT", "class_name": "AgentDO" },

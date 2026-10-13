@@ -1,3 +1,5 @@
+import DOMPurify from "dompurify";
+import { marked } from "marked";
 import { emptyState, meter, money, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
@@ -641,7 +643,7 @@ function scheduleRender() {
 
 // Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
-window.marked?.use({
+marked.use({
 	tokenizer: {
 		del(src) {
 			const cap = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?=[^~]|$)/.exec(src);
@@ -655,7 +657,7 @@ const markdownCache = new Map();
 function markdown(text) {
 	let html = markdownCache.get(text);
 	if (html === undefined) {
-		html = window.DOMPurify && window.marked ? enhance(DOMPurify.sanitize(marked.parse(text))) : escapeHtml(text);
+		html = enhance(DOMPurify.sanitize(marked.parse(text)));
 		if (markdownCache.size > 500) markdownCache.clear();
 		markdownCache.set(text, html);
 	}
@@ -862,12 +864,6 @@ document.addEventListener(
 	},
 	true,
 );
-
-function escapeHtml(text) {
-	const div = document.createElement("div");
-	div.textContent = text;
-	return div.innerHTML;
-}
 
 /** Keyed rendering: each item keeps its element, rebuilt only when its content changes. */
 const rendered = new Map();

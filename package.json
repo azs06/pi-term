@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
+    "build": "node scripts/build.ts",
     "test": "vitest run && vitest run -c vitest.node.config.ts",
     "dev": "wrangler dev",
     "typecheck": "tsc && tsc -p runner",
@@ -25,6 +26,9 @@
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20261004.1",
     "@types/node": "^24.19.1",
+    "dompurify": "3.2.4",
+    "esbuild": "0.28.2",
+    "marked": "14.1.4",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
     "wrangler": "^4.147.0"
