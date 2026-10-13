@@ -1895,7 +1895,7 @@ let shownDiffs = [];
 let diffRequest = 0;
 /** The diff view's colors, type and corners, inside its shadow root; the page's variables reach in. */
 const DIFF_CSS = `:host { --diffs-dark-bg: var(--bg); --diffs-light-bg: var(--bg); --diffs-font-family: var(--mono); --diffs-font-size: 12px; }
-[data-separator-content] { border-radius: var(--radius); }`;
+[data-separator-content], [data-diff-span] { border-radius: var(--radius); }`;
 
 /** The repo and file on screen. */
 let diffShown;

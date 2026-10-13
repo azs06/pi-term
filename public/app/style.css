@@ -26,8 +26,8 @@
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
 	--gutter: 16px;
-	/* One corner for everything that has one: barely rounded. Round dots keep 50%. */
-	--radius: 3px;
+	/* The one corner, everywhere: barely there. Only round dots keep 50%. */
+	--radius: 2px;
 	color-scheme: dark;
 }
 
@@ -63,6 +63,18 @@
 
 * {
 	box-sizing: border-box;
+}
+
+/* Browsers round controls their own way (Safari's search field is a pill): every control takes the one corner. */
+input,
+select,
+textarea,
+button {
+	border-radius: var(--radius);
+}
+input[type="search"] {
+	-webkit-appearance: none;
+	appearance: none;
 }
 
 [hidden] {
@@ -1206,7 +1218,7 @@ textarea {
 	padding: 10px 12px;
 }
 
-/* The composer floats as a rounded card over the bottom edge, the input borderless inside it (Amp's composer). */
+/* The composer floats as a card over the bottom edge, the input borderless inside it (Amp's composer). */
 .composer textarea {
 	background: transparent;
 	border: 0;
