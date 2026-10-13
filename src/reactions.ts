@@ -78,13 +78,15 @@ export function reactionsExtension(deps: { root: () => Conversation; memory: () 
 		async execute(args, api, context) {
 			if (!isRoot(api.conversationId)) return fail("Reactions are only available in the main chat.");
 			if (!REACTIONS.includes(args.emoji)) return fail(`Not one of the reactions: use one of ${REACTIONS.join(" ")}`);
+			const entries = (await deps.root().context(context)).entries;
 			let entry: number | undefined;
 			if (args.id !== undefined) {
+				// Memory's `user` lines include notes and reactions of the user's; only a message they sent shows one.
 				const message = deps.memory().store.message(args.id);
-				if (message?.kind !== "user") return fail(`Message ${args.id} is not one of the user's.`);
+				const target = message && entries.find((e) => (e.id as unknown as number) === message.entry);
+				if (message?.kind !== "user" || target?.kind !== "pi.user") return fail(`Message ${args.id} is not a message the user sent.`);
 				entry = message.entry;
 			} else {
-				const entries = (await deps.root().context(context)).entries;
 				entry = entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined;
 			}
 			if (entry === undefined) return fail("There is no message of the user's to react to.");

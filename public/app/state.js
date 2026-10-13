@@ -280,7 +280,8 @@ export function transcript(state) {
 function reactions(state) {
 	const byEntry = new Map();
 	const set = (entry, emoji, who, on) => {
-		if (!Number.isInteger(entry) || typeof emoji !== "string") return;
+		// A forgotten reaction keeps its target with its emoji erased: it is gone, not a chip of text.
+		if (!Number.isInteger(entry) || !REACTIONS.includes(emoji)) return;
 		if (!byEntry.has(entry)) byEntry.set(entry, new Map());
 		const emojis = byEntry.get(entry);
 		emojis.set(emoji, { ...(emojis.get(emoji) ?? { user: false, agent: false }), [who]: on !== false });

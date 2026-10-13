@@ -1,3 +1,4 @@
+import { REACTION_KIND } from "../reactions.ts";
 import type { MemoryStore } from "./store.ts";
 import { splitUnbuilt } from "./view.ts";
 
@@ -157,7 +158,7 @@ export type ForgetRequest = { readonly from: number; readonly n: number; readonl
 export type ForgetPlan = {
 	/** Transcript entries of the requested messages. */
 	readonly entries: readonly number[];
-	/** Other entries whose content repeats the forgotten text word for word: forgotten too, whole. */
+	/** Other entries whose content repeats the forgotten text word for word, and reactions to forgotten replies: forgotten too, whole. */
 	readonly repeating: readonly number[];
 	/** Content strings erased wherever else they appear. */
 	readonly strings: readonly string[];
@@ -189,6 +190,13 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 			if (quotes(JSON.parse(row.record), [text])) repeating.add(row.id);
 			if (repeating.size > MAX_CASCADE) throw new Error(`that text is repeated in more than ${MAX_CASCADE} other messages; forget a narrower stretch, or those first`);
 		}
+	}
+	// A reaction to a forgotten message goes with it: it quotes the message's start, cut and respaced, so the search for
+	// its text would miss it.
+	const gone = new Set([...selected, ...repeating]);
+	for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", `"${REACTION_KIND}"`)) {
+		const record = JSON.parse(row.record) as { kind?: string; data?: { entry?: unknown } };
+		if (record.kind === REACTION_KIND && gone.has(record.data?.entry as number) && !gone.has(row.id)) repeating.add(row.id);
 	}
 	const all = [...selected, ...repeating];
 	const messages = all.flatMap((id) => store.messagesOfEntries([id])).sort((a, b) => a - b);

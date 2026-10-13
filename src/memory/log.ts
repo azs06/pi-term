@@ -2,7 +2,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
-import { REACTION_KIND, type ReactionData } from "../reactions.ts";
+import { REACTION_KIND, REACTIONS, type ReactionData } from "../reactions.ts";
 import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
 import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 
@@ -57,7 +57,8 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	}
 	if (entry.kind === REACTION_KIND) {
 		const { emoji, on, excerpt } = (entry.data ?? {}) as Partial<ReactionData>;
-		if (typeof emoji !== "string") return [];
+		// A forgotten reaction keeps its shape with its words erased: nothing to log.
+		if (typeof emoji !== "string" || !REACTIONS.includes(emoji)) return [];
 		const what = on === false ? `took back their ${emoji} reaction to` : `reacted ${emoji} to`;
 		return [{ kind: "user", text: `(${what} your reply "${excerpt ?? ""}"; a reaction, not a request)` }];
 	}

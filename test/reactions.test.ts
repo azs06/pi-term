@@ -104,6 +104,39 @@ it("shows the agent's reaction on the user's message, not as a tool call", async
 	expect(items[0].reactions).toEqual([{ emoji: "🙏", user: false, agent: true }]);
 });
 
+it("lets the agent react by memory id only to a message the user sent", async () => {
+	faux.setResponses([
+		fauxAssistantMessage("Done: the report is filed."),
+		fauxAssistantMessage([fauxToolCall("react", { emoji: "👀", id: 2 }), fauxToolCall("react", { emoji: "✅", id: 0 })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Noted."),
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("reactions-agent-id"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "file the report" });
+	await client.next(hasEvent("run_end"));
+	const state = () => client.received.reduce((s, message) => reduce(s, message), emptyState());
+	const reply = (transcript(state()) as Item[]).find((item) => item.kind === "assistant")!;
+	// Memory: 0 the user's message, 1 the reply, 2 the user's reaction to it (a `user` line, but no message of theirs).
+	client.send({ type: "react", entry: reply.entry, emoji: "🎉", on: true, key: "k", requestId: "k" });
+	await client.next(appended(REACTION_KIND));
+	client.send({ type: "submit", text: "thanks" });
+	await client.next((m) => hasEvent("run_end")(m) && client.received.filter(hasEvent("run_end")).length === 2);
+	const results = state().entries.filter((e: EntryRecord) => e.kind === "pi.tool-result").map((e: EntryRecord) => e.model?.[0] as { isError?: boolean });
+	expect(results.map((r: { isError?: boolean }) => r.isError ?? false)).toEqual([true, false]);
+	expect((transcript(state()) as Item[]).find((item) => item.kind === "user")?.reactions).toEqual([{ emoji: "✅", user: false, agent: true }]);
+});
+
+it("drops a forgotten reaction, whose emoji is erased, instead of showing its text", () => {
+	const state = emptyState();
+	state.entries = [
+		{ id: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "Hello." }] }] },
+		{ id: 2, kind: REACTION_KIND, data: { entry: 1, emoji: "(forgotten at the user's request)", on: true, at: 0, excerpt: "(forgotten at the user's request)" } },
+	];
+	expect((transcript(state) as Item[])[0].reactions).toBeUndefined();
+	expect(entryToMessages(state.entries[1] as EntryRecord)).toEqual([]);
+});
+
 it("shows the user's reaction at once, until the server records it", () => {
 	const state = emptyState();
 	state.entries = [
