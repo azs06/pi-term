@@ -7,6 +7,7 @@ const els = {
 	empty: $("empty"),
 	scroller: $("scroller"),
 	notices: $("notices"),
+	toast: $("toast"),
 	mac: $("mac"),
 	macLabel: $("mac-label"),
 	model: $("model"),
@@ -26,7 +27,6 @@ const els = {
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
-	workingLabel: $("working-label"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
@@ -561,9 +561,9 @@ async function saveVoice(blob) {
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error ?? response.status);
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
+		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.");
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
+		toast("error", `Could not save the voice note: ${error.message ?? error}`);
 	} finally {
 		els.voice.disabled = false;
 		voiceState("");
@@ -576,8 +576,7 @@ els.voice.addEventListener("click", async () => {
 	try {
 		await startVoice();
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Microphone unavailable: ${error.message ?? error}`, at: Date.now() });
-		render();
+		toast("error", `Microphone unavailable: ${error.message ?? error}`);
 	}
 });
 
@@ -594,9 +593,9 @@ els.note.addEventListener("click", async () => {
 		els.input.value = "";
 		autosize();
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
+		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Could not save the note: ${error.message ?? error}`, at: Date.now() });
+		toast("error", `Could not save the note: ${error.message ?? error}`);
 	} finally {
 		els.note.disabled = false;
 		render();
@@ -942,12 +941,6 @@ function renderItem(item) {
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
 
-// Where the agent's reply will go, while it is busy and has said nothing since the user's last message. The composer's
-// working line already says what it's doing, so this is only the shape of a reply, hidden from screen readers.
-const placeholder = Object.assign(document.createElement("li"), { className: "item loading" });
-placeholder.setAttribute("aria-hidden", "true");
-placeholder.append(...[1, 2, 3].map(() => document.createElement("span")));
-
 function renderTranscript() {
 	const items = groupTools(transcript(state));
 	const keep = new Set();
@@ -975,18 +968,14 @@ function renderTranscript() {
 			rendered.delete(key);
 		}
 	}
-	const last = items.at(-1);
-	const waiting = state.busy && (last === undefined || last.kind === "user");
-	if (waiting) els.log.append(placeholder);
-	else placeholder.remove();
-	els.empty.hidden = items.length > 0 || waiting;
+	els.empty.hidden = items.length > 0 || state.busy;
 }
 
 function renderStatus() {
 	const mac = state.runners.find((r) => r.runnerId === "mac") ?? state.runners[0];
 	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
 	els.mac.dataset.state = macState;
-	els.macLabel.textContent = !connected ? "Connecting" : mac?.online ? "Mac online" : "Mac asleep";
+	els.macLabel.textContent = !connected ? (outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting") : mac?.online ? "Mac online" : "Mac asleep";
 	els.mac.title = mac?.online ? `Tools run on ${mac.hostname}` : "Tools are unavailable until your Mac wakes up";
 	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
 	if (macState !== document.body.dataset.mac && !files.panel.hidden) void loadTree();
@@ -1017,8 +1006,6 @@ function renderComposer() {
 	const busy = state.busy;
 	document.body.dataset.busy = String(busy);
 	els.working.hidden = !busy;
-	const running = [...state.tools.values()].find((t) => t.status === "running");
-	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
 	// An arrow either way; while busy it steers, and turns the live color to say so.
 	els.send.setAttribute("aria-label", busy ? "Steer" : "Send");
 	els.send.title = busy ? "Steer: add this to the current task after its next step" : "Send";
@@ -1117,8 +1104,6 @@ function approvalCard(approval) {
 
 function renderNotices() {
 	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
-	if (!connected) fresh.push({ level: "info", text: outbox.size ? `Reconnecting… ${outbox.size} unsent` : "Reconnecting…" });
-	if (state.truncated) fresh.unshift({ level: "info", text: `Showing recent history (${state.truncated} older entries not loaded).` });
 	els.notices.replaceChildren(
 		...fresh.map((n) => {
 			const div = document.createElement("div");
@@ -1135,16 +1120,17 @@ let meterSignature = "";
 function renderMeter() {
 	const m = meter(state);
 	els.meter.hidden = m.total === 0 && m.context === undefined;
-	const parts = [`${money(m.total)} this chat`];
-	if (m.context !== undefined) parts.push(`context ${tokens(m.context)}`);
-	if (m.lastCost !== undefined) parts.push(`last ${money(m.lastCost)}`);
-	const summary = parts.join(" · ");
-	const signature = summary + m.models.map((x) => x.key + x.cost).join() + m.memory;
+	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
+	// yet, so the cost stands in.
+	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
+	const signature = summary + m.total + m.lastCost + m.models.map((x) => x.key + x.cost).join() + m.memory;
 	if (signature === meterSignature) return;
 	meterSignature = signature;
 	els.meterSummary.textContent = summary;
 	els.meterSummary.title = m.lastModel ? `Last answer by ${m.lastModel}` : "";
 	els.meterModels.replaceChildren(
+		spendRow("this chat", money(m.total)),
+		...(m.lastCost !== undefined ? [spendRow("last answer", money(m.lastCost))] : []),
 		...m.models.map((x) => {
 			const li = document.createElement("li");
 			const name = document.createElement("span");
@@ -1154,17 +1140,17 @@ function renderMeter() {
 			li.append(name, nums);
 			return li;
 		}),
-		...(m.memory > 0 ? [memorySpendRow(m.memory)] : []),
+		// Memory's compactor: it summarizes every message in the background, outside the chat's own model calls.
+		...(m.memory > 0 ? [spendRow("memory summaries", money(m.memory))] : []),
 	);
 }
 
-/** Memory's compactor: it summarizes every message in the background, outside the chat's own model calls. */
-function memorySpendRow(cost) {
+function spendRow(label, amount) {
 	const li = document.createElement("li");
 	const name = document.createElement("span");
-	name.textContent = "memory summaries";
+	name.textContent = label;
 	const nums = document.createElement("span");
-	nums.textContent = money(cost);
+	nums.textContent = amount;
 	li.append(name, nums);
 	return li;
 }
@@ -1826,10 +1812,24 @@ function renderBell(on) {
 	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
 }
 
-function bellNotice(level, text) {
-	state.notices.push({ level, text, at: Date.now() });
-	render();
+let toastTimer;
+
+/** A passing word about something just done: floats over the page and goes, where a notice would sit in the strip. */
+function toast(level, text) {
+	clearTimeout(toastTimer);
+	// Just above the composer while it shows, so it covers neither the message being typed nor the header.
+	const composerTop = els.composer.offsetParent ? els.composer.getBoundingClientRect().top : innerHeight;
+	els.toast.style.bottom = `${Math.max(16, innerHeight - composerTop + 8)}px`;
+	els.toast.dataset.level = level;
+	els.toast.textContent = text;
+	els.toast.hidden = false;
+	toastTimer = setTimeout(() => (els.toast.hidden = true), level === "error" ? 8000 : 4000);
 }
+
+els.toast.addEventListener("click", () => {
+	clearTimeout(toastTimer);
+	els.toast.hidden = true;
+});
 
 els.notify.addEventListener("click", async () => {
 	// Safari shows the permission prompt only inside the tap itself, so ask before anything is awaited: asked after the
@@ -1841,12 +1841,12 @@ els.notify.addEventListener("click", async () => {
 		if (current) {
 			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
 			await current.unsubscribe();
-			bellNotice("info", "Notifications off on this device.");
+			toast("info", "Notifications off on this device.");
 			return renderBell(false);
 		}
 		const answer = await permission;
 		if (answer !== "granted") {
-			bellNotice("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
+			toast("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
 			return renderBell(false);
 		}
 		const response = await fetch("/push", { headers: authHeaders() });
@@ -1854,11 +1854,11 @@ els.notify.addEventListener("click", async () => {
 		const { publicKey } = await response.json();
 		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
 		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
-		bellNotice("info", "Notifications on: you'll get one when your agent has news.");
+		toast("info", "Notifications on: you'll get one when your agent has news.");
 		renderBell(true);
 	} catch (error) {
 		console.warn("notifications:", error);
-		bellNotice("error", `Could not change notifications: ${error.message ?? error}`);
+		toast("error", `Could not change notifications: ${error.message ?? error}`);
 		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
 	} finally {
 		els.notify.disabled = false;
