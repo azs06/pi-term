@@ -1,3 +1,5 @@
+import DOMPurify from "dompurify";
+import { marked } from "marked";
 import { emptyState, meter, money, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
@@ -7,6 +9,7 @@ const els = {
 	empty: $("empty"),
 	scroller: $("scroller"),
 	notices: $("notices"),
+	toast: $("toast"),
 	mac: $("mac"),
 	macLabel: $("mac-label"),
 	model: $("model"),
@@ -26,7 +29,6 @@ const els = {
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
-	workingLabel: $("working-label"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
@@ -142,6 +144,8 @@ function showTab(name) {
 		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 	}
 	document.body.dataset.tab = name;
+	// The tab in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through tabs.
+	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search : `#${name}`);
 	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
 	// as they were.
 	if (name === "files") void loadTree();
@@ -166,7 +170,7 @@ for (const [name, tab] of Object.entries(tabs)) {
 const files = { panel: $("files"), back: $("files-back"), path: $("files-path"), body: $("files-body") };
 const tree = { list: $("tree"), machine: $("tree-machine"), refresh: $("tree-refresh") };
 const MEDIA = /\.(png|jpe?g|gif|webp|avif|svg|mp4|m4v|webm|mov|mp3|m4a|aac|wav|ogg|flac)$/i;
-/** Which folders are open, kept across a refresh. */
+/** Which folders are open (their real paths), kept across a refresh. */
 const treeOpen = new Set();
 /** Each listing's number: one overtaken by a newer listing (a refresh, another machine) is dropped. */
 let treeListing = 0;
@@ -183,93 +187,148 @@ async function browseApi(params) {
 	return result;
 }
 
-function treeNote(text) {
-	return Object.assign(document.createElement("li"), { className: "tree-note", textContent: text });
-}
-
 const TREE_ICON = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z" /></svg>`;
 
 /** The whole tab's state while there is no tree to show: the Files icon over a muted line, centered (Amp). */
 function treeState(text) {
-	const li = Object.assign(document.createElement("li"), { className: "tree-state" });
-	li.innerHTML = TREE_ICON;
-	li.append(Object.assign(document.createElement("p"), { textContent: text }));
-	return li;
+	const div = Object.assign(document.createElement("div"), { className: "tree-state" });
+	div.innerHTML = TREE_ICON;
+	div.append(Object.assign(document.createElement("p"), { textContent: text }));
+	return div;
+}
+
+/*
+ * The folders as a tree (@pierre/trees, as for changed files). It is keyed by its own paths: each root by its name
+ * (two roots can share one), then the names below it; `folderKeys` maps each back to the real path. A folder's entries
+ * load the first time it opens, a "Loading…" row standing in until then so it has something to open onto.
+ */
+let folders;
+const foldersMount = Object.assign(document.createElement("div"), { className: "changed-tree folders-tree" });
+/** Tree path → { path, kind: "root" | "directory" | "file" | "note", sub? }. */
+const folderKeys = new Map();
+/** Folders whose entries are loaded or loading, by tree path. */
+const foldersLoaded = new Set();
+/**
+ * Folders seen open, by tree path. Only one of these closing counts as the user closing it: rows the tree has just
+ * added (a refresh, a folder's entries coming in) are closed until reopened, and must not wipe `treeOpen`.
+ */
+const foldersSeenOpen = new Set();
+const LOADING_ROW = "Loading…";
+
+function fitFolders() {
+	foldersMount.style.height = `${folders.getVisibleCount() * folders.getItemHeight()}px`;
+}
+
+async function makeFolders() {
+	const { FileTree } = await (treesLib ??= import("@pierre/trees"));
+	if (folders) return;
+	const order = (key) => [...folderKeys.keys()].indexOf(key);
+	folders = new FileTree({
+		paths: [],
+		density: "compact",
+		// The roots in the server's order (the workspace first); below them folders first, then by name.
+		sort: (a, b) => (a.depth === 0 && b.depth === 0 ? order(a.path) - order(b.path) : a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.basename.localeCompare(b.basename)),
+		renderRowDecoration: ({ item }) => {
+			const sub = folderKeys.get(item.path)?.sub;
+			return sub ? { text: sub, title: folderKeys.get(item.path).path } : null;
+		},
+		unsafeCSS: `${TREE_CSS}
+[data-item-section="decoration"] { color: var(--muted); font: var(--type-hint); padding-left: 8px; }`,
+	});
+	folders.render({ containerWrapper: foldersMount });
+	folders.subscribe(() => {
+		fitFolders();
+		for (const [key, entry] of folderKeys) {
+			if (entry.kind !== "root" && entry.kind !== "directory") continue;
+			const open = folders.getItem(key)?.isExpanded() ?? false;
+			if (open) {
+				foldersSeenOpen.add(key);
+				treeOpen.add(entry.path);
+				if (!foldersLoaded.has(key)) void loadFolder(key);
+			} else if (foldersSeenOpen.delete(key)) treeOpen.delete(entry.path);
+		}
+	});
+	// A click, not a selection change: the file already shown is opened again from a phone's folder view.
+	foldersMount.addEventListener("click", (event) => {
+		const row = event.composedPath().find((el) => el instanceof HTMLElement && el.dataset.itemType === "file");
+		const entry = row && folderKeys.get(row.dataset.itemPath);
+		if (entry?.kind === "file") void showFile(entry.path);
+	});
+}
+
+/** The rows a folder's tree path stands on until its entries load. */
+function placeholder(key, entry) {
+	folderKeys.set(key, entry);
+	folderKeys.set(`${key}${LOADING_ROW}`, { kind: "note" });
+	return [key, `${key}${LOADING_ROW}`];
+}
+
+async function loadFolder(key) {
+	foldersLoaded.add(key);
+	const { path } = folderKeys.get(key);
+	const notes = [...folderKeys].filter(([child, entry]) => entry.kind === "note" && child.startsWith(key) && !child.slice(key.length).includes("/")).map(([child]) => child);
+	let rows;
+	try {
+		const result = await browseApi({ path });
+		rows = result.entries.flatMap((entry) => {
+			if (entry.kind === "directory") return placeholder(`${key}${entry.name}/`, { path: entry.path, kind: "directory" });
+			folderKeys.set(`${key}${entry.name}`, { path: entry.path, kind: "file" });
+			return [`${key}${entry.name}`];
+		});
+		const note = !rows.length ? "Empty folder" : result.more ? "… more not shown" : undefined;
+		if (note) {
+			folderKeys.set(`${key}${note}`, { kind: "note" });
+			rows.push(`${key}${note}`);
+		}
+	} catch (error) {
+		// Opened again, it tries again.
+		foldersLoaded.delete(key);
+		const note = `Can't open this: ${error.message ?? error}`.replaceAll("/", "∕");
+		folderKeys.set(`${key}${note}`, { kind: "note" });
+		rows = [`${key}${note}`];
+	}
+	if (!folders.getItem(key)) return;
+	folders.batch([...notes.map((note) => ({ type: "remove", path: note })), ...rows.map((row) => ({ type: "add", path: row }))]);
+	for (const note of notes) folderKeys.delete(note);
+	// Folders that were open before a refresh open again, once their parent's entries are in.
+	for (const row of rows) if (row.endsWith("/") && treeOpen.has(folderKeys.get(row).path)) folders.getItem(row)?.expand();
+	if (shownPath) for (const [child, entry] of folderKeys) if (entry.path === shownPath) folders.getItem(child)?.select();
 }
 
 async function loadTree() {
 	const listing = ++treeListing;
 	// A tree already on screen stays until the new one is ready, instead of blinking to "Loading…".
-	if (!tree.list.querySelector(".tree-folder")) tree.list.replaceChildren(treeState("Listing the agent's folders…"));
+	if (!tree.list.contains(foldersMount)) tree.list.replaceChildren(treeState("Listing the agent's folders…"));
 	try {
 		const result = await browseApi({});
+		await makeFolders();
 		if (listing !== treeListing) return;
 		tree.machine.hidden = !result.machine;
 		tree.machine.textContent = `On ${result.machine}`;
-		// The parent stays visible: two roots can share a name (~/code/app, ~/work/app), and a phone shows no tooltips.
-		const roots = result.roots.map((root) => {
+		if (!result.roots.length) return tree.list.replaceChildren(treeState(`The agent has no folders on ${result.machine}.`));
+		folderKeys.clear();
+		foldersLoaded.clear();
+		foldersSeenOpen.clear();
+		const taken = new Set();
+		const paths = result.roots.flatMap((root) => {
+			// The parent stays visible: two roots can share a name (~/code/app, ~/work/app), and a phone shows no tooltips.
+			const base = root.path.split("/").at(-1) || root.path;
+			let name = base;
+			for (let n = 2; taken.has(name); n++) name = `${base} (${n})`;
+			taken.add(name);
 			const parent = root.path.replace(/\/[^/]*\/?$/, "") || "/";
-			return folderNode({ name: root.path.split("/").at(-1) || root.path, path: root.path, title: root.path, sub: `${parent} · ${root.access === "read-write" ? "read & write" : "read only"}${root.note ? ` · ${root.note}` : ""}` });
+			return placeholder(`${name}/`, { path: root.path, kind: "root", sub: `${parent} · ${root.access === "read-write" ? "read & write" : "read only"}${root.note ? ` · ${root.note}` : ""}` });
 		});
-		keepTreeFocus(() => tree.list.replaceChildren(...(roots.length ? roots : [treeState(`The agent has no folders on ${result.machine}.`)])));
+		folders.resetPaths(paths);
+		tree.list.replaceChildren(foldersMount);
+		fitFolders();
+		for (const [key, entry] of folderKeys) if (entry.kind === "root" && treeOpen.has(entry.path)) folders.getItem(key)?.expand();
 	} catch (error) {
 		// No machine yet: listed again when one comes online, on Refresh, or when the tab opens again.
 		if (listing !== treeListing) return;
 		tree.machine.hidden = true;
-		keepTreeFocus(() => tree.list.replaceChildren(treeState(`Can't list folders: ${error.message ?? error}`)));
+		tree.list.replaceChildren(treeState(`Can't list folders: ${error.message ?? error}`));
 	}
-}
-
-/** Rebuilds the tree without losing the keyboard's place: the same row afterwards, or the top of the tree. */
-function keepTreeFocus(rebuild) {
-	const had = tree.list.contains(document.activeElement) ? document.activeElement : null;
-	const key = had && (had.dataset.path ?? had.dataset.folder);
-	rebuild();
-	if (!had) return;
-	const again = key && [...tree.list.querySelectorAll("[data-path], [data-folder]")].find((el) => (el.dataset.path ?? el.dataset.folder) === key);
-	(again ?? tree.list.querySelector("summary, button") ?? tree.refresh).focus();
-}
-
-/** A folder as a disclosure whose entries load the first time it opens. */
-function folderNode({ name, path, title, sub }) {
-	const li = Object.assign(document.createElement("li"), { className: "tree-folder" });
-	const details = document.createElement("details");
-	const summary = Object.assign(document.createElement("summary"), { title: title ?? path });
-	summary.dataset.folder = path;
-	summary.append(Object.assign(document.createElement("span"), { className: "tree-name", textContent: name }));
-	if (sub) summary.append(Object.assign(document.createElement("small"), { textContent: sub }));
-	const children = document.createElement("ul");
-	details.append(summary, children);
-	let loaded = false;
-	details.addEventListener("toggle", async () => {
-		if (details.open) treeOpen.add(path);
-		else treeOpen.delete(path);
-		if (!details.open || loaded) return;
-		loaded = true;
-		children.replaceChildren(treeNote("Loading…"));
-		try {
-			const result = await browseApi({ path });
-			const rows = result.entries.map((entry) => (entry.kind === "directory" ? folderNode(entry) : fileNode(entry)));
-			children.replaceChildren(...rows, ...(result.more ? [treeNote("… more not shown")] : []));
-			if (!rows.length) children.replaceChildren(treeNote("Empty folder"));
-		} catch (error) {
-			loaded = false;
-			children.replaceChildren(treeNote(`Can't open this: ${error.message ?? error}`));
-		}
-	});
-	li.append(details);
-	details.open = treeOpen.has(path);
-	return li;
-}
-
-function fileNode({ name, path, size }) {
-	const li = Object.assign(document.createElement("li"), { className: "tree-file" });
-	const button = Object.assign(document.createElement("button"), { type: "button", textContent: name, title: `${path} · ${Math.max(1, Math.round(size / 1024))} KB` });
-	button.dataset.path = path;
-	if (path === shownPath) button.setAttribute("aria-current", "true");
-	button.addEventListener("click", () => void showFile(path));
-	li.append(button);
-	return li;
 }
 
 function filesMessage(text) {
@@ -278,8 +337,10 @@ function filesMessage(text) {
 
 async function showFile(path) {
 	shownPath = path;
-	for (const button of tree.list.querySelectorAll("button[aria-current]")) button.removeAttribute("aria-current");
-	tree.list.querySelector(`button[data-path="${CSS.escape(path)}"]`)?.setAttribute("aria-current", "true");
+	if (folders) {
+		for (const selected of folders.getSelectedPaths()) if (folderKeys.get(selected)?.path !== path) folders.getItem(selected)?.deselect();
+		for (const [key, entry] of folderKeys) if (entry.path === path && entry.kind === "file") folders.getItem(key)?.select();
+	}
 	files.path.textContent = path;
 	// The body first: the path is hidden while the "pick a file" placeholder is there, and couldn't take focus.
 	const media = MEDIA.test(path);
@@ -309,9 +370,10 @@ async function showFile(path) {
 files.back.addEventListener("click", () => {
 	files.panel.dataset.view = "tree";
 	// Back to the file's row, or, if a refresh or a closed folder took it away, to the top of the tree.
-	const current = tree.list.querySelector("button[aria-current]");
-	current?.focus();
-	if (document.activeElement !== current) (tree.list.querySelector("summary, button") ?? tree.refresh).focus();
+	const current = folders && [...folderKeys].find(([key, entry]) => entry.path === shownPath && folders.getItem(key))?.[0];
+	if (current) folders.focusPath(current);
+	else if (folders?.getVisibleCount()) folders.focusFirstItem();
+	else tree.refresh.focus();
 });
 tree.refresh.addEventListener("click", () => void loadTree());
 
@@ -561,9 +623,9 @@ async function saveVoice(blob) {
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error ?? response.status);
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
+		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.");
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Could not save the voice note: ${error.message ?? error}`, at: Date.now() });
+		toast("error", `Could not save the voice note: ${error.message ?? error}`);
 	} finally {
 		els.voice.disabled = false;
 		voiceState("");
@@ -576,8 +638,7 @@ els.voice.addEventListener("click", async () => {
 	try {
 		await startVoice();
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Microphone unavailable: ${error.message ?? error}`, at: Date.now() });
-		render();
+		toast("error", `Microphone unavailable: ${error.message ?? error}`);
 	}
 });
 
@@ -594,18 +655,20 @@ els.note.addEventListener("click", async () => {
 		els.input.value = "";
 		autosize();
 		stickToBottom = true;
-		state.notices.push({ level: "info", text: result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.", at: Date.now() });
+		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
 	} catch (error) {
-		state.notices.push({ level: "error", text: `Could not save the note: ${error.message ?? error}`, at: Date.now() });
+		toast("error", `Could not save the note: ${error.message ?? error}`);
 	} finally {
 		els.note.disabled = false;
 		render();
 	}
 });
 
+// Enter sends, Shift+Enter breaks the line. A phone's keyboard has no Shift+Enter, so there Enter breaks the line and
+// the button sends; a tablet counts as touch even with a keyboard attached, so it sends like a computer.
+const phone = matchMedia("(pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 500px)");
 els.input.addEventListener("keydown", (event) => {
-	const touch = matchMedia("(pointer: coarse)").matches;
-	if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !touch) {
+	if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !phone.matches) {
 		event.preventDefault();
 		els.composer.requestSubmit();
 	}
@@ -642,7 +705,7 @@ function scheduleRender() {
 
 // Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
-window.marked?.use({
+marked.use({
 	tokenizer: {
 		del(src) {
 			const cap = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?=[^~]|$)/.exec(src);
@@ -656,7 +719,7 @@ const markdownCache = new Map();
 function markdown(text) {
 	let html = markdownCache.get(text);
 	if (html === undefined) {
-		html = window.DOMPurify && window.marked ? enhance(DOMPurify.sanitize(marked.parse(text))) : escapeHtml(text);
+		html = enhance(DOMPurify.sanitize(marked.parse(text)));
 		if (markdownCache.size > 500) markdownCache.clear();
 		markdownCache.set(text, html);
 	}
@@ -864,12 +927,6 @@ document.addEventListener(
 	true,
 );
 
-function escapeHtml(text) {
-	const div = document.createElement("div");
-	div.textContent = text;
-	return div.innerHTML;
-}
-
 /** Keyed rendering: each item keeps its element, rebuilt only when its content changes. */
 const rendered = new Map();
 
@@ -942,12 +999,6 @@ function renderItem(item) {
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
 
-// Where the agent's reply will go, while it is busy and has said nothing since the user's last message. The composer's
-// working line already says what it's doing, so this is only the shape of a reply, hidden from screen readers.
-const placeholder = Object.assign(document.createElement("li"), { className: "item loading" });
-placeholder.setAttribute("aria-hidden", "true");
-placeholder.append(...[1, 2, 3].map(() => document.createElement("span")));
-
 function renderTranscript() {
 	const items = groupTools(transcript(state));
 	const keep = new Set();
@@ -975,18 +1026,14 @@ function renderTranscript() {
 			rendered.delete(key);
 		}
 	}
-	const last = items.at(-1);
-	const waiting = state.busy && (last === undefined || last.kind === "user");
-	if (waiting) els.log.append(placeholder);
-	else placeholder.remove();
-	els.empty.hidden = items.length > 0 || waiting;
+	els.empty.hidden = items.length > 0 || state.busy;
 }
 
 function renderStatus() {
 	const mac = state.runners.find((r) => r.runnerId === "mac") ?? state.runners[0];
 	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
 	els.mac.dataset.state = macState;
-	els.macLabel.textContent = !connected ? "Connecting" : mac?.online ? "Mac online" : "Mac asleep";
+	els.macLabel.textContent = !connected ? (outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting") : mac?.online ? "Mac online" : "Mac asleep";
 	els.mac.title = mac?.online ? `Tools run on ${mac.hostname}` : "Tools are unavailable until your Mac wakes up";
 	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
 	if (macState !== document.body.dataset.mac && !files.panel.hidden) void loadTree();
@@ -1017,8 +1064,6 @@ function renderComposer() {
 	const busy = state.busy;
 	document.body.dataset.busy = String(busy);
 	els.working.hidden = !busy;
-	const running = [...state.tools.values()].find((t) => t.status === "running");
-	els.workingLabel.textContent = running ? `Running ${running.name} on your Mac` : "Working";
 	// An arrow either way; while busy it steers, and turns the live color to say so.
 	els.send.setAttribute("aria-label", busy ? "Steer" : "Send");
 	els.send.title = busy ? "Steer: add this to the current task after its next step" : "Send";
@@ -1117,8 +1162,6 @@ function approvalCard(approval) {
 
 function renderNotices() {
 	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
-	if (!connected) fresh.push({ level: "info", text: outbox.size ? `Reconnecting… ${outbox.size} unsent` : "Reconnecting…" });
-	if (state.truncated) fresh.unshift({ level: "info", text: `Showing recent history (${state.truncated} older entries not loaded).` });
 	els.notices.replaceChildren(
 		...fresh.map((n) => {
 			const div = document.createElement("div");
@@ -1135,16 +1178,17 @@ let meterSignature = "";
 function renderMeter() {
 	const m = meter(state);
 	els.meter.hidden = m.total === 0 && m.context === undefined;
-	const parts = [`${money(m.total)} this chat`];
-	if (m.context !== undefined) parts.push(`context ${tokens(m.context)}`);
-	if (m.lastCost !== undefined) parts.push(`last ${money(m.lastCost)}`);
-	const summary = parts.join(" · ");
-	const signature = summary + m.models.map((x) => x.key + x.cost).join() + m.memory;
+	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
+	// yet, so the cost stands in.
+	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
+	const signature = summary + m.total + m.lastCost + m.models.map((x) => x.key + x.cost).join() + m.memory;
 	if (signature === meterSignature) return;
 	meterSignature = signature;
 	els.meterSummary.textContent = summary;
 	els.meterSummary.title = m.lastModel ? `Last answer by ${m.lastModel}` : "";
 	els.meterModels.replaceChildren(
+		spendRow("this chat", money(m.total)),
+		...(m.lastCost !== undefined ? [spendRow("last answer", money(m.lastCost))] : []),
 		...m.models.map((x) => {
 			const li = document.createElement("li");
 			const name = document.createElement("span");
@@ -1154,17 +1198,17 @@ function renderMeter() {
 			li.append(name, nums);
 			return li;
 		}),
-		...(m.memory > 0 ? [memorySpendRow(m.memory)] : []),
+		// Memory's compactor: it summarizes every message in the background, outside the chat's own model calls.
+		...(m.memory > 0 ? [spendRow("memory summaries", money(m.memory))] : []),
 	);
 }
 
-/** Memory's compactor: it summarizes every message in the background, outside the chat's own model calls. */
-function memorySpendRow(cost) {
+function spendRow(label, amount) {
 	const li = document.createElement("li");
 	const name = document.createElement("span");
-	name.textContent = "memory summaries";
+	name.textContent = label;
 	const nums = document.createElement("span");
-	nums.textContent = money(cost);
+	nums.textContent = amount;
 	li.append(name, nums);
 	return li;
 }
@@ -1187,10 +1231,8 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
-	dialog: $("memory"),
-	open: $("memory-open"),
-	close: $("memory-close"),
 	stats: $("memory-stats"),
+	compact: $("memory-compact"),
 	filter: $("memory-filter"),
 	lines: $("memory-lines"),
 };
@@ -1311,20 +1353,28 @@ function memoryRow(line) {
 	return li;
 }
 
-memoryUi.open.addEventListener("click", () => {
-	memoryUi.dialog.showModal();
-	void loadMemory();
-});
-memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
-memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
+memoryUi.compact.addEventListener("click", async () => {
+	memoryUi.compact.disabled = true;
+	try {
+		const { before, after } = await memoryApi("/memory/compact", {});
+		const kb = (n) => `${Math.max(1, Math.round(n / 1024))} KB`;
+		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet.
+		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
+		await loadMemory();
+	} catch (error) {
+		toast("error", `Could not compact memory: ${error.message ?? error}`);
+	} finally {
+		memoryUi.compact.disabled = false;
+	}
+});
 
 /* ---------- Settings: the theme, and the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
 const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
-const THEME_COLORS = { dark: "#171513", light: "#edf1f6" };
+const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
 function applyTheme(theme) {
 	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -1342,13 +1392,15 @@ function readTheme() {
 	}
 }
 
-settingsUi.open.addEventListener("click", () => {
+function openSettings() {
 	const theme = readTheme();
 	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
-});
+	void loadMemory();
+}
+settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
 settingsUi.theme.addEventListener("change", (event) => {
@@ -1611,7 +1663,12 @@ async function refreshGit() {
 	}
 }
 
+/** The repos last listed, for the diff view's file list. */
+let lastGit;
+
 function renderGit({ machine, repos }) {
+	lastGit = { machine, repos };
+	if (diffDialog.open) renderDiffFiles();
 	gitBar.hidden = !repos?.length;
 	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
@@ -1646,23 +1703,95 @@ function renderGit({ machine, repos }) {
 			);
 			details.append(summary);
 			if (repo.changes.length) {
-				const list = document.createElement("ul");
-				list.className = "git-files";
-				for (const change of repo.changes) {
-					const li = document.createElement("li");
-					const open = Object.assign(document.createElement("button"), { type: "button", className: "git-file" });
-					open.title = `Show the diff of ${change.path}`;
-					open.append(span("code", change.code), span("file", change.path));
-					open.addEventListener("click", () => showDiff(repo.path, change.path));
-					li.append(open);
-					list.append(li);
+				// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
+				let files = gitTrees.get(repo.path);
+				if (!files) {
+					files = changedFilesTree((path) => goTo(diffHash(repo.path, path)));
+					gitTrees.set(repo.path, files);
 				}
-				if (repo.more) list.append(Object.assign(document.createElement("li"), { textContent: "… more not shown" }));
-				details.append(list);
+				files.update(repo.changes);
+				details.append(files.mount);
+				if (repo.more) details.append(Object.assign(document.createElement("p"), { className: "git-more", textContent: "… more not shown" }));
 			}
 			return details;
 		}),
 	);
+	for (const [path, files] of gitTrees) {
+		if (repos.some((repo) => repo.path === path && repo.changes.length)) continue;
+		files.cleanUp();
+		gitTrees.delete(path);
+	}
+}
+
+/* Changed files as a tree (@pierre/trees): in the repos above, and down the diff view's left. */
+
+/** Each repo's tree in the sidebar, kept across refreshes. */
+const gitTrees = new Map();
+/** Loaded on first use, a chunk of its own: the sidebar can show before it, and a repo with no changes never needs it. */
+let treesLib;
+/**
+ * Inside the tree's shadow root: a long name scrolls the tree sideways rather than being cut short, the git letters
+ * staying at the visible edge; the page's corners and type.
+ */
+const TREE_CSS = `
+[data-file-tree-virtualized-list], [data-file-tree-virtualized-sticky] { min-width: 100%; width: max-content; }
+[data-type="item"] { min-width: 100%; width: max-content; }
+[data-item-section="content"], [data-item-section="content"] * { overflow: visible !important; flex-shrink: 0 !important; min-width: max-content !important; }
+[data-truncate-marker-cell], [data-truncate-content="overflow"] { display: none !important; }
+[data-item-section="git"] { position: sticky; right: 0; z-index: 1; padding-left: 6px; background: var(--surface); }
+`;
+
+/** A porcelain code ("M", "AM", "R", "?", "UU"…) as the tree's git status. */
+function treeStatus(code) {
+	if (code.startsWith("?")) return "untracked";
+	if (code.includes("D")) return "deleted";
+	if (code.includes("R")) return "renamed";
+	if (code.startsWith("A")) return "added";
+	return "modified";
+}
+
+/** A tree of changed files, made once and updated in place; `onPick(path)` when a file is clicked or Entered. */
+function changedFilesTree(onPick) {
+	const mount = document.createElement("div");
+	mount.className = "changed-tree";
+	let tree;
+	let changes = [];
+	let shown = "";
+	let selected;
+	const fit = () => (mount.style.height = `${tree.getVisibleCount() * tree.getItemHeight()}px`);
+	const sync = () => {
+		if (!tree) return;
+		const signature = changes.map((c) => `${c.code} ${c.path}`).join("\n");
+		if (signature !== shown) {
+			shown = signature;
+			tree.resetPaths(changes.map((c) => c.path));
+			tree.setGitStatus(changes.map((c) => ({ path: c.path, status: treeStatus(c.code) })));
+			fit();
+		}
+		for (const path of tree.getSelectedPaths()) if (path !== selected) tree.getItem(path)?.deselect();
+		if (selected && !tree.getItem(selected)?.isSelected()) tree.getItem(selected)?.select();
+	};
+	// A click, not a selection change: picking the file already selected (the diff closed since) opens it again.
+	mount.addEventListener("click", (event) => {
+		const row = event.composedPath().find((el) => el instanceof HTMLElement && el.dataset.itemType === "file");
+		if (row) onPick(row.dataset.itemPath);
+	});
+	(treesLib ??= import("@pierre/trees")).then(({ FileTree }) => {
+		tree = new FileTree({ paths: [], flattenEmptyDirectories: true, initialExpansion: "open", density: "compact", unsafeCSS: TREE_CSS });
+		tree.render({ containerWrapper: mount });
+		tree.subscribe(fit);
+		sync();
+	});
+	return {
+		mount,
+		/** The files to show, and the one to mark as open (none in the sidebar). */
+		update(next, current) {
+			changes = next;
+			selected = current;
+			sync();
+		},
+		cleanUp: () => tree?.cleanUp(),
+	};
 }
 
 /* ---------- Background and Apps: what the agent is doing now, and what it has made, in the sidebar ---------- */
@@ -1743,36 +1872,133 @@ function renderApps(list) {
 // The elapsed times move on while the sidebar is open.
 setInterval(() => runs.length && renderRuns(runs), 30_000);
 
-/* The diff view: one changed file's diff against HEAD, from the repos list. */
+/*
+ * The diff view, full screen: the repo's changed files down the left, as in an editor, and the chosen one's diff against
+ * HEAD beside them (@pierre/diffs, highlighted by Shiki). On a phone the two take turns, like the Files tab.
+ */
 const diffDialog = document.getElementById("diff");
+const diffUi = {
+	title: diffDialog.querySelector(".diff-title"),
+	repo: diffDialog.querySelector(".diff-repo"),
+	files: diffDialog.querySelector(".diff-files"),
+	more: diffDialog.querySelector(".diff-more"),
+	body: diffDialog.querySelector(".diff-body"),
+	back: diffDialog.querySelector(".diff-back"),
+};
+/** Side by side where there is room for two columns of code; one column on a phone. */
+const wideDiff = matchMedia("(min-width: 1000px)");
+/** Loaded on first use (a chunk of its own in the build): most visits never open a diff. */
+let diffLib;
+/** The diffs on screen, cleaned up before the next file's replace them. */
+let shownDiffs = [];
+/** Counts requests, so a slow diff doesn't land over the file picked after it. */
+let diffRequest = 0;
+/** The diff view's colors, type and corners, inside its shadow root; the page's variables reach in. */
+const DIFF_CSS = `:host { --diffs-dark-bg: var(--bg); --diffs-light-bg: var(--bg); --diffs-font-family: var(--mono); --diffs-font-size: 12px; }
+[data-separator-content], [data-diff-span] { border-radius: var(--radius); }`;
 
-async function showDiff(repo, path) {
-	const title = diffDialog.querySelector(".diff-title");
-	const body = diffDialog.querySelector(".diff-body");
-	title.textContent = `${repo.split("/").at(-1)}/${path}`;
-	body.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Loading…" }));
-	diffDialog.showModal();
+/** The repo and file on screen. */
+let diffShown;
+
+function showDiff(repo, path) {
+	diffShown = { repo, path };
+	renderDiffFiles();
+	if (!diffDialog.open) diffDialog.showModal();
+	void openDiffFile(repo, path);
+}
+
+/** The changed files down the left; again when the repos are listed afresh (after a reload, they come in later). */
+function renderDiffFiles() {
+	const { repo: repoPath, path } = diffShown;
+	const repo = lastGit?.repos?.find((r) => r.path === repoPath);
+	diffUi.repo.textContent = repoPath.split("/").at(-1);
+	diffUi.repo.title = lastGit?.machine ? `${repoPath} on ${lastGit.machine}` : repoPath;
+	diffTree.update(repo?.changes ?? [{ code: "", path }], path);
+	diffUi.more.hidden = !repo?.more;
+}
+
+/** The diff view's tree: another file of the same page, the URL following without a step for Back. */
+const diffTree = changedFilesTree((path) => {
+	diffShown = { ...diffShown, path };
+	history.replaceState(null, "", diffHash(diffShown.repo, path));
+	renderDiffFiles();
+	void openDiffFile(diffShown.repo, path);
+});
+diffUi.repo.after(diffTree.mount);
+
+function diffHash(repo, path) {
+	return `#diff?${new URLSearchParams({ repo, path })}`;
+}
+
+function clearDiffs() {
+	for (const diff of shownDiffs) diff.cleanUp();
+	shownDiffs = [];
+}
+
+function diffMessage(text) {
+	clearDiffs();
+	diffUi.body.replaceChildren(Object.assign(document.createElement("p"), { className: "diff-note", textContent: text }));
+}
+
+async function openDiffFile(repo, path) {
+	const request = ++diffRequest;
+	diffDialog.dataset.view = "diff";
+	diffUi.title.textContent = path;
+	diffMessage("Loading…");
 	try {
 		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
 		const response = await fetch(`/git?${new URLSearchParams({ repo, path })}`, { headers });
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error ?? response.status);
-		const lines = result.diff.split("\n").map((line) => {
-			const kind = line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ") ? "meta" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
-			return Object.assign(document.createElement("span"), { className: `diff-${kind}`, textContent: `${line}\n` });
-		});
-		const pre = document.createElement("pre");
-		pre.className = "diff-text";
-		pre.append(...lines);
-		body.replaceChildren(result.diff ? pre : Object.assign(document.createElement("p"), { textContent: "No changes against HEAD." }));
-		if (result.cut) body.append(Object.assign(document.createElement("p"), { textContent: "The diff is longer; this is its start." }));
+		if (request !== diffRequest) return;
+		if (!result.diff) return diffMessage("No changes against HEAD.");
+		await renderPatch(result.diff, request);
+		if (request === diffRequest && result.cut) diffUi.body.append(Object.assign(document.createElement("p"), { className: "diff-note", textContent: "The diff is longer; this is its start." }));
 	} catch (error) {
-		body.replaceChildren(Object.assign(document.createElement("p"), { textContent: `Can't show this diff: ${error.message ?? error}` }));
+		if (request === diffRequest) diffMessage(`Can't show this diff: ${error.message ?? error}`);
 	}
 }
 
+async function renderPatch(patch, request) {
+	let files;
+	try {
+		diffLib ??= import("@pierre/diffs");
+		const { FileDiff, parsePatchFiles } = await diffLib;
+		files = parsePatchFiles(patch).flatMap((parsed) => parsed.files);
+		if (request !== diffRequest) return;
+		clearDiffs();
+		diffUi.body.replaceChildren();
+		// The page's theme, which Settings may set apart from the system's.
+		const themeType = document.documentElement.dataset.theme ?? "system";
+		for (const fileDiff of files) {
+			const diff = new FileDiff({ theme: { dark: "pierre-dark", light: "pierre-light" }, themeType, diffStyle: wideDiff.matches ? "split" : "unified", overflow: "wrap", disableFileHeader: true, unsafeCSS: DIFF_CSS });
+			diff.render({ fileDiff, containerWrapper: diffUi.body });
+			shownDiffs.push(diff);
+		}
+		if (files.length) return;
+	} catch (error) {
+		console.warn("diff view:", error);
+	}
+	// The renderer didn't load, or couldn't read the patch (a cut one can end mid-hunk): the patch as text, colored.
+	const pre = document.createElement("pre");
+	pre.className = "diff-text";
+	pre.append(
+		...patch.split("\n").map((line) => {
+			const kind = /^(\+\+\+|---|diff |index )/.test(line) ? "meta" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+			return Object.assign(document.createElement("span"), { className: `diff-${kind}`, textContent: `${line}\n` });
+		}),
+	);
+	clearDiffs();
+	diffUi.body.replaceChildren(pre);
+}
+
+diffUi.back.addEventListener("click", () => (diffDialog.dataset.view = "files"));
 diffDialog.querySelector(".diff-close").addEventListener("click", () => diffDialog.close());
-diffDialog.addEventListener("click", (event) => event.target === diffDialog && diffDialog.close());
+diffDialog.addEventListener("close", () => {
+	diffRequest++;
+	clearDiffs();
+	diffUi.body.replaceChildren();
+});
 
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
 function refreshStatus() {
@@ -1826,10 +2052,30 @@ function renderBell(on) {
 	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
 }
 
-function bellNotice(level, text) {
-	state.notices.push({ level, text, at: Date.now() });
-	render();
+let toastTimer;
+
+/** A passing word about something just done: floats over the page and goes, where a notice would sit in the strip. */
+function toast(level, text) {
+	clearTimeout(toastTimer);
+	// Just above the composer while it shows, so it covers neither the message being typed nor the header.
+	const composerTop = els.composer.offsetParent ? els.composer.getBoundingClientRect().top : innerHeight;
+	els.toast.style.bottom = `${Math.max(16, innerHeight - composerTop + 8)}px`;
+	els.toast.dataset.level = level;
+	els.toast.textContent = text;
+	els.toast.hidden = false;
+	// A popover, so it shows over an open page (Settings, a diff) too: those sit above everything else on the page.
+	els.toast.hidePopover?.();
+	els.toast.showPopover?.();
+	toastTimer = setTimeout(hideToast, level === "error" ? 8000 : 4000);
 }
+
+function hideToast() {
+	clearTimeout(toastTimer);
+	els.toast.hidePopover?.();
+	els.toast.hidden = true;
+}
+
+els.toast.addEventListener("click", hideToast);
 
 els.notify.addEventListener("click", async () => {
 	// Safari shows the permission prompt only inside the tap itself, so ask before anything is awaited: asked after the
@@ -1841,12 +2087,12 @@ els.notify.addEventListener("click", async () => {
 		if (current) {
 			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
 			await current.unsubscribe();
-			bellNotice("info", "Notifications off on this device.");
+			toast("info", "Notifications off on this device.");
 			return renderBell(false);
 		}
 		const answer = await permission;
 		if (answer !== "granted") {
-			bellNotice("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
+			toast("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
 			return renderBell(false);
 		}
 		const response = await fetch("/push", { headers: authHeaders() });
@@ -1854,11 +2100,11 @@ els.notify.addEventListener("click", async () => {
 		const { publicKey } = await response.json();
 		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
 		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
-		bellNotice("info", "Notifications on: you'll get one when your agent has news.");
+		toast("info", "Notifications on: you'll get one when your agent has news.");
 		renderBell(true);
 	} catch (error) {
 		console.warn("notifications:", error);
-		bellNotice("error", `Could not change notifications: ${error.message ?? error}`);
+		toast("error", `Could not change notifications: ${error.message ?? error}`);
 		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
 	} finally {
 		els.notify.disabled = false;
@@ -1940,5 +2186,49 @@ async function refreshToday() {
 	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in workspace/inbox.md.")]));
 }
 
+/*
+ * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
+ * #files and #today name a tab (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
+ * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
+ * this app to go back to.
+ */
+const pages = { settings: settingsUi.dialog, diff: diffDialog };
+/** Whether the page on screen was pushed by this page, rather than opened from the URL. */
+let pagePushed = false;
+
+function readRoute() {
+	const [name, query = ""] = location.hash.slice(1).split("?");
+	return { name, params: new URLSearchParams(query) };
+}
+
+function goTo(hash) {
+	pagePushed = true;
+	if (location.hash === hash) route();
+	else location.hash = hash;
+}
+
+/** Shows what the URL names, closing any page it no longer names. */
+function route() {
+	const { name, params } = readRoute();
+	if (!(name in pages)) pagePushed = false;
+	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
+	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
+	if (name === "settings" && !settingsUi.dialog.open) openSettings();
+	const repo = params.get("repo");
+	const path = params.get("path");
+	if (name === "diff" && repo && path && (diffShown?.repo !== repo || diffShown?.path !== path || !diffDialog.open)) showDiff(repo, path);
+}
+
+for (const [key, dialog] of Object.entries(pages)) {
+	dialog.addEventListener("close", () => {
+		if (readRoute().name !== key) return;
+		if (pagePushed) history.back();
+		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search);
+		pagePushed = false;
+	});
+}
+addEventListener("hashchange", route);
+
+route();
 start();
 setupPush();

@@ -4,7 +4,7 @@
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 	<title>PiTerm</title>
-	<meta name="theme-color" content="#171513" media="(prefers-color-scheme: dark)" />
+	<meta name="theme-color" content="#0b1424" media="(prefers-color-scheme: dark)" />
 	<meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
 	<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -32,15 +32,12 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, repos, apps, Memory and Settings">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, repos, apps, Alerts and Settings">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<span class="title">PiTerm</span>
 		</div>
 		<div class="bar-end">
-			<button type="button" id="notify" class="icon-button bell" data-state="unknown" hidden>
-				<span class="bell-icon"><svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 8a4 4 0 0 1 8 0c0 4 1.5 5.5 1.5 5.5h-11S6 12 6 8ZM8.5 16a1.5 1.5 0 0 0 3 0" /></svg><span class="dot" aria-hidden="true"></span></span><span id="notify-label" class="visually-hidden">Alerts</span>
-			</button>
 			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
 				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
 			</span>
@@ -66,7 +63,6 @@
 	<div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 	<aside id="sidebar" class="sidebar" aria-label="Sidebar">
 		<div class="sidebar-head">
-			<div class="mark" aria-label="PiTerm"><img class="logo" src="/icon.svg" alt="" width="28" height="28"><span class="name"><b>Pi</b>Term</span></div>
 			<button type="button" id="sidebar-close" class="icon-button" aria-label="Close menu" title="Close">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
@@ -78,8 +74,8 @@
 			<section id="apps" class="sidebar-section apps" aria-label="Apps" hidden></section>
 		</div>
 		<nav class="sidebar-dock" aria-label="Panels">
-			<button type="button" id="memory-open" class="dock-button">
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 3.5h8a1 1 0 0 1 1 1V17l-5-3-5 3V4.5a1 1 0 0 1 1-1Z" /></svg><span>Memory</span>
+			<button type="button" id="notify" class="dock-button bell" data-state="unknown" hidden>
+				<span class="bell-icon"><svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 8a4 4 0 0 1 8 0c0 4 1.5 5.5 1.5 5.5h-11S6 12 6 8ZM8.5 16a1.5 1.5 0 0 0 3 0" /></svg><span class="dot" aria-hidden="true"></span></span><span id="notify-label">Alerts</span>
 			</button>
 			<button type="button" id="settings-open" class="dock-button">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 14h12M7.5 4v4M12.5 12v4" /></svg><span>Settings</span>
@@ -87,17 +83,22 @@
 		</nav>
 	</aside>
 
-	<dialog id="diff" class="diff" aria-labelledby="diff-title">
-		<header>
+	<dialog id="diff" class="diff" aria-labelledby="diff-title" data-view="diff">
+		<header class="diff-head">
+			<button type="button" class="ghost files-back diff-back">Files</button>
 			<h2 id="diff-title" class="diff-title"></h2>
 			<button type="button" class="icon-button diff-close" aria-label="Close" title="Close">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<div class="diff-body"></div>
+		<div class="diff-panes">
+			<nav class="diff-files" aria-label="Changed files"><p class="diff-repo"></p><p class="diff-more" hidden>… more not shown</p></nav>
+			<div class="diff-body"></div>
+		</div>
 	</dialog>
 
 	<div id="notices" class="notices" role="status" aria-live="polite"></div>
+	<div id="toast" class="toast" role="status" aria-live="polite" popover="manual" hidden></div>
 
 	<main class="panels">
 	<div id="scroller" class="scroller" role="tabpanel" aria-labelledby="tab-agent">
@@ -115,7 +116,7 @@
 					<p id="tree-machine" class="files-machine" hidden></p>
 					<button type="button" id="tree-refresh" class="ghost files-refresh" title="Reload the folders">Refresh</button>
 				</div>
-				<ul id="tree" class="tree" aria-label="Folders"></ul>
+				<div id="tree" class="tree" role="region" aria-label="Folders"></div>
 			</div>
 			<section class="files-view" aria-label="File">
 				<div class="files-view-head">
@@ -142,7 +143,7 @@
 			<ul id="today-jobs" class="today-list today-cards"></ul>
 		</section>
 		<section aria-labelledby="today-inbox-title">
-			<h3 id="today-inbox-title" class="today-heading"><span>Inbox · workspace/inbox.md</span></h3>
+			<h3 id="today-inbox-title" class="today-heading"><span>Inbox</span><small>workspace/inbox.md</small></h3>
 			<ul id="today-inbox" class="today-list"></ul>
 		</section>
 	</section>
@@ -155,7 +156,7 @@
 			<summary id="meter-summary"></summary>
 			<ul id="meter-models"></ul>
 		</details>
-		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span id="working-label">Working</span></div>
+		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span>Working</span></div>
 		<div id="tray" class="tray" hidden></div>
 		<input type="file" id="photo-input" multiple hidden />
 		<label class="visually-hidden" for="input">Message</label>
@@ -192,39 +193,29 @@
 		</form>
 	</dialog>
 
-	<dialog id="memory" class="sheet" aria-labelledby="memory-title">
-		<header class="panel-head">
-			<h2 id="memory-title">Memory</h2>
-			<button type="button" id="memory-close" class="icon-button" aria-label="Close" title="Close">
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
-			</button>
-		</header>
-		<p id="memory-stats" class="sheet-note"></p>
-		<label class="visually-hidden" for="memory-filter">Filter memory</label>
-		<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
-		<ol id="memory-lines" class="memory-lines"></ol>
-	</dialog>
-
-	<dialog id="settings" class="sheet settings" aria-labelledby="settings-title">
+	<dialog id="settings" class="sheet settings page" aria-labelledby="settings-title">
 		<header class="panel-head">
 			<h2 id="settings-title">Settings</h2>
 			<button type="button" id="settings-close" class="icon-button" aria-label="Close" title="Close">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<div class="setting">
-			<span class="setting-text"><span>Theme</span><small>This browser only</small></span>
-			<fieldset id="theme" class="segmented">
-				<legend class="visually-hidden">Theme</legend>
-				<label><input type="radio" name="theme" value="system" checked />System</label>
-				<label><input type="radio" name="theme" value="light" />Light</label>
-				<label><input type="radio" name="theme" value="dark" />Dark</label>
-			</fieldset>
-		</div>
-		<div id="setting-token" class="setting" hidden>
-			<span class="setting-text"><span>Access token</span><small>Saved in this browser</small></span>
-			<button type="button" id="token-forget" class="danger">Forget</button>
-		</div>
+		<section aria-labelledby="browser-title">
+			<h3 id="browser-title" class="settings-head">This browser</h3>
+			<div class="setting">
+				<span class="setting-text"><span>Theme</span><small>System follows this device's setting</small></span>
+				<fieldset id="theme" class="segmented">
+					<legend class="visually-hidden">Theme</legend>
+					<label><input type="radio" name="theme" value="system" checked />System</label>
+					<label><input type="radio" name="theme" value="light" />Light</label>
+					<label><input type="radio" name="theme" value="dark" />Dark</label>
+				</fieldset>
+			</div>
+			<div id="setting-token" class="setting" hidden>
+				<span class="setting-text"><span>Access token</span><small>Saved here; Forget signs this browser out</small></span>
+				<button type="button" id="token-forget" class="danger">Forget</button>
+			</div>
+		</section>
 		<section class="connectors" aria-labelledby="connectors-title">
 			<h3 id="connectors-title" class="settings-head">Connectors</h3>
 			<p class="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>
@@ -241,10 +232,18 @@
 				</form>
 			</details>
 		</section>
+		<section class="memory" aria-labelledby="memory-title">
+			<h3 id="memory-title" class="settings-head">Memory</h3>
+			<div class="memory-head">
+				<p id="memory-stats" class="sheet-note"></p>
+				<button type="button" id="memory-compact" class="ghost" title="Fold what the agent remembers into fewer, shorter lines now, instead of waiting until it grows past its budget: every message after sends less">Compact now</button>
+			</div>
+			<label class="visually-hidden" for="memory-filter">Filter memory</label>
+			<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
+			<ol id="memory-lines" class="memory-lines"></ol>
+		</section>
 	</dialog>
 
-	<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>
-	<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
 	<script type="module" src="/app/app.js"></script>
 </body>
 </html>

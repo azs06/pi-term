@@ -4,3 +4,4 @@ node_modules
 .dev
 .playwright-mcp
 .wrangler.test.json
+dist

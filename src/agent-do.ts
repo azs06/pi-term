@@ -845,6 +845,10 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 				}
 			}
+			if (request.method === "POST" && url.pathname === "/memory/compact") {
+				await this.memory.index();
+				return Response.json({ ...this.memory.compact(), ...this.memory.viewStats() });
+			}
 			if (request.method === "GET" && url.pathname === "/memory/forgotten") {
 				return Response.json(this.memory.auditLog());
 			}
