@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { emptyState, meter, money, reduce, tokens, toolSummary, transcript } from "./state.js";
+import { addReaction, dropReaction, emptyState, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -422,7 +422,11 @@ function connect() {
 	socket.addEventListener("message", (event) => {
 		const message = JSON.parse(event.data);
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
-		if (message.type === "error" && message.requestId) outbox.delete(message.requestId);
+		if (message.type === "error" && message.requestId) {
+			outbox.delete(message.requestId);
+			// A refused reaction comes off the message again.
+			dropReaction(state, message.requestId);
+		}
 		state = reduce(state, message);
 		scheduleRender();
 		// The agent may have changed its repos: after a run, a file write, or a command.
@@ -929,9 +933,12 @@ document.addEventListener(
 
 /** Keyed rendering: each item keeps its element, rebuilt only when its content changes. */
 const rendered = new Map();
+/** The item each message element shows, for its menu. */
+const itemOf = new WeakMap();
 
 function renderItem(item) {
 	const li = document.createElement("li");
+	itemOf.set(li, item);
 	li.className = `item ${item.kind}`;
 	if (item.live) li.dataset.live = "true";
 	if (item.kind === "user") {
@@ -993,8 +1000,159 @@ function renderItem(item) {
 		li.innerHTML = `<div class="body"></div>`;
 		li.querySelector(".body").textContent = item.text;
 	}
+	if (item.kind === "user" || (item.kind === "assistant" && item.entry !== undefined)) li.append(reactionRow(item));
 	return li;
 }
+
+/* ---------- Reactions ---------- */
+
+const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1.6 1.7 4 1.7 5.6 0M16 1.8v4.4M13.8 4h4.4";
+const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
+
+/**
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover, or once the reply is tapped).
+ * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
+ */
+function reactionRow(item) {
+	const row = Object.assign(document.createElement("div"), { className: "reactions" });
+	for (const r of item.reactions ?? []) {
+		const mine = item.kind === "assistant" && r.user;
+		const chip = Object.assign(document.createElement(mine ? "button" : "span"), { className: "reaction", textContent: r.emoji });
+		if (mine) {
+			chip.type = "button";
+			chip.dataset.mine = "true";
+			chip.title = "Take back your reaction";
+			chip.addEventListener("click", () => react(item, r.emoji, false));
+		} else chip.title = item.kind === "user" ? "The agent reacted" : "";
+		row.append(chip);
+	}
+	if (item.kind === "assistant") {
+		const add = memoryIcon("React", SMILE_PLUS, "react-add");
+		add.addEventListener("click", (event) => {
+			openMessageMenu(item, add.getBoundingClientRect());
+			// Opened from the keyboard (a click with no pointer): carry on in the menu.
+			if (event.detail === 0) messageMenu.querySelector("button")?.focus();
+		});
+		row.append(add);
+	}
+	row.hidden = row.childElementCount === 0;
+	return row;
+}
+
+function react(item, emoji, on) {
+	send(addReaction(state, item.entry, emoji, on));
+	scheduleRender();
+}
+
+const messageMenu = Object.assign(document.createElement("div"), { className: "message-menu", role: "menu" });
+messageMenu.popover = "auto";
+document.body.append(messageMenu);
+
+/** The menu of a message, at `at` (a rect: the button's, or the point pressed): emoji for a reply, then Copy. */
+function openMessageMenu(item, at) {
+	const mine = new Set((item.reactions ?? []).filter((r) => r.user).map((r) => r.emoji));
+	const emojiButton = (emoji) => {
+		const button = Object.assign(document.createElement("button"), { type: "button", className: "menu-emoji", textContent: emoji });
+		button.setAttribute("aria-pressed", String(mine.has(emoji)));
+		button.setAttribute("aria-label", mine.has(emoji) ? `Take back ${emoji}` : `React ${emoji}`);
+		button.addEventListener("click", () => {
+			messageMenu.hidePopover();
+			react(item, emoji, !mine.has(emoji));
+		});
+		return button;
+	};
+	const parts = [];
+	if (item.kind === "assistant" && item.entry !== undefined) {
+		const quick = Object.assign(document.createElement("div"), { className: "menu-emojis" });
+		const more = Object.assign(document.createElement("div"), { className: "menu-emojis more", hidden: true });
+		const toggle = memoryIcon("More reactions", SMILE_PLUS, "menu-more");
+		toggle.addEventListener("click", () => {
+			more.hidden = !more.hidden;
+			toggle.setAttribute("aria-expanded", String(!more.hidden));
+			place(at);
+		});
+		quick.append(...REACTIONS.slice(0, 6).map(emojiButton), toggle);
+		more.append(...REACTIONS.slice(6).map(emojiButton));
+		parts.push(quick, more);
+	}
+	const copy = Object.assign(document.createElement("button"), { type: "button", className: "menu-row" });
+	copy.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${COPY}" /></svg><span>Copy</span>`;
+	copy.addEventListener("click", async () => {
+		messageMenu.hidePopover();
+		try {
+			await navigator.clipboard.writeText(item.text);
+			toast("info", "Copied.");
+		} catch {
+			toast("error", "Could not copy.");
+		}
+	});
+	parts.push(copy);
+	messageMenu.replaceChildren(...parts);
+	if (!messageMenu.matches(":popover-open")) messageMenu.showPopover();
+	place(at);
+}
+
+/** Below `at` if it fits, else above; kept inside the window. */
+function place(at) {
+	const { width, height } = messageMenu.getBoundingClientRect();
+	const margin = 8;
+	const left = Math.min(Math.max(margin, at.left), innerWidth - width - margin);
+	const top = at.bottom + margin + height <= innerHeight - margin ? at.bottom + margin : Math.max(margin, at.top - margin - height);
+	messageMenu.style.left = `${left}px`;
+	messageMenu.style.top = `${top}px`;
+}
+
+const menuItem = (target) => {
+	const li = target.closest?.(".item.user, .item.assistant");
+	const item = li && itemOf.get(li);
+	return item && (item.kind === "user" || item.entry !== undefined) ? { li, item } : undefined;
+};
+const pointRect = (x, y) => ({ left: x, right: x, top: y, bottom: y });
+
+// Right-click (and a long press on Android) opens a message's menu; a link keeps the browser's own.
+els.log.addEventListener("contextmenu", (event) => {
+	const found = !event.target.closest("a, img, video, audio") && menuItem(event.target);
+	if (!found) return;
+	event.preventDefault();
+	openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
+});
+
+// A long press on a phone. One that moves is a scroll; the browser's own text selection cancels it.
+let press;
+els.log.addEventListener("pointerdown", (event) => {
+	if (event.pointerType !== "touch") return;
+	const found = menuItem(event.target);
+	if (!found || event.target.closest("a, button, summary, video, audio")) return;
+	clearTimeout(press?.timer);
+	press = {
+		x: event.clientX,
+		y: event.clientY,
+		timer: setTimeout(() => {
+			press = undefined;
+			getSelection()?.removeAllRanges();
+			openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
+		}, 450),
+	};
+});
+els.log.addEventListener("pointermove", (event) => {
+	if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) {
+		clearTimeout(press.timer);
+		press = undefined;
+	}
+});
+for (const type of ["pointerup", "pointercancel"]) {
+	els.log.addEventListener(type, () => {
+		clearTimeout(press?.timer);
+		press = undefined;
+	});
+}
+
+// On a phone, which has no hover, tapping a reply shows its react button.
+els.log.addEventListener("click", (event) => {
+	const li = event.target.closest?.(".item.assistant");
+	for (const shown of els.log.querySelectorAll(".item[data-picked]")) if (shown !== li) delete shown.dataset.picked;
+	if (li) li.dataset.picked = "true";
+});
 
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";

@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
 import { type Photo, validPhotos } from "./photos.ts";
+import { userReaction } from "./reactions.ts";
 
 /**
  * Live clients (web app, `pt` CLI) on hibernatable WebSockets. Each socket gets its own pi-durable event stream:
@@ -14,6 +15,8 @@ import { type Photo, validPhotos } from "./photos.ts";
 export type ClientToServer =
 	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[] }
 	| { readonly type: "abort" }
+	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
+	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string }
 	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
 	| { readonly type: "status" }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string };
@@ -162,6 +165,10 @@ export class ClientHub {
 				await this.onSubmitted();
 				await this.afterSubmit(message.text);
 				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
+			}
+			if (message.type === "react") {
+				await userReaction(conversation, message.entry, message.emoji, message.on, message.key, context);
+				return send(socket, { type: "ack", requestId });
 			}
 			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners(), choices: this.choices() });
 			if (message.type === "abort") {

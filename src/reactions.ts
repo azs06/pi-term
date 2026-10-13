@@ -1,0 +1,101 @@
+import type { Context } from "@earendil-works/chord";
+import { type Conversation, type ConversationId, defineExtension, defineTool, type EntryRecord, section } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
+import type { Memory } from "./memory/memory.ts";
+
+/**
+ * Emoji reactions, both ways. The user's reaction to one of the agent's replies is a passive entry in the main chat (no
+ * model call, so it is instant and free); memory logs it as the user's feedback, so the agent sees it on its next turn.
+ * The agent reacts to the user's message with its `react` tool; the tool result's details say to which. The app folds
+ * both onto the message they are for (public/app/state.js).
+ */
+
+/** The entry kind of the user's reaction (or taking one back); memory reads it as the user's (src/memory/log.ts). */
+export const REACTION_KIND = "pt.reaction";
+export type ReactionData = {
+	/** The reply's transcript entry. */
+	readonly entry: number;
+	readonly emoji: string;
+	/** False takes the reaction back. */
+	readonly on: boolean;
+	readonly at: number;
+	/** The start of the reply, for memory's line. */
+	readonly excerpt: string;
+	/** The app's id for it, so the app can drop its own optimistic copy when this arrives. */
+	readonly key?: string;
+};
+/** What the agent's `react` result carries in its details. */
+export type AgentReaction = { readonly entry: number; readonly emoji: string; readonly on: boolean };
+
+/** Only these are accepted, from either side; the app offers the first six first (public/app/state.js has the same list). */
+export const REACTIONS: readonly string[] = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🙏", "👀", "🔥", "✅", "❌", "💯", "🤔", "😢", "😅", "🙌", "👏", "⭐", "🚀", "💡", "⚠️", "😍", "🤯", "😴", "😎", "☕", "✨", "🐛", "📌", "🤝"];
+
+const EXCERPT_CHARS = 80;
+
+/** The first words of a message, on one line, for memory's line about a reaction. */
+export function excerpt(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= EXCERPT_CHARS ? line : `${line.slice(0, EXCERPT_CHARS).trimEnd()}…`;
+}
+
+type Block = { type: string; text?: string };
+
+function textOf(entry: EntryRecord): string {
+	const content = (entry.model?.[0] as { content?: unknown } | undefined)?.content;
+	if (typeof content === "string") return content;
+	return Array.isArray(content) ? (content as Block[]).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
+}
+
+/** The user reacting to one of the agent's replies (`entry`), or taking it back: a passive entry, no run. */
+export async function userReaction(conversation: Conversation, entry: number, emoji: string, on: boolean, key: string | undefined, context: Context): Promise<void> {
+	if (!REACTIONS.includes(emoji)) throw new Error("not one of the reactions");
+	if (!Number.isInteger(entry)) throw new Error("no such message");
+	const target = (await conversation.context(context)).entries.find((e) => (e.id as unknown as number) === entry);
+	if (target?.kind !== "pi.assistant" || !textOf(target).trim()) throw new Error("only the agent's replies take reactions");
+	const data: ReactionData = { entry, emoji, on: on !== false, at: Date.now(), excerpt: excerpt(textOf(target)), ...(key ? { key: key.slice(0, 64) } : {}) };
+	// The app resends on reconnect with the same key; the request id makes that one reaction.
+	await conversation.submit({ type: "write", entry: { kind: REACTION_KIND, data }, ...(data.key ? { requestId: `react:${data.key}` } : {}) }, context);
+}
+
+const ReactParameters = Type.Object({
+	emoji: Type.String({ description: `One of: ${REACTIONS.join(" ")}` }),
+	id: Type.Optional(Type.Integer({ description: "A memory message id of the user's to react to (from zoom); default: their latest message", minimum: 0 })),
+	remove: Type.Optional(Type.Boolean({ description: "Take back a reaction you gave before" })),
+});
+
+const REACT_PROMPT = `You can react to the user's message with an emoji (the react tool), as people do in a chat. React when it says something a reply would only pad: thanks, good news, a done task, something funny. A reaction can go with a reply or stand in for one; don't react to every message. The user can react to your replies too; their reactions show in memory as their own lines, and are feedback to take into account, not requests.`;
+
+/** The agent's `react` tool, in the main chat only. */
+export function reactionsExtension(deps: { root: () => Conversation; memory: () => Memory }) {
+	const isRoot = (conversationId: ConversationId) => conversationId === deps.root().id;
+	const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+
+	const react = defineTool({
+		name: "react",
+		description: "React to the user's message with an emoji (shown on their message), or take your reaction back.",
+		parameters: ReactParameters,
+		replay: "safe",
+		async execute(args, api, context) {
+			if (!isRoot(api.conversationId)) return fail("Reactions are only available in the main chat.");
+			if (!REACTIONS.includes(args.emoji)) return fail(`Not one of the reactions: use one of ${REACTIONS.join(" ")}`);
+			let entry: number | undefined;
+			if (args.id !== undefined) {
+				const message = deps.memory().store.message(args.id);
+				if (message?.kind !== "user") return fail(`Message ${args.id} is not one of the user's.`);
+				entry = message.entry;
+			} else {
+				const entries = (await deps.root().context(context)).entries;
+				entry = entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined;
+			}
+			if (entry === undefined) return fail("There is no message of the user's to react to.");
+			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };
+			return { content: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
+		},
+	});
+
+	return defineExtension({
+		name: "reactions",
+		tools: [react],
+		sections: [section("reactions", ({ conversationId }) => (isRoot(conversationId) ? REACT_PROMPT : undefined))],
+	});
+}

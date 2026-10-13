@@ -784,6 +784,123 @@ a.side-row:hover {
 	margin-bottom: 0;
 }
 
+/* Reactions under a message: the agent's on the user's (right, like the bubble), the user's on a reply. */
+.reactions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 6px;
+}
+.item.user .reactions {
+	justify-content: flex-end;
+}
+/* A reply with no reactions keeps its spacing: the add button floats over the gap below it instead of taking a row. */
+.item.assistant .reactions:not(:has(.reaction)) {
+	position: absolute;
+	left: 0;
+	bottom: -12px;
+	margin: 0;
+	z-index: 1;
+}
+.reaction {
+	display: inline-grid;
+	place-items: center;
+	min-width: 32px;
+	min-height: 28px;
+	padding: 0 6px;
+	font: 400 15px/1 var(--body);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+.reaction[data-mine="true"] {
+	background: color-mix(in srgb, var(--mine) 14%, var(--surface));
+	border-color: color-mix(in srgb, var(--mine) 45%, var(--rule));
+}
+.reactions button.reaction:hover {
+	border-color: var(--muted);
+}
+/* The add button stays out of the way: on hover with a mouse, or on the reply last tapped on a phone. */
+.reactions .react-add {
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	min-height: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	color: var(--muted);
+	opacity: 0;
+}
+.reactions .react-add:hover {
+	color: var(--text);
+}
+.reactions .react-add:focus-visible,
+.item:hover .react-add {
+	opacity: 1;
+}
+@media (hover: none) {
+	.item[data-picked] .react-add {
+		opacity: 1;
+	}
+}
+
+.message-menu {
+	position: fixed;
+	/* Over the popover defaults (centered, inset on every side). */
+	inset: auto;
+	margin: 0;
+	padding: 4px;
+	min-width: 200px;
+	max-width: calc(100vw - 2 * var(--gutter));
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.menu-emojis {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid var(--rule);
+	margin-bottom: 4px;
+}
+.menu-emojis.more {
+	max-width: 300px;
+}
+.message-menu button {
+	border: 0;
+	min-height: 40px;
+}
+.message-menu .menu-emoji,
+.message-menu .menu-more {
+	display: inline-grid;
+	place-items: center;
+	width: 40px;
+	padding: 0;
+	font: 400 22px/1 var(--body);
+	color: var(--muted);
+}
+.message-menu .menu-emoji[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--mine) 18%, transparent);
+}
+.message-menu .menu-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 0 10px;
+	text-align: left;
+}
+.message-menu button:hover,
+.message-menu button:focus-visible {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+	color: var(--text);
+}
+
 .body {
 	overflow-wrap: anywhere;
 }

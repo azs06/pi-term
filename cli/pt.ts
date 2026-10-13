@@ -70,7 +70,7 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /* ---------- Printing ---------- */
 
-type Item = { kind: string; id: string | number; text?: string; name?: string; args?: unknown; result?: string; isError?: boolean };
+type Item = { kind: string; id: string | number; text?: string; name?: string; args?: unknown; result?: string; isError?: boolean; reactions?: { emoji: string; user: boolean; agent: boolean }[] };
 
 function printItem(item: Item): void {
 	if (item.kind === "user") console.log(`\n${bold("you")}  ${item.text}`);
@@ -83,6 +83,7 @@ function printItem(item: Item): void {
 		if (item.isError) console.log(red("│   (failed)"));
 	} else if (item.kind === "divider") console.log(dim(`\n── ${item.text} ──`));
 	else if (item.kind === "error") console.log(red(`\n${item.text}`));
+	if (item.reactions?.length) console.log(dim(item.reactions.map((r) => `${r.emoji} ${[r.user && "you", r.agent && "agent"].filter(Boolean).join(", ")}`).join("  ")));
 }
 
 /**
