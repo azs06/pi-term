@@ -1,4 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -6,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
+import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
 
 /** This repo: under the home folder, so it is outside every grant these tests make. */
@@ -206,6 +209,34 @@ describe("runner calls", () => {
 		expect(await read(join(dir, "granted/swapped"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 		const write = await helper.call("writeFile", dir, encode([join(repo, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
 		expect(write).toMatchObject({ ok: false });
+	});
+
+	it.runIf(process.platform === "darwin")("hashes and downloads notes media confined, never through a symlink to the runner's state", async () => {
+		const files = helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT));
+		const granted = join(dir, "granted");
+		await mkdir(join(dir, "state"), { recursive: true });
+		await writeFile(join(dir, "state/runner-token"), "token\n");
+		await symlink(join(dir, "state/runner-token"), join(granted, "leak.mp4"));
+		await expect(files.hash(join(granted, "leak.mp4"))).rejects.toThrow();
+		expect((await files.hash(join(granted, "note.md"))).size).toBe(6);
+		const bytes = Buffer.from("video\n");
+		const expected = { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+		const url = `data:application/octet-stream;base64,${bytes.toString("base64")}`;
+		await files.download(url, join(granted, "clip.mp4"), expected, null);
+		expect(await readFile(join(granted, "clip.mp4"), "utf8")).toBe("video\n");
+		// The sandbox refuses the runner's state, even for a file that would match.
+		await expect(files.download(url, join(dir, "state/clip.mp4"), expected, null)).rejects.toThrow();
+		await expect(files.download(url, join(granted, "bad.mp4"), { ...expected, sha256: "0".repeat(64) }, null)).rejects.toThrow(/does not match/);
+		expect(existsSync(join(granted, "bad.mp4"))).toBe(false);
+		// A download never replaces a file that appeared, or changed, while it ran.
+		await expect(files.download(url, join(granted, "note.md"), expected, null)).rejects.toThrow();
+		await expect(files.download(url, join(granted, "note.md"), expected, { size: 6, mtimeMs: 1 })).rejects.toThrow(/changed here/);
+		expect(await readFile(join(granted, "note.md"), "utf8")).toBe("hello\n");
+		// Pointers are read confined too: a symlinked pointer is not followed.
+		await mkdir(join(granted, ".media"));
+		await writeFile(join(granted, ".media/a.mp4.json"), "{}\n");
+		await symlink(join(dir, "state/runner-token"), join(granted, ".media/leak.mp4.json"));
+		expect(await files.pointerFiles(join(granted, ".media"))).toEqual([{ rel: "a.mp4.json", size: 3, text: "{}\n" }]);
 	});
 
 	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {

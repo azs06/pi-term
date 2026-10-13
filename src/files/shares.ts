@@ -133,24 +133,50 @@ export class FileShares {
 
 	/** Stream a file from the machine into an R2 multipart upload at `key`, in parts sent to a one-time URL. */
 	private async upload(machine: Uploader, path: string, partSize: number, key: string, options: R2MultipartOptions, context: Context): Promise<{ size: number; runnerId: string }> {
-		const upload = await this.bucket.createMultipartUpload(key, options);
-		const token = randomId(32);
-		const entry: Upload = { key, uploadId: upload.uploadId, parts: new Map(), expires: Date.now() + UPLOAD_TTL_MS };
-		this.uploads.set(token, entry);
+		const { token, url } = await this.begin(key, options);
 		try {
-			const target = `${this.baseUrl}/runner/upload/${token}?agent=${encodeURIComponent(this.agent)}`;
-			const { runnerId, result } = await machine.uploadFile(path, target, partSize, context);
+			const { runnerId, result } = await machine.uploadFile(path, url, partSize, context);
 			if (!result.ok) throw new Error(result.error.message);
-			const parts = [...entry.parts.values()].sort((a, b) => a.partNumber - b.partNumber);
-			if (parts.length !== result.value.parts) throw new Error(`the machine sent ${result.value.parts} parts, but ${parts.length} arrived`);
-			await upload.complete(parts);
+			await this.finish(token, result.value.parts);
 			return { size: result.value.size, runnerId };
 		} catch (error) {
-			await upload.abort().catch(() => {});
+			await this.abort(token);
+			throw error;
+		}
+	}
+
+	/**
+	 * Start an upload to `key`: the one-time URL the machine sends its parts to (`PUT url&part=N`), and the token that
+	 * finishes it. A runner syncing notes media starts its own (src/notes/media.ts); `share` and `store` use it too.
+	 */
+	async begin(key: string, options: R2MultipartOptions): Promise<{ token: string; url: string }> {
+		const upload = await this.bucket.createMultipartUpload(key, options);
+		const token = randomId(32);
+		this.uploads.set(token, { key, uploadId: upload.uploadId, parts: new Map(), expires: Date.now() + UPLOAD_TTL_MS });
+		return { token, url: `${this.baseUrl}/runner/upload/${token}?agent=${encodeURIComponent(this.agent)}` };
+	}
+
+	/** Complete an upload once the machine says it sent `parts` parts; returns the stored object's size. */
+	async finish(token: string, parts: number): Promise<number> {
+		const entry = this.uploads.get(token);
+		if (entry === undefined) throw new Error("unknown or finished upload");
+		try {
+			const arrived = [...entry.parts.values()].sort((a, b) => a.partNumber - b.partNumber);
+			if (arrived.length !== parts) throw new Error(`the machine sent ${parts} parts, but ${arrived.length} arrived`);
+			return (await this.bucket.resumeMultipartUpload(entry.key, entry.uploadId).complete(arrived)).size;
+		} catch (error) {
+			await this.abort(token);
 			throw error;
 		} finally {
 			this.uploads.delete(token);
 		}
+	}
+
+	/** Give up on an upload: its parts are dropped. */
+	async abort(token: string): Promise<void> {
+		const entry = this.uploads.get(token);
+		this.uploads.delete(token);
+		if (entry !== undefined) await this.bucket.resumeMultipartUpload(entry.key, entry.uploadId).abort().catch(() => {});
 	}
 
 	/** One part from the machine: `PUT /runner/upload/<token>?part=N`, streamed into R2. */

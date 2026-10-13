@@ -42,6 +42,7 @@ import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { screenshotExtension } from "./screenshot.ts";
 import { FileShares } from "./files/shares.ts";
+import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, type ToRunner } from "./runner/protocol.ts";
@@ -504,6 +505,8 @@ export class AgentDO extends DurableObject<Env> {
 	private restartingCloud: Promise<void> | undefined;
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
+	/** Notes videos, kept in R2 rather than the notes repo (src/notes/media.ts); undefined without a bucket. */
+	private readonly media: NotesMedia | undefined;
 	/** Notes flushes waiting for the cloud machine's answer, by id. */
 	private readonly flushes = new Map<number, (result: { ok: boolean; error?: string }) => void>();
 	private nextFlush = 1;
@@ -512,6 +515,7 @@ export class AgentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
+		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text) => this.confirmProposals(text);
@@ -747,6 +751,11 @@ export class AgentDO extends DurableObject<Env> {
 		const url = new URL(request.url);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
+		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
+		if (url.pathname.startsWith("/runner/media/") && request.method === "GET") {
+			if (this.media === undefined) return new Response("notes media is not configured", { status: 404 });
+			return this.media.serve(url.pathname.slice("/runner/media/".length));
+		}
 		if (url.pathname.startsWith("/runner/upload/")) {
 			if (this.shares === undefined) return new Response("file sharing is not configured", { status: 404 });
 			return this.shares.receive(request, url.pathname.slice("/runner/upload/".length));
@@ -1696,6 +1705,21 @@ export class AgentDO extends DurableObject<Env> {
 		return result;
 	}
 
+	/** A runner's notes media request (src/notes/media.ts), with its own credential. */
+	private async answerMedia(request: Request, url: URL): Promise<Response> {
+		const runnerId = url.searchParams.get("runner") ?? DEFAULT_RUNNER;
+		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+		if ((await this.tokens.verify(runnerId, token)) === undefined) return new Response("unauthorized runner", { status: 401 });
+		if (this.media === undefined) return Response.json({ error: "notes media is not configured (no R2 bucket)" });
+		let body: MediaRequest;
+		try {
+			body = await request.json();
+		} catch {
+			return Response.json({ error: "expected JSON" }, { status: 400 });
+		}
+		return Response.json(await this.media.answer(body));
+	}
+
 	/** The saved workspace for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
 	private async serveWorkspace(token: string): Promise<Response> {
 		const expires = this.ctx.storage.kv.get<number>(`workspace-token:${token}`);
@@ -1778,11 +1802,22 @@ export class AgentDO extends DurableObject<Env> {
 	private async notesReported(runnerId: string, report: NotesReport): Promise<void> {
 		if (!report.ok) console.warn(`notes sync failed on ${runnerId}: ${report.error}`);
 		else console.log(`notes sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}`);
-		if (report.conflicts.length > 0) {
-			const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
-			const notice = `Notes sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`;
+		const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
+		const tell = (notice: string) => {
 			this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
 			this.clients.broadcastNotice(notice);
+		};
+		if (report.conflicts.length > 0) {
+			tell(`Notes sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`);
+		}
+		// Files left out of the repo: told once, and again only when the list changes.
+		if (report.ok) {
+			const skipped = (report.skipped ?? []).join("\n");
+			if (skipped !== (this.ctx.storage.kv.get<string>(`notes-skipped:${runnerId}`) ?? "")) {
+				this.ctx.storage.kv.put(`notes-skipped:${runnerId}`, skipped);
+				const shown = (report.skipped ?? []).slice(0, 10).join("; ") + ((report.skipped?.length ?? 0) > 10 ? `; and ${report.skipped!.length - 10} more` : "");
+				if (skipped !== "") tell(`Notes sync on ${where} left these out of the notes repo: ${shown}. Videos are kept in R2 instead; package caches and other large files do not belong in ~/notes. Tell the user if this was not expected.`);
+			}
 		}
 		if (!report.pushed) return;
 		for (const other of [DEFAULT_RUNNER, CLOUD_RUNNER]) {

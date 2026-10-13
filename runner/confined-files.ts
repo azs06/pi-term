@@ -6,6 +6,9 @@ import { type AccessControl, scrubbedEnv } from "./access.ts";
 
 const HELPER = resolve(import.meta.dirname, "file-helper.ts");
 
+/** The agent's file methods, and the ones the runner asks for itself (notes media: runner/media-files.ts). */
+export type HelperMethod = CallMethod | "hashFile" | "downloadFile" | "readPointerFiles";
+
 /**
  * One file helper process (runner/file-helper.ts), confined under the policy current when it started. Calls carry the
  * agent's wire arguments through unchanged; results come back with the helper's own call ids.
@@ -43,14 +46,15 @@ export class FileHelper {
 	}
 
 	/** Run one call in the helper. The result's id is the helper's; the caller puts back its own. */
-	call(method: CallMethod, cwd: string, args: unknown[], context: Context): Promise<ResultFrame> {
+	call(method: HelperMethod, cwd: string, args: unknown[], context: Context): Promise<ResultFrame> {
 		if (this.exited) return Promise.resolve({ type: "result", id: 0, thrown: "the file helper is not running" });
 		const id = this.nextId++;
 		return new Promise((resolve) => {
 			this.pending.set(id, resolve);
 			this.child.ref();
 			this.child.channel?.ref();
-			if (!this.send({ type: "call", id, method, cwd, args })) {
+			// The frame type names the agent's methods; the helper also knows the runner's own (HelperMethod).
+			if (!this.send({ type: "call", id, method: method as CallMethod, cwd, args })) {
 				this.pending.delete(id);
 				resolve({ type: "result", id, thrown: "the file helper is not running" });
 				return;
