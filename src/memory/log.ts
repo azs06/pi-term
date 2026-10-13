@@ -2,13 +2,14 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
+import { REACTION_KIND, REACTIONS, type ReactionData } from "../reactions.ts";
 import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
 import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 
 /**
  * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
  * `talk` and each tool call → `tool`; a tool result → `echo`; a scheduled job's report → `talk` (pi-term said it, from
- * a run of its own). Thinking, system prompt changes, resets, and compaction markers are never logged (spec §2:
+ * a run of its own); the user's reaction to a reply → a short `user` line. Thinking, system prompt changes, resets, and compaction markers are never logged (spec §2:
  * thoughts make the compactor refuse and add little).
  */
 
@@ -53,6 +54,13 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 		return typeof text === "string" && text.trim()
 			? [{ kind: "talk", text: `(GitHub notice, posted on its own; names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
 			: [];
+	}
+	if (entry.kind === REACTION_KIND) {
+		const { emoji, on, excerpt } = (entry.data ?? {}) as Partial<ReactionData>;
+		// A forgotten reaction keeps its shape with its words erased: nothing to log.
+		if (typeof emoji !== "string" || !REACTIONS.includes(emoji)) return [];
+		const what = on === false ? `took back their ${emoji} reaction to` : `reacted ${emoji} to`;
+		return [{ kind: "user", text: `(${what} your reply "${excerpt ?? ""}"; a reaction, not a request)` }];
 	}
 	const message = entry.model?.[0] as { role?: string; content?: unknown; toolName?: string; isError?: boolean } | undefined;
 	if (message === undefined) return [];

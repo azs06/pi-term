@@ -18,13 +18,17 @@
  *   choices: { value: string, label: string, viaMac: boolean }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
+ *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  * }} State
  */
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0 };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [] };
 }
+
+/** The reactions offered, quick ones first; the same list as src/reactions.ts, which accepts only these. */
+export const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🙏", "👀", "🔥", "✅", "❌", "💯", "🤔", "😢", "😅", "🙌", "👏", "⭐", "🚀", "💡", "⚠️", "😍", "🤯", "😴", "😎", "☕", "✨", "🐛", "📌", "🤝"];
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
@@ -32,6 +36,28 @@ function appendEntry(state, entry) {
 	if (!entry || state.entries.some((e) => e.id === entry.id)) return;
 	state.entries.push(entry);
 	state.entries.sort((a, b) => a.id - b.id);
+	if (entry.kind === "pt.reaction") dropArrived(state);
+}
+
+/** Forget the app's own copies of reactions the server has now recorded. */
+function dropArrived(state) {
+	const arrived = new Set(state.entries.filter((e) => e.kind === "pt.reaction" && e.data?.key).map((e) => e.data.key));
+	state.pendingReactions = (state.pendingReactions ?? []).filter((r) => !arrived.has(r.key));
+}
+
+/**
+ * Show the user's reaction at once, before the server records it (which waits for the agent's tool round to end while
+ * it works). Returns the message to send.
+ */
+export function addReaction(state, entry, emoji, on) {
+	const key = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+	state.pendingReactions = [...(state.pendingReactions ?? []), { key, entry, emoji, on }];
+	return { type: "react", entry, emoji, on, key, requestId: key };
+}
+
+/** Take back the app's copy of a reaction the server refused. */
+export function dropReaction(state, key) {
+	state.pendingReactions = (state.pendingReactions ?? []).filter((r) => r.key !== key);
 }
 
 function notice(state, level, text) {
@@ -98,7 +124,10 @@ export function reduce(state, message) {
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
 		next.memorySpend = state.memorySpend ?? 0;
-		return Object.assign(state, next);
+		next.pendingReactions = state.pendingReactions ?? [];
+		Object.assign(state, next);
+		dropArrived(state);
+		return state;
 	}
 	if (message.type === "runners") {
 		state.runners = message.runners;
@@ -240,7 +269,47 @@ export function transcript(state) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
 	}
+	attachReactions(items, reactions(state));
 	return items;
+}
+
+/**
+ * Reactions by the message they are for: entry id → emoji → who reacted. The user's are `pt.reaction` entries (and the
+ * app's own not yet recorded), the agent's its `react` results; a later one replaces an earlier one of the same emoji.
+ */
+function reactions(state) {
+	const byEntry = new Map();
+	const set = (entry, emoji, who, on) => {
+		// A forgotten reaction keeps its target with its emoji erased: it is gone, not a chip of text.
+		if (!Number.isInteger(entry) || !REACTIONS.includes(emoji)) return;
+		if (!byEntry.has(entry)) byEntry.set(entry, new Map());
+		const emojis = byEntry.get(entry);
+		emojis.set(emoji, { ...(emojis.get(emoji) ?? { user: false, agent: false }), [who]: on !== false });
+	};
+	for (const entry of state.entries) {
+		if (entry.kind === "pt.reaction") set(entry.data?.entry, entry.data?.emoji, "user", entry.data?.on);
+		const message = entry.model?.[0];
+		if (entry.kind === "pi.tool-result" && message?.toolName === "react" && !message.isError) set(message.details?.entry, message.details?.emoji, "agent", message.details?.on);
+	}
+	for (const r of state.pendingReactions ?? []) set(r.entry, r.emoji, "user", r.on);
+	return byEntry;
+}
+
+/** Each message's reactions on its item: a user message's on it, a reply's on its last text. */
+function attachReactions(items, byEntry) {
+	const last = new Map();
+	for (const item of items) {
+		if (item.kind === "user") last.set(item.id, item);
+		else if (item.kind === "assistant" && !item.live) {
+			item.entry = Number.parseInt(item.id, 10);
+			last.set(item.entry, item);
+		}
+	}
+	for (const [entry, emojis] of byEntry) {
+		const item = last.get(entry);
+		const shown = [...emojis].filter(([, who]) => who.user || who.agent).map(([emoji, who]) => ({ emoji, ...who }));
+		if (item && shown.length > 0) item.reactions = shown;
+	}
 }
 
 function pushAssistant(items, toolItems, message, id, live, answering) {
@@ -255,6 +324,8 @@ function pushAssistant(items, toolItems, message, id, live, answering) {
 		const key = `${id}:${index}`;
 		if (block.type === "text" && block.text) items.push({ kind: "assistant", id: key, text: block.text, live });
 		else if (block.type === "thinking" && block.thinking) items.push({ kind: "thinking", id: key, text: block.thinking, live });
+		// A reaction shows on the message it is for, not as work.
+		else if (block.type === "toolCall" && block.name === "react") return;
 		else if (block.type === "toolCall") {
 			const item = { kind: "tool", id: key, callId: block.id, name: block.name, args: block.arguments, status: live ? "pending" : "running", output: "" };
 			items.push(item);

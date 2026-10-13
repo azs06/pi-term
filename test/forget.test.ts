@@ -119,6 +119,34 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 	expect(runViews).toBe(0);
 });
 
+it("forgets the user's reactions to a forgotten reply, though they quote it cut and respaced", async () => {
+	const long = `Noted, here it is again:\n\n    ${SECRET}, and the spare key is under the third flowerpot.`;
+	main.setResponses([fauxAssistantMessage(long)]);
+	const stub = agent("forget-reaction");
+	await ask(stub, "Remind me of the code.");
+	const socket = (await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } })).webSocket!;
+	socket.accept();
+	const replies: any[] = [];
+	socket.addEventListener("message", (event) => replies.push(JSON.parse(event.data as string)));
+	const until = async (match: (m: any) => boolean) => {
+		for (let attempt = 0; attempt < 200 && !replies.some(match); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+		return replies.find(match);
+	};
+	const snapshot = await until((m) => m.type === "snapshot");
+	const reply = snapshot.snapshot.entries.find((e: { kind: string }) => e.kind === "pi.assistant");
+	socket.send(JSON.stringify({ type: "react", entry: reply.id, emoji: "👍", on: true, key: "r1", requestId: "r1" }));
+	expect(await until((m) => m.type === "ack" && m.requestId === "r1")).toBeDefined();
+	socket.close();
+	expect(await settledView(stub)).toContain("reacted 👍 to your reply");
+	expect(await everything(stub)).toContain("the vault code is 4-8-15-16-23-42, keep it safe, and the");
+
+	const forgot = await post(stub, "/memory/forget", { id: 1, n: 1 });
+	expect(forgot.body).toMatchObject({ scheduled: true, repeating: 1 });
+	await applied(stub, 1);
+	expect(await everything(stub)).not.toContain("vault code");
+	expect(await settledView(stub)).not.toContain("reacted");
+});
+
 it("lets the agent only propose a forget, which the user's code confirms", async () => {
 	const stub = agent("forget-agent");
 	main.setResponses([fauxAssistantMessage("Noted.")]);

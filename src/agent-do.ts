@@ -75,6 +75,7 @@ import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
+import { reactionsExtension } from "./reactions.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -654,6 +655,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
+				reactionsExtension({ root: () => this.root, memory: () => this.memory }),
 				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),
 				instructions,
 				skills,
