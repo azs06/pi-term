@@ -29,6 +29,7 @@ const els = {
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
+	meterCompact: $("meter-compact"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
@@ -1346,6 +1347,7 @@ let meterSignature = "";
 function renderMeter() {
 	const m = meter(state);
 	els.meter.hidden = m.total === 0 && m.context === undefined;
+	els.meterCompact.hidden = m.context === undefined;
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
@@ -1522,20 +1524,24 @@ function memoryRow(line) {
 }
 
 memoryUi.filter.addEventListener("input", renderMemory);
-memoryUi.compact.addEventListener("click", async () => {
-	memoryUi.compact.disabled = true;
+/** Both compact buttons, the Memory panel's and the composer's beside the context meter, run this. */
+async function compactMemory(button) {
+	button.disabled = true;
 	try {
 		const { before, after } = await memoryApi("/memory/compact", {});
 		const kb = (n) => `${Math.max(1, Math.round(n / 1024))} KB`;
-		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet.
+		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
+		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
-		await loadMemory();
+		if (settingsUi.dialog.open) await loadMemory();
 	} catch (error) {
 		toast("error", `Could not compact memory: ${error.message ?? error}`);
 	} finally {
-		memoryUi.compact.disabled = false;
+		button.disabled = false;
 	}
-});
+}
+memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
+els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
 /* ---------- Settings: the theme, and the access token this browser keeps ---------- */
 

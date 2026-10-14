@@ -152,10 +152,13 @@
 	<section id="approvals" class="approvals" aria-label="Waiting for your approval" hidden></section>
 
 	<form id="composer" class="composer" autocomplete="off">
-		<details id="meter" class="meter" hidden>
-			<summary id="meter-summary"></summary>
-			<ul id="meter-models"></ul>
-		</details>
+		<div class="meter-row">
+			<details id="meter" class="meter" hidden>
+				<summary id="meter-summary"></summary>
+				<ul id="meter-models"></ul>
+			</details>
+			<button type="button" id="meter-compact" class="meter-compact" title="Fold what the agent remembers into fewer, shorter lines now: every message after sends less" hidden>compact</button>
+		</div>
 		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span>Working</span></div>
 		<div id="tray" class="tray" hidden></div>
 		<input type="file" id="photo-input" multiple hidden />

@@ -1223,6 +1223,41 @@ a.side-row:hover {
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
+/* The context meter, and beside it a button to compact memory. */
+.meter-row {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+}
+.meter-row:has(> [hidden]:first-child):has(> [hidden]:last-child) {
+	display: none;
+}
+.meter-row .meter {
+	flex: 1;
+	min-width: 0;
+}
+.meter-compact {
+	font: var(--type-code);
+	color: var(--muted);
+	background: none;
+	border: 0;
+	padding: 0;
+	/* Text on the meter's line, not a 44px control. */
+	min-height: 0;
+	line-height: inherit;
+	cursor: pointer;
+	text-decoration: underline dotted;
+	text-underline-offset: 3px;
+}
+.meter-compact:hover {
+	color: var(--text);
+}
+.meter-compact:disabled {
+	opacity: 0.5;
+	cursor: progress;
+}
+
 .meter {
 	font: var(--type-code);
 	color: var(--muted);
