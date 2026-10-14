@@ -30,7 +30,7 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "./cloud/workspace.ts";
+import { KEPT_TMP, restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -289,7 +289,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with the user's computer (it arrives there when the computer wakes), but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after 2 hours at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. So clone repositories and keep unfinished work and unpushed commits under ~/cloud, never in /tmp." : "It starts empty each time it starts, so push work before your turn ends."}`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with the user's computer (it arrives there when the computer wakes), but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after 2 hours at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. A git repository still in /tmp when the machine stops is copied to ~/${KEPT_TMP}/<same path> as a last resort." : "It starts empty each time it starts, so push work before your turn ends."}`,
 		);
 	}
 	lines.push(
@@ -617,7 +617,7 @@ export class AgentDO extends DurableObject<Env> {
 					runnerId !== CLOUD_RUNNER
 						? ""
 						: this.keepsWorkspace
-							? "The cloud machine stops a few minutes after this turn, and only ~/cloud is kept: if the work to push is anywhere else (/tmp, say), commit it and move the repository under ~/cloud now, so the push can run from there. "
+							? "The cloud machine stops a few minutes after this turn, and only ~/cloud is kept: if the work to push is anywhere else (/tmp, say), commit it and copy the repository under ~/cloud now (cp -a), so the push can run from there. "
 							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work will be gone by the time they approve: tell them that, and that it would have to be redone. ",
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(pending);
@@ -1871,7 +1871,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		// A restart mid-run says so itself (restartCloud).
 		if (this.restartingCloud !== undefined) return;
-		const saved = this.ctx.storage.kv.get<{ savedAt: number }>("cloud-workspace");
+		const saved = this.ctx.storage.kv.get<{ savedAt: number; kept?: string[] }>("cloud-workspace");
 		const failed = this.ctx.storage.kv.get<{ at: number; error: string }>("cloud-workspace-failed");
 		const when = saved ? new Date(saved.savedAt).toISOString() : "unknown";
 		this.machineNotice(
@@ -1879,6 +1879,10 @@ export class AgentDO extends DurableObject<Env> {
 				? `The cloud machine started again with ~/cloud as saved at ${when}; the last save failed (${failed.error}), so changes after that are gone. Nothing else from before is there: check your clones (git status) before carrying on.`
 				: `The cloud machine started again with ~/cloud as saved at ${when}. Nothing else from before is there (not /tmp): check your clones (git status) before carrying on.`,
 		);
+		if (saved?.kept?.length) {
+			const moved = saved.kept.slice(0, 10).map((path) => `${path} → ~/${KEPT_TMP}/${path.slice("/tmp/".length)}`);
+			this.machineNotice(`Repositories left in /tmp were copied under ~/cloud before the machine stopped: ${moved.join(", ")}${saved.kept.length > 10 ? ", …" : ""}. Work from there.`);
+		}
 	}
 
 	/** Before an idle stop (the Box asks): pack ~/cloud into R2 so the next start has it. */
@@ -1888,7 +1892,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		const result = await saveWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home);
 		if (result.saved) {
-			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size });
+			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
 			this.ctx.storage.kv.delete("cloud-workspace-failed");
 		} else {
 			console.warn(`~/cloud not saved: ${result.error}`);

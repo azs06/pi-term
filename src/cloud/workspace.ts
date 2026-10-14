@@ -17,14 +17,37 @@ export const MAX_WORKSPACE_BYTES = 3 * 1024 ** 3;
 /** The tarball's name inside ~/cloud, where the agent's shell may write and the runner may read; left out of itself. */
 const TARBALL = ".pi-term-workspace.tgz";
 const SAVE_TIMEOUT_S = 8 * 60;
+/** Where git repositories left in /tmp are copied before a save, keeping their path: /tmp/a/b → ~/cloud/tmp/a/b. */
+export const KEPT_TMP = "cloud/tmp";
+const KEEP_TIMEOUT_S = 3 * 60;
 const RESTORE_TIMEOUT_S = 6 * 60;
 
 export type WorkspaceMachine = Pick<RemoteExecutionEnv, "exec" | "fileInfo" | "uploadFile" | "absolutePath">;
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/**
+ * The safety net for work the agent did in /tmp and did not copy under ~/cloud itself: each git repository there (up
+ * to three folders deep) is copied to ~/cloud/tmp/<same path>, without node_modules, so the save keeps it. A failure
+ * here never stops the save. Returns the repositories copied.
+ */
+export async function keepTmpRepositories(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<string[]> {
+	const into = `${home}/${KEPT_TMP}`;
+	let out = "";
+	const script = [
+		`find /tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | while IFS= read -r git; do`,
+		`repo="\${git%/.git}"; dest=${quote(into)}/"\${repo#/tmp/}";`,
+		`mkdir -p "$dest" && tar -C "$repo" --exclude=node_modules -cf - . 2>/dev/null | tar -C "$dest" -xf - 2>/dev/null && printf '%s\n' "$repo";`,
+		`done`,
+	].join(" ");
+	const result = await machine.exec(script, { timeout: KEEP_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+	if (!result?.ok) return [];
+	return out.split("\n").filter((line) => line.startsWith("/tmp/"));
+}
+
 /** Pack ~/cloud and store it; a failure leaves the last saved copy in place. */
-export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string }> {
+export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string; kept?: string[] }> {
+	const kept = await keepTmpRepositories(machine, home);
 	const tarball = `${home}/cloud/${TARBALL}`;
 	const packed = await machine.exec(
 		`cd ${quote(home)} && rm -f ${quote(tarball)} && tar --exclude=${quote(`cloud/${TARBALL}`)} -czf ${quote(tarball)} cloud`,
@@ -43,7 +66,7 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 			uploadFile: async (path: string, url: string, partSize: number, ctx: typeof context) => ({ runnerId: "cloud", result: await machine.uploadFile(path, url, partSize, ctx) }),
 		};
 		const size = await shares.store(uploader, tarball, info.value.size, WORKSPACE_KEY, context);
-		return { saved: true, size };
+		return { saved: true, size, ...(kept.length > 0 ? { kept } : {}) };
 	} catch (error) {
 		return { saved: false, error: error instanceof Error ? error.message : String(error) };
 	} finally {

@@ -8,10 +8,11 @@ import { MAX_WORKSPACE_BYTES, restoreWorkspace, saveWorkspace, WORKSPACE_KEY } f
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
-function machine(size: number, commands: string[]) {
+function machine(size: number, commands: string[], tmpRepos: string[] = []) {
 	return {
-		exec: async (command: string) => {
+		exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
 			commands.push(command);
+			if (command.startsWith("find /tmp/")) options?.onOutput?.(tmpRepos.map((repo) => `${repo}\n`).join(""));
 			return ok({ exitCode: 0 });
 		},
 		fileInfo: async (path: string) => ok({ name: "", path, kind: "file" as const, size, mtimeMs: 0 }),
@@ -26,9 +27,18 @@ describe("saving the cloud workspace", () => {
 		const stored: string[] = [];
 		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path} ${size}`), size) };
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
-		expect(commands[0]).toBe("cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && tar --exclude='cloud/.pi-term-workspace.tgz' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud");
+		expect(commands[0]).toContain("find /tmp/"); // repositories left in /tmp first
+		expect(commands[1]).toBe("cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && tar --exclude='cloud/.pi-term-workspace.tgz' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
 		expect(commands.at(-1)).toBe("rm -f '/Users/me/cloud/.pi-term-workspace.tgz'");
+	});
+
+	it("copies git repositories left in /tmp under ~/cloud first, so the save keeps them", async () => {
+		const commands: string[] = [];
+		const result = await saveWorkspace(machine(10, commands, ["/tmp/ticker/pi-term"]), { store: async () => 10 } as never, "/Users/me");
+		expect(result).toEqual({ saved: true, size: 10, kept: ["/tmp/ticker/pi-term"] });
+		expect(commands[0]).toContain("'/Users/me/cloud/tmp'");
+		expect(commands[0]).toContain("--exclude=node_modules");
 	});
 
 	it("keeps the last one when the workspace grew too large", async () => {
