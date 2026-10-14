@@ -119,8 +119,18 @@ function dryRun(args: string[]): boolean {
 
 /** Commands that may run alongside a plain push: moving around and reading output. */
 const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head"]);
-/** git subcommands that only read, so they may run alongside a plain push. */
+/** git subcommands that only read, so they may run alongside a plain push (with `readsOnly` arguments). */
 const PLAIN_GIT_READS = new Set(["status", "log", "branch", "rev-parse", "show", "diff"]);
+/** Options of those that write a file or run a program: `git log --output=.git/config` would rewrite where pushes go. */
+const WRITING_OPTION = /^--(?:output|ext-diff|textconv|exec|upload-pack|config|git-dir|work-tree|open-files-in-pager)|^-[A-Za-z]*[cO]/;
+/** `git branch` only lists here: no name (that creates one), no -d/-m/-u/--set-upstream-to. */
+const BRANCH_LISTING = /^(?:-[avrl]+|-vv|--show-current|--list|--all|--remotes|--verbose|--no-color)$/;
+
+/** Whether a git read's arguments only read. */
+function readsOnly(sub: string, args: readonly string[]): boolean {
+	if (sub === "branch") return args.every((arg) => BRANCH_LISTING.test(arg));
+	return !args.some((arg) => WRITING_OPTION.test(arg));
+}
 /** `git push` options a plain push may use: set the upstream, and say more or less. */
 const PLAIN_PUSH_OPTIONS = /^(?:-[uvq]+|--set-upstream|--verbose|--quiet|--porcelain|--progress|--no-progress|--follow-tags)$/;
 /** A remote by name (not a URL or a path), and a refspec that neither forces (`+`) nor deletes (`:dst`). */
@@ -145,7 +155,10 @@ export function plainPush(line: string): boolean {
 		let i = 1;
 		while (words[i] === "-C" && words[i + 1] !== undefined) i += 2;
 		const sub = words[i];
-		if (sub !== undefined && PLAIN_GIT_READS.has(sub)) continue;
+		if (sub !== undefined && PLAIN_GIT_READS.has(sub)) {
+			if (!readsOnly(sub, words.slice(i + 1))) return false;
+			continue;
+		}
 		if (sub !== "push") return false;
 		const args = words.slice(i + 1);
 		const positional = args.filter((arg) => !arg.startsWith("-"));
@@ -169,4 +182,34 @@ export function plainPushTarget(line: string): string | undefined {
 		if (words[i] === "push") targets.push(words.slice(i + 1).filter((arg) => !arg.startsWith("-")).join(" "));
 	}
 	return targets.join("; ");
+}
+
+/**
+ * A script that prints where a plain push's remotes send it (`git remote get-url --push` for each push, from the same
+ * folders), so a late approval can be matched to the same destination; undefined when it isn't a plain push or a push
+ * names no remote (git would choose one from its config).
+ */
+export function pushProbe(line: string): string | undefined {
+	if (!plainPush(line)) return undefined;
+	// A leading ~/ stays bare, so the shell still expands it.
+	const quoteWord = (word: string): string => (word.startsWith("~/") ? `~/${quoteWord(word.slice(2))}` : `'${word.replaceAll("'", `'\\''`)}'`);
+	const steps: string[] = [];
+	for (const words of simpleCommands(line.replace(/\s\d?>&\d\b/g, " "))) {
+		if (words[0] === "cd" || words[0] === "pushd" || words[0] === "popd") {
+			steps.push(words.map(quoteWord).join(" "));
+			continue;
+		}
+		if (words[0] !== "git") continue;
+		let i = 1;
+		const dirs: string[] = [];
+		while (words[i] === "-C") {
+			dirs.push(words[i + 1]!);
+			i += 2;
+		}
+		if (words[i] !== "push") continue;
+		const remote = words.slice(i + 1).find((arg) => !arg.startsWith("-"));
+		if (remote === undefined) return undefined;
+		steps.push(["git", ...dirs.flatMap((dir) => ["-C", quoteWord(dir)]), "remote", "get-url", "--push", quoteWord(remote)].join(" "));
+	}
+	return steps.join(" && ");
 }

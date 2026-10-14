@@ -1,9 +1,11 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { cloudTaskTiming, cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { approvalTiming } from "../src/approvals/approvals.ts";
+import { DELTA_PREFIX } from "../src/cloud/workspace.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
@@ -24,6 +26,8 @@ beforeEach(() => {
 		return {
 			models,
 			model: { provider: "faux", modelId: "tools" },
+			// No compactor model here: a long run's view goes ahead unsummarized at once rather than after 90 s.
+			memory: { settleMs: 0 },
 			cloud: {
 				start: async (options) => void starts.push(options),
 				touch: async () => {},
@@ -59,16 +63,39 @@ const text = (message: Message | undefined) => JSON.stringify(message?.content ?
  * A fake runner that records each call and answers it, or holds answers until released. With `dieOn`, it drops its
  * connection without answering that call (1-based), as a machine that ran out of memory does.
  */
-async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number) {
+async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number, holdSaves = false, fails?: (command: string) => boolean) {
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
 	const calls: CallFrame[] = [];
+	const saves: CallFrame[] = [];
+	/** Every call, in the order it came, the machine's own housekeeping included. */
+	const all: CallFrame[] = [];
+	let releaseSaves!: () => void;
+	const savesHeld = holdSaves ? new Promise<void>((resolve) => (releaseSaves = resolve)) : Promise.resolve();
 	let release!: () => void;
 	let hold: Promise<void> = paused ? new Promise((resolve) => (release = resolve)) : Promise.resolve();
 	let died!: () => void;
 	const dead = new Promise<void>((resolve) => (died = resolve));
+	// A test may close the socket while an answer is on its way; that answer just goes nowhere.
+	const send = socket.send.bind(socket);
+	socket.send = (data: string) => (socket.readyState === WebSocket.OPEN ? send(data) : undefined);
 	socket.addEventListener("message", async (event) => {
 		const frame = JSON.parse(event.data as string);
 		if (frame.type !== "call") return;
+		all.push(frame);
+		// Saving ~/cloud after a run (src/cloud/workspace.ts) is the machine's housekeeping, not the agent's calls.
+		// So is reading where a push goes, before it is approved.
+		const args = JSON.stringify(frame.args);
+		if (fails?.(String(frame.args[0]))) {
+			all.push(frame);
+			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 3 } }));
+			return;
+		}
+		if (/\.pi-term-|\.tmp-repos|find \/tmp\/|remote get-url/.test(args) && !args.includes("curl -fsS")) {
+			saves.push(frame);
+			await savesHeld;
+			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { message: "not in this test" } }));
+			return;
+		}
 		calls.push(frame);
 		if (calls.length === dieOn) {
 			socket.close(1011, "out of memory");
@@ -83,6 +110,10 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	return {
 		socket,
 		calls,
+		saves,
+		all,
+		/** Answer the held housekeeping calls (each fails, so the save gives up). */
+		releaseSaves: () => releaseSaves?.(),
 		/** Answer the calls held so far, and later ones at once. */
 		resume() {
 			release?.();
@@ -92,10 +123,10 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 }
 
 /** The cloud machine the fake start asked for (its `nth` start), once the run reaches its first tool call. */
-async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, dieOn }: { nth?: number; dieOn?: number } = {}) {
-	for (let i = 0; i < 200 && starts.length < nth; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, dieOn, holdSaves, fails }: { nth?: number; dieOn?: number; holdSaves?: boolean; fails?: (command: string) => boolean } = {}) {
+	for (let i = 0; i < 500 && starts.length < nth; i++) await new Promise((resolve) => setTimeout(resolve, 10));
 	if (starts.length < nth) throw new Error(`the cloud machine was never started (${nth})`);
-	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn);
+	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn, holdSaves, fails);
 }
 
 /** Scripts `count` bash calls, then an answer; returns the tool results the model saw. */
@@ -284,6 +315,96 @@ it("starts no cloud machine for a push the user denies before anything ran", asy
 	expect(starts).toEqual([]);
 });
 
+it("saves ~/cloud when a run on the cloud machine ends, and the next run waits for that save", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-save-run-end"));
+	scriptBash(1);
+	const run = submit(stub, "one step");
+	const cloud = await cloudStarted(stub, false, { holdSaves: true });
+	expect((await wait(stub, await run)).status).toBe("done");
+	for (let i = 0; i < 200 && cloud.saves.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(String(cloud.saves[0]?.args[0])).toContain(".pi-term-saved"); // first, whether anything changed since the last save
+
+	// The user writes again while that save is still packing: the run's first call waits for it.
+	scriptBash(1);
+	const next = submit(stub, "next step");
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(cloud.calls).toHaveLength(1);
+	cloud.releaseSaves();
+	expect((await wait(stub, await next)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(2);
+});
+
+it("restores the last full save and then each delta in order before the first call, and stores a delta after a call", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-restore-deltas"));
+	const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: unknown, state: DurableObjectState) => unknown) => Promise<unknown>;
+	for (const n of [1, 2]) await env.FILES!.put(`${DELTA_PREFIX}${n}.tgz`, new Uint8Array([n]));
+	await run(stub, (_instance, state) => {
+		state.storage.kv.put("cloud-workspace", { savedAt: 1 });
+		state.storage.kv.put("cloud-deltas", [`${DELTA_PREFIX}1.tgz`, `${DELTA_PREFIX}2.tgz`]);
+	});
+	scriptBash(1);
+	const submitted = submit(stub, "carry on");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+
+	const order = cloud.all.map((frame) => String(frame.args[0]));
+	const restores = order.filter((command) => command.includes("curl -fsS"));
+	expect(restores).toHaveLength(3);
+	expect(restores[0]).toContain("--strip-components=1"); // the full save into ~/cloud
+	expect(restores.slice(1).every((command) => command.includes("tar -xzf - -C '/Users/test' ||"))).toBe(true); // then the deltas
+	const first = order.indexOf("step 0");
+	expect(order.findIndex((command) => command.includes("touch cloud/.pi-term-delta"))).toBeLessThan(first); // settled before it
+	// The call ran on the machine: what it changed is stored next (here the fake machine refuses it).
+	expect(order.slice(first + 1).some((command) => command.includes(".pi-term-delta.new"))).toBe(true);
+});
+
+it("sets a delta that won't restore aside with every one after it, and unpacks them into a folder of their own next time", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-delta-fails"));
+	const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: unknown, state: DurableObjectState) => unknown) => Promise<unknown>;
+	const keys = [1, 2, 3].map((n) => `${DELTA_PREFIX}fails-${n}.tgz`);
+	for (const key of keys.slice(0, 2)) await env.FILES!.put(key, new Uint8Array([1]));
+	await run(stub, (_instance, state) => {
+		state.storage.kv.put("cloud-workspace", { savedAt: 1 });
+		state.storage.kv.put("cloud-deltas", keys); // the third was recorded, but the object restarted before storing it
+	});
+	const results = scriptBash(1);
+	const submitted = submit(stub, "carry on");
+	// The first delta unpacks; the second will not, even when tried again, nor into a folder of its own this time.
+	let deltaRestores = 0;
+	const cloud = await cloudStarted(stub, false, {
+		fails: (command) => (command.includes("tar -xzf - -C '/Users/test' ||") && ++deltaRestores > 1) || command.includes("cloud/recovered/"),
+	});
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(deltaRestores).toBe(3); // the first, then the second twice; the third never stored, so never fetched
+	expect(text(results[0])).toContain("could not be restored");
+	expect(await env.FILES!.head(keys[1]!)).not.toBeNull(); // kept
+	cloud.socket.close(1000, "stopped");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+
+	// The next start puts it in a folder for the agent, not over its work, and drops it once there.
+	const later = scriptBash(1);
+	const again = submit(stub, "next");
+	const next = await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await again)).status).toBe("done");
+	expect(next.all.map((frame) => String(frame.args[0])).some((command) => command.includes("cloud/recovered/fails-2"))).toBe(true);
+	expect(text(later[0])).toContain("~/cloud/recovered/fails-2");
+	expect(await env.FILES!.head(keys[1]!)).toBeNull();
+});
+
+it("saves nothing over a full copy that would not restore", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-base-fails"));
+	const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: unknown, state: DurableObjectState) => unknown) => Promise<unknown>;
+	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
+	const results = scriptBash(1);
+	const submitted = submit(stub, "carry on");
+	const cloud = await cloudStarted(stub, false, { fails: (command) => command.includes("--strip-components=1") });
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(text(results[0])).toContain("nothing here is saved over it");
+	const saved = (stub as unknown as { saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }> }).saveCloudWorkspace();
+	expect(await saved).toEqual({ saved: false, error: "not restored" });
+	expect(cloud.all.map((frame) => String(frame.args[0])).some((command) => command.includes("-czf cloud/.pi-term-workspace.tgz"))).toBe(false);
+});
+
 it("reports the cloud machine offline when it does not come up", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-never"));
 	cloudTiming.startMs = 200;
@@ -324,7 +445,7 @@ it("starts a cloud run in the cloud machine's own folder, not one only the Mac g
 	expect(other.calls.map((call) => call.cwd)).toEqual(["/Users/test/notes"]);
 });
 
-it("restarts the cloud machine once when it stops mid-run, and tells the agent its files are gone", async () => {
+it("restarts the cloud machine once when it stops mid-run, and tells the agent what came back", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-restart"));
 	const results = scriptBash(3);
 	const run = submit(stub, "install and test");
@@ -335,7 +456,7 @@ it("restarts the cloud machine once when it stops mid-run, and tells the agent i
 	expect(results[1].isError).toBe(true); // the call the machine died on
 	expect(second.calls).toHaveLength(1); // step 2 ran on the new machine
 	expect(text(results[2])).toContain("on cloud");
-	expect(text(results[2])).toContain("was restarted: what this task made there is gone");
+	expect(text(results[2])).toContain("is back as of your last finished call; the call it died on");
 	expect(text(results[2])).toContain("files in ~/workspace not yet synced");
 	expect(starts).toHaveLength(2);
 });

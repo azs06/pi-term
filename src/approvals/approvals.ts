@@ -50,7 +50,22 @@ export const RESUME_WINDOW_MS = 60 * 60_000;
 /** A kind of call the user may always allow; only plain pushes so far. */
 export type GrantKind = "push";
 export type Grant = { readonly kind: GrantKind; readonly at: number };
-type Resume = { readonly id: string; readonly what: string; readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly until: number };
+type Resume = {
+	readonly id: string;
+	readonly what: string;
+	readonly detail: string;
+	readonly digest?: string;
+	readonly kind?: GrantKind;
+	readonly runnerId?: string;
+	readonly pushTo?: string;
+	readonly until: number;
+};
+
+/** The whole call (the card shows only its start), as a hash: a late approval covers exactly this call. */
+export async function callDigest(call: Pick<ToolCall, "name" | "arguments">): Promise<string> {
+	const bytes = new TextEncoder().encode(JSON.stringify([call.name, call.arguments ?? {}]));
+	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /** A repository approval: agent pushes may go to `repo` while its workflows match a version the user reviewed. */
 export type CiRepository = { readonly repo: string; readonly workflows: string; readonly trees: readonly string[]; readonly at: number };
@@ -73,6 +88,10 @@ export type Approval = {
 	readonly parkedAt?: number;
 	/** The machine a shell call was asked on: approving it late goes back there, and its rerun goes through only there. */
 	readonly runnerId?: string;
+	/** Server-owned: the hash of the whole call (`callDigest`). */
+	readonly digest?: string;
+	/** Where a plain push's remotes send it, resolved on the machine when asked. */
+	readonly pushTo?: string;
 };
 
 /** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
@@ -166,8 +185,13 @@ export type ApprovalDeps = {
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
 	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
 	readonly parkedNote?: (runnerId: string | undefined) => string;
+	/** Where a plain push's remotes send it, read on its machine without starting one (undefined if it can't tell). */
+	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
 	readonly now?: () => number;
 };
+
+/** What a call is, for matching it to a late approval. */
+type Asked = { readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
 type RunningPush = { readonly at: number; readonly conversationId: string };
@@ -309,8 +333,17 @@ export class Approvals {
 		this.waiters.delete(id);
 		// Nobody waits on a parked approval any more: approving it starts the task again, and its rerun goes through.
 		if (found.parkedAt !== undefined && !waiting?.size && approve) {
-			const { what, detail, conversationId, kind, runnerId } = found;
-			const resume: Resume = { id, what, detail, ...(kind ? { kind } : {}), ...(runnerId ? { runnerId } : {}), until: this.now() + RESUME_WINDOW_MS };
+			const { what, detail, conversationId, kind, runnerId, digest, pushTo } = found;
+			const resume: Resume = {
+				id,
+				what,
+				detail,
+				...(digest ? { digest } : {}),
+				...(kind ? { kind } : {}),
+				...(runnerId ? { runnerId } : {}),
+				...(pushTo ? { pushTo } : {}),
+				until: this.now() + RESUME_WINDOW_MS,
+			};
 			this.deps.kv.put(`${RESUME_PREFIX}${conversationId}:${id}`, resume);
 			this.deps.resume?.({ ...found, decision, decidedAt: this.now() });
 		}
@@ -319,14 +352,20 @@ export class Approvals {
 
 	/**
 	 * The call matches a late approval the agent was told to act on: it goes through, once, on the machine it was asked
-	 * on. The same call word for word; or a plain push to the same remote and branches from another folder (the agent may
-	 * have had to move the work somewhere that survives the machine's stop, which changes the command).
+	 * on. The same whole call (its hash); or a plain push of the same branches to the same destination, resolved on the
+	 * machine both times, from another folder (the agent may have moved the work somewhere that survives a stop).
 	 */
-	private resumed(conversationId: string, what: string, detail: string, kind: GrantKind | undefined, runnerId: string | undefined): boolean {
+	private resumed(conversationId: string, call: Asked): boolean {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
-			if (resume.until <= this.now() || resume.runnerId !== runnerId) continue;
-			const samePush = kind !== undefined && resume.kind === kind && plainPushTarget(resume.detail) === plainPushTarget(detail);
-			if ((resume.what !== what || resume.detail !== detail) && !samePush) continue;
+			if (resume.until <= this.now() || resume.runnerId !== call.runnerId) continue;
+			const same = resume.digest !== undefined && resume.digest === call.digest;
+			const samePush =
+				call.kind !== undefined &&
+				resume.kind === call.kind &&
+				resume.pushTo !== undefined &&
+				resume.pushTo === call.pushTo &&
+				plainPushTarget(resume.detail) === plainPushTarget(call.detail);
+			if (!same && !samePush) continue;
 			this.deps.kv.delete(key);
 			return true;
 		}
@@ -334,15 +373,26 @@ export class Approvals {
 	}
 
 	/** Wait for the user's answer on this call (one record per tool task, so a rerun after a restart finds it). */
-	async ask(id: string, conversationId: string, what: string, detail: string, context: Context, kind?: GrantKind, runnerId?: string): Promise<"approved" | "denied" | "timed-out"> {
+	async ask(id: string, conversationId: string, what: string, detail: string, context: Context, call: Omit<Asked, "detail"> = {}): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			this.prune();
-			if (this.resumed(conversationId, what, detail, kind, runnerId)) {
+			const { kind, runnerId, digest, pushTo } = call;
+			if (this.resumed(conversationId, { ...call, detail })) {
 				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now() } satisfies Approval);
 				return "approved";
 			}
-			record = { id, what, detail, conversationId, at: this.now(), ...(kind ? { kind } : {}), ...(runnerId ? { runnerId } : {}) };
+			record = {
+				id,
+				what,
+				detail,
+				conversationId,
+				at: this.now(),
+				...(kind ? { kind } : {}),
+				...(runnerId ? { runnerId } : {}),
+				...(digest ? { digest } : {}),
+				...(pushTo ? { pushTo } : {}),
+			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
 		}
@@ -405,8 +455,12 @@ export class Approvals {
 							this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 							return undefined;
 						}
-						const runnerId = call.name === "bash" ? await this.deps.machine?.(String(api.conversationId)) : undefined;
-						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context, outward.kind, runnerId);
+						const conversationId = String(api.conversationId);
+						const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
+						const command = (call.arguments as { command?: unknown } | undefined)?.command;
+						const pushTo = outward.kind === "push" && typeof command === "string" ? await this.deps.pushDestination?.(conversationId, command) : undefined;
+						const asked = { ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}), ...(pushTo ? { pushTo } : {}), digest: await callDigest(call) };
+						const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
 						if (answer === "approved") {
 							this.pushStarted(call, String(api.taskId), String(api.conversationId));
 							return undefined;

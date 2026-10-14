@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { MAX_WORKSPACE_BYTES, restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "../src/cloud/workspace.ts";
+import { DELTA_PREFIX, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "../src/cloud/workspace.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
@@ -12,7 +12,7 @@ function machine(size: number, commands: string[], tmpRepos: string[] = []) {
 	return {
 		exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
 			commands.push(command);
-			if (command.startsWith("find /tmp/")) options?.onOutput?.(tmpRepos.map((repo) => `${repo}\n`).join(""));
+			if (command.includes("printf '/tmp/%s")) options?.onOutput?.(tmpRepos.map((repo) => `${repo}\n`).join(""));
 			return ok({ exitCode: 0 });
 		},
 		fileInfo: async (path: string) => ok({ name: "", path, kind: "file" as const, size, mtimeMs: 0 }),
@@ -27,18 +27,70 @@ describe("saving the cloud workspace", () => {
 		const stored: string[] = [];
 		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path} ${size}`), size) };
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
-		expect(commands[0]).toContain("find /tmp/"); // repositories left in /tmp first
-		expect(commands[1]).toBe("cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && tar --exclude='cloud/.pi-term-workspace.tgz' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud");
+		expect(commands[0]).toContain("cloud/.tmp-repos"); // /tmp's repositories into their mirror first
+		expect(commands[1]).toContain("touch cloud/.pi-term-saved.new && files > cloud/.pi-term-inventory.new");
+		expect(commands[1]).toContain("tar --exclude=cloud/.pi-term-workspace.tgz --exclude=cloud/.pi-term-saved.new --exclude='cloud/.pi-term-delta*' --exclude='cloud/.pi-term-inventory*' -czf cloud/.pi-term-workspace.tgz cloud;");
+		expect(commands[1]).toContain("[ $? -le 1 ]"); // tar's "changed as we read it" (its own tarball grows there) is not a failure
+		// Stored: the marker and the list of files move into place, so the next save sees only later changes.
+		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-saved.new cloud/.pi-term-saved && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory && rm -f cloud/.pi-term-delta");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
 		expect(commands.at(-1)).toBe("rm -f '/Users/me/cloud/.pi-term-workspace.tgz'");
 	});
 
-	it("copies git repositories left in /tmp under ~/cloud first, so the save keeps them", async () => {
+	it("keeps /tmp's git repositories in a mirror only saves write, swapped in whole", async () => {
 		const commands: string[] = [];
 		const result = await saveWorkspace(machine(10, commands, ["/tmp/ticker/pi-term"]), { store: async () => 10 } as never, "/Users/me");
 		expect(result).toEqual({ saved: true, size: 10, kept: ["/tmp/ticker/pi-term"] });
-		expect(commands[0]).toContain("'/Users/me/cloud/tmp'");
+		expect(commands[0]).toContain('dest=cloud/.tmp-repos/"$rel"');
 		expect(commands[0]).toContain("--exclude=node_modules");
+		expect(commands[0]).toContain('mv "$dest.new" "$dest"'); // never copied over in place
+	});
+
+	it("saves only when something changed since the last save", async () => {
+		const answering = (output: string, ok = true) =>
+			({
+				exec: async (_command: string, options?: { onOutput?: (text: string) => void }) => {
+					options?.onOutput?.(output);
+					return ok ? { ok: true, value: { exitCode: 0 } } : { ok: false, error: { message: "offline" } };
+				},
+			}) as never;
+		expect(await workspaceChanged(answering(""), "/Users/me")).toBe(false);
+		expect(await workspaceChanged(answering("/Users/me/cloud/repo/a.ts\n"), "/Users/me")).toBe(true);
+		expect(await workspaceChanged(answering("never\n"), "/Users/me")).toBe(true);
+		expect(await workspaceChanged(answering("", false), "/Users/me")).toBe(true); // can't tell: save
+	});
+
+	it("stores what changed since the last save as a delta, and only that", async () => {
+		const deltaMachine = (output: string, size: number, commands: string[]) =>
+			({
+				...(machine(size, commands) as object),
+				exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
+					commands.push(command);
+					if (command.startsWith("cd ")) options?.onOutput?.(output);
+					return ok({ exitCode: 0 });
+				},
+			}) as never;
+		const stored: string[] = [];
+		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path}`), size) };
+		let commands: string[] = [];
+		expect(await saveDelta(deltaMachine("packed\n", 10, commands), shares as never, "/Users/me", `${DELTA_PREFIX}1.tgz`)).toEqual({ saved: true, size: 10 });
+		expect(stored).toEqual([`${DELTA_PREFIX}1.tgz /Users/me/cloud/.pi-term-delta.tgz`]);
+		expect(commands[0]).toContain("--transform 's,^tmp/,cloud/.tmp-repos/,'"); // /tmp's repositories as their mirror paths
+		expect(commands[0]).toContain("comm -23 cloud/.pi-term-inventory cloud/.pi-term-inventory.new > cloud/.pi-term-deleted"); // deletes too
+		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-delta.new cloud/.pi-term-delta && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory");
+
+		commands = [];
+		expect(await saveDelta(deltaMachine("unchanged\n", 10, commands), shares as never, "/Users/me", "k")).toEqual({ saved: false, unchanged: true });
+		expect(await saveDelta(deltaMachine("packed\n", MAX_DELTA_BYTES + 1, []), shares as never, "/Users/me", "k")).toMatchObject({ saved: false, tooBig: true });
+		expect(stored).toHaveLength(1);
+	});
+
+	it("unpacks a delta over ~/cloud from its one-time URL", async () => {
+		const commands: string[] = [];
+		expect(await restoreDelta(machine(0, commands), "/Users/me", "https://w/runner/workspace/d")).toEqual({ restored: true });
+		expect(commands[0]).toContain("curl -fsS 'https://w/runner/workspace/d' | tar -xzf - -C '/Users/me' || exit 3;");
+		// Then the files it lists as deleted go, only under cloud/ and never with `..` in the path.
+		expect(commands[0]).toContain(`case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac`);
 	});
 
 	it("keeps the last one when the workspace grew too large", async () => {
@@ -70,11 +122,19 @@ describe("the workspace download", () => {
 		await env.FILES!.put(WORKSPACE_KEY, new Uint8Array([1, 2, 3]));
 		const stub = env.AGENT.get(env.AGENT.idFromName("workspace"));
 		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
-		await run(stub, (_instance, state) => state.storage.kv.put("workspace-token:tok", Date.now() + 60_000));
+		await env.FILES!.put(`${DELTA_PREFIX}1.tgz`, new Uint8Array([4]));
+		await run(stub, (_instance, state) => {
+			state.storage.kv.put("workspace-token:tok", { expires: Date.now() + 60_000, key: WORKSPACE_KEY });
+			state.storage.kv.put("workspace-token:delta", { expires: Date.now() + 60_000, key: `${DELTA_PREFIX}1.tgz` });
+			// A token names only a saved copy or a delta, never another object in the bucket.
+			state.storage.kv.put("workspace-token:other-key", { expires: Date.now() + 60_000, key: "files/secret" });
+		});
 		const first = await stub.fetch("https://agent/runner/workspace/tok");
 		expect(first.status).toBe(200);
 		expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([1, 2, 3]);
 		expect((await stub.fetch("https://agent/runner/workspace/tok")).status).toBe(404);
+		expect([...new Uint8Array(await (await stub.fetch("https://agent/runner/workspace/delta")).arrayBuffer())]).toEqual([4]);
+		expect((await stub.fetch("https://agent/runner/workspace/other-key")).status).toBe(404);
 		expect((await stub.fetch("https://agent/runner/workspace/other")).status).toBe(404);
 	});
 });
