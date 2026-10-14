@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { cleanupSessionResources, type Models, type ThinkingLevel } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, type Models, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
@@ -67,10 +67,11 @@ import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtensi
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
-import { type Approval, Approvals, type CiRepository } from "./approvals/approvals.ts";
+import { type Approval, Approvals, type CiRepository, outwardCall } from "./approvals/approvals.ts";
+import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
-import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, GrantRefused, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
@@ -723,6 +724,12 @@ export class AgentDO extends DurableObject<Env> {
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
 			];
+			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
+			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
+			if (env.LOADER !== undefined) {
+				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool))?.what;
+				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward }));
+			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			for (const extension of [...mainChat, jobRun]) registry.install(extension);
 			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.

@@ -46,6 +46,8 @@
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
 	// Files the agent shares with the user (share_file), kept until deleted; see src/files/.
 	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],
+	// Dynamic Workers: codemode runs the agent's scripts in their own isolate, with no network (src/codemode/).
+	"worker_loaders": [{ "binding": "LOADER" }],
 	// web_search: Cloudflare's Web Search API through AI Gateway (or Brave, when BRAVE_API_KEY is set).
 	// web_fetch: Browser Run renders pages to Markdown (Kitesurf, else Chromium).
 	"ai": { "binding": "AI" },
