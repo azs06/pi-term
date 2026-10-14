@@ -59,9 +59,12 @@ const text = (message: Message | undefined) => JSON.stringify(message?.content ?
  * A fake runner that records each call and answers it, or holds answers until released. With `dieOn`, it drops its
  * connection without answering that call (1-based), as a machine that ran out of memory does.
  */
-async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number) {
+async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number, holdSaves = false) {
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
 	const calls: CallFrame[] = [];
+	const saves: CallFrame[] = [];
+	let releaseSaves!: () => void;
+	const savesHeld = holdSaves ? new Promise<void>((resolve) => (releaseSaves = resolve)) : Promise.resolve();
 	let release!: () => void;
 	let hold: Promise<void> = paused ? new Promise((resolve) => (release = resolve)) : Promise.resolve();
 	let died!: () => void;
@@ -69,6 +72,13 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	socket.addEventListener("message", async (event) => {
 		const frame = JSON.parse(event.data as string);
 		if (frame.type !== "call") return;
+		// Saving ~/cloud after a run (src/cloud/workspace.ts) is the machine's housekeeping, not the agent's calls.
+		if (/\.pi-term-|find \/tmp\//.test(JSON.stringify(frame.args))) {
+			saves.push(frame);
+			await savesHeld;
+			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { message: "not in this test" } }));
+			return;
+		}
 		calls.push(frame);
 		if (calls.length === dieOn) {
 			socket.close(1011, "out of memory");
@@ -83,6 +93,9 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	return {
 		socket,
 		calls,
+		saves,
+		/** Answer the held housekeeping calls (each fails, so the save gives up). */
+		releaseSaves: () => releaseSaves?.(),
 		/** Answer the calls held so far, and later ones at once. */
 		resume() {
 			release?.();
@@ -92,10 +105,10 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 }
 
 /** The cloud machine the fake start asked for (its `nth` start), once the run reaches its first tool call. */
-async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, dieOn }: { nth?: number; dieOn?: number } = {}) {
+async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, dieOn, holdSaves }: { nth?: number; dieOn?: number; holdSaves?: boolean } = {}) {
 	for (let i = 0; i < 200 && starts.length < nth; i++) await new Promise((resolve) => setTimeout(resolve, 10));
 	if (starts.length < nth) throw new Error(`the cloud machine was never started (${nth})`);
-	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn);
+	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn, holdSaves);
 }
 
 /** Scripts `count` bash calls, then an answer; returns the tool results the model saw. */
@@ -282,6 +295,25 @@ it("starts no cloud machine for a push the user denies before anything ran", asy
 	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
 	expect(mac.calls).toHaveLength(1);
 	expect(starts).toEqual([]);
+});
+
+it("saves ~/cloud when a run on the cloud machine ends, and the next run waits for that save", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-save-run-end"));
+	scriptBash(1);
+	const run = submit(stub, "one step");
+	const cloud = await cloudStarted(stub, false, { holdSaves: true });
+	expect((await wait(stub, await run)).status).toBe("done");
+	for (let i = 0; i < 200 && cloud.saves.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(String(cloud.saves[0]?.args[0])).toContain(".pi-term-saved"); // first, whether anything changed since the last save
+
+	// The user writes again while that save is still packing: the run's first call waits for it.
+	scriptBash(1);
+	const next = submit(stub, "next step");
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(cloud.calls).toHaveLength(1);
+	cloud.releaseSaves();
+	expect((await wait(stub, await next)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(2);
 });
 
 it("reports the cloud machine offline when it does not come up", async () => {

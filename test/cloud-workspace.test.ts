@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { MAX_WORKSPACE_BYTES, restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "../src/cloud/workspace.ts";
+import { MAX_WORKSPACE_BYTES, restoreWorkspace, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "../src/cloud/workspace.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
@@ -28,7 +28,11 @@ describe("saving the cloud workspace", () => {
 		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path} ${size}`), size) };
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
 		expect(commands[0]).toContain("find /tmp/"); // repositories left in /tmp first
-		expect(commands[1]).toBe("cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && tar --exclude='cloud/.pi-term-workspace.tgz' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud");
+		expect(commands[1]).toBe(
+			"cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && touch 'cloud/.pi-term-saved.new' && tar --exclude='cloud/.pi-term-workspace.tgz' --exclude='cloud/.pi-term-saved.new' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud",
+		);
+		// Stored: the marker moves into place, so the next save sees only later changes.
+		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-saved.new' '/Users/me/cloud/.pi-term-saved'");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
 		expect(commands.at(-1)).toBe("rm -f '/Users/me/cloud/.pi-term-workspace.tgz'");
 	});
@@ -39,6 +43,20 @@ describe("saving the cloud workspace", () => {
 		expect(result).toEqual({ saved: true, size: 10, kept: ["/tmp/ticker/pi-term"] });
 		expect(commands[0]).toContain("'/Users/me/cloud/tmp'");
 		expect(commands[0]).toContain("--exclude=node_modules");
+	});
+
+	it("saves only when something changed since the last save", async () => {
+		const answering = (output: string, ok = true) =>
+			({
+				exec: async (_command: string, options?: { onOutput?: (text: string) => void }) => {
+					options?.onOutput?.(output);
+					return ok ? { ok: true, value: { exitCode: 0 } } : { ok: false, error: { message: "offline" } };
+				},
+			}) as never;
+		expect(await workspaceChanged(answering(""), "/Users/me")).toBe(false);
+		expect(await workspaceChanged(answering("/Users/me/cloud/repo/a.ts\n"), "/Users/me")).toBe(true);
+		expect(await workspaceChanged(answering("never\n"), "/Users/me")).toBe(true);
+		expect(await workspaceChanged(answering("", false), "/Users/me")).toBe(true); // can't tell: save
 	});
 
 	it("keeps the last one when the workspace grew too large", async () => {

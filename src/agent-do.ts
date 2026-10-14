@@ -30,7 +30,7 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { KEPT_TMP, restoreWorkspace, saveWorkspace, WORKSPACE_KEY } from "./cloud/workspace.ts";
+import { KEPT_TMP, restoreWorkspace, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -533,6 +533,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * conversation: there is one machine, and only the conversation that restarted it is told it came back empty).
 	 */
 	private restartingCloud: Promise<void> | undefined;
+	/** A save of ~/cloud in progress: saves run one at a time, and a run's first cloud tool call waits for it. */
+	private savingCloud: Promise<unknown> | undefined;
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes videos, kept in R2 rather than the notes repo (src/notes/media.ts); undefined without a bucket. */
@@ -1231,6 +1233,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * has its own pin: a side conversation's run must not move the main chat's.
 	 */
 	private async machineFor(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
+		const runnerId = await this.pinnedMachine(conversationId, signal);
+		// A save packing ~/cloud finishes first, so it never stores a change half made.
+		if (runnerId === CLOUD_RUNNER && this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
+		return runnerId;
+	}
+
+	private async pinnedMachine(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
 		const run = await this.currentRun(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run) {
@@ -1887,19 +1896,51 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Before an idle stop (the Box asks): pack ~/cloud into R2 so the next start has it. */
 	async saveCloudWorkspace(): Promise<{ saved: boolean; size?: number; error?: string }> {
+		return this.saveCloud("stop");
+	}
+
+	/**
+	 * Pack ~/cloud into R2 if anything changed since the last save: when the machine stops (the Box asks), and when a
+	 * main-chat run that used it ends, so a crash or the lifetime cap no longer loses what a finished run made. One at a
+	 * time; a run's first cloud tool call waits for one in progress (machineFor).
+	 */
+	private saveCloud(when: "stop" | "run-end"): Promise<{ saved: boolean; size?: number; error?: string }> {
+		const previous = this.savingCloud;
+		const saving = (async () => {
+			await previous?.catch(() => undefined);
+			return this.saveCloudNow(when);
+		})();
+		this.savingCloud = saving;
+		return saving.finally(() => {
+			if (this.savingCloud === saving) this.savingCloud = undefined;
+		});
+	}
+
+	private async saveCloudNow(when: "stop" | "run-end"): Promise<{ saved: boolean; size?: number; error?: string }> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
-		const result = await saveWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home);
+		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		if (!(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
+		const result = await saveWorkspace(machine, this.shares!, home);
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
 			this.ctx.storage.kv.delete("cloud-workspace-failed");
+		} else if (when === "run-end") {
+			// The stop tries again; only what that one leaves behind is lost.
+			console.warn(`~/cloud not saved after a run: ${result.error}`);
 		} else {
 			console.warn(`~/cloud not saved: ${result.error}`);
 			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
 			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone.`);
 		}
 		return result;
+	}
+
+	/** A main-chat run ended: if it used the cloud machine, keep what it made there now rather than at the stop. */
+	private async saveAfterRun(): Promise<void> {
+		if (this.ctx.storage.kv.get<Pin>(pinKey(ROOT_CONVERSATION_ID))?.runnerId !== CLOUD_RUNNER) return;
+		await this.saveCloud("run-end");
 	}
 
 	/** A runner's notes media request (src/notes/media.ts), with its own credential. */
@@ -2140,6 +2181,7 @@ export class AgentDO extends DurableObject<Env> {
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
 			} else if (event.type === "run_end") {
+				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";
 				// Asked from Telegram: the answer goes back there, whoever else is watching.
