@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitPushes, plainPush, simpleCommands } from "../src/approvals/shell.ts";
+import { gitPushes, plainPush, pushProbe, simpleCommands } from "../src/approvals/shell.ts";
 
 describe("reading a command line for git pushes", () => {
 	it("splits commands and words the way a shell would, quotes and all", () => {
@@ -93,8 +93,26 @@ describe("plainPush", () => {
 			"tail -n 5 <(git push)",
 			"git push !!",
 			"git push origin main; sleep 3600",
+			"git log -1 --format=x --output=.git/config; git push origin main",
+			"git diff --output=.git/hooks/pre-push && git push",
+			"git show --ext-diff && git push",
+			"git branch -D main && git push",
+			"git branch --set-upstream-to=evil/main && git push",
+			"git branch evil && git push",
 		]) {
 			expect(plainPush(command), command).toBe(false);
 		}
+	});
+});
+
+describe("pushProbe", () => {
+	it("asks git where each push goes, from the same folders", () => {
+		expect(pushProbe("cd /tmp/t && git status -sb | head -3 && git push -u origin pi/a 2>&1 | tail -5")).toBe("'cd' '/tmp/t' && git remote get-url --push 'origin'");
+		expect(pushProbe('git -C "my dir" push origin HEAD:pi/a')).toBe("git -C 'my dir' remote get-url --push 'origin'");
+		expect(pushProbe("cd ~/cloud/pi-term && git push origin pi/a")).toBe("'cd' ~/'cloud/pi-term' && git remote get-url --push 'origin'");
+	});
+	it("can't tell for a push that names no remote, or a call that isn't a plain push", () => {
+		expect(pushProbe("git push")).toBeUndefined();
+		expect(pushProbe("git push --force origin main")).toBeUndefined();
 	});
 });
