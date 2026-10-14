@@ -30,7 +30,7 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { KEPT_TMP, restoreWorkspace, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
+import { DELTA_PREFIX, KEPT_TMP, markDeltasRestored, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -249,6 +249,7 @@ function machineExtension(
 	takeNotices: () => { code: string; message: string }[],
 	keepsCloud: () => boolean,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean) => { text: string; isError?: boolean },
+	changedOnCloud: () => void,
 ) {
 	const stay = defineTool({
 		name: "stay_on_cloud",
@@ -270,6 +271,8 @@ function machineExtension(
 				afterTool(call, result, api) {
 					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
+					// What the call changed on the cloud machine is kept now, so a crash loses at most the call running then.
+					if (runnerId === CLOUD_RUNNER && call.name !== "read") changedOnCloud();
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 					const notices = takeNotices().map(({ code, message }) => ({ severity: "warn" as const, code, message }));
 					return { ...result, diagnostics: [...(result.diagnostics ?? []), ...notices, { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
@@ -651,6 +654,7 @@ export class AgentDO extends DurableObject<Env> {
 					}),
 				() => this.keepsWorkspace,
 				(conversationId, stay) => this.stayOnCloud(conversationId, stay),
+				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github, { comments: approvals !== undefined });
@@ -1383,7 +1387,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.startCloud(signal);
 			if (!this.link(CLOUD_RUNNER)?.alive) return;
 			const notice = this.keepsWorkspace
-				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: what this task made there is gone (changes in ~/cloud since it was last saved, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`
+				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, now under ~/${KEPT_TMP}) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
 				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.machineNotice(notice);
 		})().finally(() => (this.restartingCloud = undefined));
@@ -1863,21 +1867,34 @@ export class AgentDO extends DurableObject<Env> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return;
+		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
 		if (this.ctx.storage.kv.get("cloud-workspace") === undefined) {
 			const failed = this.ctx.storage.kv.get<{ error: string }>("cloud-workspace-failed");
-			if (failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
-			return;
+			if (deltas.length === 0) {
+				if (failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
+				return;
+			}
+		} else {
+			const restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
+			if (!restored.restored) {
+				console.warn(`~/cloud not restored: ${restored.error}`);
+				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}).`);
+				return;
+			}
 		}
-		const token = randomId(32);
-		this.ctx.storage.kv.put(`workspace-token:${token}`, Date.now() + 10 * 60_000);
-		const url = `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/workspace/${token}?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
-		const restored = await restoreWorkspace(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), home, url);
-		this.ctx.storage.kv.delete(`workspace-token:${token}`);
-		if (!restored.restored) {
-			console.warn(`~/cloud not restored: ${restored.error}`);
-			this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}).`);
-			return;
+		// Then what each tool call changed since, in order; a gap would leave later ones half right, so stop at one.
+		let applied = 0;
+		for (const key of deltas) {
+			const restored = await restoreDelta(machine, home, this.workspaceUrl(key));
+			if (!restored.restored) {
+				console.warn(`~/cloud delta not restored: ${restored.error}`);
+				this.machineNotice(`Changes on the cloud machine after its last full save were only partly restored (${applied} of ${deltas.length}: ${restored.error}); check your clones (git status) before carrying on.`);
+				break;
+			}
+			applied++;
 		}
+		if (applied > 0) await markDeltasRestored(machine, home);
 		// A restart mid-run says so itself (restartCloud).
 		if (this.restartingCloud !== undefined) return;
 		const saved = this.ctx.storage.kv.get<{ savedAt: number; kept?: string[] }>("cloud-workspace");
@@ -1904,11 +1921,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * main-chat run that used it ends, so a crash or the lifetime cap no longer loses what a finished run made. One at a
 	 * time; a run's first cloud tool call waits for one in progress (machineFor).
 	 */
-	private saveCloud(when: "stop" | "run-end"): Promise<{ saved: boolean; size?: number; error?: string }> {
+	private saveCloud(when: "stop" | "run-end" | "delta"): Promise<{ saved: boolean; size?: number; error?: string }> {
 		const previous = this.savingCloud;
 		const saving = (async () => {
 			await previous?.catch(() => undefined);
-			return this.saveCloudNow(when);
+			return when === "delta" ? this.saveCloudDelta() : this.saveCloudNow(when);
 		})();
 		this.savingCloud = saving;
 		return saving.finally(() => {
@@ -1926,6 +1943,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
 			this.ctx.storage.kv.delete("cloud-workspace-failed");
+			await this.dropCloudDeltas();
 		} else if (when === "run-end") {
 			// The stop tries again; only what that one leaves behind is lost.
 			console.warn(`~/cloud not saved after a run: ${result.error}`);
@@ -1935,6 +1953,30 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone.`);
 		}
 		return result;
+	}
+
+	/** What one cloud tool call changed, stored as a delta on top of the last full save (src/cloud/workspace.ts). */
+	private async saveCloudDelta(): Promise<{ saved: boolean; size?: number; error?: string }> {
+		const link = this.link(CLOUD_RUNNER);
+		const home = link?.hello?.home;
+		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
+		// A delta too large to keep (a build's output, say) waits for the next full save, and so do later ones.
+		if (this.ctx.storage.kv.get<boolean>("cloud-deltas-paused") === true) return { saved: false, error: "paused" };
+		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
+		const key = `${DELTA_PREFIX}${String(Date.now()).padStart(15, "0")}-${deltas.length}.tgz`;
+		const result = await saveDelta(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home, key);
+		if (result.saved) this.ctx.storage.kv.put("cloud-deltas", [...deltas, key]);
+		else if (result.tooBig) this.ctx.storage.kv.put("cloud-deltas-paused", true);
+		else if (!result.unchanged) console.warn(`~/cloud delta not saved: ${result.error}`);
+		return result;
+	}
+
+	/** A full save has everything the deltas had. */
+	private async dropCloudDeltas(): Promise<void> {
+		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
+		this.ctx.storage.kv.delete("cloud-deltas");
+		this.ctx.storage.kv.delete("cloud-deltas-paused");
+		if (deltas.length > 0) await this.env.FILES?.delete(deltas).catch((error: unknown) => console.warn(`old ~/cloud deltas not deleted: ${String(error)}`));
 	}
 
 	/** A main-chat run ended: if it used the cloud machine, keep what it made there now rather than at the stop. */
@@ -1959,11 +2001,20 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** The saved ~/cloud for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
+	/** A one-time URL the cloud machine fetches a saved copy (or delta) from. */
+	private workspaceUrl(key: string): string {
+		const token = randomId(32);
+		this.ctx.storage.kv.put(`workspace-token:${token}`, { expires: Date.now() + 10 * 60_000, key });
+		return `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/workspace/${token}?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
+	}
+
 	private async serveWorkspace(token: string): Promise<Response> {
-		const expires = this.ctx.storage.kv.get<number>(`workspace-token:${token}`);
-		if (expires === undefined || expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
+		const grant = this.ctx.storage.kv.get<{ expires: number; key: string }>(`workspace-token:${token}`);
+		// (A token from before deltas is a bare expiry: refused, and the restore that asked for it reports so.)
+		if (typeof grant !== "object" || grant.expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
+		if (grant.key !== WORKSPACE_KEY && !grant.key.startsWith(DELTA_PREFIX)) return new Response("unknown or expired", { status: 404 });
 		this.ctx.storage.kv.delete(`workspace-token:${token}`);
-		const object = await this.env.FILES.get(WORKSPACE_KEY);
+		const object = await this.env.FILES.get(grant.key);
 		if (object === null) return new Response("no saved ~/cloud", { status: 404 });
 		return new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } });
 	}

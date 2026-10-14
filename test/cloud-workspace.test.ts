@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { MAX_WORKSPACE_BYTES, restoreWorkspace, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "../src/cloud/workspace.ts";
+import { DELTA_PREFIX, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "../src/cloud/workspace.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
@@ -29,10 +29,10 @@ describe("saving the cloud workspace", () => {
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
 		expect(commands[0]).toContain("find /tmp/"); // repositories left in /tmp first
 		expect(commands[1]).toBe(
-			"cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && touch 'cloud/.pi-term-saved.new' && tar --exclude='cloud/.pi-term-workspace.tgz' --exclude='cloud/.pi-term-saved.new' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud",
+			"cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && touch 'cloud/.pi-term-saved.new' && tar --exclude='cloud/.pi-term-workspace.tgz' --exclude='cloud/.pi-term-saved.new' --exclude='cloud/.pi-term-delta*' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud",
 		);
 		// Stored: the marker moves into place, so the next save sees only later changes.
-		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-saved.new' '/Users/me/cloud/.pi-term-saved'");
+		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-saved.new' '/Users/me/cloud/.pi-term-saved' && rm -f '/Users/me/cloud/.pi-term-delta'");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
 		expect(commands.at(-1)).toBe("rm -f '/Users/me/cloud/.pi-term-workspace.tgz'");
 	});
@@ -57,6 +57,36 @@ describe("saving the cloud workspace", () => {
 		expect(await workspaceChanged(answering("/Users/me/cloud/repo/a.ts\n"), "/Users/me")).toBe(true);
 		expect(await workspaceChanged(answering("never\n"), "/Users/me")).toBe(true);
 		expect(await workspaceChanged(answering("", false), "/Users/me")).toBe(true); // can't tell: save
+	});
+
+	it("stores what changed since the last save as a delta, and only that", async () => {
+		const deltaMachine = (output: string, size: number, commands: string[]) =>
+			({
+				...(machine(size, commands) as object),
+				exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
+					commands.push(command);
+					if (command.startsWith("cd ")) options?.onOutput?.(output);
+					return ok({ exitCode: 0 });
+				},
+			}) as never;
+		const stored: string[] = [];
+		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path}`), size) };
+		let commands: string[] = [];
+		expect(await saveDelta(deltaMachine("packed\n", 10, commands), shares as never, "/Users/me", `${DELTA_PREFIX}1.tgz`)).toEqual({ saved: true, size: 10 });
+		expect(stored).toEqual([`${DELTA_PREFIX}1.tgz /Users/me/cloud/.pi-term-delta.tgz`]);
+		expect(commands[0]).toContain("--transform 's,^tmp/,cloud/tmp/,'"); // /tmp repositories land where the full save keeps them
+		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-delta.new' '/Users/me/cloud/.pi-term-delta'");
+
+		commands = [];
+		expect(await saveDelta(deltaMachine("unchanged\n", 10, commands), shares as never, "/Users/me", "k")).toEqual({ saved: false, unchanged: true });
+		expect(await saveDelta(deltaMachine("packed\n", MAX_DELTA_BYTES + 1, []), shares as never, "/Users/me", "k")).toMatchObject({ saved: false, tooBig: true });
+		expect(stored).toHaveLength(1);
+	});
+
+	it("unpacks a delta over ~/cloud from its one-time URL", async () => {
+		const commands: string[] = [];
+		expect(await restoreDelta(machine(0, commands), "/Users/me", "https://w/runner/workspace/d")).toEqual({ restored: true });
+		expect(commands[0]).toBe("set -o pipefail 2>/dev/null; curl -fsS 'https://w/runner/workspace/d' | tar -xzf - -C '/Users/me'");
 	});
 
 	it("keeps the last one when the workspace grew too large", async () => {
@@ -88,11 +118,19 @@ describe("the workspace download", () => {
 		await env.FILES!.put(WORKSPACE_KEY, new Uint8Array([1, 2, 3]));
 		const stub = env.AGENT.get(env.AGENT.idFromName("workspace"));
 		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
-		await run(stub, (_instance, state) => state.storage.kv.put("workspace-token:tok", Date.now() + 60_000));
+		await env.FILES!.put(`${DELTA_PREFIX}1.tgz`, new Uint8Array([4]));
+		await run(stub, (_instance, state) => {
+			state.storage.kv.put("workspace-token:tok", { expires: Date.now() + 60_000, key: WORKSPACE_KEY });
+			state.storage.kv.put("workspace-token:delta", { expires: Date.now() + 60_000, key: `${DELTA_PREFIX}1.tgz` });
+			// A token names only a saved copy or a delta, never another object in the bucket.
+			state.storage.kv.put("workspace-token:other-key", { expires: Date.now() + 60_000, key: "files/secret" });
+		});
 		const first = await stub.fetch("https://agent/runner/workspace/tok");
 		expect(first.status).toBe(200);
 		expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([1, 2, 3]);
 		expect((await stub.fetch("https://agent/runner/workspace/tok")).status).toBe(404);
+		expect([...new Uint8Array(await (await stub.fetch("https://agent/runner/workspace/delta")).arrayBuffer())]).toEqual([4]);
+		expect((await stub.fetch("https://agent/runner/workspace/other-key")).status).toBe(404);
 		expect((await stub.fetch("https://agent/runner/workspace/other")).status).toBe(404);
 	});
 });
