@@ -69,6 +69,7 @@ it("shows earlier turns only through the view, as summary lines with ids", async
 	expect(system).toContain("You keep no memory between turns");
 	expect(system).toContain('"name":"zoom"');
 	expect(system).toContain('"name":"date"');
+	expect(system).toContain('"name":"recall"');
 });
 
 it("gives every step of a run the identical view, and logs tool calls and results", async () => {
@@ -244,4 +245,30 @@ it("stops retrying a compactor that keeps failing, and resumes on new activity",
 	expect(compactor.state.callCount).toBe(stalledAt); // no retries while stalled: nothing keeps the object awake
 	await ask(stub, "Hello again"); // new activity resumes it
 	expect(compactor.state.callCount).toBeGreaterThan(stalledAt);
+});
+
+it("recalls earlier messages by their words, leaving out the run underway, and logs only that it ran", async () => {
+	main.setResponses([
+		reply("Pushed pi/live-ticker."),
+		reply([fauxToolCall("recall", { query: "BRANCH" })], "toolUse"),
+		reply([fauxToolCall("recall", { query: "branch", since: "Oct 14" })], "toolUse"),
+		reply([fauxToolCall("recall", { query: "branch", until: "2026-02-30" })], "toolUse"),
+		reply("You pushed pi/live-ticker."),
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-recall"));
+	await ask(stub, "Push the ticker branch to origin.");
+	expect((await ask(stub, "Which branch did I push?")).status).toBe("done");
+
+	const result = textOf(requests[2].at(-1)!);
+	expect(result).toContain("1 message match");
+	expect(result).toMatch(/0\+1\|user \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Push the ticker branch to origin\./);
+	// This run's own message holds the word too, but the run is already in the request.
+	expect(result).not.toContain("Which branch");
+	// Dates are ISO only: anything else would be guessed at.
+	expect(textOf(requests[3].at(-1)!)).toContain("Not a date: Oct 14.");
+	expect(textOf(requests[4].at(-1)!)).toContain("Not a date: 2026-02-30."); // not rolled over to March
+
+	const memory = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string };
+	expect(memory.view).toContain("(recall output: messages already in memory)");
+	expect(memory.view).not.toMatch(/echo: .*0\+1\|user/);
 });

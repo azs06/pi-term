@@ -198,6 +198,23 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 		const record = JSON.parse(row.record) as { kind?: string; data?: { entry?: unknown } };
 		if (record.kind === REACTION_KIND && gone.has(record.data?.entry as number) && !gone.has(row.id)) repeating.add(row.id);
 	}
+	// So does a recall result that lists a forgotten message: it shows the text respaced and cut around a word, which the
+	// search for the whole text would miss. Each of its lines starts with the message's id. The call that found it goes
+	// too: its words were looking for what is forgotten. (Entries one at a time: a query takes at most 100 bound values.)
+	const forgottenIds = new Set([...selected, ...repeating].flatMap((id) => store.messagesOfEntries([id])));
+	for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", '"toolName":"recall"')) {
+		if (selected.has(row.id) || repeating.has(row.id)) continue;
+		const message = (JSON.parse(row.record) as { model?: { toolName?: string; toolCallId?: string; content?: { type?: string; text?: string }[] }[] }).model?.[0];
+		if (message?.toolName !== "recall") continue;
+		const text = (message.content ?? []).map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("\n");
+		if (![...text.matchAll(/^(\d+)\+1\|/gm)].some((match) => forgottenIds.has(Number(match[1])))) continue;
+		repeating.add(row.id);
+		if (message.toolCallId === undefined) continue;
+		for (const call of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE id < ? AND instr(record, ?) > 0", row.id, JSON.stringify(message.toolCallId))) {
+			const content = (JSON.parse(call.record) as { model?: { content?: { type?: string; id?: string }[] }[] }).model?.[0]?.content;
+			if (Array.isArray(content) && content.some((block) => block.type === "toolCall" && block.id === message.toolCallId) && !selected.has(call.id)) repeating.add(call.id);
+		}
+	}
 	const all = [...selected, ...repeating];
 	const messages = all.flatMap((id) => store.messagesOfEntries([id])).sort((a, b) => a - b);
 	const dates = messages.map((i) => store.message(i)?.date ?? 0);

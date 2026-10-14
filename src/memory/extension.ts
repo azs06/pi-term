@@ -1,3 +1,4 @@
+import type { Context as ChordContext } from "@earendil-works/chord";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import {
 	type Conversation,
@@ -6,14 +7,16 @@ import {
 	defineTool,
 	GenerationTask,
 	type Harness,
+	type HookApi,
 	hook,
 	LiveDoc,
 	section,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { INSTRUCTIONS_FILE, WORKSPACE_FOLDER } from "../runner/protocol.ts";
+import type { LogKind } from "./log.ts";
 import type { Memory } from "./memory.ts";
-import { DATE_DESCRIPTION, MASTER, VIEW_DOC, ZOOM_DESCRIPTION } from "./prompts.ts";
+import { DATE_DESCRIPTION, MASTER, RECALL_DESCRIPTION, VIEW_DOC, ZOOM_DESCRIPTION } from "./prompts.ts";
 
 /**
  * Collapse system messages into one equivalent leading message: later messages replace sections by name (null
@@ -89,6 +92,14 @@ const ZoomParameters = Type.Object({
 	n: Type.Integer({ description: "Number of messages the line covers (a power of 2)" }),
 });
 const DateParameters = Type.Object({ id: Type.Integer({ description: "Message id" }) });
+const RecallParameters = Type.Object({
+	query: Type.String({ description: 'Words that must all appear, e.g. issues.md push, or "live ticker" as a phrase; empty to list by kind or dates' }),
+	kind: Type.Optional(Type.Union(["user", "talk", "tool", "echo", "note"].map((kind) => Type.Literal(kind)), { description: "Only messages of this kind" })),
+	since: Type.Optional(Type.String({ description: "Only from this date or time on (ISO, UTC), e.g. 2026-10-14" })),
+	until: Type.Optional(Type.String({ description: "Only before this date or time (ISO, UTC)" })),
+	older_than: Type.Optional(Type.Integer({ description: "Only messages before this id: the next page of a long result", minimum: 0 })),
+	limit: Type.Optional(Type.Integer({ description: "Messages at most (default 10, at most 30)", minimum: 1, maximum: 30 })),
+});
 const ForgetParameters = Type.Object({
 	id: Type.Integer({ description: "First message id to forget (a line's id, or a message's from zoom)", minimum: 0 }),
 	n: Type.Integer({ description: "How many messages from id on (a line's n)", minimum: 1 }),
@@ -102,6 +113,16 @@ function day(ms: number): string {
 /** The OptChat memory for the root conversation: prompt, tools, and the request rewrite. Other conversations are untouched. */
 export function memoryExtension({ memory, harness, root, propose, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
+
+	/** The root conversation's run underway, and the transcript entry it starts at (its first message). */
+	async function runUnderway(api: Pick<HookApi, "snapshot" | "conversationId">, context: ChordContext) {
+		const live = await api.snapshot(LiveDoc, api.conversationId, context);
+		const run = live?.run?.inputs[0];
+		if (run === undefined) return {};
+		const submission = await harness().submission(run, context);
+		const record = submission ? await submission.status(context) : undefined;
+		return { run, firstEntry: record && "entry" in record ? record.entry : undefined };
+	}
 
 	const zoom = defineTool({
 		name: "zoom",
@@ -125,10 +146,24 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 		},
 	});
 
+	const recall = defineTool({
+		name: "recall",
+		description: RECALL_DESCRIPTION,
+		parameters: RecallParameters,
+		replay: "safe",
+		async execute(args, api, context) {
+			if (!isRoot(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			const { firstEntry } = await runUnderway(api, context);
+			const runEntry = firstEntry as unknown as number | undefined;
+			const text = memory().recall(args.query, { kind: args.kind as LogKind | undefined, since: args.since, until: args.until, olderThan: args.older_than, limit: args.limit, runEntry });
+			return { content: [{ type: "text", text }] };
+		},
+	});
+
 	const forgetTool = defineTool({
 		name: "forget",
 		description:
-			`Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (the workspace, the standing instructions in ~/${WORKSPACE_FOLDER}/${INSTRUCTIONS_FILE}, shared files) are separate: change those with your file tools if the user wants.`,
+			`Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with recall and zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (the workspace, the standing instructions in ~/${WORKSPACE_FOLDER}/${INSTRUCTIONS_FILE}, shared files) are separate: change those with your file tools if the user wants.`,
 		parameters: ForgetParameters,
 		async execute(args, api) {
 			if (!isRoot(api.conversationId) || propose === undefined) return { content: [{ type: "text", text: "Forgetting is only available in the main chat." }], isError: true };
@@ -145,19 +180,14 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 
 	return defineExtension({
 		name: "memory",
-		tools: [zoom, date, forgetTool],
+		tools: [zoom, date, recall, forgetTool],
 		sections: [section("memory", ({ conversationId }) => (isRoot(conversationId) ? `${MASTER}\n\n${VIEW_DOC}` : undefined), { tag: false })],
 		hooks: [
 			hook(GenerationTask, {
 				async beforeRequest(request, api, context) {
 					if (!isRoot(api.conversationId)) return undefined;
-					const live = await api.snapshot(LiveDoc, api.conversationId, context);
-					const run = live?.run?.inputs[0];
-					if (run === undefined) return undefined;
-					const submission = await harness().submission(run, context);
-					const record = submission ? await submission.status(context) : undefined;
-					const firstEntry = record && "entry" in record ? record.entry : undefined;
-					if (firstEntry === undefined) return undefined;
+					const { run, firstEntry } = await runUnderway(api, context);
+					if (run === undefined || firstEntry === undefined) return undefined;
 					const transcript = await root().context(context);
 					const at = transcript.entries.findIndex((entry) => entry.id === firstEntry);
 					const first = transcript.entries[at]?.model?.[0] as Stamped | undefined;

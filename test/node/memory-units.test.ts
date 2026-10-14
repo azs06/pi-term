@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { capText, entryToMessages } from "../../src/memory/log.ts";
 import { mergeSystemMessages, rewriteRequest } from "../../src/memory/extension.ts";
-import { cutBytes } from "../../src/memory/memory.ts";
+import { cutBytes, snippet } from "../../src/memory/memory.ts";
 import { compactRequest, SCALE } from "../../src/memory/prompts.ts";
 import { bytes } from "../../src/memory/view.ts";
 
@@ -18,6 +18,24 @@ it("asks the compactor for one stretch, tagged apart from its context", () => {
 	expect(leaf).toMatch(/Compress this message .*\n<stretch>\nuser: a long message\n<\/stretch>$/);
 	// Merge lines are one line each, however they were stored.
 	expect(text(["user: a\nb", "talk: c"])[1]).toMatch(/Merge these two lines .*\n<stretch>\nuser: a b\ntalk: c\n<\/stretch>$/);
+});
+
+it("shows a recall hit on one line, cut around the first word found", () => {
+	expect(snippet("short\n\nmessage", ["x"])).toBe("short message");
+	const long = `${"a".repeat(500)} the Needle here ${"b".repeat(500)}`;
+	const cut = snippet(long, ["missing", "needle"]);
+	expect(cut).toMatch(/^…a+ the Needle here b+…$/);
+	expect(cut.length).toBeLessThanOrEqual(402);
+	// Case is folded for ASCII only, so a letter that grows when lowered (İ) doesn't shift the cut.
+	const turkish = `${"İ".repeat(450)} needle ${"b".repeat(300)}`;
+	expect(snippet(turkish, ["NEEDLE"])).toContain("needle");
+	// No word found (a kind or date listing): the start.
+	expect(snippet(long, [])).toMatch(/^a+…$/);
+});
+
+it("records a recall's result only as a note, like a zoom's", () => {
+	const entry = { kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "recall", content: [{ type: "text", text: "0+1|user: secret words" }] }] };
+	expect(entryToMessages(entry as never)).toEqual([{ kind: "echo", text: "(recall output: messages already in memory)" }]);
 });
 
 it("cuts at a byte limit without splitting a character", () => {

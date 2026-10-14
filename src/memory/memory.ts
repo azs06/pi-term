@@ -2,7 +2,7 @@ import type { Context as ChordContext } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
-import { entryToMessages } from "./log.ts";
+import { entryToMessages, type LogKind } from "./log.ts";
 import { COMPACT, compactRequest } from "./prompts.ts";
 import { MemoryStore } from "./store.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
@@ -53,6 +53,32 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	compactor: { provider: "deepseek", modelId: "deepseek-flash" },
 	lastTryReasoning: "high",
 };
+
+/** Messages recall lists by default and at most, and the bytes of its lines at most (a hit is cut to a snippet). */
+const RECALL_LIMIT = 10;
+const RECALL_MAX = 30;
+const RECALL_BYTES = 8_000;
+/** Words a recall takes at most: each is a bound value, and a query takes at most 100. */
+const RECALL_WORDS = 20;
+/** Characters of a hit kept before and after the first word found; a shorter message is shown whole. */
+const SNIPPET_BEFORE = 120;
+const SNIPPET_AFTER = 280;
+/** A date, or a date and time (UTC unless an offset is given), for recall's since and until. */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** A message's text on one line, cut to the stretch around the first of `words` it holds (ASCII case ignored). */
+export function snippet(text: string, words: readonly string[]): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	if (flat.length <= SNIPPET_BEFORE + SNIPPET_AFTER) return flat;
+	// ASCII case only, as the search: folding other letters can change the text's length and shift the cut.
+	const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+	const lower = fold(flat);
+	const found = words.map((word) => lower.indexOf(fold(word.replace(/\s+/g, " ")))).filter((at) => at >= 0);
+	const at = found.length > 0 ? Math.min(...found) : 0;
+	const from = Math.max(0, at - SNIPPET_BEFORE);
+	const to = Math.min(flat.length, from + SNIPPET_BEFORE + SNIPPET_AFTER);
+	return `${from > 0 ? "…" : ""}${flat.slice(from, to)}${to < flat.length ? "…" : ""}`;
+}
 
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
@@ -429,6 +455,49 @@ export class Memory {
 	date(id: number): string {
 		const message = Number.isInteger(id) ? this.store.message(id) : undefined;
 		return message ? new Date(message.date).toISOString() : `No message ${id}.`;
+	}
+
+	/**
+	 * Find log messages by their exact words, newest first: each as its id, kind, date (UTC) and the text around the
+	 * first word found. `query` is words that must all appear (a "quoted phrase" counts as one); kind and dates narrow it.
+	 * `runEntry` is the run underway's first transcript entry: the run is left out, since it is in the request word for word.
+	 */
+	recall(query: string, filter: { kind?: LogKind; since?: string; until?: string; olderThan?: number; limit?: number; runEntry?: number } = {}): string {
+		const words = (query.match(/"[^"]+"|\S+/g) ?? []).map((word) => word.replace(/^"|"$/g, "")).filter(Boolean);
+		const dates: { after?: number; before?: number } = {};
+		for (const [key, value] of [["after", filter.since], ["before", filter.until]] as const) {
+			if (value === undefined || value === "") continue;
+			// ISO only: Date.parse also takes "Oct 14" and guesses the year.
+			let ms = ISO_DATE.test(value) ? Date.parse(value) : Number.NaN;
+			// Date.parse rolls a day that doesn't exist (02-30) over into the next month.
+			if (!Number.isNaN(ms) && new Date(Date.UTC(+value.slice(0, 4), +value.slice(5, 7) - 1, +value.slice(8, 10))).toISOString().slice(0, 10) !== value.slice(0, 10)) ms = Number.NaN;
+			if (Number.isNaN(ms)) return `Not a date: ${value}. Use an ISO date, like 2026-10-14 or 2026-10-14T09:30Z.`;
+			dates[key] = ms;
+		}
+		if (words.length > RECALL_WORDS) return `Give at most ${RECALL_WORDS} words: a few distinctive ones find a message best.`;
+		if (words.length === 0 && filter.kind === undefined && dates.after === undefined && dates.before === undefined) {
+			return "Give words to look for, or a kind or dates to list.";
+		}
+		const limit = Math.min(Math.max(Math.floor(filter.limit ?? RECALL_LIMIT), 1), RECALL_MAX);
+		const cut = filter.runEntry === undefined ? this.store.total : this.store.firstIndexFromEntry(filter.runEntry);
+		const below = Math.min(cut, filter.olderThan ?? Infinity);
+		const { hits, total } = this.store.search(words, { kind: filter.kind, ...dates, below, limit });
+		if (total === 0) return "No message before this run matches.";
+		const lines: string[] = [];
+		let size = 0;
+		for (const hit of hits) {
+			const line = `${hit.i}+1|${hit.kind} ${new Date(hit.date).toISOString().slice(0, 16).replace("T", " ")}: ${snippet(hit.text, words)}`;
+			if (lines.length > 0 && size + bytes(line) > RECALL_BYTES) break;
+			lines.push(line);
+			size += bytes(line);
+		}
+		const oldest = hits[lines.length - 1].i;
+		const more = total - lines.length;
+		return [
+			`${total} message${total === 1 ? "" : "s"} match, newest first; zoom(id, 1) gives one whole.`,
+			...lines,
+			...(more > 0 ? [`${more} older not shown: narrow the words, kind or dates, or recall again with older_than ${oldest}.`] : []),
+		].join("\n");
 	}
 
 	/** For display and debugging: the live view, rendered. */

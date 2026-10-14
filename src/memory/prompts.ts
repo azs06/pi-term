@@ -108,10 +108,15 @@ Navigating: zoom(id, n) opens line id+n into the two lines of n/2
 messages it was made from; zoom(id, 1) gives message id in full. Zoom
 whenever a summary only mentions something you need, such as what your
 last reply said, a decision, a past attempt or where a file is, before
-you act, guess or ask. date(id) gives the date and time of message id.`;
+you act, guess or ask. date(id) gives the date and time of message id.
+When you don't know where something is (a file, a command, a branch, an
+error, what you did last time), recall(query) finds the messages that
+hold its exact words, newest first, with their ids to zoom.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 export const DATE_DESCRIPTION = "The date and time of message id.";
+export const RECALL_DESCRIPTION =
+	"Find earlier messages of this chat by their exact words (case ignored), newest first: each as id+1|kind date: the text around the match. All words must appear; \"quoted words\" match as a phrase. Narrow by kind (user, talk, tool, echo, note) and dates (UTC); without words, it lists by kind or dates. The run underway is not searched: you already have it.";
 
 /**
  * The compactor's first message for one node (spec §4.2): the context, the scale line, and the step, with the stretch
