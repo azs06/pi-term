@@ -216,6 +216,14 @@
 				<button type="button" id="token-forget" class="danger">Forget</button>
 			</div>
 		</section>
+		<section aria-labelledby="grants-title">
+			<h3 id="grants-title" class="settings-head">Approvals</h3>
+			<p id="grants-none" class="sheet-note">Every push asks first. Answer Always on a push to stop asking.</p>
+			<div id="grant-push" class="setting" hidden>
+				<span class="setting-text"><span>Plain pushes are always allowed</span><small id="grant-push-since"></small></span>
+				<button type="button" id="grant-push-revoke" class="danger">Revoke</button>
+			</div>
+		</section>
 		<section class="connectors" aria-labelledby="connectors-title">
 			<h3 id="connectors-title" class="settings-head">Connectors</h3>
 			<p class="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>

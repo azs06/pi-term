@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
-import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { cloudTaskTiming, cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { approvalTiming } from "../src/approvals/approvals.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
@@ -14,6 +15,9 @@ let starts: { token: string; home: string }[];
 beforeEach(() => {
 	starts = [];
 	cloudTiming.startMs = 5_000;
+	cloudTaskTiming.idleMs = 24 * 3_600_000;
+	cloudTaskTiming.maxMs = 72 * 3_600_000;
+	approvalTiming.waitMs = 30 * 60_000;
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
@@ -151,7 +155,7 @@ it("uses the Mac when it is awake, without starting the cloud machine", async ()
 	expect(text(results[0])).toContain("Ran on the user's computer.");
 });
 
-it("keeps a run on the cloud machine when the Mac wakes mid-run, and the next run goes back to the Mac", async () => {
+it("keeps a task on the cloud machine when the Mac wakes, for this run and the next, until the agent lets it go", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-pinned"));
 	const results = scriptBash(2);
 	const run = submit(stub, "two steps");
@@ -165,10 +169,119 @@ it("keeps a run on the cloud machine when the Mac wakes mid-run, and the next ru
 	expect(cloud.calls).toHaveLength(2);
 	expect(mac.calls).toHaveLength(0);
 	expect(results.map(text).every((t) => t.includes("Ran on the cloud machine."))).toBe(true);
+	expect(await busy(stub)).toBe(false); // sticking to it does not keep the machine awake between runs
 
+	// The next run (the user's "push it") goes where the work is, and the agent is told why.
+	const next = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "push it"))).status).toBe("done");
+	expect(mac.calls).toHaveLength(0);
+	expect(cloud.calls).toHaveLength(3);
+	expect(text(next[0])).toContain("this task stays on the cloud machine");
+
+	// Done with it there: the run that lets go finishes on the cloud machine, and the one after uses the Mac.
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "git status" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: false })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("bash", { command: "after" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	expect((await wait(stub, await submit(stub, "push and finish"))).status).toBe("done");
+	expect(cloud.calls).toHaveLength(5);
+	expect(mac.calls).toHaveLength(0);
 	scriptBash(1);
 	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
 	expect(mac.calls).toHaveLength(1);
+});
+
+it("lets a cloud task go after a day unused, and says the work may still be there", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-task-expiry"));
+	scriptBash(1);
+	const run = submit(stub, "one step");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await run)).status).toBe("done");
+	const mac = await runner(stub, MAC);
+
+	cloudTaskTiming.idleMs = 0;
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "later"))).status).toBe("done");
+	expect(mac.calls).toHaveLength(1);
+	expect(cloud.calls).toHaveLength(1);
+	expect(text(results[0])).toContain("the cloud machine went unused for");
+	expect(text(results[0])).toContain("stay_on_cloud with stay=true");
+});
+
+it("goes back to the cloud machine when the agent asks to, though the Mac is awake", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-stay-true"));
+	const mac = await runner(stub, MAC);
+	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+	expect((await wait(stub, await submit(stub, "get the ticker work back"))).status).toBe("done");
+	expect(starts).toEqual([]); // a tool that changes nothing on a machine starts none
+
+	scriptBash(1);
+	const run = submit(stub, "push it");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(mac.calls).toHaveLength(0);
+});
+
+it("pushes from the cloud machine when the user approves late, after the Mac came back (the lost-work incident)", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-late-approval"));
+	approvalTiming.waitMs = 300; // nobody answers in time
+	const push = "cd ~/cloud/pi-term && git push -u origin pi/live-ticker 2>&1 | tail -5";
+	let blocked = "";
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "git commit -am ticker" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("bash", { command: push })], { stopReason: "toolUse" }),
+		(context: { messages: unknown[] }) => {
+			blocked = text((context.messages as Message[]).findLast((m) => m.role === "toolResult"));
+			return fauxAssistantMessage("The push is waiting for your OK.");
+		},
+	]);
+	const run = submit(stub, "build the ticker and push it");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(blocked).toContain("It still waits in the app");
+	expect(blocked).toContain("only ~/cloud is kept");
+	type Pending = { id: string; parkedAt?: number; runnerId?: string; kind?: string };
+	const pending = async () => ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Pending[] }).pending;
+	const [parked] = await pending();
+	expect(parked).toMatchObject({ runnerId: "cloud", kind: "push", parkedAt: expect.any(Number) });
+
+	const mac = await runner(stub, MAC); // the user is back at the Mac
+	faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: push })], { stopReason: "toolUse" }), fauxAssistantMessage("Pushed.")]);
+	const decided = await stub.fetch(`https://agent/approvals/${parked!.id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
+	expect(decided.status).toBe(200);
+	// The approval starts the chat again; wait for that run's answer.
+	const answered = async () => text(((await (await stub.fetch("https://agent/context")).json()) as Message[]).at(-1)).includes("Pushed.");
+	for (let i = 0; i < 300 && !(await answered()); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+
+	expect(cloud.calls.map((call) => call.args[0])).toEqual(["git commit -am ticker", push]);
+	expect(mac.calls).toHaveLength(0);
+	expect(await pending()).toEqual([]); // the rerun went through without a second card
+});
+
+it("starts no cloud machine for a push the user denies before anything ran", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-denied-push"));
+	faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "git push" })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+	const run = submit(stub, "push it");
+	type Pending = { id: string; runnerId?: string };
+	let pending: Pending[] = [];
+	for (let i = 0; i < 200 && pending.length === 0; i++) {
+		pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Pending[] }).pending;
+		if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	expect(pending[0]).toMatchObject({ runnerId: "cloud" }); // where it would run, the Mac being away
+	await stub.fetch(`https://agent/approvals/${pending[0]!.id}`, { method: "POST", body: JSON.stringify({ approve: false }) });
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(starts).toEqual([]);
+
+	// Nor is the chat now tied to the cloud machine: with the Mac back, the next run uses it.
+	const mac = await runner(stub, MAC);
+	scriptBash(1);
+	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
+	expect(mac.calls).toHaveLength(1);
+	expect(starts).toEqual([]);
 });
 
 it("reports the cloud machine offline when it does not come up", async () => {

@@ -27,14 +27,21 @@ asleep, tools should run on a cloud machine instead, so that:
 
 ## Design
 
-### Two machines, one picked per run
+### Two machines, one picked per task
 
 - `ExecutionEnv` factory in `AgentDO` picks the machine **when a run starts**: the Mac runner if its link is alive, else
   the cloud box. The choice is pinned for the whole run (a run never hops machines mid-task), stored with the run, and
   named in every tool result (`[cloud]` / `[mac]`), so the model and the user always know where a file was written.
 - The system prompt's machine section stays stable text (prompt caching); it describes both machines and the rule, not
   the current state.
-- A run that started on the cloud keeps the cloud even if the Mac wakes mid-run; the next run goes back to the Mac.
+- A run that started on the cloud keeps the cloud even if the Mac wakes mid-run. The main chat (and its helpers) keeps
+  it for later runs too, while its work is there (`cloud-task` in storage): a follow-up like "push it" must find the
+  clone it made. That ends when the agent calls `stay_on_cloud` with `stay=false` (after pushing, or when the user asks),
+  after 24 h without a cloud tool call, or 72 h after the task went there; on expiry the next tool result says the work
+  may still be on the cloud machine, and `stay=true` goes back. Sticking to it never keeps the box awake between runs:
+  the next run restarts it and restores `~/cloud`. Jobs still choose per run.
+- The agent is told when the box starts again with a restored `~/cloud` (and when it was saved), and both the agent
+  and the app hear when a save failed, so stale work is never mistaken for current.
 
 ### The cloud machine (`Box`)
 
