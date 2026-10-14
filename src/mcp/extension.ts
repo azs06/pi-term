@@ -68,6 +68,14 @@ export function mcpSkipsApproval(kv: SyncKvStorage, server: string, tool: string
 	return cachedTools(kv, server)?.find((t) => t.name === tool)?.readOnly === true;
 }
 
+/**
+ * Whether a connector tool is read-only by its server's own word, and not set to ask in Settings: what a codemode script
+ * may call. A tool set to run without approval may still write, so it is not enough here.
+ */
+export function mcpReadOnly(kv: SyncKvStorage, server: string, tool: string): boolean {
+	return askOverrides(kv, server)[tool] !== true && cachedTools(kv, server)?.find((t) => t.name === tool)?.readOnly === true;
+}
+
 function describeTool(tool: McpTool, skipsApproval: boolean): string {
 	const schema = JSON.stringify(tool.inputSchema ?? {});
 	const flag = skipsApproval ? (tool.annotations?.readOnlyHint === true ? " [read-only]" : " [runs without approval]") : " [needs the user's approval]";

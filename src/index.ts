@@ -24,6 +24,8 @@ export interface Env {
 	APPS_URL?: string;
 	/** Files the agent shares with the user (src/files/). */
 	FILES?: R2Bucket;
+	/** Dynamic Workers, where codemode scripts run (src/codemode/); without it the agent has no codemode tool. */
+	LOADER?: WorkerLoader;
 	/** Workers AI: Web Search API (through AI Gateway) and HTML-to-Markdown. Absent in tests. */
 	AI?: Ai;
 	/** Browser Run: renders pages for web_fetch (Kitesurf, else Chromium). Absent in tests. */
