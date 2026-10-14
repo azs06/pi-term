@@ -37,6 +37,9 @@
 		"JOBS_DAILY_CAP_USD": "0.25",
 		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
 		"APPS_URL": "https://pi-artifacts.soikat.dev",
+		// Where both lived before (comma-separated): links in older messages are drawn with the current addresses.
+		"FORMER_PUBLIC_URLS": "https://pi-term.atik-aiub.workers.dev",
+		"FORMER_APPS_URLS": "https://pi-term-apps.atik-aiub.workers.dev",
 		// Legacy pre-approved CI repos (owner/name, comma-separated). New repos use persistent approval in the app,
 		// with no config edit or deploy; these existing entries remain trusted without checking their workflow files.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the

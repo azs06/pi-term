@@ -391,7 +391,9 @@ async function start() {
 		setTimeout(start, 3000);
 		return;
 	}
-	appsUrl = (await response.json().catch(() => ({}))).appsUrl ?? undefined;
+	const who = await response.json().catch(() => ({}));
+	appsUrl = who.appsUrl ?? undefined;
+	formerUrls = who.formerUrls ?? {};
 	connect();
 }
 
@@ -733,6 +735,20 @@ function markdown(text) {
 /** Where the agent's apps live (from /whoami); their links get a public-link control. */
 let appsUrl;
 
+/** Origins pi-term and its apps host had before → where they are now ("" for this site), from /whoami. */
+let formerUrls = {};
+
+/** A link to a former address, at the current one (relative, for this site); anything else as it was. */
+function atCurrentAddress(href) {
+	try {
+		const url = new URL(href, location.href);
+		const now = formerUrls[url.origin];
+		return now === undefined ? href : `${now}${url.pathname}${url.search}${url.hash}`;
+	} catch {
+		return href;
+	}
+}
+
 /** An app's link (`<appsUrl>/<name>/`, or its public `/p/<name>/`), giving its name. */
 function appName(href) {
 	if (!appsUrl) return undefined;
@@ -760,7 +776,7 @@ function sharedFileId(href) {
 /**
  * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
- * shared get a control to make a public link.
+ * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones.
  */
 function enhance(html) {
 	const template = document.createElement("template");
@@ -768,6 +784,9 @@ function enhance(html) {
 	const images = template.content.querySelectorAll("img[src]");
 	const links = template.content.querySelectorAll("a[href]");
 	if (images.length === 0 && links.length === 0) return html;
+	// Older messages point at pi-term's and the apps host's former addresses; draw them at the current ones.
+	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src")));
+	for (const link of links) link.setAttribute("href", atCurrentAddress(link.getAttribute("href")));
 	for (const img of images) {
 		const src = img.getAttribute("src");
 		const local =
