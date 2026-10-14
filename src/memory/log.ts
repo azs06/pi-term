@@ -87,9 +87,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 		return out;
 	}
 	if (entry.kind === "pi.tool-result") {
-		// A zoom result is a copy of what memory already holds; summarizing it again would duplicate (and, because it
-		// quotes the user, misattribute) old text as new. Record only that a line was opened.
+		// A zoom or recall result is a copy of what memory already holds; summarizing it again would duplicate (and,
+		// because it quotes the user, misattribute) old text as new. Record only that lines were opened or found.
 		if (message.toolName === "zoom") return [{ kind: "echo", text: "(zoom output: lines already in memory)" }];
+		if (message.toolName === "recall") return [{ kind: "echo", text: "(recall output: messages already in memory)" }];
 		const text = capText(textOf(message.content));
 		return [{ kind: "echo", text: message.isError ? `(failed) ${text}` : text }];
 	}

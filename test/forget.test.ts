@@ -147,6 +147,24 @@ it("forgets the user's reactions to a forgotten reply, though they quote it cut 
 	expect(await settledView(stub)).not.toContain("reacted");
 });
 
+it("forgets a recall result that showed a forgotten message, though it shows it respaced", async () => {
+	const stub = agent("forget-recall");
+	main.setResponses([fauxAssistantMessage("Noted.")]);
+	await ask(stub, `Remember this:\n\n    ${SECRET}.`);
+	main.setResponses([fauxAssistantMessage([fauxToolCall("recall", { query: "vault code 4-8-15" })], { stopReason: "toolUse" }), fauxAssistantMessage("It was a code.")]);
+	await ask(stub, "What did I tell you to remember?");
+	// The result shows the message on one line: the forgotten text, word for word, is not in it.
+	expect(await everything(stub)).toContain(`0+1|user `);
+	expect(await everything(stub)).toContain(`Remember this: ${SECRET}.`);
+
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: 1 });
+	expect(forgot.body).toMatchObject({ scheduled: true, repeating: 2 }); // the recall's result, and its call
+	await applied(stub, 1);
+	expect(await everything(stub)).not.toContain("vault code");
+	expect(await everything(stub)).not.toContain("4-8-15");
+	expect(await settledView(stub)).toContain("talk: It was a code."); // the rest of the run stays
+});
+
 it("lets the agent only propose a forget, which the user's code confirms", async () => {
 	const stub = agent("forget-agent");
 	main.setResponses([fauxAssistantMessage("Noted.")]);

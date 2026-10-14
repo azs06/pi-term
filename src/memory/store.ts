@@ -183,6 +183,38 @@ export class MemoryStore implements TreeReader {
 		return [...this.storage.sql.exec<{ l: number; i: number }>("SELECT l, i FROM optchat_nodes WHERE instr(text, ?) > 0", text)].map(({ l, i }) => ({ l, i }));
 	}
 
+	/**
+	 * Log messages before index `below` whose text holds every word (ASCII case ignored), newest first: at most `limit`,
+	 * and how many matched in all; earlier recall calls are left out. A plain scan: the log is a few thousand rows, and a forgotten message is already
+	 * blanked here, so it can't be found.
+	 */
+	search(words: readonly string[], filter: { kind?: LogKind; after?: number; before?: number; below: number; limit: number }): { hits: StoredMessage[]; total: number } {
+		// An earlier recall's call holds the words it looked for: it would match every search for them again.
+		const where = ["i < ?", "NOT (kind = 'tool' AND text LIKE 'recall %')"];
+		const params: (string | number)[] = [filter.below];
+		for (const word of words) {
+			// LIKE ignores ASCII case only, as SQLite's lower() would: other letters match as written.
+			where.push("text LIKE ? ESCAPE '\\'");
+			params.push(`%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+		}
+		if (filter.kind !== undefined) {
+			where.push("kind = ?");
+			params.push(filter.kind);
+		}
+		if (filter.after !== undefined) {
+			where.push("date >= ?");
+			params.push(filter.after);
+		}
+		if (filter.before !== undefined) {
+			where.push("date < ?");
+			params.push(filter.before);
+		}
+		const clause = where.join(" AND ");
+		const total = this.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM optchat_messages WHERE ${clause}`, ...params).one().n;
+		const hits = [...this.storage.sql.exec<StoredMessage>(`SELECT i, kind, text, date, entry FROM optchat_messages WHERE ${clause} ORDER BY i DESC LIMIT ?`, ...params, filter.limit)];
+		return { hits, total };
+	}
+
 	/** Replace these log messages' text with `text` (their kind and date stay). */
 	blankMessages(indexes: readonly number[], text: string): void {
 		for (const i of indexes) {
