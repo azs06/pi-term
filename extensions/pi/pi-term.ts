@@ -21,7 +21,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi-term.atik-aiub.workers.dev").replace(/\/$/, "");
+const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 export function authHeaders(): Record<string, string> {

@@ -24,7 +24,7 @@ import { createInterface } from "node:readline";
 import { emptyState, reduce, toolSummary, transcript } from "../public/app/state.js";
 import { submissionOutcome } from "./outcome.ts";
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi-term.atik-aiub.workers.dev").replace(/\/$/, "");
+const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 const tty = process.stdout.isTTY;

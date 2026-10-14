@@ -22,7 +22,7 @@ import { join } from "node:path";
 const stateDir = join(homedir(), ".config/pi-term");
 const apiToken = readFileSync(join(stateDir, "cf-api-token"), "utf8").trim();
 const accountId = process.env.CF_ACCOUNT_ID ?? "7eb1725719fe2a0929ed794b456cb480";
-const hostname = process.env.PI_TERM_HOST ?? "pi-term.atik-aiub.workers.dev";
+const hostname = process.env.PI_TERM_HOST ?? "pi.soikat.dev";
 const allowEmail = process.env.ALLOW_EMAIL;
 if (!allowEmail) throw new Error("set ALLOW_EMAIL to the address allowed to sign in");
 

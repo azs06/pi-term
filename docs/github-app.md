@@ -197,7 +197,7 @@ sees it in its memory; nothing starts a turn, so you decide what happens next ("
 Everything else, including any event on your own branches, is answered and dropped. A card's names and quoted words
 come from GitHub, so the app shows them as plain text, and memory marks them as not yours.
 
-The route, `https://pi-term.atik-aiub.workers.dev/github/webhook`, skips Cloudflare Access (GitHub can't log in), so the
+The route, `https://pi.soikat.dev/github/webhook`, skips Cloudflare Access (GitHub can't log in), so the
 Worker checks each delivery's `X-Hub-Signature-256` against the webhook secret and refuses the rest. Without the secret
 it refuses every delivery.
 
@@ -210,7 +210,7 @@ it refuses every delivery.
    ```
 
    Keep the printed value for the next step only; don't save it anywhere else.
-2. **Access:** add a bypass application for the path `pi-term.atik-aiub.workers.dev/github/webhook`, like the ones for
+2. **Access:** add a bypass application for the path `pi.soikat.dev/github/webhook`, like the ones for
    `/runner` and `/s`. Without it GitHub gets the Access login page.
 3. **The App:** its page → **General** → **Webhook**: tick **Active**, **Webhook URL** as above, **Secret** the value
    from step 1. **Save changes.** Then **Permissions & events** → **Subscribe to events**: **Check run**, **Workflow

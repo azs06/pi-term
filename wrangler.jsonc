@@ -7,6 +7,9 @@
 	"compatibility_flags": ["nodejs_compat"],
 	// Version preview URLs would serve the Worker outside the Access app on the main hostname.
 	"preview_urls": false,
+	// pi.soikat.dev is the address; workers.dev stays on for runners and links made before the move.
+	"routes": [{ "pattern": "pi.soikat.dev", "custom_domain": true }],
+	"workers_dev": true,
 	// The web app, built from public/ into dist/ (scripts/build.ts) before every dev and deploy. `run_worker_first` makes
 	// every asset request pass the Worker's auth check too.
 	"build": { "command": "node scripts/build.ts", "watch_dir": "public" },
@@ -28,12 +31,12 @@
 		}
 	],
 	"vars": {
-		"PUBLIC_URL": "https://pi-term.atik-aiub.workers.dev",
+		"PUBLIC_URL": "https://pi.soikat.dev",
 		// Scheduled jobs: times are in this zone, and all jobs together spend at most this much a day (src/jobs/).
 		"TIMEZONE": "Asia/Dhaka",
 		"JOBS_DAILY_CAP_USD": "0.25",
 		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
-		"APPS_URL": "https://pi-term-apps.atik-aiub.workers.dev",
+		"APPS_URL": "https://pi-artifacts.soikat.dev",
 		// Legacy pre-approved CI repos (owner/name, comma-separated). New repos use persistent approval in the app,
 		// with no config edit or deploy; these existing entries remain trusted without checking their workflow files.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
