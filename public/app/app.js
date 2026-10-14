@@ -1240,10 +1240,11 @@ const dismissedApprovals = new Set();
 
 function renderApprovals() {
 	const pending = (state.approvals ?? []).filter((a) => !dismissedApprovals.has(a.id));
-	const signature = pending.map((a) => a.id).join();
+	// A card that parks (the agent stopped waiting) is drawn again, with its note.
+	const signature = pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join();
 	if (signature === approvalsSignature) return;
 	approvalsSignature = signature;
-	for (const id of approvalCards.keys()) if (!pending.some((a) => a.id === id)) approvalCards.delete(id);
+	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked)) approvalCards.delete(id);
 	els.approvals.hidden = pending.length === 0;
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
@@ -1282,12 +1283,18 @@ function approvalCard(approval) {
 		body.push(details);
 	} else {
 		body.push(el("pre", "approval-detail", approval.detail));
+		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
 	}
-	const deny = el("button", "ghost", "Deny");
-	const approve = el("button", "primary", ci ? "Allow pushes" : "Approve");
-	for (const button of [deny, approve]) button.type = "button";
+	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
+	const push = !ci && approval.kind === "push";
+	const deny = el("button", "ghost", push ? "No" : "Deny");
+	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
+	const always = push ? el("button", "ghost", "Always") : undefined;
+	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
+	const buttons = [deny, ...(always ? [always] : []), approve];
+	for (const button of buttons) button.type = "button";
 	const actions = el("div", "approval-actions");
-	actions.append(deny, approve);
+	actions.append(...buttons);
 	// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
 	const gone = () => {
 		if (card.classList.contains("approval-gone")) return;
@@ -1302,16 +1309,19 @@ function approvalCard(approval) {
 		});
 		actions.replaceChildren(dismiss);
 	};
-	const decide = (yes) => async () => {
-		for (const button of [deny, approve]) button.disabled = true;
+	const decide = (yes, forGood = false) => async () => {
+		for (const button of buttons) button.disabled = true;
 		const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
-		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes }) }).catch(() => undefined);
+		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes, always: forGood }) }).catch(() => undefined);
 		if (response?.status === 404) gone();
-		else if (!response?.ok) for (const button of [deny, approve]) button.disabled = false;
+		else if (!response?.ok) for (const button of buttons) button.disabled = false;
+		else if (forGood) void loadGrants();
 	};
 	deny.addEventListener("click", decide(false));
 	approve.addEventListener("click", decide(true));
+	always?.addEventListener("click", decide(true, true));
 	card.append(title, ...body, actions);
+	card.parked = Boolean(approval.parkedAt);
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
 	// server refuses a late answer and the card turns into this notice then).
 	if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - approval.at));
@@ -1557,6 +1567,7 @@ function openSettings() {
 	settingsUi.dialog.showModal();
 	void loadConnectors();
 	void loadMemory();
+	void loadGrants();
 }
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
@@ -1577,6 +1588,24 @@ settingsUi.forget.addEventListener("click", () => {
 	location.reload();
 });
 applyTheme(readTheme());
+
+/* ---------- Settings → Approvals: what the user chose to always allow (src/approvals/) ---------- */
+
+const grantsUi = { none: $("grants-none"), push: $("grant-push"), since: $("grant-push-since"), revoke: $("grant-push-revoke") };
+
+async function loadGrants() {
+	const { grants = [] } = await api("/approval-grants").catch(() => ({}));
+	const push = grants.find((grant) => grant.kind === "push");
+	grantsUi.push.hidden = !push;
+	grantsUi.none.hidden = Boolean(push);
+	if (push) grantsUi.since.textContent = `Since ${new Date(push.at).toLocaleDateString()}, on your computer and the cloud machine. A force push, a delete, or a push beside other outward commands still asks.`;
+}
+grantsUi.revoke.addEventListener("click", async () => {
+	grantsUi.revoke.disabled = true;
+	await api("/approval-grants?kind=push", { method: "DELETE" }).catch(() => undefined);
+	grantsUi.revoke.disabled = false;
+	await loadGrants();
+});
 
 /* ---------- Settings → Connectors: the MCP servers the agent may use (src/mcp/) ---------- */
 

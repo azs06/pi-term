@@ -116,3 +116,43 @@ function dryRun(args: string[]): boolean {
 	}
 	return false;
 }
+
+/** Commands that may run alongside a plain push: moving around and reading output. */
+const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head", "sleep"]);
+/** git subcommands that only read, so they may run alongside a plain push. */
+const PLAIN_GIT_READS = new Set(["status", "log", "branch", "rev-parse", "show", "diff"]);
+/** `git push` options a plain push may use: set the upstream, and say more or less. */
+const PLAIN_PUSH_OPTIONS = /^(?:-[uvq]+|--set-upstream|--verbose|--quiet|--porcelain|--progress|--no-progress|--follow-tags)$/;
+/** A remote by name (not a URL or a path), and a refspec that neither forces (`+`) nor deletes (`:dst`). */
+const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const REFSPEC = /^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._/-]*)?$/;
+
+/**
+ * Whether a command line is a plain push: one or more `git [-C <dir>] push [<remote> [<refspec>...]]` with only the
+ * options above, beside nothing but `cd`, output filters and git reads. What the user's "always allow pushes" covers:
+ * no force, no delete, no push to a URL, no config or hooks of the command's own, and nothing else outward riding along.
+ */
+export function plainPush(line: string): boolean {
+	// `2>&1` and `>&2` only join output. Past those, only characters this reader and bash read alike: no redirection,
+	// expansion, glob, brace, history, comment, escape or line break, so what is checked is what runs.
+	const bare = line.replace(/\s\d?>&\d\b/g, " ");
+	if (!/^[A-Za-z0-9 \t._/:@=+,%~'"|&;-]*$/.test(bare)) return false;
+	let pushes = 0;
+	for (const words of simpleCommands(bare)) {
+		const program = words[0];
+		if (program !== undefined && PLAIN_COMPANIONS.has(program)) continue;
+		if (program !== "git") return false;
+		let i = 1;
+		while (words[i] === "-C" && words[i + 1] !== undefined) i += 2;
+		const sub = words[i];
+		if (sub !== undefined && PLAIN_GIT_READS.has(sub)) continue;
+		if (sub !== "push") return false;
+		const args = words.slice(i + 1);
+		const positional = args.filter((arg) => !arg.startsWith("-"));
+		if (args.some((arg) => arg.startsWith("-") && !PLAIN_PUSH_OPTIONS.test(arg))) return false;
+		if (positional[0] !== undefined && !REMOTE_NAME.test(positional[0])) return false;
+		if (positional.slice(1).some((refspec) => !REFSPEC.test(refspec))) return false;
+		pushes++;
+	}
+	return pushes > 0;
+}

@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
-import { gitPushes } from "./shell.ts";
+import { gitPushes, plainPush } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
@@ -12,9 +12,14 @@ import { gitPushes } from "./shell.ts";
  * there to ask), the call is blocked and the agent is told why. The check runs in a `beforeTool` hook, so it covers
  * every conversation that selects the extension: the main chat and its helpers. Pending approvals live in storage, so
  * a restart waits on the same one again.
+ *
+ * Two ways past the wait: the user may always allow plain pushes (`plainPush`, shell.ts), on any machine; and in the
+ * main chat an approval nobody answered in time stays in the app (parked), so approving it later starts the task again.
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
+/** How long a call waits for the user's answer. Tests shorten it. */
+export const approvalTiming = { waitMs: APPROVAL_TIMEOUT_MS };
 /**
  * How long after the user approves a push a write to the agent's Artifacts repos may go through (src/artifacts/): the
  * Worker mints a write token only in this window, so a push that slipped past the command check (inside a script, say)
@@ -34,6 +39,18 @@ const PUSH_RUNNING_PREFIX = "push-running:";
 const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
+/** Kinds of call the user chose to always allow: `approval-grant:<kind>`. */
+const GRANT_PREFIX = "approval-grant:";
+/** A late approval the agent has yet to act on, per conversation: its rerun of the same call goes through unasked. */
+const RESUME_PREFIX = "approval-resume:";
+/** How long a parked approval stays answerable, and how long after a late approval its rerun goes through. */
+export const PARKED_MS = 24 * 3_600_000;
+export const RESUME_WINDOW_MS = 60 * 60_000;
+
+/** A kind of call the user may always allow; only plain pushes so far. */
+export type GrantKind = "push";
+export type Grant = { readonly kind: GrantKind; readonly at: number };
+type Resume = { readonly id: string; readonly what: string; readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly until: number };
 
 /** A repository approval: agent pushes may go to `repo` while its workflows match a version the user reviewed. */
 export type CiRepository = { readonly repo: string; readonly workflows: string; readonly trees: readonly string[]; readonly at: number };
@@ -50,6 +67,12 @@ export type Approval = {
 	readonly expiresAt?: number;
 	readonly decision?: "approved" | "denied";
 	readonly decidedAt?: number;
+	/** Server-owned: the call is a plain push, so the user may answer "always". */
+	readonly kind?: GrantKind;
+	/** When the agent stopped waiting; still answerable (main chat only), and approving starts the task again. */
+	readonly parkedAt?: number;
+	/** The machine a shell call was asked on: approving it late goes back there, and its rerun goes through only there. */
+	readonly runnerId?: string;
 };
 
 /** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
@@ -70,7 +93,7 @@ export function outwardCall(
 	skipsApproval: (server: string, tool: string) => boolean = () => false,
 	/** The browser element the agent saw as number n (src/browser/): a link click needs no approval. */
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
-): { what: string; detail: string } | undefined {
+): { what: string; detail: string; kind?: GrantKind } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -101,7 +124,12 @@ export function outwardCall(
 	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	if (call.name === "bash" && typeof args.command === "string") {
-		for (const [pattern, what] of OUTWARD_COMMANDS) if (pattern.test(args.command)) return { what, detail: args.command.slice(0, 600) };
+		const matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(args.command as string));
+		if (matched.length > 0) {
+			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
+			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
+			return { what: matched[0]![1], detail: args.command.slice(0, 600), ...kind };
+		}
 		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
 		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
 	}
@@ -123,6 +151,14 @@ export type ApprovalDeps = {
 	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
 	 */
 	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
+	/** Whether an unanswered approval in this conversation parks (stays answerable) instead of being denied: the main chat. */
+	readonly parks?: (conversationId: string) => boolean;
+	/** A parked approval was approved: start the task again (on `approval.runnerId`), so the agent reruns the call. */
+	readonly resume?: (approval: Approval) => void;
+	/** The machine a shell call of this conversation runs on (chosen now if the run has not chosen yet). */
+	readonly machine?: (conversationId: string) => Promise<string | undefined>;
+	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
+	readonly parkedNote?: (runnerId: string | undefined) => string;
 	readonly now?: () => number;
 };
 
@@ -143,9 +179,14 @@ export class Approvals {
 		return approval.ci !== undefined && approval.decision === undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
 	}
 
+	/** A parked approval left unanswered for a day. */
+	private stale(approval: Approval): boolean {
+		return approval.parkedAt !== undefined && approval.decision === undefined && this.now() - approval.parkedAt > PARKED_MS;
+	}
+
 	pending(): Approval[] {
 		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
-			.filter((a) => a.decision === undefined && !this.expired(a))
+			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a))
 			.sort((a, b) => a.at - b.at);
 	}
 
@@ -216,33 +257,90 @@ export class Approvals {
 		this.deps.announce(this.pending());
 	}
 
-	/** The user's answer; false when there is no such pending approval. */
-	decide(id: string, approve: boolean): boolean {
+	/** The kinds of call the user chose to always allow. */
+	grants(): Grant[] {
+		return Array.from(this.deps.kv.list<Grant>({ prefix: GRANT_PREFIX }), ([, grant]) => grant);
+	}
+
+	revokeGrant(kind: string): void {
+		this.deps.kv.delete(GRANT_PREFIX + kind);
+	}
+
+	private granted(kind: GrantKind | undefined): boolean {
+		return kind !== undefined && this.deps.kv.get<Grant>(GRANT_PREFIX + kind) !== undefined;
+	}
+
+	/**
+	 * The user's answer; false when there is no such pending approval. `always` (a plain push only) also allows every
+	 * later one, and approves the other plain pushes waiting now. The grant comes from the stored record's kind, never
+	 * from what the app sent.
+	 */
+	decide(id: string, approve: boolean, always = false): boolean {
+		if (!this.answer(id, approve)) return false;
+		const found = this.deps.kv.get<Approval>(PREFIX + id)!;
+		if (approve && always && found.kind !== undefined) {
+			this.deps.kv.put(GRANT_PREFIX + found.kind, { kind: found.kind, at: this.now() } satisfies Grant);
+			// Pushes still being waited on go now; a parked one (nobody waiting) keeps its card, so one answer starts one task.
+			for (const other of this.pending()) if (other.kind === found.kind && other.parkedAt === undefined) this.answer(other.id, true);
+		}
+		this.deps.announce(this.pending());
+		return true;
+	}
+
+	private answer(id: string, approve: boolean): boolean {
 		const found = this.deps.kv.get<Approval>(PREFIX + id);
 		if (found === undefined || found.decision !== undefined) return false;
-		if (this.expired(found)) return false;
+		if (this.expired(found) || this.stale(found)) return false;
 		const decision = approve ? "approved" : "denied";
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
 		if (approve && found.ci !== undefined) {
 			const { repo, workflows, trees } = found.ci;
 			this.deps.kv.put(CI_PREFIX + repo, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
 		}
-		for (const wake of this.waiters.get(id) ?? []) wake(decision);
+		const waiting = this.waiters.get(id);
+		for (const wake of waiting ?? []) wake(decision);
 		this.waiters.delete(id);
-		this.deps.announce(this.pending());
+		// Nobody waits on a parked approval any more: approving it starts the task again, and its rerun goes through.
+		if (found.parkedAt !== undefined && !waiting?.size && approve) {
+			const { what, detail, conversationId, kind, runnerId } = found;
+			const resume: Resume = { id, what, detail, ...(kind ? { kind } : {}), ...(runnerId ? { runnerId } : {}), until: this.now() + RESUME_WINDOW_MS };
+			this.deps.kv.put(`${RESUME_PREFIX}${conversationId}:${id}`, resume);
+			this.deps.resume?.({ ...found, decision, decidedAt: this.now() });
+		}
 		return true;
 	}
 
+	/**
+	 * The call matches a late approval the agent was told to act on: it goes through, once, on the machine it was asked
+	 * on. The same call word for word; or, for a plain push, any plain push (the agent may have had to move the work
+	 * somewhere that survives the machine's stop, which changes the command).
+	 */
+	private resumed(conversationId: string, what: string, detail: string, kind: GrantKind | undefined, runnerId: string | undefined): boolean {
+		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
+			if (resume.until <= this.now() || resume.runnerId !== runnerId) continue;
+			if ((resume.what !== what || resume.detail !== detail) && (kind === undefined || resume.kind !== kind)) continue;
+			this.deps.kv.delete(key);
+			return true;
+		}
+		return false;
+	}
+
 	/** Wait for the user's answer on this call (one record per tool task, so a rerun after a restart finds it). */
-	async ask(id: string, conversationId: string, what: string, detail: string, context: Context): Promise<"approved" | "denied" | "timed-out"> {
+	async ask(id: string, conversationId: string, what: string, detail: string, context: Context, kind?: GrantKind, runnerId?: string): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
-			record = { id, what, detail, conversationId, at: this.now() };
+			this.prune();
+			if (this.resumed(conversationId, what, detail, kind, runnerId)) {
+				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now() } satisfies Approval);
+				return "approved";
+			}
+			record = { id, what, detail, conversationId, at: this.now(), ...(kind ? { kind } : {}), ...(runnerId ? { runnerId } : {}) };
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
 		}
 		if (record.decision !== undefined) return record.decision;
-		const left = record.at + APPROVAL_TIMEOUT_MS - this.now();
+		if (record.parkedAt !== undefined) return "timed-out";
+		const left = record.at + approvalTiming.waitMs - this.now();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let wake!: (decision: "approved" | "denied") => void;
 		const answered = new Promise<"approved" | "denied" | "timed-out">((resolve) => {
@@ -254,10 +352,13 @@ export class Approvals {
 		this.waiters.set(id, set);
 		try {
 			const result = await awaitWithContext(answered, context);
-			if (result === "timed-out") {
-				this.deps.kv.put(PREFIX + id, { ...record, decision: "denied", decidedAt: this.now() } satisfies Approval);
-				this.deps.announce(this.pending());
-			}
+			if (result !== "timed-out") return result;
+			// An answer may have landed after the timer fired but before this ran: it stands.
+			const current = this.deps.kv.get<Approval>(PREFIX + id) ?? record;
+			if (current.decision !== undefined) return current.decision;
+			const parks = this.deps.parks?.(conversationId) === true;
+			this.deps.kv.put(PREFIX + id, (parks ? { ...current, parkedAt: this.now() } : { ...current, decision: "denied", decidedAt: this.now() }) satisfies Approval);
+			this.deps.announce(this.pending());
 			return result;
 		} finally {
 			clearTimeout(timer);
@@ -265,11 +366,12 @@ export class Approvals {
 		}
 	}
 
-	/** Drop decided records older than a day, and repository approvals nobody answered. */
+	/** Drop decided records older than a day, repository approvals nobody answered, and stale parked ones. */
 	prune(): void {
 		for (const [key, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a)) this.deps.kv.delete(key);
+			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a) || this.stale(a)) this.deps.kv.delete(key);
 		}
+		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}
 
 	extension() {
@@ -279,7 +381,7 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way.",
+						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes (git push to a named remote, no force or delete, with only cd and git reads beside it in the command); write pushes that way.",
 				),
 			],
 			hooks: [
@@ -290,16 +392,24 @@ export class Approvals {
 						if (this.deps.unattended(api.conversationId)) {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 						}
-						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context);
+						if (this.granted(outward.kind)) {
+							this.pushStarted(call, String(api.taskId), String(api.conversationId));
+							return undefined;
+						}
+						const runnerId = call.name === "bash" ? await this.deps.machine?.(String(api.conversationId)) : undefined;
+						const answer = await this.ask(String(api.taskId), String(api.conversationId), outward.what, outward.detail, context, outward.kind, runnerId);
 						if (answer === "approved") {
 							this.pushStarted(call, String(api.taskId), String(api.conversationId));
 							return undefined;
 						}
+						const parked = this.deps.parks?.(String(api.conversationId)) === true;
 						return {
 							block:
 								answer === "denied"
 									? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
-									: `No answer from the user within ${APPROVAL_TIMEOUT_MS / 60_000} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
+									: parked
+										? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
+										: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
 						};
 					},
 					afterTool: (_call, _result, api) => {
