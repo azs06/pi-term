@@ -118,7 +118,7 @@ function dryRun(args: string[]): boolean {
 }
 
 /** Commands that may run alongside a plain push: moving around and reading output. */
-const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head", "sleep"]);
+const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head"]);
 /** git subcommands that only read, so they may run alongside a plain push. */
 const PLAIN_GIT_READS = new Set(["status", "log", "branch", "rev-parse", "show", "diff"]);
 /** `git push` options a plain push may use: set the upstream, and say more or less. */
@@ -155,4 +155,18 @@ export function plainPush(line: string): boolean {
 		pushes++;
 	}
 	return pushes > 0;
+}
+
+/** Where a plain push goes: each push's remote and refspecs, folders left out (`undefined` when it isn't one). */
+export function plainPushTarget(line: string): string | undefined {
+	if (!plainPush(line)) return undefined;
+	const bare = line.replace(/\s\d?>&\d\b/g, " ");
+	const targets: string[] = [];
+	for (const words of simpleCommands(bare)) {
+		if (words[0] !== "git") continue;
+		let i = 1;
+		while (words[i] === "-C") i += 2;
+		if (words[i] === "push") targets.push(words.slice(i + 1).filter((arg) => !arg.startsWith("-")).join(" "));
+	}
+	return targets.join("; ");
 }

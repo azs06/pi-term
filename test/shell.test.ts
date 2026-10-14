@@ -92,6 +92,7 @@ describe("plainPush", () => {
 			"git push origin 'main;rm'",
 			"tail -n 5 <(git push)",
 			"git push !!",
+			"git push origin main; sleep 3600",
 		]) {
 			expect(plainPush(command), command).toBe(false);
 		}

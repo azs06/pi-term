@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
-import { gitPushes, plainPush } from "./shell.ts";
+import { gitPushes, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
@@ -85,6 +85,9 @@ const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 	[/\b(?:wrangler|vercel|netlify|fly|flyctl|firebase)\s+(?:deploy|publish|secret|login)\b/, "Deploy or change a hosted service"],
 	[/(?:^|[\s;&|(])(?:ssh|scp|rsync|sftp)\s/, "Connect to another machine"],
 	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
+	// Where and how a later push goes: a plain push the user always allows must stay plain.
+	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+(?:remote\s+(?:add|set-url|rename)\b|config\b(?![^;&|]*\s--(?:get|get-all|get-regexp|list)\b)[^;&|]*\b(?:remote\.\S+\.(?:push|pushurl|mirror|receivepack|url)|url\.\S+\.(?:pushinsteadof|insteadof)|core\.(?:hookspath|sshcommand)|push\.))`, "i"), "Change where git pushes"],
+	[/(?:>|\btee\b|\bcp\b|\bmv\b|\bln\b|\binstall\b|\bsed\s+-i)[^;&|]*\.git\/(?:hooks|config)\b/, "Change where git pushes"],
 ];
 
 /** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
@@ -123,8 +126,12 @@ export function outwardCall(
 		return { what: "Comment on GitHub", detail: `${String(args.repo ?? "?")}#${String(args.number ?? "?")}:\n\n${String(args.body ?? "")}` };
 	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
+	// A file tool writing git's own settings or hooks changes what a later push does, as `git config` would.
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
+		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
+	}
 	if (call.name === "bash" && typeof args.command === "string") {
-		const matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(args.command as string));
+		const matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(args.command as string)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
@@ -312,13 +319,14 @@ export class Approvals {
 
 	/**
 	 * The call matches a late approval the agent was told to act on: it goes through, once, on the machine it was asked
-	 * on. The same call word for word; or, for a plain push, any plain push (the agent may have had to move the work
-	 * somewhere that survives the machine's stop, which changes the command).
+	 * on. The same call word for word; or a plain push to the same remote and branches from another folder (the agent may
+	 * have had to move the work somewhere that survives the machine's stop, which changes the command).
 	 */
 	private resumed(conversationId: string, what: string, detail: string, kind: GrantKind | undefined, runnerId: string | undefined): boolean {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
 			if (resume.until <= this.now() || resume.runnerId !== runnerId) continue;
-			if ((resume.what !== what || resume.detail !== detail) && (kind === undefined || resume.kind !== kind)) continue;
+			const samePush = kind !== undefined && resume.kind === kind && plainPushTarget(resume.detail) === plainPushTarget(detail);
+			if ((resume.what !== what || resume.detail !== detail) && !samePush) continue;
 			this.deps.kv.delete(key);
 			return true;
 		}
@@ -393,7 +401,8 @@ export class Approvals {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 						}
 						if (this.granted(outward.kind)) {
-							this.pushStarted(call, String(api.taskId), String(api.conversationId));
+							// The Artifacts write window opens for its few minutes only: a command kept running can't hold it open.
+							this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
 							return undefined;
 						}
 						const runnerId = call.name === "bash" ? await this.deps.machine?.(String(api.conversationId)) : undefined;

@@ -618,7 +618,7 @@ export class AgentDO extends DurableObject<Env> {
 						? ""
 						: this.keepsWorkspace
 							? "The cloud machine stops a few minutes after this turn, and only ~/cloud is kept: if the work to push is anywhere else (/tmp, say), commit it and move the repository under ~/cloud now, so the push can run from there. "
-							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work is lost unless they approve within a few minutes: tell them that. ",
+							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work will be gone by the time they approve: tell them that, and that it would have to be redone. ",
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(pending);
 					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
@@ -1344,12 +1344,15 @@ export class AgentDO extends DurableObject<Env> {
 		if (approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
 			const task = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
 			this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: task !== undefined && this.cloudTask() !== undefined ? task.since : Date.now(), usedAt: Date.now() } satisfies CloudTask);
-		} else if (approval.runnerId === DEFAULT_RUNNER) {
+		} else if (approval.runnerId === DEFAULT_RUNNER && (this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY)?.since ?? 0) <= approval.at) {
+			// Back to the Mac, unless newer work went to the cloud machine since this was asked.
 			this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
 		}
 		const where =
 			approval.runnerId === CLOUD_RUNNER
-				? " The cloud machine may have stopped since: only ~/cloud is restored, so if the folder is gone, look for the repository under ~/cloud and push from there."
+				? this.keepsWorkspace
+					? " The cloud machine may have stopped since: only ~/cloud is restored, so if the folder is gone, look for the repository under ~/cloud and push from there."
+					: " The cloud machine has likely stopped since, and it keeps nothing: if the work is gone, tell the user rather than pushing something else."
 				: approval.runnerId === DEFAULT_RUNNER
 					? " It was asked on the user's computer: if that is asleep now, it asks again; say so and wait rather than redoing the work elsewhere."
 					: "";
