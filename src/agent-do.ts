@@ -30,7 +30,7 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { DELTA_PREFIX, KEPT_TMP, markDeltasRestored, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
+import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -68,6 +68,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { type Approval, Approvals, type CiRepository } from "./approvals/approvals.ts";
+import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, GrantRefused, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
@@ -292,7 +293,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	];
 	if (cloud !== undefined) {
 		lines.push(
-			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with the user's computer (it arrives there when the computer wakes), but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after 2 hours at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. A git repository still in /tmp when the machine stops is copied to ~/${KEPT_TMP}/<same path> as a last resort." : "It starts empty each time it starts, so push work before your turn ends."}`,
+			`On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; same home path, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with the user's computer (it arrives there when the computer wakes), but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after 2 hours at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. Git repositories in /tmp are kept too, and put back in /tmp at the next start; other files in /tmp are not." : "It starts empty each time it starts, so push work before your turn ends."}`,
 		);
 	}
 	lines.push(
@@ -536,8 +537,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * conversation: there is one machine, and only the conversation that restarted it is told it came back empty).
 	 */
 	private restartingCloud: Promise<void> | undefined;
-	/** A save of ~/cloud in progress: saves run one at a time, and a run's first cloud tool call waits for it. */
+	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
 	private savingCloud: Promise<unknown> | undefined;
+	/** The agent's calls on the cloud machine running now, and who waits for there to be none. */
+	private cloudCalls = 0;
+	private readonly cloudCallsDone: (() => void)[] = [];
+	/** A restore of ~/cloud in progress: no save may store a half-restored ~/cloud. */
+	private restoringCloud = false;
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes videos, kept in R2 rather than the notes repo (src/notes/media.ts); undefined without a bucket. */
@@ -618,6 +624,7 @@ export class AgentDO extends DurableObject<Env> {
 						this.clients.broadcastNotice(`Approved, but the agent could not be started again (${String(error)}): ask it to carry on.`);
 					}),
 				machine: (conversationId) => this.machineOf(Number(conversationId) as ConversationId),
+				pushDestination: (conversationId, command) => this.pushDestination(Number(conversationId) as ConversationId, command),
 				parkedNote: (runnerId) =>
 					runnerId !== CLOUD_RUNNER
 						? ""
@@ -751,7 +758,9 @@ export class AgentDO extends DurableObject<Env> {
 							const chosen = helloOf(runnerId);
 							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect);
+							// The agent's calls on the cloud machine and saves of ~/cloud take turns (gateCloudCall).
+							const gate = runnerId === CLOUD_RUNNER ? <T>(call: () => Promise<T>) => this.gateCloudCall(call) : undefined;
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate);
 						});
 					},
 				},
@@ -1237,10 +1246,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * has its own pin: a side conversation's run must not move the main chat's.
 	 */
 	private async machineFor(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
-		const runnerId = await this.pinnedMachine(conversationId, signal);
-		// A save packing ~/cloud finishes first, so it never stores a change half made.
-		if (runnerId === CLOUD_RUNNER && this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
-		return runnerId;
+		return this.pinnedMachine(conversationId, signal);
 	}
 
 	private async pinnedMachine(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
@@ -1309,6 +1315,23 @@ export class AgentDO extends DurableObject<Env> {
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
 		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (job === undefined && this.cloudTask() !== undefined));
 		return useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+	}
+
+	/**
+	 * Where a plain push's remotes send it, read with git on the machine it would run on, if that is connected (none is
+	 * started for this): a late approval then covers a rerun from another folder only if it goes to the same place.
+	 */
+	private async pushDestination(conversationId: ConversationId, command: string): Promise<string | undefined> {
+		const probe = pushProbe(command);
+		if (probe === undefined) return undefined;
+		const runnerId = await this.machineOf(conversationId);
+		const link = this.link(runnerId);
+		const hello = link?.alive ? link.hello : undefined;
+		if (hello === undefined) return undefined;
+		let out = "";
+		const env = new RemoteExecutionEnv(runnerId, hello.defaultCwd ?? hello.home ?? "/", () => this.link(runnerId));
+		const result = await env.exec(probe, { timeout: 15, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+		return result?.ok && result.value.exitCode === 0 && out.trim() !== "" ? out.trim() : undefined;
 	}
 
 	/** The main chat's cloud task, while it lasts; none while ~/cloud is not kept (each start would be empty). */
@@ -1387,7 +1410,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.startCloud(signal);
 			if (!this.link(CLOUD_RUNNER)?.alive) return;
 			const notice = this.keepsWorkspace
-				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, now under ~/${KEPT_TMP}) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
+				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, put back there) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
 				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.machineNotice(notice);
 		})().finally(() => (this.restartingCloud = undefined));
@@ -1862,52 +1885,99 @@ export class AgentDO extends DurableObject<Env> {
 		return this.shares !== undefined && this.env.FILES !== undefined && this.env.PUBLIC_URL !== undefined && this.env.CLOUD_WORKSPACE !== "off";
 	}
 
-	/** Unpack the saved ~/cloud on a freshly started machine, before its first tool call. */
+	/**
+	 * Unpack the saved ~/cloud on a freshly started machine, before its first tool call: the full save, then each delta
+	 * in order, then /tmp's repositories back in place. Nothing saved is ever dropped for a restore that went wrong: a
+	 * full copy that won't unpack stops all saves (the next would replace it with a near-empty ~/cloud) until a start
+	 * restores it; a delta that won't unpack, and every one after it, is set aside and offered again at the next start,
+	 * into its own folder.
+	 */
 	private async restoreCloudWorkspace(): Promise<void> {
+		this.restoringCloud = true;
+		try {
+			await this.restoreCloudWorkspaceNow();
+		} finally {
+			this.restoringCloud = false;
+		}
+	}
+
+	private async restoreCloudWorkspaceNow(): Promise<void> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return;
+		const kv = this.ctx.storage.kv;
 		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
-		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
-		if (this.ctx.storage.kv.get("cloud-workspace") === undefined) {
-			const failed = this.ctx.storage.kv.get<{ error: string }>("cloud-workspace-failed");
-			if (deltas.length === 0) {
-				if (failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
-				return;
-			}
+		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
+		const deltas: string[] = [];
+		for (const key of kv.get<string[]>("cloud-deltas") ?? []) if ((await this.env.FILES?.head(key)) !== null) deltas.push(key);
+		kv.put("cloud-deltas", deltas);
+		const unrestored = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
+		if (kv.get("cloud-workspace") === undefined) {
+			const failed = kv.get<{ error: string }>("cloud-workspace-failed");
+			if (deltas.length === 0 && failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
+			// Never saved: nothing to put back.
+			if (deltas.length === 0 && unrestored.length === 0) return;
 		} else {
-			const restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
+			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
+			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
 			if (!restored.restored) {
 				console.warn(`~/cloud not restored: ${restored.error}`);
-				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}).`);
+				kv.put("cloud-restore-incomplete", true);
+				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}). It is still kept, and nothing here is saved over it until a later start restores it: tell the user, and don't redo work that depends on it yet.`);
+				this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${restored.error}); it is kept, and the next start tries again.`);
 				return;
 			}
 		}
-		// Then what each tool call changed since, in order; a gap would leave later ones half right, so stop at one.
+		kv.delete("cloud-restore-incomplete");
 		let applied = 0;
 		for (const key of deltas) {
-			const restored = await restoreDelta(machine, home, this.workspaceUrl(key));
+			let restored = await restoreDelta(machine, home, this.workspaceUrl(key));
+			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key));
 			if (!restored.restored) {
+				// Later deltas build on this one: all of them wait, kept, rather than half applying.
 				console.warn(`~/cloud delta not restored: ${restored.error}`);
-				this.machineNotice(`Changes on the cloud machine after its last full save were only partly restored (${applied} of ${deltas.length}: ${restored.error}); check your clones (git status) before carrying on.`);
+				const rest = deltas.slice(applied);
+				kv.put("cloud-deltas-unrestored", [...(kv.get<string[]>("cloud-deltas-unrestored") ?? []), ...rest]);
+				kv.put("cloud-deltas", deltas.slice(0, applied));
+				this.machineNotice(`Changes from ${rest.length} of your last tool calls on the cloud machine could not be restored (${restored.error}). They are kept, and unpacked under ~/cloud/recovered/ (now, or else at the next start) for you to compare and merge; check your clones (git status) before carrying on.`);
 				break;
 			}
 			applied++;
 		}
-		if (applied > 0) await markDeltasRestored(machine, home);
+		const putBack = await settleRestore(machine, home);
+		await this.recoverCloudDeltas(machine, home);
 		// A restart mid-run says so itself (restartCloud).
 		if (this.restartingCloud !== undefined) return;
-		const saved = this.ctx.storage.kv.get<{ savedAt: number; kept?: string[] }>("cloud-workspace");
-		const failed = this.ctx.storage.kv.get<{ at: number; error: string }>("cloud-workspace-failed");
+		const saved = kv.get<{ savedAt: number }>("cloud-workspace");
+		const failed = kv.get<{ at: number; error: string }>("cloud-workspace-failed");
 		const when = saved ? new Date(saved.savedAt).toISOString() : "unknown";
+		const since = applied > 0 ? `, and the changes of your tool calls after it` : "";
 		this.machineNotice(
-			failed !== undefined && failed.at > (saved?.savedAt ?? 0)
+			failed !== undefined && failed.at > (saved?.savedAt ?? 0) && applied === 0
 				? `The cloud machine started again with ~/cloud as saved at ${when}; the last save failed (${failed.error}), so changes after that are gone. Nothing else from before is there: check your clones (git status) before carrying on.`
-				: `The cloud machine started again with ~/cloud as saved at ${when}. Nothing else from before is there (not /tmp): check your clones (git status) before carrying on.`,
+				: `The cloud machine started again with ~/cloud as saved at ${when}${since}. Nothing else from before is there (not /tmp, except its git repositories): check your clones (git status) before carrying on.`,
 		);
-		if (saved?.kept?.length) {
-			const moved = saved.kept.slice(0, 10).map((path) => `${path} → ~/${KEPT_TMP}/${path.slice("/tmp/".length)}`);
-			this.machineNotice(`Repositories left in /tmp were copied under ~/cloud before the machine stopped: ${moved.join(", ")}${saved.kept.length > 10 ? ", …" : ""}. Work from there.`);
+		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
+	}
+
+	/** Deltas set aside by an earlier restore: each unpacked into ~/cloud/recovered/<n>/, then dropped once it is there. */
+	private async recoverCloudDeltas(machine: RemoteExecutionEnv, home: string): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		const waiting = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
+		if (waiting.length === 0) return;
+		const left: string[] = [];
+		const into: string[] = [];
+		for (const key of waiting) {
+			const folder = `recovered/${key.slice(DELTA_PREFIX.length).replace(/\.tgz$/, "")}`;
+			const recovered = await recoverDelta(machine, home, this.workspaceUrl(key), folder);
+			if (recovered.restored) into.push(`~/cloud/${folder}`);
+			else left.push(key);
+		}
+		kv.put("cloud-deltas-unrestored", left);
+		const done = waiting.filter((key) => !left.includes(key));
+		if (done.length > 0) await this.env.FILES?.delete(done).catch(() => undefined);
+		if (into.length > 0) {
+			this.machineNotice(`Changes that could not be restored at an earlier start are unpacked, each in its own folder, at ${into.join(", ")} (paths inside start with cloud/; ${"`"}.tmp-repos${"`"} holds /tmp's repositories). Compare them with your clones and merge what is missing, then delete the folders.`);
 		}
 	}
 
@@ -1925,6 +1995,8 @@ export class AgentDO extends DurableObject<Env> {
 		const previous = this.savingCloud;
 		const saving = (async () => {
 			await previous?.catch(() => undefined);
+			// New calls wait from here (gateCloudCall); those already running finish first, for a while at most.
+			await this.cloudCallsIdle(30_000);
 			return when === "delta" ? this.saveCloudDelta() : this.saveCloudNow(when);
 		})();
 		this.savingCloud = saving;
@@ -1933,12 +2005,39 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
+	/** One of the agent's calls on the cloud machine: it waits while ~/cloud is being saved, and a save waits for it. */
+	private async gateCloudCall<T>(call: () => Promise<T>): Promise<T> {
+		while (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
+		this.cloudCalls++;
+		try {
+			return await call();
+		} finally {
+			if (--this.cloudCalls === 0) for (const done of this.cloudCallsDone.splice(0)) done();
+		}
+	}
+
+	/** Until no call of the agent's runs on the cloud machine, or `maxMs` (a long build must not hold every save off). */
+	private cloudCallsIdle(maxMs: number): Promise<void> {
+		if (this.cloudCalls === 0) return Promise.resolve();
+		return new Promise((resolve) => {
+			const timer = setTimeout(resolve, maxMs);
+			this.cloudCallsDone.push(() => {
+				clearTimeout(timer);
+				resolve();
+			});
+		});
+	}
+
 	private async saveCloudNow(when: "stop" | "run-end"): Promise<{ saved: boolean; size?: number; error?: string }> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
+		// Its saved copy never came back on this machine: saving now would replace it with what little is here.
+		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
-		if (!(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
+		// Deltas are folded into a full save whenever there are some, so they never pile up.
+		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
+		if (deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
 		const result = await saveWorkspace(machine, this.shares!, home);
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
@@ -1962,11 +2061,15 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// A delta too large to keep (a build's output, say) waits for the next full save, and so do later ones.
 		if (this.ctx.storage.kv.get<boolean>("cloud-deltas-paused") === true) return { saved: false, error: "paused" };
+		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
 		const key = `${DELTA_PREFIX}${String(Date.now()).padStart(15, "0")}-${deltas.length}.tgz`;
+		// Recorded before the machine moves its marker on: a restart in between leaves a key with no object (dropped at the
+		// next start), never a stored delta nobody knows of.
+		this.ctx.storage.kv.put("cloud-deltas", [...deltas, key]);
 		const result = await saveDelta(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home, key);
-		if (result.saved) this.ctx.storage.kv.put("cloud-deltas", [...deltas, key]);
-		else if (result.tooBig) this.ctx.storage.kv.put("cloud-deltas-paused", true);
+		if (!result.saved) this.ctx.storage.kv.put("cloud-deltas", deltas);
+		if (result.tooBig) this.ctx.storage.kv.put("cloud-deltas-paused", true);
 		else if (!result.unchanged) console.warn(`~/cloud delta not saved: ${result.error}`);
 		return result;
 	}

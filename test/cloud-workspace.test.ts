@@ -12,7 +12,7 @@ function machine(size: number, commands: string[], tmpRepos: string[] = []) {
 	return {
 		exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
 			commands.push(command);
-			if (command.startsWith("find /tmp/")) options?.onOutput?.(tmpRepos.map((repo) => `${repo}\n`).join(""));
+			if (command.includes("printf '/tmp/%s")) options?.onOutput?.(tmpRepos.map((repo) => `${repo}\n`).join(""));
 			return ok({ exitCode: 0 });
 		},
 		fileInfo: async (path: string) => ok({ name: "", path, kind: "file" as const, size, mtimeMs: 0 }),
@@ -27,22 +27,23 @@ describe("saving the cloud workspace", () => {
 		const stored: string[] = [];
 		const shares = { store: async (_m: unknown, path: string, size: number, key: string) => (stored.push(`${key} ${path} ${size}`), size) };
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
-		expect(commands[0]).toContain("find /tmp/"); // repositories left in /tmp first
-		expect(commands[1]).toBe(
-			"cd '/Users/me' && rm -f '/Users/me/cloud/.pi-term-workspace.tgz' && touch 'cloud/.pi-term-saved.new' && tar --exclude='cloud/.pi-term-workspace.tgz' --exclude='cloud/.pi-term-saved.new' --exclude='cloud/.pi-term-delta*' -czf '/Users/me/cloud/.pi-term-workspace.tgz' cloud",
-		);
-		// Stored: the marker moves into place, so the next save sees only later changes.
-		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-saved.new' '/Users/me/cloud/.pi-term-saved' && rm -f '/Users/me/cloud/.pi-term-delta'");
+		expect(commands[0]).toContain("cloud/.tmp-repos"); // /tmp's repositories into their mirror first
+		expect(commands[1]).toContain("touch cloud/.pi-term-saved.new && files > cloud/.pi-term-inventory.new");
+		expect(commands[1]).toContain("tar --exclude=cloud/.pi-term-workspace.tgz --exclude=cloud/.pi-term-saved.new --exclude='cloud/.pi-term-delta*' --exclude='cloud/.pi-term-inventory*' -czf cloud/.pi-term-workspace.tgz cloud;");
+		expect(commands[1]).toContain("[ $? -le 1 ]"); // tar's "changed as we read it" (its own tarball grows there) is not a failure
+		// Stored: the marker and the list of files move into place, so the next save sees only later changes.
+		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-saved.new cloud/.pi-term-saved && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory && rm -f cloud/.pi-term-delta");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
 		expect(commands.at(-1)).toBe("rm -f '/Users/me/cloud/.pi-term-workspace.tgz'");
 	});
 
-	it("copies git repositories left in /tmp under ~/cloud first, so the save keeps them", async () => {
+	it("keeps /tmp's git repositories in a mirror only saves write, swapped in whole", async () => {
 		const commands: string[] = [];
 		const result = await saveWorkspace(machine(10, commands, ["/tmp/ticker/pi-term"]), { store: async () => 10 } as never, "/Users/me");
 		expect(result).toEqual({ saved: true, size: 10, kept: ["/tmp/ticker/pi-term"] });
-		expect(commands[0]).toContain("'/Users/me/cloud/tmp'");
+		expect(commands[0]).toContain('dest=cloud/.tmp-repos/"$rel"');
 		expect(commands[0]).toContain("--exclude=node_modules");
+		expect(commands[0]).toContain('mv "$dest.new" "$dest"'); // never copied over in place
 	});
 
 	it("saves only when something changed since the last save", async () => {
@@ -74,8 +75,9 @@ describe("saving the cloud workspace", () => {
 		let commands: string[] = [];
 		expect(await saveDelta(deltaMachine("packed\n", 10, commands), shares as never, "/Users/me", `${DELTA_PREFIX}1.tgz`)).toEqual({ saved: true, size: 10 });
 		expect(stored).toEqual([`${DELTA_PREFIX}1.tgz /Users/me/cloud/.pi-term-delta.tgz`]);
-		expect(commands[0]).toContain("--transform 's,^tmp/,cloud/tmp/,'"); // /tmp repositories land where the full save keeps them
-		expect(commands).toContain("mv -f '/Users/me/cloud/.pi-term-delta.new' '/Users/me/cloud/.pi-term-delta'");
+		expect(commands[0]).toContain("--transform 's,^tmp/,cloud/.tmp-repos/,'"); // /tmp's repositories as their mirror paths
+		expect(commands[0]).toContain("comm -23 cloud/.pi-term-inventory cloud/.pi-term-inventory.new > cloud/.pi-term-deleted"); // deletes too
+		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-delta.new cloud/.pi-term-delta && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory");
 
 		commands = [];
 		expect(await saveDelta(deltaMachine("unchanged\n", 10, commands), shares as never, "/Users/me", "k")).toEqual({ saved: false, unchanged: true });
@@ -86,7 +88,9 @@ describe("saving the cloud workspace", () => {
 	it("unpacks a delta over ~/cloud from its one-time URL", async () => {
 		const commands: string[] = [];
 		expect(await restoreDelta(machine(0, commands), "/Users/me", "https://w/runner/workspace/d")).toEqual({ restored: true });
-		expect(commands[0]).toBe("set -o pipefail 2>/dev/null; curl -fsS 'https://w/runner/workspace/d' | tar -xzf - -C '/Users/me'");
+		expect(commands[0]).toContain("curl -fsS 'https://w/runner/workspace/d' | tar -xzf - -C '/Users/me' || exit 3;");
+		// Then the files it lists as deleted go, only under cloud/ and never with `..` in the path.
+		expect(commands[0]).toContain(`case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac`);
 	});
 
 	it("keeps the last one when the workspace grew too large", async () => {

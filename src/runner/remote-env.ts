@@ -223,6 +223,8 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		public cwd: string,
 		private readonly link: () => RunnerLink | undefined,
 		private readonly reconnect?: (signal: AbortSignal | undefined) => Promise<void>,
+		/** Wraps each call: the cloud machine's calls take turns with saves of ~/cloud (src/agent-do.ts). */
+		private readonly gate?: <T>(call: () => Promise<T>) => Promise<T>,
 	) {
 		this.id = `runner:${runnerId}`;
 	}
@@ -252,10 +254,13 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		});
 	}
 
-	private async call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
-		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
-		const link = this.liveLink();
-		return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
+	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+		const run = async () => {
+			if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
+			const link = this.liveLink();
+			return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
+		};
+		return this.gate === undefined ? run() : this.gate(run);
 	}
 
 	private async file<T>(method: CallMethod, args: unknown[], context: Context): Promise<Result<T, FileError>> {

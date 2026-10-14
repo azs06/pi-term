@@ -7,6 +7,14 @@ import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
  * uv caches, tools it installed) is packed into one tarball in R2 when the machine stops for idleness, and unpacked
  * when it next starts, before any tool runs. Without it every start was empty, and each task cloned and installed
  * everything again. Notes are not in it: they sync through their own repo.
+ *
+ * Git repositories in /tmp are kept too, in a mirror inside ~/cloud (`MIRROR`) that only these saves write, and are
+ * put back in /tmp at the next start: the agent's commands still find them where they were, and nothing is ever copied
+ * over a folder the agent works in.
+ *
+ * Between full saves, each tool call that changed files stores a delta: the files changed since the last delta (or full
+ * save), and a list of the files deleted since. A start unpacks the full copy, then the deltas in order, so a machine
+ * that dies mid-run loses only the call it was running; the next full save replaces them.
  */
 
 const context = BACKGROUND_CONTEXT;
@@ -14,82 +22,103 @@ const context = BACKGROUND_CONTEXT;
 export const WORKSPACE_KEY = "workspace/cloud.tgz";
 /** Larger workspaces are not kept (and the last saved one stays); the agent is told to tidy ~/cloud. */
 export const MAX_WORKSPACE_BYTES = 3 * 1024 ** 3;
-/** The tarball's name inside ~/cloud, where the agent's shell may write and the runner may read; left out of itself. */
-const TARBALL = ".pi-term-workspace.tgz";
-const SAVE_TIMEOUT_S = 8 * 60;
-/**
- * Touched as each save starts and kept once it is stored: anything newer changed since. Saved and restored with
- * ~/cloud (tar keeps times), so a fresh start with nothing new has nothing to save.
- */
-const MARKER = ".pi-term-saved";
-const CHECK_TIMEOUT_S = 60;
-
-/**
- * Between full saves, each tool call that changed files on the machine stores a delta: only the files changed since
- * the last delta (or full save), so a machine that dies mid-run loses only the call it was running. A start unpacks
- * the full copy, then the deltas in order; the next full save replaces them. Deleted files are not recorded, so one
- * deleted since the full save can come back after a crash, until the next full save.
- */
 export const DELTA_PREFIX = "workspace/cloud-delta/";
 /** A delta past this is not stored (a build's output, say); deltas pause until the next full save. */
 export const MAX_DELTA_BYTES = 200 * 1024 ** 2;
-const DELTA_MARKER = ".pi-term-delta";
+/** Where /tmp's git repositories are kept inside ~/cloud, by path: /tmp/a/b → ~/cloud/.tmp-repos/a/b. */
+export const MIRROR = ".tmp-repos";
+
+/** pi-term's own files in ~/cloud all start so; none is ever part of what is compared or stored as work. */
+const TARBALL = ".pi-term-workspace.tgz";
 const DELTA_TARBALL = ".pi-term-delta.tgz";
+/** Touched as a full save starts, kept once it is stored: anything newer changed since. Saved and restored with ~/cloud. */
+const MARKER = ".pi-term-saved";
+/** The same for the last delta (or restore); never stored. */
+const DELTA_MARKER = ".pi-term-delta";
+/** The files there were at the last save, delta or restore (sorted), so a delete is a change too; never stored. */
+const INVENTORY = ".pi-term-inventory";
+/** Inside a delta: the files deleted since the one before. */
+const DELETED = ".pi-term-deleted";
+
+const SAVE_TIMEOUT_S = 8 * 60;
 const DELTA_TIMEOUT_S = 3 * 60;
-/** Where git repositories left in /tmp are copied before a save, keeping their path: /tmp/a/b → ~/cloud/tmp/a/b. */
-export const KEPT_TMP = "cloud/tmp";
-const KEEP_TIMEOUT_S = 3 * 60;
+const CHECK_TIMEOUT_S = 60;
 const RESTORE_TIMEOUT_S = 6 * 60;
 
 export type WorkspaceMachine = Pick<RemoteExecutionEnv, "exec" | "fileInfo" | "uploadFile" | "absolutePath">;
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** Run from home: what counts as work under ~/cloud (caches, installed tools, node_modules, the mirror and pi-term's files aside). */
+const CLOUD_FILES = `find cloud -mindepth 1 \\( -path cloud/.cache -o -path cloud/.go -o -path cloud/.local -o -path cloud/${MIRROR} -o -name node_modules -o -name '.pi-term-*' \\) -prune -o ! -type d`;
+/** Run from /: each git repository in /tmp (up to three folders deep), one per line, as tmp/<path>. */
+const TMP_REPOS = `(cd / && find tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | sed 's,/\\.git$,,')`;
 /**
- * The safety net for work the agent did in /tmp and did not copy under ~/cloud itself: each git repository there (up
- * to three folders deep) is copied to ~/cloud/tmp/<same path>, without node_modules, so the save keeps it. A failure
- * here never stops the save. Returns the repositories copied.
+ * Shell functions every script here starts with (from home). `files [find args]`: the work's files as stored, sorted,
+ * /tmp's under cloud/${MIRROR}/; with `-newer <file>`, only those changed since.
  */
-export async function keepTmpRepositories(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<string[]> {
-	const into = `${home}/${KEPT_TMP}`;
-	let out = "";
-	const script = [
-		`find /tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | while IFS= read -r git; do`,
-		`repo="\${git%/.git}"; dest=${quote(into)}/"\${repo#/tmp/}";`,
-		`mkdir -p "$dest" && tar -C "$repo" --exclude=node_modules -cf - . 2>/dev/null | tar -C "$dest" -xf - 2>/dev/null && printf '%s\n' "$repo";`,
-		`done`,
-	].join(" ");
-	const result = await machine.exec(script, { timeout: KEEP_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
-	if (!result?.ok) return [];
-	return out.split("\n").filter((line) => line.startsWith("/tmp/"));
-}
+const PRELUDE = [
+	`tmp_files() { ${TMP_REPOS} | while IFS= read -r repo; do (cd / && find "$repo" -name node_modules -prune -o ! -type d "$@" -print 2>/dev/null); done; };`,
+	`files() { { ${CLOUD_FILES} "$@" -print 2>/dev/null; tmp_files "$@" | sed 's,^tmp/,cloud/${MIRROR}/,'; } | LC_ALL=C sort; };`,
+].join(" ");
 
 /**
- * Whether there is work to save: a file under ~/cloud newer than the last save (package caches, installed tools,
- * node_modules and pi-term's own files aside), or in a git repository in /tmp (which the save copies under ~/cloud).
- * Never saved, or the check fails: yes. Files only (a folder's time moves when anything inside is added), so a change
- * that only deletes waits for the next save.
+ * Whether there is work to save: a file newer than the last full save, or a file added or deleted since the last save
+ * or restore (the inventory). Never saved, or the check fails: yes.
  */
 export async function workspaceChanged(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<boolean> {
-	const cloud = `${home}/cloud`;
-	const marker = `${cloud}/${MARKER}`;
-	const skip = (root: string) => `\\( -path ${quote(`${root}/.cache`)} -o -path ${quote(`${root}/.go`)} -o -path ${quote(`${root}/.local`)} -o -name node_modules -o -name '.pi-term-*' \\) -prune`;
 	const script = [
-		`[ -e ${quote(marker)} ] || { echo never; exit 0; };`,
-		`{ find ${quote(cloud)} -mindepth 1 ${skip(cloud)} -o ! -type d -newer ${quote(marker)} -print 2>/dev/null;`,
-		`find /tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | while IFS= read -r git; do find "\${git%/.git}" -name node_modules -prune -o ! -type d -newer ${quote(marker)} -print 2>/dev/null; done; } | head -1`,
+		`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+		`[ -e cloud/${MARKER} ] && [ -e cloud/${INVENTORY} ] || { echo never; exit 0; };`,
+		`[ -n "$(files -newer "$PWD/cloud/${MARKER}" | head -1)" ] && { echo newer; exit 0; };`,
+		`files | cmp -s - cloud/${INVENTORY} || echo listed`,
 	].join(" ");
 	let out = "";
 	const result = await machine.exec(script, { timeout: CHECK_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
 	return !result?.ok || result.value.exitCode !== 0 || out.trim() !== "";
 }
 
-/** Pack ~/cloud and store it; a failure leaves the last saved copy in place. */
+/**
+ * Bring the mirror up to date with /tmp: each repository copied afresh (without node_modules, so a deleted file goes
+ * too), swapped in only once the copy is whole; one whose /tmp folder is gone (the agent removed it: a start puts every
+ * one back) leaves the mirror. Returns the repositories kept.
+ */
+async function mirrorTmp(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<string[]> {
+	const mirror = `cloud/${MIRROR}`;
+	const script = [
+		`cd ${quote(home)} || exit 2;`,
+		`${TMP_REPOS} | while IFS= read -r repo; do rel="\${repo#tmp/}"; dest=${mirror}/"$rel";`,
+		`rm -rf "$dest.new" && mkdir -p "$dest.new" && tar -C "/$repo" --exclude=node_modules -cf - . 2>/dev/null | tar -C "$dest.new" -xf - 2>/dev/null`,
+		`&& rm -rf "$dest.old" && { [ ! -e "$dest" ] || mv "$dest" "$dest.old"; } && mv "$dest.new" "$dest" && rm -rf "$dest.old" && printf '/tmp/%s\\n' "$rel"; done;`,
+		`[ -d ${mirror} ] && find ${mirror} -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | sed 's,/\\.git$,,' | while IFS= read -r kept; do`,
+		`[ -d "/tmp/\${kept#${mirror}/}" ] || rm -rf "$kept"; done; true`,
+	].join(" ");
+	let out = "";
+	const result = await machine.exec(script, { timeout: SAVE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+	if (!result?.ok) return [];
+	return out.split("\n").filter((line) => line.startsWith("/tmp/"));
+}
+
+function uploaderOf(machine: WorkspaceMachine) {
+	return {
+		absolutePath: machine.absolutePath.bind(machine),
+		fileInfo: machine.fileInfo.bind(machine),
+		uploadFile: async (path: string, url: string, partSize: number, ctx: typeof context) => ({ runnerId: "cloud", result: await machine.uploadFile(path, url, partSize, ctx) }),
+	};
+}
+
+/** Pack ~/cloud (with the mirror of /tmp's repositories) and store it; a failure leaves the last saved copy in place. */
 export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string; kept?: string[] }> {
-	const kept = await keepTmpRepositories(machine, home);
+	const kept = await mirrorTmp(machine, home);
 	const tarball = `${home}/cloud/${TARBALL}`;
 	const packed = await machine.exec(
-		`cd ${quote(home)} && rm -f ${quote(tarball)} && touch ${quote(`cloud/${MARKER}.new`)} && tar --exclude=${quote(`cloud/${TARBALL}`)} --exclude=${quote(`cloud/${MARKER}.new`)} --exclude=${quote(`cloud/${DELTA_MARKER}*`)} -czf ${quote(tarball)} cloud`,
+		[
+			`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+			`rm -f cloud/${TARBALL} && touch cloud/${MARKER}.new && files > cloud/${INVENTORY}.new &&`,
+			`tar --exclude=cloud/${TARBALL} --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
+			// Exit 1 is a file that changed while being read (the tarball itself grows in ~/cloud): the archive is whole.
+			`[ $? -le 1 ]`,
+		].join(" "),
 		{ timeout: SAVE_TIMEOUT_S },
 		context,
 	);
@@ -99,15 +128,12 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 		const info = await machine.fileInfo(tarball, context);
 		if (!info.ok) return { saved: false, error: info.error.message };
 		if (info.value.size > MAX_WORKSPACE_BYTES) return { saved: false, error: `~/cloud is ${Math.round(info.value.size / 1024 ** 2)} MB, over the ${MAX_WORKSPACE_BYTES / 1024 ** 3} GB kept` };
-		const uploader = {
-			absolutePath: machine.absolutePath.bind(machine),
-			fileInfo: machine.fileInfo.bind(machine),
-			uploadFile: async (path: string, url: string, partSize: number, ctx: typeof context) => ({ runnerId: "cloud", result: await machine.uploadFile(path, url, partSize, ctx) }),
-		};
-		const size = await shares.store(uploader, tarball, info.value.size, WORKSPACE_KEY, context);
+		const size = await shares.store(uploaderOf(machine), tarball, info.value.size, WORKSPACE_KEY, context);
 		// Stored: changes from here on are the next save's (the marker's time is when this one started packing), and the
 		// next delta starts from this save.
-		await machine.exec(`mv -f ${quote(`${home}/cloud/${MARKER}.new`)} ${quote(`${home}/cloud/${MARKER}`)} && rm -f ${quote(`${home}/cloud/${DELTA_MARKER}`)}`, { timeout: 30 }, context).catch(() => undefined);
+		await machine
+			.exec(`cd ${quote(home)} && mv -f cloud/${MARKER}.new cloud/${MARKER} && mv -f cloud/${INVENTORY}.new cloud/${INVENTORY} && rm -f cloud/${DELTA_MARKER}`, { timeout: 30 }, context)
+			.catch(() => undefined);
 		return { saved: true, size, ...(kept.length > 0 ? { kept } : {}) };
 	} catch (error) {
 		return { saved: false, error: error instanceof Error ? error.message : String(error) };
@@ -117,8 +143,8 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 }
 
 /**
- * Store what changed since the last delta (or full save) under `key`: files under ~/cloud (caches, tools and
- * node_modules aside) and in git repositories in /tmp (stored as ~/cloud/tmp/<path>, where the full save keeps them).
+ * Store what changed since the last delta (or full save, or restore) under `key`: the files changed (/tmp's
+ * repositories as their mirror paths) and the list of files deleted since.
  */
 export async function saveDelta(
 	machine: WorkspaceMachine,
@@ -128,21 +154,22 @@ export async function saveDelta(
 ): Promise<{ saved: boolean; unchanged?: boolean; tooBig?: boolean; size?: number; error?: string }> {
 	const cloud = `${home}/cloud`;
 	const tarball = `${cloud}/${DELTA_TARBALL}`;
-	const inCloud = `${cloud}/${DELTA_MARKER}-cloud`;
-	const inTmp = `${cloud}/${DELTA_MARKER}-tmp`;
-	const skip = `\\( -path cloud/.cache -o -path cloud/.go -o -path cloud/.local -o -name node_modules -o -name '.pi-term-*' \\) -prune`;
+	const list = (name: string) => `cloud/${DELTA_MARKER}-${name}`;
 	let out = "";
 	const script = [
-		`cd ${quote(home)} || exit 2;`,
+		`cd ${quote(home)} || exit 2; ${PRELUDE}`,
 		// Since the last delta, else the last full save, else everything.
 		`ref="$PWD/cloud/${DELTA_MARKER}"; [ -e "$ref" ] || ref="$PWD/cloud/${MARKER}"; if [ -e "$ref" ]; then set -- -newer "$ref"; else set --; fi;`,
-		`touch ${quote(`cloud/${DELTA_MARKER}.new`)} || exit 2;`,
-		`find cloud -mindepth 1 ${skip} -o ! -type d "$@" -print0 > ${quote(inCloud)} 2>/dev/null;`,
-		`(cd / && find tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | while IFS= read -r git; do find "\${git%/.git}" -name node_modules -prune -o ! -type d "$@" -print0 2>/dev/null; done) > ${quote(inTmp)};`,
-		`if [ ! -s ${quote(inCloud)} ] && [ ! -s ${quote(inTmp)} ]; then rm -f ${quote(inCloud)} ${quote(inTmp)}; echo unchanged; exit 0; fi;`,
+		`touch cloud/${DELTA_MARKER}.new && files > cloud/${INVENTORY}.new || exit 2;`,
+		`${CLOUD_FILES} "$@" -print0 > ${list("cloud")} 2>/dev/null;`,
+		`tmp_files "$@" | tr '\\n' '\\0' > ${list("tmp")};`,
+		// A delete is a change: what was there at the last save and is not now.
+		`if [ -e cloud/${INVENTORY} ]; then LC_ALL=C comm -23 cloud/${INVENTORY} cloud/${INVENTORY}.new > cloud/${DELETED}; else : > cloud/${DELETED}; fi;`,
+		`if [ ! -s ${list("cloud")} ] && [ ! -s ${list("tmp")} ] && [ ! -s cloud/${DELETED} ]; then rm -f ${list("cloud")} ${list("tmp")} cloud/${DELETED} cloud/${INVENTORY}.new; echo unchanged; exit 0; fi;`,
+		`printf 'cloud/${DELETED}\\0' >> ${list("cloud")};`,
 		// Exit 1 is a file that changed or went while being read: what was read is still worth keeping.
-		`tar -czf ${quote(tarball)} --null --ignore-failed-read -C ${quote(home)} -T ${quote(inCloud)} -C / --transform 's,^tmp/,cloud/tmp/,' -T ${quote(inTmp)} 2>/dev/null; [ $? -le 1 ] || exit 2;`,
-		`rm -f ${quote(inCloud)} ${quote(inTmp)}; echo packed`,
+		`tar -czf cloud/${DELTA_TARBALL} --null --ignore-failed-read -C ${quote(home)} -T ${list("cloud")} -C / --transform 's,^tmp/,cloud/${MIRROR}/,' -T ${list("tmp")} 2>/dev/null; [ $? -le 1 ] || exit 2;`,
+		`rm -f ${list("cloud")} ${list("tmp")} cloud/${DELETED}; echo packed`,
 	].join(" ");
 	const packed = await machine.exec(script, { timeout: DELTA_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
 	if (!packed.ok) return { saved: false, error: packed.error.message };
@@ -152,31 +179,14 @@ export async function saveDelta(
 		const info = await machine.fileInfo(tarball, context);
 		if (!info.ok) return { saved: false, error: info.error.message };
 		if (info.value.size > MAX_DELTA_BYTES) return { saved: false, tooBig: true, error: `a delta of ${Math.round(info.value.size / 1024 ** 2)} MB is over the ${MAX_DELTA_BYTES / 1024 ** 2} MB kept` };
-		const uploader = {
-			absolutePath: machine.absolutePath.bind(machine),
-			fileInfo: machine.fileInfo.bind(machine),
-			uploadFile: async (path: string, url: string, partSize: number, ctx: typeof context) => ({ runnerId: "cloud", result: await machine.uploadFile(path, url, partSize, ctx) }),
-		};
-		const size = await shares.store(uploader, tarball, info.value.size, key, context);
-		await machine.exec(`mv -f ${quote(`${cloud}/${DELTA_MARKER}.new`)} ${quote(`${cloud}/${DELTA_MARKER}`)}`, { timeout: 30 }, context);
+		const size = await shares.store(uploaderOf(machine), tarball, info.value.size, key, context);
+		await machine.exec(`cd ${quote(home)} && mv -f cloud/${DELTA_MARKER}.new cloud/${DELTA_MARKER} && mv -f cloud/${INVENTORY}.new cloud/${INVENTORY}`, { timeout: 30 }, context);
 		return { saved: true, size };
 	} catch (error) {
 		return { saved: false, error: error instanceof Error ? error.message : String(error) };
 	} finally {
 		await machine.exec(`rm -f ${quote(tarball)}`, { timeout: 30 }, context).catch(() => undefined);
 	}
-}
-
-/** Unpack one delta over ~/cloud (its paths start with cloud/), fetched from a one-time URL. */
-export async function restoreDelta(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string): Promise<{ restored: boolean; error?: string }> {
-	const result = await machine.exec(`set -o pipefail 2>/dev/null; curl -fsS ${quote(url)} | tar -xzf - -C ${quote(home)}`, { timeout: RESTORE_TIMEOUT_S }, context);
-	if (!result.ok) return { restored: false, error: result.error.message };
-	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `restoring a delta exited with ${result.value.exitCode}` };
-}
-
-/** After the deltas are unpacked: they are stored already, so the next delta starts from here. */
-export async function markDeltasRestored(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<void> {
-	await machine.exec(`touch ${quote(`${home}/cloud/${DELTA_MARKER}`)}`, { timeout: 30 }, context).catch(() => undefined);
 }
 
 /** Unpack the saved copy into ~/cloud, fetched by the machine from a one-time URL. */
@@ -186,4 +196,44 @@ export async function restoreWorkspace(machine: Pick<RemoteExecutionEnv, "exec">
 	const result = await machine.exec(`set -o pipefail 2>/dev/null; curl -fsS ${quote(url)} | tar -xzf - -C ${quote(into)} --strip-components=1`, { timeout: RESTORE_TIMEOUT_S }, context);
 	if (!result.ok) return { restored: false, error: result.error.message };
 	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `restore exited with ${result.value.exitCode}` };
+}
+
+/** Unpack one delta over ~/cloud (its paths start with cloud/), then remove the files it lists as deleted. */
+export async function restoreDelta(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string): Promise<{ restored: boolean; error?: string }> {
+	const script = [
+		`set -o pipefail 2>/dev/null; cd ${quote(home)} || exit 2;`,
+		`curl -fsS ${quote(url)} | tar -xzf - -C ${quote(home)} || exit 3;`,
+		// Only paths under cloud/ with no `..` in them, as saveDelta wrote them.
+		`if [ -f cloud/${DELETED} ]; then while IFS= read -r gone; do case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac; done < cloud/${DELETED}; rm -f cloud/${DELETED}; fi`,
+	].join(" ");
+	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S }, context);
+	if (!result.ok) return { restored: false, error: result.error.message };
+	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `restoring a delta exited with ${result.value.exitCode}` };
+}
+
+/** Unpack a delta that could not be restored in place into `folder` (under ~/cloud), for the agent to look through. */
+export async function recoverDelta(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string, folder: string): Promise<{ restored: boolean; error?: string }> {
+	const into = `${home}/cloud/${folder}`;
+	const result = await machine.exec(`set -o pipefail 2>/dev/null; mkdir -p ${quote(into)} && curl -fsS ${quote(url)} | tar -xzf - -C ${quote(into)}`, { timeout: RESTORE_TIMEOUT_S }, context);
+	if (!result.ok) return { restored: false, error: result.error.message };
+	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `recovering a delta exited with ${result.value.exitCode}` };
+}
+
+/**
+ * After a restore: put the mirrored repositories back in /tmp where they were (one already there is left alone), and
+ * record what is there now, so the next delta holds only later changes. Returns the repositories put back.
+ */
+export async function settleRestore(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<string[]> {
+	const mirror = `cloud/${MIRROR}`;
+	const script = [
+		`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+		`[ -d ${mirror} ] && find ${mirror} -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | sed 's,/\\.git$,,' | while IFS= read -r kept; do`,
+		`dest="/tmp/\${kept#${mirror}/}"; [ -e "$dest" ] && continue;`,
+		`mkdir -p "$dest" && tar -C "$kept" -cf - . | tar -C "$dest" -xf - && printf '%s\\n' "$dest"; done;`,
+		`files > cloud/${INVENTORY}; touch cloud/${DELTA_MARKER}`,
+	].join(" ");
+	let out = "";
+	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+	if (!result?.ok) return [];
+	return out.split("\n").filter((line) => line.startsWith("/tmp/"));
 }
