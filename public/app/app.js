@@ -1252,7 +1252,7 @@ function renderComposer() {
 	els.note.hidden = busy;
 	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
-	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
+	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message, or / for the menu";
 }
 
 /* Outward actions the agent wants to take, waiting for the user's OK (src/approvals/). */
@@ -2651,6 +2651,167 @@ async function refreshToday() {
 	const queued = inbox?.queued ?? [];
 	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in workspace/inbox.md.")]));
 }
+
+/*
+ * ---------- The command sheet: "/" at the start of the message lists where to go and what to do ----------
+ * Typing on filters it, ↑/↓ and Enter (or a tap) pick, Escape closes it. A message that only starts with "/" (a path) and
+ * matches nothing sends as typed.
+ */
+
+const commandSheet = $("command-sheet");
+const COMMAND_ICONS = {
+	agent: "M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7 8.5h6M7 11h4",
+	files: "M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z",
+	today: "M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5",
+	projects: "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z",
+	artifacts: ARTIFACT_ICONS.app,
+	memory: "M10 5v10.5M6 6.5a3 3 0 0 0-1 5.5 2.5 2.5 0 0 0 5 1.5M14 6.5a3 3 0 0 1 1 5.5 2.5 2.5 0 0 1-5 1.5M6 6.5a2.5 2.5 0 0 1 4-1.5M14 6.5a2.5 2.5 0 0 0-4-1.5",
+	settings: "M4 6h12M4 14h12M7.5 4v4M12.5 12v4",
+	attach: "M15.5 9.5l-5.8 5.8a3.5 3.5 0 0 1-5-5L11 4a2.3 2.3 0 0 1 3.3 3.3l-6.2 6.2a1.2 1.2 0 0 1-1.7-1.7L12 6.2",
+	compact: "M10 2.5v5M7.5 5L10 7.5 12.5 5M10 17.5v-5M7.5 15l2.5-2.5 2.5 2.5M4 10h12",
+	stop: "M6.5 5.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z",
+	theme: "M10 3a7 7 0 1 0 0 14Zm0 0a7 7 0 1 1 0 14",
+	alerts: "M6 8a4 4 0 0 1 8 0c0 4 1.5 5.5 1.5 5.5h-11S6 12 6 8ZM8.5 16a1.5 1.5 0 0 0 3 0",
+};
+
+/** What the sheet offers now: [group, items], each item { id, label, hint, words (more to match on), run }. */
+function commands() {
+	const go = [
+		{ id: "agent", label: "Agent", run: () => showTab("agent") },
+		{ id: "files", label: "Files", words: "folders tree", run: () => showTab("files") },
+		{ id: "today", label: "Today", words: "reminders schedule calendar", run: () => showTab("today") },
+		{ id: "projects", label: "Projects", words: "repos git prs pull requests sidebar background", run: () => setSidebar(true) },
+		{ id: "artifacts", label: "Artifacts", hint: artifacts.length ? String(artifacts.length) : "", words: "apps pages shared files", run: () => goTo("#artifacts") },
+		{ id: "memory", label: "Memory", run: () => goTo("#memory") },
+		{ id: "settings", label: "Settings", words: "style connectors token", run: () => goTo("#settings") },
+	];
+	const theme = readTheme();
+	const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+	const label = (name) => name[0].toUpperCase() + name.slice(1);
+	const act = [
+		state.busy && { id: "stop", label: "Stop", words: "cancel abort", run: () => els.stop.click() },
+		{ id: "attach", label: "Attach photos or files", words: "upload image", run: () => els.attach.click() },
+		{ id: "compact", label: "Compact memory", words: "fold shrink", run: () => compactMemory(els.meterCompact) },
+		{ id: "theme", label: `Theme: ${label(next)}`, hint: `now ${label(theme)}`, words: "mode dark light system", run: () => themeToggle.click() },
+		!els.notify.hidden && { id: "alerts", label: els.notify.dataset.state === "online" ? "Turn alerts off" : "Turn alerts on", words: "notifications push bell", run: () => els.notify.click() },
+	].filter(Boolean);
+	return [
+		["Go to", go],
+		["Do", act],
+	];
+}
+
+/** The options shown, in order, and which is picked by Enter. */
+let commandShown = [];
+let commandActive = 0;
+
+function commandQuery() {
+	const match = /^\/(\S*)$/.exec(els.input.value);
+	return match ? match[1].toLowerCase() : undefined;
+}
+
+function renderCommands() {
+	const query = commandQuery();
+	const groups =
+		query === undefined
+			? []
+			: commands()
+					.map(([name, items]) => {
+						const hits = items.filter((item) => `${item.label} ${item.words ?? ""}`.toLowerCase().split(/\s+/).some((word) => word.startsWith(query)));
+						return [name, hits];
+					})
+					.filter(([, hits]) => hits.length);
+	commandShown = groups.flatMap(([, hits]) => hits);
+	const open = commandShown.length > 0;
+	commandSheet.hidden = !open;
+	els.input.setAttribute("aria-expanded", String(open));
+	if (!open) {
+		els.input.removeAttribute("aria-activedescendant");
+		return commandSheet.replaceChildren();
+	}
+	commandActive = Math.min(commandActive, commandShown.length - 1);
+	commandSheet.replaceChildren(
+		...groups.map(([name, hits]) => {
+			const group = Object.assign(document.createElement("div"), { className: "command-group", role: "group" });
+			const heading = Object.assign(document.createElement("p"), { className: "command-heading", id: `command-group-${name.replace(/\W/g, "")}`, textContent: name });
+			group.setAttribute("aria-labelledby", heading.id);
+			group.append(
+				heading,
+				...hits.map((item) => {
+					const index = commandShown.indexOf(item);
+					const option = Object.assign(document.createElement("div"), { className: "command", id: `command-${item.id}`, role: "option" });
+					option.setAttribute("aria-selected", String(index === commandActive));
+					option.innerHTML = iconSvg(COMMAND_ICONS[item.id]);
+					option.append(Object.assign(document.createElement("span"), { className: "command-label", textContent: item.label }));
+					if (item.hint) option.append(Object.assign(document.createElement("span"), { className: "command-hint", textContent: item.hint }));
+					// Keeps the message box focused, so the sheet doesn't close under the tap before it lands.
+					option.addEventListener("pointerdown", (event) => event.preventDefault());
+					option.addEventListener("click", () => runCommand(item));
+					option.addEventListener("pointermove", () => {
+						if (commandActive !== index) moveCommand(index - commandActive);
+					});
+					return option;
+				}),
+			);
+			return group;
+		}),
+	);
+	els.input.setAttribute("aria-activedescendant", `command-${commandShown[commandActive].id}`);
+}
+
+function moveCommand(step) {
+	commandActive = (commandActive + step + commandShown.length) % commandShown.length;
+	for (const option of commandSheet.querySelectorAll(".command")) option.setAttribute("aria-selected", String(option.id === `command-${commandShown[commandActive].id}`));
+	els.input.setAttribute("aria-activedescendant", `command-${commandShown[commandActive].id}`);
+	commandSheet.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+function closeCommands() {
+	commandActive = 0;
+	commandSheet.hidden = true;
+	commandSheet.replaceChildren();
+	els.input.setAttribute("aria-expanded", "false");
+	els.input.removeAttribute("aria-activedescendant");
+}
+
+function runCommand(item) {
+	els.input.value = "";
+	autosize();
+	closeCommands();
+	// What opens next takes the screen; a keyboard left up on a phone would cover it.
+	if (item.id !== "attach") els.input.blur();
+	item.run();
+}
+
+els.input.addEventListener("input", () => {
+	commandActive = 0;
+	renderCommands();
+});
+els.input.addEventListener("blur", closeCommands);
+// On the form, in the capture phase: ahead of the message box's own Enter-sends handler.
+els.composer.addEventListener(
+	"keydown",
+	(event) => {
+		if (event.target !== els.input || commandSheet.hidden || event.isComposing) return;
+		const keys = { ArrowDown: () => moveCommand(1), ArrowUp: () => moveCommand(-1), Enter: () => runCommand(commandShown[commandActive]), Tab: () => runCommand(commandShown[commandActive]), Escape: closeCommands };
+		if (!(event.key in keys) || (event.key === "Enter" && event.shiftKey)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		keys[event.key]();
+	},
+	{ capture: true },
+);
+// ⌘K or Ctrl+K from anywhere: the chat, with the sheet open.
+document.addEventListener("keydown", (event) => {
+	if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || document.querySelector("dialog[open]")) return;
+	event.preventDefault();
+	if (document.body.dataset.tab && document.body.dataset.tab !== "agent") showTab("agent");
+	if (els.input.value.trim() && !commandQuery()) return els.input.focus();
+	els.input.value = "/";
+	els.input.focus();
+	commandActive = 0;
+	renderCommands();
+});
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------

@@ -176,8 +176,10 @@
 		<div class="working" id="working" hidden><span class="pulse" aria-hidden="true"></span><span>Working</span></div>
 		<div id="tray" class="tray" hidden></div>
 		<input type="file" id="photo-input" multiple hidden />
+		<!-- "/" at the start of an empty message: the places and actions, sliding up over the chat (app.js's command sheet). -->
+		<div id="command-sheet" class="command-sheet" role="listbox" aria-label="Go to or do" hidden></div>
 		<label class="visually-hidden" for="input">Message</label>
-		<textarea id="input" rows="2" placeholder="Message your agent" enterkeyhint="send"></textarea>
+		<textarea id="input" rows="2" placeholder="Message, or / for the menu" enterkeyhint="send" aria-controls="command-sheet" aria-expanded="false" aria-autocomplete="list"></textarea>
 		<div class="actions">
 			<button type="button" id="attach" class="icon-button" aria-label="Attach" title="Attach photos or files">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M15.5 9.5l-5.8 5.8a3.5 3.5 0 0 1-5-5L11 4a2.3 2.3 0 0 1 3.3 3.3l-6.2 6.2a1.2 1.2 0 0 1-1.7-1.7L12 6.2" /></svg>
