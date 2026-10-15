@@ -633,13 +633,13 @@ export class AgentDO extends DurableObject<Env> {
 							? "The cloud machine stops a few minutes after this turn, and only ~/cloud is kept: if the work to push is anywhere else (/tmp, say), commit it and copy the repository under ~/cloud now (cp -a), so the push can run from there. "
 							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work will be gone by the time they approve: tell them that, and that it would have to be redone. ",
 				announce: (pending, added) => {
-					this.clients.broadcastApprovals(pending);
+					this.clients.broadcastApprovals(this.pendingWithProposals(pending));
 					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
 					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
 					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
 				},
 			});
-			this.clients.pendingApprovals = () => this.approvals.pending();
+			this.clients.pendingApprovals = () => this.pendingWithProposals();
 			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			this.approvalsOn = approvals !== undefined;
@@ -796,6 +796,7 @@ export class AgentDO extends DurableObject<Env> {
 				dailyCapUsd: Number.isFinite(dailyCapUsd) && dailyCapUsd >= 0 ? dailyCapUsd : 0.25,
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
+				onProposals: () => this.clients.broadcastApprovals(this.pendingWithProposals()),
 			});
 			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
 			this.captures = new Captures({
@@ -1756,6 +1757,12 @@ export class AgentDO extends DurableObject<Env> {
 		return fail("not found", 404);
 	}
 
+	/** Approvals waiting, plus schedule proposals, which the app shows as cards with an Approve button. */
+	private pendingWithProposals(pending: readonly unknown[] = this.approvals.pending()): unknown[] {
+		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `schedule ${this.jobs.describe(p.draft)}`, detail: `${p.draft.prompt}\n\nConfirm code: ${p.code}`, at: p.at, code: p.code }));
+		return [...pending, ...cards];
+	}
+
 	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */
 	private async confirmProposals(text: string): Promise<void> {
 		await this.confirmForget(text);
@@ -1772,6 +1779,7 @@ export class AgentDO extends DurableObject<Env> {
 		const [, , id, action] = url.pathname.split("/");
 		const fail = (error: unknown, status = 400) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
 		try {
+			if (id === "proposals" && action !== undefined && request.method === "DELETE") return this.jobs.dismiss(action) ? Response.json({ dismissed: true }) : fail("no such proposal", 404);
 			if (id === undefined) {
 				if (request.method === "GET") return Response.json(this.jobs.status());
 				if (request.method !== "POST") return fail("method not allowed", 405);

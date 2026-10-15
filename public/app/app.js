@@ -1288,7 +1288,8 @@ function approvalCard(approval) {
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
-	const deny = el("button", "ghost", push ? "No" : "Deny");
+	const schedule = approval.kind === "schedule";
+	const deny = el("button", "ghost", push ? "No" : schedule ? "Dismiss" : "Deny");
 	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
 	const always = push ? el("button", "ghost", "Always") : undefined;
 	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
@@ -1312,6 +1313,12 @@ function approvalCard(approval) {
 	};
 	const decide = (yes, forGood = false) => async () => {
 		for (const button of buttons) button.disabled = true;
+		if (schedule) {
+			// Approve says what the user would type, so the agent hears it too; Dismiss just drops the proposal.
+			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
+			else await api(`/jobs/proposals/${encodeURIComponent(approval.code)}`, { method: "DELETE" }).catch(() => gone());
+			return;
+		}
 		const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
 		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes, always: forGood }) }).catch(() => undefined);
 		if (response?.status === 404) gone();
