@@ -2002,7 +2002,7 @@ function changedFilesTree(onPick) {
 	};
 }
 
-/* ---------- Background and Apps: what the agent is doing now, and what it has made, in the sidebar ---------- */
+/* ---------- Background and Artifacts: what the agent is doing now, and what it has made, in the sidebar ---------- */
 
 const runsSection = $("background");
 const appsSection = $("apps");
@@ -2012,9 +2012,9 @@ let runs = [];
 const runOpen = new Set();
 
 async function refreshSideLists(headers) {
-	const [helpers, apps] = await Promise.all(["/helpers", "/apps"].map((path) => fetch(path, { headers }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)));
+	const [helpers, gallery] = await Promise.all(["/helpers", "/gallery"].map((path) => fetch(path, { headers }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)));
 	if (helpers) renderRuns(helpers.runs ?? []);
-	if (apps) renderApps(apps.apps ?? []);
+	if (gallery) renderArtifacts(gallery.items ?? []);
 }
 
 /** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge. */
@@ -2061,21 +2061,139 @@ function renderRuns(list) {
 	);
 }
 
-function renderApps(list) {
+/* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), a few in the sidebar, all on a page. */
+
+/** The artifacts last listed, newest first. */
+let artifacts = [];
+/** Shown in the sidebar; the rest are on the Artifacts page. */
+const ARTIFACTS_SHOWN = 5;
+const artifactsUi = { dialog: $("artifacts"), close: $("artifacts-close"), filter: $("artifacts-filter"), empty: $("artifacts-empty"), grid: $("artifacts-grid") };
+/** The page's filter: all, app, page, or file. */
+let artifactKind = "all";
+const ARTIFACT_KINDS = [
+	["all", "All"],
+	["app", "Apps"],
+	["page", "Pages"],
+	["file", "Files"],
+];
+const ARTIFACT_ICONS = {
+	app: "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z",
+	page: "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4M7 10.5h6M7 13h4",
+	file: "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5",
+};
+const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
+
+const iconSvg = (path) => `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${path}" /></svg>`;
+
+function sinceText(at) {
+	const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes}m ago`;
+	if (minutes < 48 * 60) return `${Math.round(minutes / 60)}h ago`;
+	return `${Math.round(minutes / 1440)}d ago`;
+}
+
+/** "App · v4 · 2h ago", "Shared file · 5d ago". */
+function artifactMeta(item) {
+	const kind = item.kind === "file" ? "Shared file" : item.kind === "page" ? "Page" : "App";
+	return [kind, item.kind === "file" ? "" : `v${item.version}`, sinceText(item.updatedAt)].filter(Boolean).join(" · ");
+}
+
+/** Copies the public link when there is one, else the private one. */
+function copyButton(item) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-copy" });
+	const label = item.publicUrl ? `Copy the public link to ${item.name}` : `Copy the link to ${item.name}`;
+	button.setAttribute("aria-label", label);
+	button.title = label;
+	button.innerHTML = iconSvg(LINK_ICON);
+	button.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(item.publicUrl ?? item.url);
+			toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
+		} catch {
+			toast("error", "Could not copy the link.");
+		}
+	});
+	return button;
+}
+
+function artifactLink(item, className) {
+	const link = Object.assign(document.createElement("a"), { className, href: item.url, target: "_blank", rel: "noopener" });
+	link.title = `${item.name}, ${artifactMeta(item)}${item.publicUrl ? ", public" : ", private"}`;
+	return link;
+}
+
+const publicBadge = () => Object.assign(document.createElement("span"), { className: "artifact-public", textContent: "public" });
+
+function renderArtifacts(list) {
+	artifacts = list;
+	if (artifactsUi.dialog.open) renderArtifactsPage();
 	appsSection.hidden = !list.length;
 	if (!list.length) return appsSection.replaceChildren();
-	appsSection.replaceChildren(
-		sideHeading("Apps"),
-		...list.map((app) => {
-			const link = sideRow("a", "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z", app.name, app.publicUrl ? ["app-public", "public"] : undefined, ["app-version", `v${app.version}`]);
-			link.href = app.url;
-			link.target = "_blank";
-			link.rel = "noopener";
-			link.title = `${app.name} v${app.version}${app.publicUrl ? `, public at ${app.publicUrl}` : ", private"}`;
-			return link;
+	const rows = list.slice(0, ARTIFACTS_SHOWN).map((item) => {
+		const row = Object.assign(document.createElement("div"), { className: "artifact-row" });
+		const link = artifactLink(item, "artifact-link");
+		const tile = Object.assign(document.createElement("span"), { className: "artifact-tile" });
+		tile.innerHTML = iconSvg(ARTIFACT_ICONS[item.kind]);
+		const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
+		text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
+		link.append(tile, text, ...(item.publicUrl ? [publicBadge()] : []));
+		row.append(link, copyButton(item));
+		return row;
+	});
+	const all = Object.assign(document.createElement("button"), { type: "button", className: "artifact-all", textContent: list.length > ARTIFACTS_SHOWN ? `See all ${list.length}` : "Open Artifacts" });
+	all.addEventListener("click", () => goTo("#artifacts"));
+	appsSection.replaceChildren(sideHeading("Artifacts", String(list.length)), ...rows, all);
+}
+
+function renderArtifactsPage() {
+	const count = (kind) => (kind === "all" ? artifacts.length : artifacts.filter((item) => item.kind === kind).length);
+	artifactsUi.filter.replaceChildren(
+		...ARTIFACT_KINDS.filter(([kind]) => kind === "all" || count(kind) > 0).map(([kind, label]) => {
+			const button = Object.assign(document.createElement("button"), { type: "button", textContent: `${label} ${count(kind)}` });
+			button.setAttribute("aria-pressed", String(artifactKind === kind));
+			button.addEventListener("click", () => {
+				artifactKind = kind;
+				renderArtifactsPage();
+			});
+			return button;
+		}),
+	);
+	const shown = artifacts.filter((item) => artifactKind === "all" || item.kind === artifactKind);
+	artifactsUi.empty.hidden = artifacts.length > 0;
+	artifactsUi.grid.replaceChildren(
+		...shown.map((item) => {
+			const card = document.createElement("li");
+			card.className = "artifact-card";
+			const link = artifactLink(item, "artifact-card-link");
+			const preview = Object.assign(document.createElement("span"), { className: "artifact-preview" });
+			preview.innerHTML = iconSvg(ARTIFACT_ICONS[item.kind]);
+			// A shared picture shows itself; anything else, or a picture that won't load, keeps its kind's icon.
+			if (item.kind === "file" && item.contentType.startsWith("image/")) {
+				const image = Object.assign(document.createElement("img"), { src: item.url, alt: "", loading: "lazy", decoding: "async" });
+				image.addEventListener("load", () => preview.replaceChildren(image, ...preview.querySelectorAll(".artifact-public")));
+				image.addEventListener("error", () => image.remove());
+			}
+			if (item.publicUrl) preview.append(publicBadge());
+			const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
+			text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
+			link.append(preview, text);
+			card.append(link, copyButton(item));
+			return card;
 		}),
 	);
 }
+
+async function openArtifacts() {
+	renderArtifactsPage();
+	artifactsUi.dialog.showModal();
+	const gallery = await fetch("/gallery", { headers: authHeaders() })
+		.then((r) => (r.ok ? r.json() : undefined))
+		.catch(() => undefined);
+	if (gallery) renderArtifacts(gallery.items ?? []);
+}
+artifactsUi.close.addEventListener("click", () => artifactsUi.dialog.close());
+artifactsUi.dialog.addEventListener("click", (event) => event.target === artifactsUi.dialog && artifactsUi.dialog.close());
 
 // The elapsed times move on while the sidebar is open.
 setInterval(() => runs.length && renderRuns(runs), 30_000);
@@ -2396,11 +2514,11 @@ async function refreshToday() {
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a tab (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
+ * #files and #today name a tab (the chat has none); #settings, #artifacts and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
-const pages = { settings: settingsUi.dialog, diff: diffDialog };
+const pages = { settings: settingsUi.dialog, artifacts: artifactsUi.dialog, diff: diffDialog };
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
 
@@ -2422,6 +2540,7 @@ function route() {
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
+	if (name === "artifacts" && !artifactsUi.dialog.open) void openArtifacts();
 	const repo = params.get("repo");
 	const path = params.get("path");
 	if (name === "diff" && repo && path && (diffShown?.repo !== repo || diffShown?.path !== path || !diffDialog.open)) showDiff(repo, path);

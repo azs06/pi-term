@@ -2140,8 +2140,153 @@ body[data-sidebar="open"] .sidebar {
 	padding: 6px 10px 10px 40px;
 	overflow-wrap: anywhere;
 }
-.app-public {
+/* Artifacts in the sidebar: a tile for the kind, the name over what and when, the public badge, and a copy button. */
+.artifact-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+.artifact-link {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 48px;
+	padding: 4px 10px;
+	border-radius: var(--radius);
+	color: inherit;
+	text-decoration: none;
+}
+.artifact-link:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.artifact-tile {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: var(--radius);
+	color: var(--muted);
+}
+.artifact-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.artifact-name {
+	font: var(--type-label);
 	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-meta {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.artifact-public {
+	flex: none;
+	font: var(--type-hint);
+	color: var(--text);
+	padding: 0 6px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+}
+.artifact-all {
+	font: var(--type-hint);
+	color: var(--muted);
+	justify-self: start;
+	min-height: 36px;
+	padding: 0 10px;
+	border: 0;
+	background: none;
+	text-decoration: underline;
+}
+.artifact-all:hover {
+	color: var(--text);
+}
+
+/* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
+.artifact-filter {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 8px 4px;
+}
+.artifact-filter button {
+	font: var(--type-control);
+	min-height: 36px;
+	padding: 0 12px;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	border-radius: var(--radius);
+}
+.artifact-filter button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.artifact-grid {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: 10px;
+	margin: 0;
+	padding: 8px;
+}
+.artifact-card {
+	position: relative;
+	min-width: 0;
+	background: var(--surface);
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: var(--radius);
+}
+.artifact-card:hover {
+	border-color: var(--rule);
+}
+.artifact-card-link {
+	display: grid;
+	color: inherit;
+	text-decoration: none;
+}
+.artifact-card .artifact-text {
+	padding: 8px 40px 10px 10px;
+}
+.artifact-preview {
+	position: relative;
+	display: grid;
+	place-items: center;
+	height: 104px;
+	overflow: hidden;
+	color: var(--muted);
+	background: color-mix(in srgb, var(--text) 6%, transparent);
+	border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+}
+.artifact-preview .icon {
+	width: 28px;
+	height: 28px;
+	stroke-width: 1.2;
+}
+.artifact-preview img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.artifact-preview .artifact-public {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	background: var(--surface);
+}
+.artifact-card .artifact-copy {
+	position: absolute;
+	right: 2px;
+	bottom: 4px;
 }
 a.side-row > * {
 	white-space: nowrap;
