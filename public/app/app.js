@@ -1556,19 +1556,46 @@ async function compactMemory(button) {
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
 els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
-/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+/* ---------- Settings: the theme's mode and style, and the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
-/** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
-const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
+const STYLE_KEY = "pi-term.style";
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), style: $("style"), token: $("setting-token"), forget: $("token-forget") };
+/** Each style's page colour in dark and light (style.css), for the browser's own bar. */
+const STYLE_COLORS = {
+	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
+	chatgpt: { dark: "#212121", light: "#ffffff" },
+	vercel: { dark: "#000000", light: "#ffffff" },
+	claude: { dark: "#262624", light: "#faf9f5" },
+	macos: { dark: "#1e1e1e", light: "#f5f5f7" },
+};
+/** Fonts a style needs beyond the page's own (the others use the system's). */
+const STYLE_FONTS = { vercel: "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" };
 
 function applyTheme(theme) {
 	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 	else delete document.documentElement.dataset.theme;
+	const colors = STYLE_COLORS[readStyle()];
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
-		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
+		meta.content = colors[theme] ?? (meta.media.includes("dark") ? colors.dark : colors.light);
 	}
+}
+
+function readStyle() {
+	try {
+		const style = localStorage.getItem(STYLE_KEY);
+		return style in STYLE_COLORS ? style : "pi-term";
+	} catch {
+		return document.documentElement.dataset.palette ?? "pi-term";
+	}
+}
+
+function applyStyle(style) {
+	if (style === "pi-term") delete document.documentElement.dataset.palette;
+	else document.documentElement.dataset.palette = style;
+	const href = STYLE_FONTS[style];
+	if (href && !document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
+	applyTheme(readTheme());
 }
 
 function readTheme() {
@@ -1582,6 +1609,10 @@ function readTheme() {
 function openSettings() {
 	const theme = readTheme();
 	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
+	const style = readStyle();
+	for (const input of settingsUi.style.querySelectorAll("input")) input.checked = input.value === style;
+	// The cards show their own fonts: Geist only arrives once asked for.
+	if (!document.querySelector(`link[href="${STYLE_FONTS.vercel}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: STYLE_FONTS.vercel }));
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
@@ -1601,12 +1632,22 @@ settingsUi.theme.addEventListener("change", (event) => {
 	}
 	applyTheme(theme);
 });
+settingsUi.style.addEventListener("change", (event) => {
+	const style = event.target.value;
+	try {
+		if (style === "pi-term") localStorage.removeItem(STYLE_KEY);
+		else localStorage.setItem(STYLE_KEY, style);
+	} catch {
+		// Private mode: the choice lasts for this page only.
+	}
+	applyStyle(style);
+});
 // Forgetting the token asks for it again, as on a browser that never had it.
 settingsUi.forget.addEventListener("click", () => {
 	writeToken(undefined);
 	location.reload();
 });
-applyTheme(readTheme());
+applyStyle(readStyle());
 
 /* ---------- Settings → Approvals: what the user chose to always allow (src/approvals/) ---------- */
 
