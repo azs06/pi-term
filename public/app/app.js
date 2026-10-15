@@ -10,8 +10,9 @@ const els = {
 	scroller: $("scroller"),
 	notices: $("notices"),
 	toast: $("toast"),
-	mac: $("mac"),
-	macLabel: $("mac-label"),
+	connection: $("connection"),
+	connectionLabel: $("connection-label"),
+	devices: $("devices"),
 	model: $("model"),
 	modelWrap: $("model-wrap"),
 	composer: $("composer"),
@@ -1210,12 +1211,35 @@ function renderTranscript() {
 	els.empty.hidden = items.length > 0 || state.busy;
 }
 
+/** The machines tools can run on: the Mac always (the server lists only those connected, so a missing one is asleep), then the others. */
+const DEVICE_ICONS = {
+	mac: "M4.5 5h11a1 1 0 0 1 1 1v7h-13V6a1 1 0 0 1 1-1ZM2 13h16l-1 2H3Z",
+	cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z",
+};
+
+function renderDevices() {
+	const mac = state.runners.find((runner) => runner.runnerId === "mac");
+	const others = state.runners.filter((runner) => runner.runnerId !== "mac");
+	const rows = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
+	els.devices.replaceChildren(
+		sideHeading("Devices"),
+		...rows.map(({ runner, id, name }) => {
+			const deviceState = !connected ? "unknown" : runner?.online ? "online" : "offline";
+			const row = sideRow("div", DEVICE_ICONS[id] ?? DEVICE_ICONS.mac, name, ["device-state", !connected ? "…" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep"]);
+			row.classList.add("device");
+			row.dataset.state = deviceState;
+			row.title = runner?.online ? `Tools run on ${runner.hostname}` : id === "mac" ? "Tools are unavailable until your Mac wakes up" : `${name} is off`;
+			return row;
+		}),
+	);
+}
+
 function renderStatus() {
 	const mac = state.runners.find((r) => r.runnerId === "mac") ?? state.runners[0];
 	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
-	els.mac.dataset.state = macState;
-	els.macLabel.textContent = !connected ? (outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting") : mac?.online ? "Mac online" : "Mac asleep";
-	els.mac.title = mac?.online ? `Tools run on ${mac.hostname}` : "Tools are unavailable until your Mac wakes up";
+	els.connection.hidden = connected;
+	els.connectionLabel.textContent = outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting";
+	renderDevices();
 	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
 	if (macState !== document.body.dataset.mac && !files.panel.hidden) void loadTree();
 	document.body.dataset.mac = macState;

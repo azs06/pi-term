@@ -655,7 +655,8 @@ body[data-tab="today"] {
 
 .git,
 .runs,
-.apps {
+.apps,
+.devices {
 	font: var(--type-code);
 	color: var(--muted);
 }
@@ -2453,6 +2454,57 @@ body[data-sidebar="open"] .sidebar {
 }
 .run-time {
 	font-variant-numeric: tabular-nums;
+}
+
+/* Devices: the machines the agent's tools run on, each a row with its state at the far edge, lit while it is online. */
+.device {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	min-width: 0;
+	min-height: 40px;
+	padding: 0 10px;
+}
+.device > * {
+	white-space: nowrap;
+}
+.device .device-state::before {
+	content: "";
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	margin-right: 6px;
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+	vertical-align: 1px;
+}
+.device[data-state="online"] .device-state {
+	color: var(--text);
+}
+.device[data-state="online"] .device-state::before {
+	background: var(--live);
+	border-color: var(--live);
+}
+.device[data-state="offline"] .device-state {
+	color: var(--danger);
+}
+/* The drawer is shut on a phone: a dot on its button says the Mac is asleep without opening it. */
+#sidebar-toggle {
+	position: relative;
+}
+body[data-mac="offline"] #sidebar-toggle::after {
+	content: "";
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--danger);
+	border: 1.5px solid var(--bg);
+}
+body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
+	display: none;
 }
 .run-task {
 	font: var(--type-text);
