@@ -28,8 +28,10 @@
 	/* A reply's text: the body font, unless a style reads in another (Claude's serif). */
 	--reading: var(--body);
 	--gutter: 16px;
-	/* The one corner, everywhere: barely there. Only round dots keep 50%. */
-	--radius: 2px;
+	/* Two corners: a small one on controls and rows (buttons, inputs, chips, list rows), a larger one on the surfaces they
+	 * sit on (the composer, cards, bubbles, the sidebar, dialogs). Round dots keep 50%. */
+	--radius: 6px;
+	--radius-lg: 10px;
 	/*
 	 * The type scale: each kind of text has one role, the same on every page. The chat's own reading text (body, 17px)
 	 * stands apart; everything around it takes one of these.
@@ -394,6 +396,16 @@ body {
 	margin-left: -8px;
 }
 
+/* The header's theme toggle shows only the icon of the current choice. */
+.theme-toggle {
+	margin-right: -8px;
+}
+.theme-toggle:not([data-theme-choice="system"]) .icon[data-for="system"],
+.theme-toggle:not([data-theme-choice="light"]) .icon[data-for="light"],
+.theme-toggle:not([data-theme-choice="dark"]) .icon[data-for="dark"] {
+	display: none;
+}
+
 .title {
 	font: 600 17px/1.2 var(--body);
 	white-space: nowrap;
@@ -648,7 +660,7 @@ body[data-tab="today"] {
 	color: var(--muted);
 }
 
-/* A repo: its name, a rule out to the far edge, then branch and state (Amp's sidebar rows). */
+/* A project: its name and where it lives, a rule out to the far edge, then its state (Amp's sidebar rows). */
 .git-repo summary,
 a.side-row {
 	display: flex;
@@ -724,6 +736,78 @@ a.side-row:hover {
 	color: var(--muted);
 	margin: 0;
 	padding: 2px 10px 6px 20px;
+}
+/* Where a project lives: Mac, cloud, or GitHub only. */
+.project-where {
+	font: var(--type-hint);
+	color: var(--muted);
+	padding: 0 5px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+}
+/* An open project: its branch, then the agent's pull requests, set in under the name. */
+.project-branch,
+.project-note {
+	margin: 0;
+	padding: 6px 10px 4px 40px;
+	overflow-wrap: anywhere;
+}
+.project-note {
+	font: var(--type-hint);
+}
+.pr-list {
+	list-style: none;
+	margin: 0;
+	padding: 2px 4px 0 32px;
+}
+.pr-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 7px 6px;
+	border-radius: var(--radius);
+	color: inherit;
+	text-decoration: none;
+}
+.pr-row:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.pr-icon {
+	width: 16px;
+	height: 16px;
+	margin-top: 2px;
+}
+.pr-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.pr-title {
+	font: var(--type-text);
+	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pr-meta {
+	font: var(--type-hint);
+}
+/* The state's tone, on the icon and the words: green for ready, red for failed; merged in the text color. */
+.pr-ready :is(.pr-icon, .pr-state) {
+	color: var(--added);
+}
+.pr-failed :is(.pr-icon, .pr-state) {
+	color: var(--danger);
+}
+.pr-waiting .pr-state,
+.pr-merged :is(.pr-icon, .pr-state) {
+	color: var(--text);
+}
+.project-more {
+	display: inline-block;
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 2px 0 8px 42px;
 }
 /* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {
@@ -850,7 +934,7 @@ a.side-row:hover {
 }
 .approval {
 	border: 1px solid var(--live);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	padding: 10px 12px;
 	background: var(--surface);
 	display: grid;
@@ -940,7 +1024,7 @@ a.side-row:hover {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 	cursor: pointer;
 	animation: toast-in 0.18s ease-out;
@@ -1007,7 +1091,7 @@ a.side-row:hover {
 .item.user .body {
 	max-width: min(85%, 560px);
 	padding: 10px 16px;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	background: color-mix(in srgb, var(--mine) 14%, var(--surface));
 	border: 1px solid color-mix(in srgb, var(--mine) 35%, var(--rule));
 	white-space: pre-wrap;
@@ -1061,7 +1145,7 @@ a.side-row:hover {
 .reactions button.reaction:hover {
 	border-color: var(--muted);
 }
-/* The add button stays out of the way: on hover with a mouse, or on the reply last tapped on a phone. */
+/* The add button stays out of the way: shown on hover with a mouse, or focused from the keyboard. */
 .reactions .react-add {
 	display: inline-grid;
 	place-items: center;
@@ -1080,11 +1164,6 @@ a.side-row:hover {
 .item:hover .react-add {
 	opacity: 1;
 }
-@media (hover: none) {
-	.item[data-picked] .react-add {
-		opacity: 1;
-	}
-}
 
 .message-menu {
 	position: fixed;
@@ -1097,7 +1176,7 @@ a.side-row:hover {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 }
 .menu-emojis {
@@ -1161,7 +1240,7 @@ a.side-row:hover {
 .body pre {
 	background: var(--surface);
 	padding: 12px;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	overflow-x: auto;
 }
 
@@ -1326,7 +1405,7 @@ a.side-row:hover {
 	overflow-wrap: anywhere;
 	color: var(--muted);
 	background: var(--surface);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	padding: 10px 12px;
 }
 
@@ -1459,7 +1538,7 @@ a.side-row:hover {
 	margin: 4px auto calc(10px + env(safe-area-inset-bottom));
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
@@ -1477,21 +1556,29 @@ a.side-row:hover {
 	flex: 1;
 	min-width: 0;
 }
+/* An icon on the meter's line: two arrows folding onto a line. Small to look at, a 28px target to tap. */
 .meter-compact {
-	font: var(--type-code);
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	min-height: 0;
+	margin: -6px -6px -6px 0;
+	padding: 0;
 	color: var(--muted);
 	background: none;
 	border: 0;
-	padding: 0;
-	/* Text on the meter's line, not a 44px control. */
-	min-height: 0;
-	line-height: inherit;
+	border-radius: var(--radius);
 	cursor: pointer;
-	text-decoration: underline dotted;
-	text-underline-offset: 3px;
+}
+.meter-compact .icon {
+	width: 16px;
+	height: 16px;
 }
 .meter-compact:hover {
 	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 .meter-compact:disabled {
 	opacity: 0.5;
@@ -1557,7 +1644,7 @@ a.side-row:hover {
 	width: 72px;
 	height: 72px;
 	object-fit: cover;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	border: 1px solid var(--rule);
 	display: block;
 }
@@ -1676,7 +1763,7 @@ textarea::placeholder {
 .actions-gap {
 	flex: 1;
 }
-/* Send and Stop: filled, with softened corners. */
+/* Queue, Stop and Send: one size, one corner, one stroke; only their colors differ. */
 .round {
 	display: inline-grid;
 	place-items: center;
@@ -1692,12 +1779,6 @@ textarea::placeholder {
 #stop {
 	color: var(--danger);
 	border-color: var(--danger);
-}
-.pill {
-	font: var(--type-control);
-	min-height: 36px;
-	padding: 0 14px;
-	border-radius: var(--radius);
 }
 /* While recording, the microphone shows the time beside it. */
 #voice {
@@ -1745,7 +1826,7 @@ button:disabled {
 }
 
 /*
- * The Memory panel over the chat, opened from the sidebar's dock. Dressed like the Files tree: rows on the page
+ * Pages over the chat (Memory, opened from the sidebar's dock; Settings). Dressed like the Files tree: rows on the page
  * background, 14px text, muted mono for the details, borderless text buttons, and small corners.
  */
 .sheet {
@@ -1758,7 +1839,7 @@ button:disabled {
 	background: var(--bg);
 	color: var(--text);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius) var(--radius) 0 0;
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -1858,7 +1939,7 @@ button:disabled {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 .memory-lines li:hover {
 	border-color: var(--rule);
@@ -1951,7 +2032,7 @@ button.primary.danger {
 /* Token dialog (only before Cloudflare Access is set up) */
 .token {
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	background: var(--surface);
 	color: var(--text);
 	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
@@ -2078,7 +2159,7 @@ button.recording {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 .today-cards li:not(.today-empty):hover {
 	background: var(--surface);
@@ -2129,7 +2210,7 @@ button.recording {
 	overflow: hidden;
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 	transform: translateX(calc(-100% - 16px));
 	/* Hidden once it has slid away, so its shadow doesn't darken the screen's edge. */
@@ -2243,7 +2324,7 @@ body[data-sidebar="open"] .sidebar {
 	height: 24px;
 	stroke-width: 1.4;
 }
-/* Alerts: a dot on the bell in the sidebar's dock, lit while notifications are on. */
+/* Alerts: a dot on the header's bell, lit while notifications are on. */
 .bell-icon {
 	position: relative;
 	display: grid;
@@ -2255,7 +2336,7 @@ body[data-sidebar="open"] .sidebar {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	border: 1.5px solid var(--surface);
+	border: 1.5px solid var(--bg);
 	background: transparent;
 }
 .bell[data-state="online"] {
@@ -2380,8 +2461,153 @@ body[data-sidebar="open"] .sidebar {
 	padding: 6px 10px 10px 40px;
 	overflow-wrap: anywhere;
 }
-.app-public {
+/* Artifacts in the sidebar: a tile for the kind, the name over what and when, the public badge, and a copy button. */
+.artifact-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+.artifact-link {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 48px;
+	padding: 4px 10px;
+	border-radius: var(--radius);
+	color: inherit;
+	text-decoration: none;
+}
+.artifact-link:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.artifact-tile {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: var(--radius);
+	color: var(--muted);
+}
+.artifact-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.artifact-name {
+	font: var(--type-label);
 	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-meta {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.artifact-public {
+	flex: none;
+	font: var(--type-hint);
+	color: var(--text);
+	padding: 0 6px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+}
+.artifact-all {
+	font: var(--type-hint);
+	color: var(--muted);
+	justify-self: start;
+	min-height: 36px;
+	padding: 0 10px;
+	border: 0;
+	background: none;
+	text-decoration: underline;
+}
+.artifact-all:hover {
+	color: var(--text);
+}
+
+/* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
+.artifact-filter {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 8px 4px;
+}
+.artifact-filter button {
+	font: var(--type-control);
+	min-height: 36px;
+	padding: 0 12px;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	border-radius: var(--radius);
+}
+.artifact-filter button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.artifact-grid {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: 10px;
+	margin: 0;
+	padding: 8px;
+}
+.artifact-card {
+	position: relative;
+	min-width: 0;
+	background: var(--surface);
+	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+	border-radius: var(--radius);
+}
+.artifact-card:hover {
+	border-color: var(--rule);
+}
+.artifact-card-link {
+	display: grid;
+	color: inherit;
+	text-decoration: none;
+}
+.artifact-card .artifact-text {
+	padding: 8px 40px 10px 10px;
+}
+.artifact-preview {
+	position: relative;
+	display: grid;
+	place-items: center;
+	height: 104px;
+	overflow: hidden;
+	color: var(--muted);
+	background: color-mix(in srgb, var(--text) 6%, transparent);
+	border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+}
+.artifact-preview .icon {
+	width: 28px;
+	height: 28px;
+	stroke-width: 1.2;
+}
+.artifact-preview img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.artifact-preview .artifact-public {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	background: var(--surface);
+}
+.artifact-card .artifact-copy {
+	position: absolute;
+	right: 2px;
+	bottom: 4px;
 }
 a.side-row > * {
 	white-space: nowrap;
@@ -2494,42 +2720,10 @@ a.side-row > * {
 	font: 500 13px/1 var(--body);
 	padding: 9px 10px;
 }
-/* Three choices in a row, the chosen one filled like the current tab. */
-.segmented {
-	flex: none;
-	display: flex;
-	gap: 2px;
-	margin: 0;
-	padding: 2px;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-}
-.segmented label {
-	font: var(--type-control);
-	padding: 6px 10px;
-	border-radius: var(--radius);
-	color: var(--muted);
-	cursor: pointer;
-}
-.segmented label:hover {
-	color: var(--text);
-}
-.segmented label:has(:checked) {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 12%, transparent);
-}
-.segmented label:has(:focus-visible) {
-	outline: 2px solid var(--live);
-	outline-offset: 1px;
-}
-.segmented input {
-	position: absolute;
-	opacity: 0;
-	pointer-events: none;
-}
 /* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
 /* The first section starts right under the page's title bar. */
-.panel-head + section > .settings-head {
+.panel-head + section > .settings-head,
+.panel-head + section[hidden] + section > .settings-head {
 	margin-top: 12px;
 }
 /* A section's name, as on Today: in the text color and heavier than what follows. */

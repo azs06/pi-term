@@ -2,7 +2,7 @@
 /**
  * pi-term runner: keeps an outbound WebSocket to the AgentDO and executes its tool calls on this machine.
  *
- *   PI_TERM_URL     Worker URL (default https://pi-term.atik-aiub.workers.dev)
+ *   PI_TERM_URL     Worker URL (default https://pi.soikat.dev)
  *   PI_TERM_RUNNER  runner id (default "mac")
  *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
@@ -40,7 +40,7 @@ const BACKOFF_MAX_MS = 30_000;
 /** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
 const REPLACED_RETRY_MS = 5 * 60_000;
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi-term.atik-aiub.workers.dev").replace(/\/$/, "");
+const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
 const runnerId = process.env.PI_TERM_RUNNER ?? "mac";
 const agent = process.env.PI_TERM_AGENT ?? "root";
 const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);

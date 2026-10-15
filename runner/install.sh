@@ -79,7 +79,7 @@ cat > "$PLIST" <<PLIST
 		<!-- launchd starts with a bare PATH; tool commands need the user's (git, brew, node, ...). -->
 		<key>PATH</key><string>$PATH</string>
 		<key>HOME</key><string>$HOME</string>
-		<key>PI_TERM_URL</key><string>${PI_TERM_URL:-https://pi-term.atik-aiub.workers.dev}</string>
+		<key>PI_TERM_URL</key><string>${PI_TERM_URL:-https://pi.soikat.dev}</string>
 		<key>PI_TERM_RUNNER</key><string>${PI_TERM_RUNNER:-mac}</string>
 	</dict>
 	<key>RunAtLoad</key><true/>
