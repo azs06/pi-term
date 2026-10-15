@@ -157,6 +157,16 @@ body {
 	margin-left: -8px;
 }
 
+/* The header's theme toggle shows only the icon of the current choice. */
+.theme-toggle {
+	margin-right: -8px;
+}
+.theme-toggle:not([data-theme-choice="system"]) .icon[data-for="system"],
+.theme-toggle:not([data-theme-choice="light"]) .icon[data-for="light"],
+.theme-toggle:not([data-theme-choice="dark"]) .icon[data-for="dark"] {
+	display: none;
+}
+
 .title {
 	font: 600 17px/1.2 var(--body);
 	white-space: nowrap;
@@ -2178,42 +2188,10 @@ a.side-row > * {
 .setting > button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-/* Three choices in a row, the chosen one filled like the current tab. */
-.segmented {
-	flex: none;
-	display: flex;
-	gap: 2px;
-	margin: 0;
-	padding: 2px;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-}
-.segmented label {
-	font: var(--type-control);
-	padding: 6px 10px;
-	border-radius: var(--radius);
-	color: var(--muted);
-	cursor: pointer;
-}
-.segmented label:hover {
-	color: var(--text);
-}
-.segmented label:has(:checked) {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 12%, transparent);
-}
-.segmented label:has(:focus-visible) {
-	outline: 2px solid var(--live);
-	outline-offset: 1px;
-}
-.segmented input {
-	position: absolute;
-	opacity: 0;
-	pointer-events: none;
-}
 /* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
 /* The first section starts right under the page's title bar. */
-.panel-head + section > .settings-head {
+.panel-head + section > .settings-head,
+.panel-head + section[hidden] + section > .settings-head {
 	margin-top: 12px;
 }
 /* A section's name, as on Today: in the text color and heavier than what follows. */

@@ -45,6 +45,12 @@
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
 			</label>
+			<!-- System → Light → Dark; the icon shows the current choice. -->
+			<button type="button" id="theme-toggle" class="icon-button theme-toggle" data-theme-choice="system" aria-label="Theme: System" title="Theme: System">
+				<svg class="icon" data-for="system" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7.5 16.5h5M10 13.5v3" /></svg>
+				<svg class="icon" data-for="light" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.25" /><path d="M10 2.5v1.75M10 15.75v1.75M2.5 10h1.75M15.75 10h1.75M4.7 4.7l1.25 1.25M14.05 14.05l1.25 1.25M4.7 15.3l1.25-1.25M14.05 5.95l1.25-1.25" /></svg>
+				<svg class="icon" data-for="dark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z" /></svg>
+			</button>
 		</div>
 	</header>
 
@@ -203,18 +209,9 @@
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<section aria-labelledby="browser-title">
+		<section id="setting-token" aria-labelledby="browser-title" hidden>
 			<h3 id="browser-title" class="settings-head">This browser</h3>
 			<div class="setting">
-				<span class="setting-text"><span>Theme</span><small>System follows this device's setting</small></span>
-				<fieldset id="theme" class="segmented">
-					<legend class="visually-hidden">Theme</legend>
-					<label><input type="radio" name="theme" value="system" checked />System</label>
-					<label><input type="radio" name="theme" value="light" />Light</label>
-					<label><input type="radio" name="theme" value="dark" />Dark</label>
-				</fieldset>
-			</div>
-			<div id="setting-token" class="setting" hidden>
 				<span class="setting-text"><span>Access token</span><small>Saved here; Forget signs this browser out</small></span>
 				<button type="button" id="token-forget" class="danger">Forget</button>
 			</div>

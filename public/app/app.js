@@ -1556,10 +1556,12 @@ async function compactMemory(button) {
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
 els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
-/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+/* ---------- The theme (the header's toggle), and Settings: the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+const THEMES = ["system", "light", "dark"];
+const themeToggle = $("theme-toggle");
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
 const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
@@ -1569,19 +1571,22 @@ function applyTheme(theme) {
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
 		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
 	}
+	const label = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
+	themeToggle.dataset.themeChoice = theme;
+	themeToggle.setAttribute("aria-label", label);
+	themeToggle.title = label;
 }
 
 function readTheme() {
 	try {
-		return localStorage.getItem(THEME_KEY) ?? "system";
+		const theme = localStorage.getItem(THEME_KEY);
+		return THEMES.includes(theme) ? theme : "system";
 	} catch {
 		return "system";
 	}
 }
 
 function openSettings() {
-	const theme = readTheme();
-	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
@@ -1591,8 +1596,9 @@ function openSettings() {
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
-settingsUi.theme.addEventListener("change", (event) => {
-	const theme = event.target.value;
+// Each press moves to the next of System, Light, Dark.
+themeToggle.addEventListener("click", () => {
+	const theme = THEMES[(THEMES.indexOf(themeToggle.dataset.themeChoice) + 1) % THEMES.length];
 	try {
 		if (theme === "system") localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
