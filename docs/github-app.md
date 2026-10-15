@@ -196,7 +196,7 @@ sees it in its memory; nothing starts a turn, so you decide what happens next ("
 
 The same deliveries keep the sidebar's Projects current: each pull request the agent opened, with its CI, review, and
 whether it was merged. New commits on its pull request (**Pull request**, `synchronize`) clear the CI shown there
-until the next results, without a card.
+until the next results, without a card; a reopened one shows as open again.
 
 Everything else, including any event on your own branches, is answered and dropped. A card's names and quoted words
 come from GitHub, so the app shows them as plain text, and memory marks them as not yours.

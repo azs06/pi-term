@@ -3,7 +3,7 @@
  * in through Access, so every delivery must carry an HMAC signature made with the webhook secret. Only news about the
  * agent's own work gets through: CI that failed (or passes again) on a `pi/` branch, a review on its pull request, and
  * the pull request being merged or closed. Each becomes a card in the chat; nothing starts a turn, so the user decides
- * what happens next. New commits on the pull request only update the sidebar's list of the agent's PRs (prs.ts).
+ * what happens next. New commits on the pull request, or its reopening, only update the sidebar's list of the agent's PRs (prs.ts).
  * Names and quoted text in a card come from GitHub, not the user.
  */
 
@@ -30,6 +30,8 @@ export type GitHubNotice = {
 	readonly review?: "approved" | "changes_requested" | "commented";
 	/** New commits on the branch: earlier CI results no longer apply. Not news: no card. */
 	readonly pushed?: boolean;
+	/** The pull request was opened again after being closed. Not news: no card. */
+	readonly reopened?: boolean;
 };
 
 /** GitHub caps deliveries at 25 MB; the events read here are tens of KB. */
@@ -117,6 +119,9 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 
 	if (event === "pull_request" && body.action === "synchronize") {
 		return { repo, branch, title: "", text: "", url: githubUrl(pr.html_url), pushed: true, ...which };
+	}
+	if (event === "pull_request" && body.action === "reopened") {
+		return { repo, branch, title: "", text: "", url: githubUrl(pr.html_url), reopened: true, ...which };
 	}
 
 	if (event === "pull_request_review" && body.action === "submitted") {

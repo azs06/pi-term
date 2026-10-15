@@ -197,6 +197,10 @@ describe("GitHub cards in the chat", () => {
 		await listener.githubNotice(failed, "b");
 		await listener.githubNotice(passed, "c");
 		await listener.githubNotice(passed, "d");
+		// A new push, or a reopening, only updates the sidebar's PR list.
+		const pullRequest = (action: string) => ({ action, repository, pull_request: { number: 4, title: "Fix", head: { ref: "pi/fix-tests" }, html_url: "https://github.com/me/app/pull/4" } });
+		await listener.githubNotice(describeDelivery("pull_request", pullRequest("synchronize")) as GitHubNotice, "e");
+		await listener.githubNotice(describeDelivery("pull_request", pullRequest("reopened")) as GitHubNotice, "f");
 		expect((await cards(stub)).map((card) => card.title)).toEqual(["CI failed: CI", "CI passes again: CI"]);
 	});
 

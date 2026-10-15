@@ -39,9 +39,11 @@ describe("the agent's pull requests", () => {
 		prs.update(notice({ review: "approved", pr: { number: 4 } }));
 		prs.update(notice({ closed: true, merged: true, pr: { number: 4 } }));
 		expect(prs.list()[0]).toMatchObject({ review: "approved", state: "merged" });
-		// A closed PR's branch no longer takes CI.
+		// A closed PR's branch no longer takes CI; reopened, it is open again.
 		prs.update(notice({ ci: { key: "test", failed: true } }));
 		expect(prs.list()[0].failing).toEqual([]);
+		prs.update(notice({ reopened: true, pr: { number: 4 } }));
+		expect(prs.list()[0].state).toBe("open");
 	});
 
 	it("records a PR it first hears of from a delivery that names it, and ignores CI it can't place", () => {

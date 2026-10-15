@@ -45,6 +45,7 @@ export class PullRequests {
 
 	/** What a webhook delivery says about one of the agent's PRs. */
 	update(notice: GitHubNotice): void {
+		// A CI delivery may name only the branch; one naming the PR may still lack its title (CI again), so it can't add one.
 		const known = notice.pr === undefined ? this.openOn(notice.repo, notice.branch) : this.get(notice.repo, notice.pr.number);
 		if (known === undefined && (notice.pr?.title === undefined || !notice.pr.url)) return;
 		const at = this.now();
@@ -69,6 +70,7 @@ export class PullRequests {
 		}
 		if (notice.review === "approved" || notice.review === "changes_requested") next = { ...next, review: notice.review };
 		if (notice.closed) next = { ...next, state: notice.merged ? "merged" : "closed" };
+		if (notice.reopened) next = { ...next, state: "open" };
 		this.put(next);
 	}
 

@@ -1074,7 +1074,7 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		// The sidebar's PR list learns from every delivery, a first pass and a new push included, before the filter below.
 		this.prs.update(notice);
-		if (notice.pushed) return;
+		if (notice.pushed || notice.reopened) return;
 		if (notice.ci !== undefined) {
 			const key = `${GITHUB_CI_PREFIX}${notice.ci.key}`;
 			if (notice.ci.failed) kv.put(key, true);
