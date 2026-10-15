@@ -1237,21 +1237,29 @@ a.side-row:hover {
 	flex: 1;
 	min-width: 0;
 }
+/* An icon on the meter's line: two arrows folding onto a line. Small to look at, a 28px target to tap. */
 .meter-compact {
-	font: var(--type-code);
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	min-height: 0;
+	margin: -6px -6px -6px 0;
+	padding: 0;
 	color: var(--muted);
 	background: none;
 	border: 0;
-	padding: 0;
-	/* Text on the meter's line, not a 44px control. */
-	min-height: 0;
-	line-height: inherit;
+	border-radius: var(--radius);
 	cursor: pointer;
-	text-decoration: underline dotted;
-	text-underline-offset: 3px;
+}
+.meter-compact .icon {
+	width: 16px;
+	height: 16px;
 }
 .meter-compact:hover {
 	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 .meter-compact:disabled {
 	opacity: 0.5;
