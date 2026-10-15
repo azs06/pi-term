@@ -36,7 +36,6 @@ const els = {
 	tokenError: $("token-error"),
 	notify: $("notify"),
 	approvals: $("approvals"),
-	notifyLabel: $("notify-label"),
 };
 
 let state = emptyState();
@@ -1437,6 +1436,9 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
+	dialog: $("memory"),
+	open: $("memory-open"),
+	close: $("memory-close"),
 	stats: $("memory-stats"),
 	compact: $("memory-compact"),
 	filter: $("memory-filter"),
@@ -1559,6 +1561,14 @@ function memoryRow(line) {
 	return li;
 }
 
+/** Memory is a page of its own, opened from the sidebar's dock. */
+function openMemory() {
+	memoryUi.dialog.showModal();
+	void loadMemory();
+}
+memoryUi.open.addEventListener("click", () => goTo("#memory"));
+memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
+memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 /** Both compact buttons, the Memory panel's and the composer's beside the context meter, run this. */
 async function compactMemory(button) {
@@ -1569,7 +1579,7 @@ async function compactMemory(button) {
 		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
 		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
-		if (settingsUi.dialog.open) await loadMemory();
+		if (memoryUi.dialog.open) await loadMemory();
 	} catch (error) {
 		toast("error", `Could not compact memory: ${error.message ?? error}`);
 	} finally {
@@ -1579,10 +1589,12 @@ async function compactMemory(button) {
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
 els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
-/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+/* ---------- The theme (the header's toggle), and Settings: the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+const THEMES = ["system", "light", "dark"];
+const themeToggle = $("theme-toggle");
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
 const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
@@ -1592,30 +1604,33 @@ function applyTheme(theme) {
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
 		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
 	}
+	const label = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
+	themeToggle.dataset.themeChoice = theme;
+	themeToggle.setAttribute("aria-label", label);
+	themeToggle.title = label;
 }
 
 function readTheme() {
 	try {
-		return localStorage.getItem(THEME_KEY) ?? "system";
+		const theme = localStorage.getItem(THEME_KEY);
+		return THEMES.includes(theme) ? theme : "system";
 	} catch {
 		return "system";
 	}
 }
 
 function openSettings() {
-	const theme = readTheme();
-	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
-	void loadMemory();
 	void loadGrants();
 }
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
-settingsUi.theme.addEventListener("change", (event) => {
-	const theme = event.target.value;
+// Each press moves to the next of System, Light, Dark.
+themeToggle.addEventListener("click", () => {
+	const theme = THEMES[(THEMES.indexOf(themeToggle.dataset.themeChoice) + 1) % THEMES.length];
 	try {
 		if (theme === "system") localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
@@ -2280,7 +2295,7 @@ function renderBell(on) {
 	const denied = Notification.permission === "denied";
 	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
 	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
-	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
+	els.notify.setAttribute("aria-label", on && !denied ? "Alerts on" : "Alerts");
 }
 
 let toastTimer;
@@ -2419,11 +2434,11 @@ async function refreshToday() {
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a tab (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
+ * #files and #today name a tab (the chat has none); #settings, #memory and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
-const pages = { settings: settingsUi.dialog, diff: diffDialog };
+const pages = { settings: settingsUi.dialog, memory: memoryUi.dialog, diff: diffDialog };
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
 
@@ -2445,6 +2460,7 @@ function route() {
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
+	if (name === "memory" && !memoryUi.dialog.open) openMemory();
 	const repo = params.get("repo");
 	const path = params.get("path");
 	if (name === "diff" && repo && path && (diffShown?.repo !== repo || diffShown?.path !== path || !diffDialog.open)) showDiff(repo, path);
