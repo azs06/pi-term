@@ -86,7 +86,7 @@ export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], 
 						const { code } = all.propose(draft);
 						const what = args.id === undefined ? "a new job" : `new settings for job ${args.id}`;
 						return text(
-							`Proposed ${what}: ${all.describe(draft)}. Nothing is scheduled yet. Tell the user what it will do and when (${describeSchedule(draft.schedule)}), and that to go ahead they send exactly: confirm schedule ${code} (valid for an hour).`,
+							`Proposed ${what}: ${all.describe(draft)}. Nothing is scheduled yet. Tell the user what it will do and when (${describeSchedule(draft.schedule)}), and that the app now shows an Approve button for it; to go ahead they press it, reply "approve", or send exactly: confirm schedule ${code} (valid for an hour).`,
 						);
 					}
 				}

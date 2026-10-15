@@ -137,6 +137,49 @@ describe("scheduled jobs", () => {
 		expect(jobs[0]).toMatchObject({ title: "Status page", createdBy: "agent", machine: "none", gate: { url: "https://status.example.com" } });
 	});
 
+	it("a plain \"approve\" confirms the one waiting proposal, and a proposal can be dismissed", async () => {
+		const stub = agent("jobs-approve");
+		const propose = (title: string) => fauxAssistantMessage([fauxToolCall("schedule", { action: "propose", title, prompt: "Tell me.", every_minutes: 15, watch_url: "https://status.example.com" })], { stopReason: "toolUse" });
+		main.setResponses([propose("One"), fauxAssistantMessage("ok"), fauxAssistantMessage("ok"), propose("Two"), fauxAssistantMessage("ok"), propose("Three"), fauxAssistantMessage("ok"), fauxAssistantMessage("ok")]);
+		const send = async (text: string) => {
+			const sent = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text }) });
+			await call(stub, `/wait?submission=${sent.body.submissionId}`);
+		};
+		await send("watch one");
+		expect((await call(stub, "/jobs")).body.proposals).toHaveLength(1);
+		await send("approve");
+		const first = (await call(stub, "/jobs")).body;
+		expect(first.jobs.map((j: { title: string }) => j.title)).toEqual(["One"]);
+		expect(first.proposals).toHaveLength(0);
+
+		await send("watch two");
+		await send("watch three");
+		await send("approve");
+		expect((await call(stub, "/jobs")).body.proposals).toHaveLength(2);
+		const [code] = (await call(stub, "/jobs")).body.proposals.map((p: { code: string }) => p.code);
+		const gone = await call(stub, `/jobs/proposals/${code}`, { method: "DELETE" });
+		expect(gone.status).toBe(200);
+		expect((await call(stub, "/jobs")).body.proposals).toHaveLength(1);
+		expect((await call(stub, `/jobs/proposals/${code}`, { method: "DELETE" })).status).toBe(404);
+	});
+
+	it("a resent \"approve\" (same request ID) cannot confirm a proposal that came after it", async () => {
+		const stub = agent("jobs-replay");
+		const propose = (title: string) => fauxAssistantMessage([fauxToolCall("schedule", { action: "propose", title, prompt: "Tell me.", every_minutes: 15, watch_url: "https://status.example.com" })], { stopReason: "toolUse" });
+		main.setResponses([propose("One"), fauxAssistantMessage("ok"), fauxAssistantMessage("ok"), propose("Two"), fauxAssistantMessage("ok"), fauxAssistantMessage("ok")]);
+		const send = async (text: string, requestId: string) => {
+			const sent = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text, requestId }) });
+			await call(stub, `/wait?submission=${sent.body.submissionId}`);
+		};
+		await send("watch one", "a");
+		await send("approve", "b");
+		await send("watch two", "c");
+		await send("approve", "b");
+		const body = (await call(stub, "/jobs")).body;
+		expect(body.jobs.map((j: { title: string }) => j.title)).toEqual(["One"]);
+		expect(body.proposals).toHaveLength(1);
+	});
+
 	it("runs in its own conversation, gated, and reports into the main chat only when there is news", async () => {
 		const stub = agent("jobs-gated");
 		let seen: { system: string; tools: string[]; input: string } | undefined;

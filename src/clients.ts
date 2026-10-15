@@ -163,7 +163,7 @@ export class ClientHub {
 					context,
 				);
 				await this.onSubmitted();
-				await this.afterSubmit(message.text);
+				await this.afterSubmit(message.text, requestId);
 				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
 			}
 			if (message.type === "react") {
@@ -192,7 +192,7 @@ export class ClientHub {
 	];
 
 	/** Set by the AgentDO: sees each message the user sent, once admitted (a forget confirmation). */
-	afterSubmit: (text: string) => Promise<unknown> | undefined = () => undefined;
+	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;
 
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
 	takeNotices: () => string[] = () => [];

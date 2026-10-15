@@ -81,6 +81,8 @@ export const MAX_FAILURES = 3;
 export const PER_RUN_CAP_USD = 0.05;
 export const jobTiming = { runMs: 10 * 60_000, macWaitMs: 6 * 60 * 60_000 };
 const PROPOSAL_TTL_MS = 60 * 60_000;
+/** How many answered request IDs are remembered, so a resent message cannot answer a second proposal. */
+const ANSWERED_KEPT = 50;
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 
 export type JobsDeps = {
@@ -97,6 +99,8 @@ export type JobsDeps = {
 	readonly searchCostUsd: number;
 	/** Make the object's alarm fire by `at`. */
 	readonly alarmBy: (at: number) => Promise<void>;
+	/** Called when the proposals waiting for the user change, so the app can redraw its Approve buttons. */
+	readonly onProposals?: () => void;
 	readonly now?: () => number;
 };
 
@@ -195,22 +199,51 @@ export class Jobs {
 		return `"${draft.title}", ${describeSchedule(draft.schedule)}, ${describeGate(draft.gate)}; ${where}`;
 	}
 
-	/** Record a job the agent proposes; only the user's "confirm schedule <code>" creates it. */
+	/** The proposals still waiting for the user, oldest first. */
+	proposals(): Proposal[] {
+		return (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
+	}
+
+	/** When a proposal stops being accepted. */
+	expiresAt(proposal: Proposal): number {
+		return proposal.at + PROPOSAL_TTL_MS;
+	}
+
+	/** Drop a waiting proposal; false when there is none with that code. */
+	dismiss(given: string): boolean {
+		const all = this.proposals();
+		const rest = all.filter((p) => p.code !== given.toLowerCase());
+		this.deps.kv.put("job-proposals", rest);
+		this.deps.onProposals?.();
+		return rest.length !== all.length;
+	}
+
+	/** Record a job the agent proposes; only the user's approval ("confirm schedule <code>", or the app's button) creates it. */
 	propose(draft: JobDraft): { code: string } {
-		const proposals = (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
 		const proposal = { code: code(), draft, at: this.now() };
-		this.deps.kv.put("job-proposals", [...proposals, proposal]);
+		this.deps.kv.put("job-proposals", [...this.proposals(), proposal]);
+		this.deps.onProposals?.();
 		return { code: proposal.code };
 	}
 
-	/** Carry out a proposal if `text` is "confirm schedule <code>"; returns the confirmed job, or undefined. */
-	async confirm(text: string, github: GateDeps["github"]): Promise<{ job?: Job; error?: string } | undefined> {
-		const given = text.trim().match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+	/**
+	 * Carry out a proposal if `text` is "confirm schedule <code>", or a plain "approve"/"confirm" while exactly one
+	 * proposal waits; returns the confirmed job, or undefined.
+	 */
+	async confirm(text: string, github: GateDeps["github"], requestId?: string): Promise<{ job?: Job; error?: string } | undefined> {
+		const trimmed = text.trim();
+		// A message resent with the same request ID (a lost ack) was answered already; it must not answer another proposal.
+		const answered = this.deps.kv.get<string[]>("job-answered") ?? [];
+		if (requestId !== undefined && answered.includes(requestId)) return undefined;
+		const proposals = this.proposals();
+		let given = trimmed.match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+		if (given === undefined && /^(approve|approved|confirm)\.?$/i.test(trimmed) && proposals.length === 1) given = proposals[0]?.code;
 		if (given === undefined) return undefined;
-		const proposals = (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
+		if (requestId !== undefined) this.deps.kv.put("job-answered", [...answered, requestId].slice(-ANSWERED_KEPT));
 		const proposal = proposals.find((p) => p.code === given);
 		this.deps.kv.put("job-proposals", proposals.filter((p) => p !== proposal));
-		if (proposal === undefined) return undefined;
+		this.deps.onProposals?.();
+		if (proposal === undefined) return { error: "that schedule proposal expired or was already answered. Ask again." };
 		try {
 			return { job: await this.save(proposal.draft, "agent", github) };
 		} catch (error) {
@@ -561,6 +594,7 @@ export class Jobs {
 			dailyCapUsd: this.deps.dailyCapUsd,
 			spentTodayUsd: this.spentToday(),
 			jobs: this.list().map((job) => ({ ...job, running: this.running(job.id), summary: this.summary(job) })),
+			proposals: this.proposals().map((p) => ({ code: p.code, at: p.at, summary: this.describe(p.draft) })),
 		};
 	}
 }
