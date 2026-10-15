@@ -7,6 +7,9 @@
 	"main": "worker.ts",
 	"compatibility_date": "2026-10-06",
 	"preview_urls": false,
+	// pi-artifacts.soikat.dev is the address; workers.dev stays on for links made before the move.
+	"routes": [{ "pattern": "pi-artifacts.soikat.dev", "custom_domain": true }],
+	"workers_dev": true,
 	"vars": {
 		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com",
 		// Audience tag of the Access app "pi-term apps" (policy "pi-term owner": your email only).
