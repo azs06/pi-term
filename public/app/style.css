@@ -1515,7 +1515,7 @@ button:disabled {
 }
 
 /*
- * The Memory panel over the chat, opened from the sidebar's dock. Dressed like the Files tree: rows on the page
+ * Pages over the chat (Memory, opened from the sidebar's dock; Settings). Dressed like the Files tree: rows on the page
  * background, 14px text, muted mono for the details, borderless text buttons, and small corners.
  */
 .sheet {
@@ -2013,7 +2013,7 @@ body[data-sidebar="open"] .sidebar {
 	height: 24px;
 	stroke-width: 1.4;
 }
-/* Alerts: a dot on the bell in the sidebar's dock, lit while notifications are on. */
+/* Alerts: a dot on the header's bell, lit while notifications are on. */
 .bell-icon {
 	position: relative;
 	display: grid;
@@ -2025,7 +2025,7 @@ body[data-sidebar="open"] .sidebar {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	border: 1.5px solid var(--surface);
+	border: 1.5px solid var(--bg);
 	background: transparent;
 }
 .bell[data-state="online"] {
