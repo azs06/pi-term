@@ -1165,6 +1165,12 @@ a.side-row:hover {
 .item:hover .react-add {
 	opacity: 1;
 }
+/* A touch screen has no hover: the button stays in view under each reply, as in the ChatGPT and Claude apps. */
+@media (hover: none) {
+	.reactions .react-add {
+		opacity: 1;
+	}
+}
 
 .message-menu {
 	position: fixed;

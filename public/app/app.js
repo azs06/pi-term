@@ -1031,7 +1031,7 @@ const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1
 const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
 
 /**
- * Under a message: its reactions, and under a reply a button to add one (shown on hover; a touch screen taps the reply).
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover, and always on a touch screen).
  * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
  */
 function reactionRow(item) {
@@ -1167,16 +1167,6 @@ for (const type of ["pointerup", "pointercancel"]) {
 		press = undefined;
 	});
 }
-
-// On a touch screen, which has no hover to show the react button, a tap on a reply opens its menu. A tap on a link, a
-// control, a code block or media keeps its own meaning, and one that ends a text selection leaves the selection be.
-const noHover = matchMedia("(hover: none)");
-els.log.addEventListener("click", (event) => {
-	if (!noHover.matches || event.target.closest?.("a, button, summary, input, textarea, pre, img, video, audio")) return;
-	const found = menuItem(event.target);
-	if (found?.item.kind !== "assistant" || getSelection()?.toString()) return;
-	openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
-});
 
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
