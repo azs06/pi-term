@@ -10,7 +10,7 @@ import { openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const MAC: RunnerHello = { type: "hello", runnerId: "mac", hostname: "share-mac", platform: "darwin", home: "/Users/test", version: "test" };
-const BASE = "https://pi-term.atik-aiub.workers.dev";
+const BASE = "https://pi.soikat.dev";
 
 beforeEach(() => {
 	setAgentDepsFactory(() => {
@@ -107,7 +107,7 @@ it("is public only while the user says so", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("share-public"));
 	await mac(stub, { "/Users/test/notes/report.html": new TextEncoder().encode("<script>alert(1)</script>") });
 	const { id, name } = linkIn((await share(stub, "/Users/test/notes/report.html")).text);
-	const publicPath = `https://pi-term.atik-aiub.workers.dev/s/${id}/${encodeURIComponent(name)}`;
+	const publicPath = `https://pi.soikat.dev/s/${id}/${encodeURIComponent(name)}`;
 
 	expect((await exports.default.fetch(publicPath)).status).toBe(404);
 	const shared = (await (await shareRoute(new Request("https://x/", { method: "POST" }), env.FILES!, BASE, id)).json()) as { url: string };

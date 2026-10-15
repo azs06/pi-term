@@ -36,7 +36,6 @@ const els = {
 	tokenError: $("token-error"),
 	notify: $("notify"),
 	approvals: $("approvals"),
-	notifyLabel: $("notify-label"),
 };
 
 let state = emptyState();
@@ -392,7 +391,9 @@ async function start() {
 		setTimeout(start, 3000);
 		return;
 	}
-	appsUrl = (await response.json().catch(() => ({}))).appsUrl ?? undefined;
+	const who = await response.json().catch(() => ({}));
+	appsUrl = who.appsUrl ?? undefined;
+	formerUrls = who.formerUrls ?? {};
 	connect();
 }
 
@@ -735,6 +736,20 @@ function markdown(text) {
 /** Where the agent's apps live (from /whoami); their links get a public-link control. */
 let appsUrl;
 
+/** Origins pi-term and its apps host had before → where they are now ("" for this site), from /whoami. */
+let formerUrls = {};
+
+/** A link to a former address, at the current one (relative, for this site); anything else as it was. */
+function atCurrentAddress(href) {
+	try {
+		const url = new URL(href, location.href);
+		const now = formerUrls[url.origin];
+		return now === undefined ? href : `${now}${url.pathname}${url.search}${url.hash}`;
+	} catch {
+		return href;
+	}
+}
+
 /** An app's link (`<appsUrl>/<name>/`, or its public `/p/<name>/`), giving its name. */
 function appName(href) {
 	if (!appsUrl) return undefined;
@@ -762,7 +777,7 @@ function sharedFileId(href) {
 /**
  * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
- * shared get a control to make a public link.
+ * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones.
  */
 function enhance(html) {
 	const template = document.createElement("template");
@@ -770,6 +785,9 @@ function enhance(html) {
 	const images = template.content.querySelectorAll("img[src]");
 	const links = template.content.querySelectorAll("a[href]");
 	if (images.length === 0 && links.length === 0) return html;
+	// Older messages point at pi-term's and the apps host's former addresses; draw them at the current ones.
+	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src")));
+	for (const link of links) link.setAttribute("href", atCurrentAddress(link.getAttribute("href")));
 	for (const img of images) {
 		const src = img.getAttribute("src");
 		const local =
@@ -1012,7 +1030,7 @@ const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1
 const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
 
 /**
- * Under a message: its reactions, and under a reply a button to add one (shown on hover, or once the reply is tapped).
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover; a touch screen taps the reply).
  * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
  */
 function reactionRow(item) {
@@ -1149,11 +1167,14 @@ for (const type of ["pointerup", "pointercancel"]) {
 	});
 }
 
-// On a phone, which has no hover, tapping a reply shows its react button.
+// On a touch screen, which has no hover to show the react button, a tap on a reply opens its menu. A tap on a link, a
+// control, a code block or media keeps its own meaning, and one that ends a text selection leaves the selection be.
+const noHover = matchMedia("(hover: none)");
 els.log.addEventListener("click", (event) => {
-	const li = event.target.closest?.(".item.assistant");
-	for (const shown of els.log.querySelectorAll(".item[data-picked]")) if (shown !== li) delete shown.dataset.picked;
-	if (li) li.dataset.picked = "true";
+	if (!noHover.matches || event.target.closest?.("a, button, summary, input, textarea, pre, img, video, audio")) return;
+	const found = menuItem(event.target);
+	if (found?.item.kind !== "assistant" || getSelection()?.toString()) return;
+	openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
 });
 
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
@@ -1261,7 +1282,8 @@ function approvalCard(approval) {
 	const card = document.createElement("article");
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : `Approve? ${approval.what}`);
+	const schedule = approval.kind === "schedule";
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : schedule ? approval.what : `Approve? ${approval.what}`);
 	const body = [];
 	if (ci) {
 		// The risk and how long the answer lasts stay in view; only the inventory folds away.
@@ -1284,13 +1306,13 @@ function approvalCard(approval) {
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
 	} else {
-		body.push(el("pre", "approval-detail", approval.detail));
+		// A schedule card is its title and buttons only.
+		if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
 		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
-	const schedule = approval.kind === "schedule";
-	const deny = el("button", "ghost", push ? "No" : schedule ? "Dismiss" : "Deny");
+	const deny = el("button", "ghost", push ? "No" : "Deny");
 	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
 	const always = push ? el("button", "ghost", "Always") : undefined;
 	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
@@ -1315,7 +1337,7 @@ function approvalCard(approval) {
 	const decide = (yes, forGood = false) => async () => {
 		for (const button of buttons) button.disabled = true;
 		if (schedule) {
-			// Approve says what the user would type, so the agent hears it too; Dismiss just drops the proposal.
+			// Approve says what the user would type, so the agent hears it too; Deny just drops the proposal.
 			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
 			else {
 				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.
@@ -1415,6 +1437,9 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
+	dialog: $("memory"),
+	open: $("memory-open"),
+	close: $("memory-close"),
 	stats: $("memory-stats"),
 	compact: $("memory-compact"),
 	filter: $("memory-filter"),
@@ -1537,6 +1562,14 @@ function memoryRow(line) {
 	return li;
 }
 
+/** Memory is a page of its own, opened from the sidebar's dock. */
+function openMemory() {
+	memoryUi.dialog.showModal();
+	void loadMemory();
+}
+memoryUi.open.addEventListener("click", () => goTo("#memory"));
+memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
+memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 /** Both compact buttons, the Memory panel's and the composer's beside the context meter, run this. */
 async function compactMemory(button) {
@@ -1547,7 +1580,7 @@ async function compactMemory(button) {
 		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
 		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
-		if (settingsUi.dialog.open) await loadMemory();
+		if (memoryUi.dialog.open) await loadMemory();
 	} catch (error) {
 		toast("error", `Could not compact memory: ${error.message ?? error}`);
 	} finally {
@@ -1557,10 +1590,12 @@ async function compactMemory(button) {
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
 els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
-/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+/* ---------- The theme (the header's toggle), and Settings: the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+const THEMES = ["system", "light", "dark"];
+const themeToggle = $("theme-toggle");
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
 const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
@@ -1570,30 +1605,33 @@ function applyTheme(theme) {
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
 		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
 	}
+	const label = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
+	themeToggle.dataset.themeChoice = theme;
+	themeToggle.setAttribute("aria-label", label);
+	themeToggle.title = label;
 }
 
 function readTheme() {
 	try {
-		return localStorage.getItem(THEME_KEY) ?? "system";
+		const theme = localStorage.getItem(THEME_KEY);
+		return THEMES.includes(theme) ? theme : "system";
 	} catch {
 		return "system";
 	}
 }
 
 function openSettings() {
-	const theme = readTheme();
-	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
-	void loadMemory();
 	void loadGrants();
 }
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
-settingsUi.theme.addEventListener("change", (event) => {
-	const theme = event.target.value;
+// Each press moves to the next of System, Light, Dark.
+themeToggle.addEventListener("click", () => {
+	const theme = THEMES[(THEMES.indexOf(themeToggle.dataset.themeChoice) + 1) % THEMES.length];
 	try {
 		if (theme === "system") localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
@@ -2318,7 +2356,7 @@ function renderBell(on) {
 	const denied = Notification.permission === "denied";
 	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
 	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
-	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
+	els.notify.setAttribute("aria-label", on && !denied ? "Alerts on" : "Alerts");
 }
 
 let toastTimer;
@@ -2457,11 +2495,11 @@ async function refreshToday() {
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a tab (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
+ * #files and #today name a tab (the chat has none); #settings, #memory and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
-const pages = { settings: settingsUi.dialog, diff: diffDialog };
+const pages = { settings: settingsUi.dialog, memory: memoryUi.dialog, diff: diffDialog };
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
 
@@ -2483,6 +2521,7 @@ function route() {
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
+	if (name === "memory" && !memoryUi.dialog.open) openMemory();
 	const repo = params.get("repo");
 	const path = params.get("path");
 	if (name === "diff" && repo && path && (diffShown?.repo !== repo || diffShown?.path !== path || !diffDialog.open)) showDiff(repo, path);
