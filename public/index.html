@@ -32,7 +32,7 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, projects, apps, Memory and Settings">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, projects, artifacts, Memory and Settings">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<span class="title">PiTerm</span>
@@ -81,7 +81,7 @@
 			<section id="background" class="sidebar-section runs" aria-label="Running in the background" hidden></section>
 			<section id="git" class="sidebar-section git" aria-label="Projects" hidden></section>
 			<p id="git-empty" class="sidebar-empty">Projects the agent works in show up here: their branch, changes, and the agent's pull requests.</p>
-			<section id="apps" class="sidebar-section apps" aria-label="Apps" hidden></section>
+			<section id="apps" class="sidebar-section apps" aria-label="Artifacts" hidden></section>
 		</div>
 		<nav class="sidebar-dock" aria-label="Panels">
 			<button type="button" id="memory-open" class="dock-button">
@@ -266,6 +266,18 @@
 			<input id="memory-filter" class="sheet-filter" type="search" placeholder="Filter what the agent remembers" />
 			<ol id="memory-lines" class="memory-lines"></ol>
 		</section>
+	</dialog>
+
+	<dialog id="artifacts" class="sheet page" aria-labelledby="artifacts-title">
+		<header class="panel-head">
+			<h2 id="artifacts-title">Artifacts</h2>
+			<button type="button" id="artifacts-close" class="icon-button" aria-label="Close" title="Close">
+				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+			</button>
+		</header>
+		<div id="artifacts-filter" class="artifact-filter" role="group" aria-label="Show"></div>
+		<p id="artifacts-empty" class="sheet-note" hidden>Apps the agent builds and files it shares show up here.</p>
+		<ul id="artifacts-grid" class="artifact-grid"></ul>
 	</dialog>
 
 	<script type="module" src="/app/app.js"></script>

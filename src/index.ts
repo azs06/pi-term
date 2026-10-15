@@ -4,6 +4,7 @@ import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
+import { galleryRoute } from "./gallery.ts";
 import type { CiRepository } from "./approvals/approvals.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
@@ -184,7 +185,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/");
 		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
 
 		const identity = await authorizeClient(request, env);
@@ -203,6 +204,10 @@ export default {
 		if (url.pathname.startsWith("/share/")) {
 			if (env.FILES === undefined) return Response.json({ error: "file sharing is not configured" }, { status: 404 });
 			return shareRoute(request, env.FILES, env.PUBLIC_URL ?? url.origin, url.pathname.slice("/share/".length));
+		}
+		if (url.pathname === "/gallery") {
+			if (env.FILES === undefined) return Response.json({ items: [] });
+			return galleryRoute(request, env.FILES, env.APPS_URL, env.PUBLIC_URL ?? url.origin);
 		}
 		if (url.pathname === "/apps" || url.pathname.startsWith("/apps/")) {
 			if (env.FILES === undefined || !env.APPS_URL) return Response.json({ error: "apps are not set up" }, { status: 404 });
