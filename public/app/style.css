@@ -821,7 +821,7 @@ a.side-row:hover {
 .reactions button.reaction:hover {
 	border-color: var(--muted);
 }
-/* The add button stays out of the way: on hover with a mouse, or on the reply last tapped on a phone. */
+/* The add button stays out of the way: shown on hover with a mouse, or focused from the keyboard. */
 .reactions .react-add {
 	display: inline-grid;
 	place-items: center;
@@ -839,11 +839,6 @@ a.side-row:hover {
 .reactions .react-add:focus-visible,
 .item:hover .react-add {
 	opacity: 1;
-}
-@media (hover: none) {
-	.item[data-picked] .react-add {
-		opacity: 1;
-	}
 }
 
 .message-menu {
