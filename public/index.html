@@ -34,14 +34,15 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Background, projects, artifacts, Memory and Settings">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Devices, background, projects, artifacts, Memory and Settings">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<span class="title">PiTerm</span>
 		</div>
 		<div class="bar-end">
-			<span id="mac" class="chip" data-state="unknown" title="Your Mac runs the agent's tools">
-				<span class="dot" aria-hidden="true"></span><span id="mac-label">Mac</span>
+			<!-- Only while this page is off the line: the machines themselves are under Devices in the sidebar. -->
+			<span id="connection" class="chip" role="status">
+				<span class="dot" aria-hidden="true"></span><span id="connection-label">Connecting</span>
 			</span>
 			<label class="model" id="model-wrap" hidden>
 				<span class="visually-hidden">Model</span>
@@ -80,6 +81,7 @@
 			</button>
 		</div>
 		<div class="sidebar-scroll">
+			<section id="devices" class="sidebar-section devices" aria-label="Devices"></section>
 			<section id="background" class="sidebar-section runs" aria-label="Running in the background" hidden></section>
 			<section id="git" class="sidebar-section git" aria-label="Projects" hidden></section>
 			<p id="git-empty" class="sidebar-empty">Projects the agent works in show up here: their branch, changes, and the agent's pull requests.</p>
