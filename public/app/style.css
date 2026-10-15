@@ -1436,7 +1436,7 @@ textarea::placeholder {
 .actions-gap {
 	flex: 1;
 }
-/* Send and Stop: filled, with softened corners. */
+/* Queue, Stop and Send: one size, one corner, one stroke; only their colors differ. */
 .round {
 	display: inline-grid;
 	place-items: center;
@@ -1452,12 +1452,6 @@ textarea::placeholder {
 #stop {
 	color: var(--danger);
 	border-color: var(--danger);
-}
-.pill {
-	font: var(--type-control);
-	min-height: 36px;
-	padding: 0 14px;
-	border-radius: var(--radius);
 }
 /* While recording, the microphone shows the time beside it. */
 #voice {
