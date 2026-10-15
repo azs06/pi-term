@@ -101,7 +101,10 @@ async function message(response: Response): Promise<string> {
  * `comments`: whether github_comment is offered. Only with approvals on: a comment is published as the App, and text the
  * agent read (a PR's description, an issue) could otherwise have it post anything without the user seeing it first.
  */
-export function githubExtension(github: () => GitHubApp | undefined, options: { comments: boolean } = { comments: false }) {
+export function githubExtension(
+	github: () => GitHubApp | undefined,
+	options: { comments: boolean; onOpened?: (pr: { repo: string; number: number; title: string; url: string; head: string }) => void } = { comments: false },
+) {
 	const pullRequest = defineTool({
 		name: "github_pr",
 		description: "Open a pull request on GitHub for a pi/ branch you pushed. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
@@ -126,13 +129,15 @@ export function githubExtension(github: () => GitHubApp | undefined, options: { 
 				signal: context.abortSignal,
 			});
 			if (created.ok) {
-				const pr = (await created.json()) as { html_url: string; number: number };
+				const pr = (await created.json()) as { html_url: string; number: number; title?: string };
+				options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head });
 				return { content: [{ type: "text", text: `Opened pull request #${pr.number}: ${pr.html_url}` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			const why = await message(created);
 			if (created.status === 422 && /already exists/i.test(why)) {
 				const open = await app.api(`/repos/${args.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${args.head}`)}`, { signal: context.abortSignal });
-				const [pr] = open.ok ? ((await open.json()) as { html_url: string; number: number }[]) : [];
+				const [pr] = open.ok ? ((await open.json()) as { html_url: string; number: number; title?: string }[]) : [];
+				if (pr !== undefined) options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head });
 				if (pr !== undefined) return { content: [{ type: "text", text: `A pull request is already open for ${args.head}: #${pr.number} ${pr.html_url}. Pushing to the branch updates it.` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			return error(`GitHub refused the pull request: ${why}`);

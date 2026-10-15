@@ -50,6 +50,7 @@ describe("which deliveries become cards", () => {
 			text: "CI failed on pi/fix-tests in me/app (PR #4). Commit: Fix the parser",
 			url: "https://github.com/me/app/actions/runs/1",
 			ci: { key: "me/app|pi/fix-tests|workflow:11", failed: true },
+			pr: { number: 4 },
 		});
 	});
 
@@ -78,19 +79,23 @@ describe("which deliveries become cards", () => {
 			title: "Review on PR #4: me requested changes",
 			text: 'me requested changes on #4 "Fix the parser" (pi/fix-tests in me/app). They wrote: "Please rename this function."',
 			url: "https://github.com/me/app/pull/4#pullrequestreview-9",
+			review: "changes_requested",
+			pr: { number: 4, title: "Fix the parser", url: "https://github.com/me/app/pull/4" },
 		});
 		expect(describeDelivery("pull_request_review", review("approved"))?.title).toBe("Review on PR #4: me approved");
 		expect(describeDelivery("pull_request_review", review("pending"))).toBeUndefined();
 		expect(describeDelivery("pull_request_review", review("approved", "Bot"))).toBeUndefined();
 	});
 
-	it("reports a merged or closed agent PR, and nothing else about pull requests", () => {
+	it("reports a merged or closed agent PR, notes a new push, and nothing else about pull requests", () => {
 		const pr = (action: string, merged: boolean, ref = "pi/fix-tests") => ({
 			action,
 			repository,
 			pull_request: { number: 4, title: "Fix", merged, head: { ref }, html_url: "https://github.com/me/app/pull/4" },
 		});
-		expect(describeDelivery("pull_request", pr("closed", true))).toMatchObject({ title: "PR #4 merged", closed: true });
+		expect(describeDelivery("pull_request", pr("closed", true))).toMatchObject({ title: "PR #4 merged", closed: true, merged: true, pr: { number: 4, title: "Fix" } });
+		// New commits only reset the PR's checks in the sidebar.
+		expect(describeDelivery("pull_request", pr("synchronize", false))).toMatchObject({ pushed: true, pr: { number: 4 } });
 		expect(describeDelivery("pull_request", pr("closed", false))).toMatchObject({ title: "PR #4 closed", text: '#4 "Fix" (pi/fix-tests in me/app) was closed without merging.' });
 		expect(describeDelivery("pull_request", pr("opened", false))).toBeUndefined();
 		expect(describeDelivery("pull_request", pr("closed", true, "feature"))).toBeUndefined();

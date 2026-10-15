@@ -430,8 +430,9 @@ function connect() {
 		}
 		state = reduce(state, message);
 		scheduleRender();
-		// The agent may have changed its repos: after a run, a file write, or a command.
-		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)))) {
+		// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a
+		// GitHub card: CI, a review, a merge).
+		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event"))) {
 			refreshGitSoon();
 		}
 		// A machine came online or went away: its repos appear or go.
@@ -1836,10 +1837,10 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 });
 signInReturn();
 
-/* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
+/* ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar ---------- */
 
 /** Tools whose end may have changed a repo. */
-const GIT_TOOLS = new Set(["bash", "write", "edit"]);
+const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
 const gitBar = document.getElementById("git");
 const gitEmpty = document.getElementById("git-empty");
 let gitTimer;
@@ -1872,42 +1873,25 @@ async function refreshGit() {
 /** The repos last listed, for the diff view's file list. */
 let lastGit;
 
-function renderGit({ machine, repos }) {
+function renderGit({ machine, repos = [], github = [] }) {
 	lastGit = { machine, repos };
 	if (diffDialog.open) renderDiffFiles();
-	gitBar.hidden = !repos?.length;
+	gitBar.hidden = !repos.length && !github.length;
 	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
+	const where = machine === "cloud" ? "cloud" : "Mac";
 	gitBar.replaceChildren(
-		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Repos" }),
+		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
 		...repos.map((repo) => {
-			const details = document.createElement("details");
-			details.className = "git-repo";
-			details.open = gitOpen.has(repo.path);
-			details.addEventListener("toggle", () => (details.open ? gitOpen.add(repo.path) : gitOpen.delete(repo.path)));
-			const summary = document.createElement("summary");
-			summary.title = `${repo.path} on ${machine}`;
-			const span = (className, text) => {
-				const el = document.createElement("span");
-				el.className = className;
-				el.textContent = text;
-				return el;
-			};
 			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 			const count = repo.changes.length + (repo.more ? "+" : "");
-			// Name, a rule out to the state at the far edge (Amp's sidebar rows).
-			const icon = document.createElement("span");
-			icon.className = "git-icon";
-			icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>`;
-			summary.append(
-				icon,
-				span("git-name", repo.path.split("/").at(-1)),
-				span("git-leader", ""),
-				span("git-branch", repo.branch ?? "detached"),
-				...(sync ? [span("git-sync", sync)] : []),
-				span(repo.changes.length ? "git-dirty" : "git-clean", repo.changes.length ? `${count} changed` : "clean"),
-			);
-			details.append(summary);
+			const state = repo.changes.length ? ["git-dirty", `${count} changed`] : openCount(repo.prs) ? ["git-clean", openCount(repo.prs)] : ["git-clean", "clean"];
+			const details = projectRow(repo.path, repo.path.split("/").at(-1), where, state, `${repo.path} on ${machine}`);
+			const branch = Object.assign(document.createElement("p"), { className: "project-branch" });
+			branch.append(Object.assign(document.createElement("span"), { className: "git-branch", textContent: repo.branch ?? "detached" }));
+			if (sync) branch.append(` ${sync}`);
+			if (repo.changes.length) branch.append(` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}`);
+			details.append(branch);
 			if (repo.changes.length) {
 				// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
 				let files = gitTrees.get(repo.path);
@@ -1919,6 +1903,13 @@ function renderGit({ machine, repos }) {
 				details.append(files.mount);
 				if (repo.more) details.append(Object.assign(document.createElement("p"), { className: "git-more", textContent: "… more not shown" }));
 			}
+			if (repo.github) details.append(...pullRequestList(repo.github, repo.prs ?? []));
+			return details;
+		}),
+		// Repos with the agent's PRs that no machine here has a clone of.
+		...github.map((project) => {
+			const details = projectRow(`github:${project.repo}`, project.repo.split("/").at(-1), "GitHub", ["git-clean", openCount(project.prs) || "no open PRs"], project.repo);
+			details.append(...pullRequestList(project.repo, project.prs));
 			return details;
 		}),
 	);
@@ -1927,6 +1918,76 @@ function renderGit({ machine, repos }) {
 		files.cleanUp();
 		gitTrees.delete(path);
 	}
+}
+
+/** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
+function projectRow(key, name, where, [stateClass, stateText], title) {
+	const details = document.createElement("details");
+	details.className = "git-repo";
+	details.open = gitOpen.has(key);
+	details.addEventListener("toggle", () => (details.open ? gitOpen.add(key) : gitOpen.delete(key)));
+	const summary = document.createElement("summary");
+	summary.title = title;
+	const span = (className, text) => Object.assign(document.createElement("span"), { className, textContent: text });
+	const icon = document.createElement("span");
+	icon.className = "git-icon";
+	icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>`;
+	summary.append(icon, span("git-name", name), span("project-where", where), span("git-leader", ""), span(stateClass, stateText));
+	details.append(summary);
+	return details;
+}
+
+function openCount(prs = []) {
+	const open = prs.filter((pr) => pr.state === "open").length;
+	return open ? `${open} open PR${open === 1 ? "" : "s"}` : "";
+}
+
+/** Pull requests shown under a project: the open ones first, then the latest merged or closed. */
+const PRS_SHOWN = 5;
+const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L11 8";
+const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
+
+/** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
+function prStatus(pr) {
+	if (pr.state === "merged") return ["merged", `merged ${ago(pr.updatedAt)}`];
+	if (pr.state === "closed") return ["done", "closed"];
+	if (pr.failing.length) return ["failed", "checks failed"];
+	if (pr.review === "changes_requested") return ["waiting", "changes requested"];
+	if (pr.review === "approved") return ["ready", pr.passed ? "approved, checks passed" : "approved"];
+	if (pr.passed) return ["ready", "checks passed"];
+	return ["done", "open"];
+}
+
+function ago(at) {
+	const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
+	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
+}
+
+function pullRequestList(repo, prs) {
+	const all = `https://github.com/${repo}/pulls`;
+	if (!prs.length) return [Object.assign(document.createElement("p"), { className: "project-note", textContent: "No pull requests from the agent yet." })];
+	// The server lists them newest first.
+	const shown = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")].slice(0, PRS_SHOWN);
+	const list = document.createElement("ul");
+	list.className = "pr-list";
+	list.setAttribute("aria-label", `Pull requests in ${repo}`);
+	for (const pr of shown) {
+		const [tone, text] = prStatus(pr);
+		const item = document.createElement("li");
+		const link = Object.assign(document.createElement("a"), { className: `pr-row pr-${tone}`, href: pr.url, target: "_blank", rel: "noopener noreferrer" });
+		const icon = `<svg class="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="5" r="1.75" /><circle cx="6" cy="15" r="1.75" /><circle cx="14" cy="${pr.state === "merged" ? 10 : 15}" r="1.75" /><path d="${pr.state === "merged" ? PR_MERGED_ICON : PR_OPEN_ICON}" /></svg>`;
+		link.innerHTML = icon;
+		const body = Object.assign(document.createElement("span"), { className: "pr-text" });
+		const meta = Object.assign(document.createElement("span"), { className: "pr-meta" });
+		meta.append(Object.assign(document.createElement("span"), { className: "pr-number", textContent: `#${pr.number}` }), " · ", Object.assign(document.createElement("span"), { className: "pr-state", textContent: text }));
+		body.append(Object.assign(document.createElement("span"), { className: "pr-title", textContent: pr.title }), meta);
+		link.append(body);
+		link.title = `${pr.title} (#${pr.number}, ${text}): opens on GitHub`;
+		item.append(link);
+		list.append(item);
+	}
+	const more = Object.assign(document.createElement("a"), { className: "project-more", href: all, target: "_blank", rel: "noopener noreferrer", textContent: "All on GitHub" });
+	return [list, more];
 }
 
 /* Changed files as a tree (@pierre/trees): in the repos above, and down the diff view's left. */

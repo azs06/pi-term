@@ -400,10 +400,15 @@ describe("GitHub tools", () => {
 		expect(isError).toBe(false);
 		expect(text).toContain("https://github.com/me/repo/pull/12");
 		expect(github.pulls.at(-1)).toMatchObject({ head: "pi/fix", base: "trunk" });
+		// The sidebar lists it under its repo, which no machine has: a GitHub project.
+		const git = (await (await env.AGENT.get(env.AGENT.idFromName("gh-pr")).fetch("https://agent/git")).json()) as { github: unknown[] };
+		expect(git.github).toMatchObject([{ repo: "me/repo", prs: [{ number: 12, head: "pi/fix", state: "open", url: "https://github.com/me/repo/pull/12" }] }]);
 	});
 
 	it("returns the open pull request when one exists, and refuses other branches", async () => {
 		expect((await toolResult("github_pr", { repo: "me/repo", head: "pi/again", title: "Again" }, "gh-pr-again")).text).toContain("#9 https://github.com/me/repo/pull/9");
+		const git = (await (await env.AGENT.get(env.AGENT.idFromName("gh-pr-again")).fetch("https://agent/git")).json()) as { github: unknown[] };
+		expect(git.github).toMatchObject([{ repo: "me/repo", prs: [{ number: 9, head: "pi/again" }] }]);
 		const main = await toolResult("github_pr", { repo: "me/repo", head: "main", title: "No" }, "gh-pr-main");
 		expect(main.isError).toBe(true);
 		expect(main.text).toContain("pi/<topic>");

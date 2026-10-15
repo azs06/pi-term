@@ -3,7 +3,8 @@
  * in through Access, so every delivery must carry an HMAC signature made with the webhook secret. Only news about the
  * agent's own work gets through: CI that failed (or passes again) on a `pi/` branch, a review on its pull request, and
  * the pull request being merged or closed. Each becomes a card in the chat; nothing starts a turn, so the user decides
- * what happens next. Names and quoted text in a card come from GitHub, not the user.
+ * what happens next. New commits on the pull request only update the sidebar's list of the agent's PRs (prs.ts).
+ * Names and quoted text in a card come from GitHub, not the user.
  */
 
 /** The entry kind of a GitHub card in the main chat; memory reads it as a notice (src/memory/log.ts). */
@@ -21,6 +22,14 @@ export type GitHubNotice = {
 	readonly ci?: { readonly key: string; readonly failed: boolean };
 	/** The branch's pull request was merged or closed: its CI history can go. */
 	readonly closed?: boolean;
+	/** The pull request this is about, when the delivery names it: for the sidebar's list of the agent's PRs. */
+	readonly pr?: { readonly number: number; readonly title?: string; readonly url?: string };
+	/** With `closed`: merged rather than closed. */
+	readonly merged?: boolean;
+	/** A review's verdict. */
+	readonly review?: "approved" | "changes_requested" | "commented";
+	/** New commits on the branch: earlier CI results no longer apply. Not news: no card. */
+	readonly pushed?: boolean;
 };
 
 /** GitHub caps deliveries at 25 MB; the events read here are tens of KB. */
@@ -64,9 +73,10 @@ function outcome(conclusion: unknown): boolean | undefined {
 function ciNotice(repo: string, branch: string, key: string, failed: boolean, name: string, url: string, pr: unknown, commit: string): GitHubNotice {
 	const number = object(pr).number;
 	const where = `${branch} in ${repo}${typeof number === "number" ? ` (PR #${number})` : ""}`;
+	const about = typeof number === "number" ? { pr: { number } } : {};
 	return failed
-		? { repo, branch, title: `CI failed: ${name}`, text: `${name} failed on ${where}.${commit ? ` Commit: ${commit}` : ""}`, url, ci: { key, failed } }
-		: { repo, branch, title: `CI passes again: ${name}`, text: `${name} passes again on ${where}.`, url, ci: { key, failed } };
+		? { repo, branch, title: `CI failed: ${name}`, text: `${name} failed on ${where}.${commit ? ` Commit: ${commit}` : ""}`, url, ci: { key, failed }, ...about }
+		: { repo, branch, title: `CI passes again: ${name}`, text: `${name} passes again on ${where}.`, url, ci: { key, failed }, ...about };
 }
 
 /** The notice for one delivery, or undefined when it isn't news about the agent's own work. */
@@ -103,6 +113,11 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 	const branch = string(object(pr.head).ref);
 	if (!AGENT_BRANCH.test(branch)) return undefined;
 	const about = `#${pr.number} "${line(pr.title, 100)}" (${branch} in ${repo})`;
+	const which = typeof pr.number === "number" ? { pr: { number: pr.number, title: line(pr.title, 200), url: githubUrl(pr.html_url) } } : {};
+
+	if (event === "pull_request" && body.action === "synchronize") {
+		return { repo, branch, title: "", text: "", url: githubUrl(pr.html_url), pushed: true, ...which };
+	}
 
 	if (event === "pull_request_review" && body.action === "submitted") {
 		const review = object(body.review);
@@ -117,6 +132,8 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 			title: `Review on PR #${pr.number}: ${who} ${verb.replace(/ on$/, "")}`,
 			text: `${who} ${verb} ${about}.${said ? ` They wrote: "${said}"` : ""}`,
 			url: githubUrl(review.html_url) || githubUrl(pr.html_url),
+			review: string(review.state) as "approved" | "changes_requested" | "commented",
+			...which,
 		};
 	}
 
@@ -129,6 +146,8 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 			text: merged ? `${about} was merged.` : `${about} was closed without merging.`,
 			url: githubUrl(pr.html_url),
 			closed: true,
+			merged,
+			...which,
 		};
 	}
 	return undefined;
