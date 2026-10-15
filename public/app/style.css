@@ -1210,6 +1210,8 @@ a.side-row:hover {
 /* The composer's + menu: the message menu's look, rows a thumb can hit, opening upward from the + button. */
 .add-menu {
 	width: 248px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	box-shadow: 0 -8px 28px rgb(0 0 0 / 0.22);
 }
 .add-menu .menu-row {

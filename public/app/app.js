@@ -555,6 +555,8 @@ els.addMenu.addEventListener("beforetoggle", (event) => {
 	els.addMenu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 256))}px`;
 	els.addMenu.style.top = "auto";
 	els.addMenu.style.bottom = `${innerHeight - at.top + 8}px`;
+	// A short screen (landscape, keyboard up) may not fit every row above the button; the menu scrolls instead.
+	els.addMenu.style.maxHeight = `${Math.max(120, at.top - 16)}px`;
 });
 els.addMenu.addEventListener("toggle", (event) => {
 	const open = event.newState === "open";
