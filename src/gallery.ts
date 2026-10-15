@@ -1,7 +1,7 @@
 import { listApps, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
 
 /**
- * What the agent made, for the app's Artifacts (the sidebar's list and its page): the hosted apps (src/apps/) and the
+ * What the agent made, for the app's Artifacts (the sidebar's count and the page): the hosted apps (src/apps/) and the
  * files it shared (src/files/), newest first, each with its private link and, if the user made one, its public link.
  * Named apart from src/artifacts/, which is Cloudflare Artifacts, where the notes repo lives.
  */

@@ -2,7 +2,7 @@ import { APP_NAME, currentApp, listApps, makeAppPrivate, makeAppPublic, PUBLIC_P
 
 /**
  * The user's control over an app's public link (pi-term's Worker, behind sign-in; the agent has no way to call it):
- * GET `/apps` lists every app, newest first (the sidebar's Artifacts read `/gallery`, src/gallery.ts); GET `/apps/<name>` reports one; POST
+ * GET `/apps` lists every app, newest first (the app's Artifacts page reads `/gallery`, src/gallery.ts); GET `/apps/<name>` reports one; POST
  * `/apps/<name>/public` makes the current version public (or moves the public link to it); DELETE takes it down.
  */
 export async function appsRoute(request: Request, bucket: R2Bucket, appsUrl: string, path: string): Promise<Response> {
