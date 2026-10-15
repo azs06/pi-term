@@ -2884,3 +2884,54 @@ a.side-row > * {
 .connector-form button[type="submit"] {
 	justify-self: start;
 }
+
+/* A shared file, shown in the app: the whole screen under the title bar, the file fitted inside it (only while open: a
+   closed dialog must stay display: none). */
+.sheet.viewer[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	overflow: hidden;
+}
+.sheet.viewer > .viewer-body {
+	max-width: none;
+	width: 100%;
+	min-height: 0;
+	display: grid;
+	place-items: center;
+}
+.viewer-actions {
+	display: flex;
+	gap: 4px;
+}
+#viewer-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.viewer-body img,
+.viewer-body video {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
+}
+.sheet.viewer > .viewer-body[data-kind="text"] {
+	place-items: stretch;
+}
+.viewer-text {
+	margin: 0;
+	padding: 12px var(--gutter) calc(16px + env(safe-area-inset-bottom));
+	overflow: auto;
+	font: var(--type-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.viewer-body audio {
+	width: min(480px, 100%);
+}
+.viewer-body iframe {
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #fff;
+}
