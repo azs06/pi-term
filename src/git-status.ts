@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { githubRepo } from "./github/prs.ts";
 import type { RemoteExecutionEnv } from "./runner/remote-env.ts";
 
 /**
@@ -12,6 +13,8 @@ export type RepoChange = { readonly code: string; readonly path: string };
 export type RepoStatus = {
 	/** The repo's top folder, as the agent would write it (`~/…` under the home folder). */
 	readonly path: string;
+	/** "owner/name" when its origin is on GitHub: the agent's PRs are matched to it. */
+	readonly github?: string;
 	readonly branch?: string;
 	readonly upstream?: string;
 	readonly ahead: number;
@@ -34,6 +37,7 @@ function code(xy: string): string {
 export function parseStatus(text: string, path: string): RepoStatus {
 	let branch: string | undefined;
 	let upstream: string | undefined;
+	let github: string | undefined;
 	let ahead = 0;
 	let behind = 0;
 	const changes: RepoChange[] = [];
@@ -43,7 +47,8 @@ export function parseStatus(text: string, path: string): RepoStatus {
 		else more = true;
 	};
 	for (const line of text.split("\n")) {
-		if (line.startsWith("# branch.head ")) branch = line.slice("# branch.head ".length);
+		if (line.startsWith("# origin ")) github = githubRepo(line.slice("# origin ".length));
+		else if (line.startsWith("# branch.head ")) branch = line.slice("# branch.head ".length);
 		else if (line.startsWith("# branch.upstream ")) upstream = line.slice("# branch.upstream ".length);
 		else if (line.startsWith("# branch.ab ")) {
 			const [, a, b] = /^# branch\.ab \+(\d+) -(\d+)/.exec(line) ?? [];
@@ -54,7 +59,7 @@ export function parseStatus(text: string, path: string): RepoStatus {
 		else if (line.startsWith("u ")) add({ code: `U${code(line.slice(2, 4))}`.slice(0, 3), path: line.split(" ").slice(10).join(" ") });
 		else if (line.startsWith("? ")) add({ code: "?", path: line.slice(2) });
 	}
-	return { path, branch: branch === "(detached)" ? undefined : branch, upstream, ahead, behind, changes, more };
+	return { path, ...(github === undefined ? {} : { github }), branch: branch === "(detached)" ? undefined : branch, upstream, ahead, behind, changes, more };
 }
 
 /**
@@ -72,7 +77,7 @@ export async function repoStatuses(
 	const repos: RepoStatus[] = [];
 	for (const folder of folders.slice(0, 32)) {
 		let output = "";
-		const command = `top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
+		const command = `top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && echo "# origin $(git config --get remote.origin.url)" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
 		const result = await env.exec(
 			command,
 			{

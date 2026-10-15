@@ -4,6 +4,7 @@ import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { MAX_CHANGES, parseStatus } from "../src/git-status.ts";
+import type { GitHubNotice } from "../src/github/webhook.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
 
@@ -19,6 +20,7 @@ beforeEach(() => {
 
 const STATUS = [
 	"# toplevel /Users/test/code/pi-term",
+	"# origin git@github.com:azs06/pi-term.git",
 	"# branch.oid 2837d5f0000000000000000000000000000000000",
 	"# branch.head main",
 	"# branch.upstream origin/main",
@@ -34,6 +36,7 @@ const STATUS = [
 it("parses branch, ahead/behind, and each kind of change", () => {
 	expect(parseStatus(STATUS, "~/code/pi-term")).toEqual({
 		path: "~/code/pi-term",
+		github: "azs06/pi-term",
 		branch: "main",
 		upstream: "origin/main",
 		ahead: 2,
@@ -54,7 +57,23 @@ it("parses branch, ahead/behind, and each kind of change", () => {
 
 it("reports the repos in the agent's folders on the connected machine, each once", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("git-bar"));
-	expect(await (await stub.fetch("https://agent/git")).json()).toEqual({ machine: null, repos: [] });
+	expect(await (await stub.fetch("https://agent/git")).json()).toEqual({ machine: null, repos: [], github: [] });
+
+	// The agent's PRs: one in this repo, one in a repo that is on GitHub only. With no machine, both are GitHub projects.
+	const review = (repo: string, number: number): GitHubNotice => ({
+		repo,
+		branch: `pi/${number}`,
+		title: "",
+		text: "",
+		url: "",
+		review: "approved",
+		pr: { number, title: `PR ${number}`, url: `https://github.com/${repo}/pull/${number}` },
+	});
+	const listener = stub as unknown as { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
+	await listener.githubNotice(review("azs06/pi-term", 4), "r4");
+	await listener.githubNotice(review("me/other", 2), "r2");
+	const offline = (await (await stub.fetch("https://agent/git")).json()) as { github: { repo: string }[] };
+	expect(offline.github.map((project) => project.repo).sort()).toEqual(["azs06/pi-term", "me/other"]);
 
 	const socket = await openRunnerSocket(stub, "mac");
 	const commands: string[] = [];
@@ -92,10 +111,17 @@ it("reports the repos in the agent's folders on the connected machine, each once
 	socket.send(JSON.stringify(hello));
 	await waitForRunner(stub, hello.hostname);
 
-	const body = (await (await stub.fetch("https://agent/git")).json()) as { machine: string; repos: { path: string; branch: string; changes: unknown[] }[] };
+	const body = (await (await stub.fetch("https://agent/git")).json()) as {
+		machine: string;
+		repos: { path: string; branch: string; changes: unknown[]; prs: { number: number }[] }[];
+		github: { repo: string; prs: { number: number }[] }[];
+	};
 	expect(body.machine).toBe("git-mac");
 	expect(body.repos).toHaveLength(1);
-	expect(body.repos[0]).toMatchObject({ path: "~/code/pi-term", branch: "main", ahead: 2, behind: 1 });
+	expect(body.repos[0]).toMatchObject({ path: "~/code/pi-term", github: "azs06/pi-term", branch: "main", ahead: 2, behind: 1 });
+	// The repo's PR goes with the repo; the other repo's stays a project of its own.
+	expect(body.repos[0].prs.map((pr) => pr.number)).toEqual([4]);
+	expect(body.github).toMatchObject([{ repo: "me/other", prs: [{ number: 2 }] }]);
 	expect(body.repos[0].changes).toHaveLength(5);
 	expect(commands).toHaveLength(3);
 	expect(commands.every((c) => c.includes("--no-optional-locks"))).toBe(true);

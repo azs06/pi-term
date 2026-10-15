@@ -58,6 +58,7 @@ import type { CiRequest, CiReview } from "./github/git-proxy.ts";
 import { helpersExtension } from "./helpers/extension.ts";
 import { BackgroundHelpers } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
+import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
@@ -504,6 +505,8 @@ export class AgentDO extends DurableObject<Env> {
 	private memory!: Memory;
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
+	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
+	private readonly prs: PullRequests;
 	private push!: Push;
 	private browserTab: BrowserTab | undefined;
 	/** The user's Telegram bot; undefined until its secrets are set. */
@@ -559,6 +562,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
+		this.prs = new PullRequests(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
@@ -666,7 +670,7 @@ export class AgentDO extends DurableObject<Env> {
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
-			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github, { comments: approvals !== undefined });
+			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github, { comments: approvals !== undefined, onOpened: (pr) => this.prs.opened(pr) });
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
@@ -926,10 +930,12 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
 			}
 			if (request.method === "GET" && url.pathname === "/git") {
-				// The repos in the agent's folders on the machine it would use now; neither machine is started for this.
+				// The repos in the agent's folders on the machine it would use now; neither machine is started for this. The
+				// agent's PRs go with the repo they belong to; those in a repo not on the machine are projects of their own.
 				const runnerId = this.browsedRunner();
 				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
-				if (runnerId === undefined || hello === undefined) return Response.json({ machine: null, repos: [] });
+				const prs = this.prs.list();
+				if (runnerId === undefined || hello === undefined) return Response.json({ machine: null, repos: [], github: gitHubProjects(prs, []) });
 				const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
 				// With repo and path: that file's diff, for the git bar's diff view.
 				const repo = url.searchParams.get("repo");
@@ -939,7 +945,8 @@ export class AgentDO extends DurableObject<Env> {
 					return diff === undefined ? Response.json({ error: "can't read that diff" }, { status: 404 }) : Response.json(diff);
 				}
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
-				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos });
+				const withPrs = repos.map((repo) => ({ ...repo, prs: prs.filter((pr) => pr.repo === repo.github) }));
+				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos: withPrs, github: gitHubProjects(prs, repos) });
 			}
 			if (request.method === "GET" && url.pathname === "/github") {
 				// Checks the GitHub App setup: which account it is installed on and how many repos it reaches.
@@ -1066,6 +1073,9 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> {
 		const kv = this.ctx.storage.kv;
+		// The sidebar's PR list learns from every delivery, a first pass and a new push included, before the filter below.
+		this.prs.update(notice);
+		if (notice.pushed || notice.reopened) return;
 		if (notice.ci !== undefined) {
 			const key = `${GITHUB_CI_PREFIX}${notice.ci.key}`;
 			if (notice.ci.failed) kv.put(key, true);
