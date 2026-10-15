@@ -1279,7 +1279,8 @@ function approvalCard(approval) {
 	const card = document.createElement("article");
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : `Approve? ${approval.what}`);
+	const schedule = approval.kind === "schedule";
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : schedule ? approval.what : `Approve? ${approval.what}`);
 	const body = [];
 	if (ci) {
 		// The risk and how long the answer lasts stay in view; only the inventory folds away.
@@ -1302,13 +1303,13 @@ function approvalCard(approval) {
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
 	} else {
-		body.push(el("pre", "approval-detail", approval.detail));
+		// A schedule card is its title and buttons only.
+		if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
 		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
-	const schedule = approval.kind === "schedule";
-	const deny = el("button", "ghost", push ? "No" : schedule ? "Dismiss" : "Deny");
+	const deny = el("button", "ghost", push ? "No" : "Deny");
 	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
 	const always = push ? el("button", "ghost", "Always") : undefined;
 	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
@@ -1333,7 +1334,7 @@ function approvalCard(approval) {
 	const decide = (yes, forGood = false) => async () => {
 		for (const button of buttons) button.disabled = true;
 		if (schedule) {
-			// Approve says what the user would type, so the agent hears it too; Dismiss just drops the proposal.
+			// Approve says what the user would type, so the agent hears it too; Deny just drops the proposal.
 			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
 			else {
 				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.

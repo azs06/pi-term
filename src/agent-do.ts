@@ -66,6 +66,7 @@ import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
+import { describeSchedule } from "./jobs/schedule.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
 import { type Approval, Approvals, type CiRepository, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
@@ -1757,9 +1758,10 @@ export class AgentDO extends DurableObject<Env> {
 		return fail("not found", 404);
 	}
 
-	/** Approvals waiting, plus schedule proposals, which the app shows as cards with an Approve button. */
+	/** Approvals waiting, plus schedule proposals, which the app shows as cards with Approve and Deny buttons. */
 	private pendingWithProposals(pending: readonly unknown[] = this.approvals.pending()): unknown[] {
-		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `schedule ${this.jobs.describe(p.draft)}`, detail: `${p.draft.prompt}\n\nConfirm code: ${p.code}`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
+		// One line and two buttons: the agent's message already says what the job does.
+		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `Schedule "${p.draft.title}", ${describeSchedule(p.draft.schedule)}?`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
 		return [...pending, ...cards];
 	}
 
