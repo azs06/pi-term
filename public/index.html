@@ -20,11 +20,13 @@
 	<link rel="stylesheet" href="/app/style.css" />
 </head>
 <body>
-	<!-- The docked sidebar's remembered state and the chosen theme, set before the first paint so neither flickers. -->
+	<!-- The docked sidebar's remembered state and the chosen theme and style, set before the first paint so none flickers. -->
 	<script>
 		try {
 			const theme = localStorage.getItem("pi-term.theme");
 			if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+			const style = localStorage.getItem("pi-term.style");
+			if (["chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
 		} catch {}
 		try {
 			if (matchMedia("(min-width: 960px)").matches && localStorage.getItem("pi-term.sidebar") !== "closed") document.body.dataset.sidebar = "open";
@@ -217,6 +219,40 @@
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
+		<section aria-labelledby="style-title">
+			<h3 id="style-title" class="settings-head">Style</h3>
+			<div class="setting setting-stack">
+				<span class="setting-text"><small>Colors and fonts, in light and dark; the header's button switches between them</small></span>
+				<fieldset id="style" class="style-picker">
+					<legend class="visually-hidden">Style</legend>
+					<label class="style-option" data-palette="pi-term">
+						<input type="radio" name="style" value="pi-term" checked />
+						<span class="style-preview" aria-hidden="true"><span class="style-bubble"></span><span class="style-line"></span><span class="style-line short"></span><span class="style-dot"></span></span>
+						<span class="style-name">PiTerm</span>
+					</label>
+					<label class="style-option" data-palette="chatgpt">
+						<input type="radio" name="style" value="chatgpt" />
+						<span class="style-preview" aria-hidden="true"><span class="style-bubble"></span><span class="style-line"></span><span class="style-line short"></span><span class="style-dot"></span></span>
+						<span class="style-name">ChatGPT</span>
+					</label>
+					<label class="style-option" data-palette="vercel">
+						<input type="radio" name="style" value="vercel" />
+						<span class="style-preview" aria-hidden="true"><span class="style-bubble"></span><span class="style-line"></span><span class="style-line short"></span><span class="style-dot"></span></span>
+						<span class="style-name">Vercel</span>
+					</label>
+					<label class="style-option" data-palette="claude">
+						<input type="radio" name="style" value="claude" />
+						<span class="style-preview" aria-hidden="true"><span class="style-bubble"></span><span class="style-line"></span><span class="style-line short"></span><span class="style-dot"></span></span>
+						<span class="style-name">Claude</span>
+					</label>
+					<label class="style-option" data-palette="macos">
+						<input type="radio" name="style" value="macos" />
+						<span class="style-preview" aria-hidden="true"><span class="style-bubble"></span><span class="style-line"></span><span class="style-line short"></span><span class="style-dot"></span></span>
+						<span class="style-name">macOS</span>
+					</label>
+				</fieldset>
+			</div>
+		</section>
 		<section id="setting-token" aria-labelledby="browser-title" hidden>
 			<h3 id="browser-title" class="settings-head">This browser</h3>
 			<div class="setting">
