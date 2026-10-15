@@ -26,8 +26,10 @@
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
 	--gutter: 16px;
-	/* The one corner, everywhere: barely there. Only round dots keep 50%. */
-	--radius: 2px;
+	/* Two corners: a small one on controls and rows (buttons, inputs, chips, list rows), a larger one on the surfaces they
+	 * sit on (the composer, cards, bubbles, the sidebar, dialogs). Round dots keep 50%. */
+	--radius: 6px;
+	--radius-lg: 10px;
 	/*
 	 * The type scale: each kind of text has one role, the same on every page. The chat's own reading text (body, 17px)
 	 * stands apart; everything around it takes one of these.
@@ -613,7 +615,7 @@ a.side-row:hover {
 }
 .approval {
 	border: 1px solid var(--live);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	padding: 10px 12px;
 	background: var(--surface);
 	display: grid;
@@ -703,7 +705,7 @@ a.side-row:hover {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 	cursor: pointer;
 	animation: toast-in 0.18s ease-out;
@@ -770,7 +772,7 @@ a.side-row:hover {
 .item.user .body {
 	max-width: min(85%, 560px);
 	padding: 10px 16px;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	background: color-mix(in srgb, var(--mine) 14%, var(--surface));
 	border: 1px solid color-mix(in srgb, var(--mine) 35%, var(--rule));
 	white-space: pre-wrap;
@@ -857,7 +859,7 @@ a.side-row:hover {
 	color: var(--text);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 }
 .menu-emojis {
@@ -921,7 +923,7 @@ a.side-row:hover {
 .body pre {
 	background: var(--surface);
 	padding: 12px;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	overflow-x: auto;
 }
 
@@ -1086,7 +1088,7 @@ a.side-row:hover {
 	overflow-wrap: anywhere;
 	color: var(--muted);
 	background: var(--surface);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	padding: 10px 12px;
 }
 
@@ -1219,7 +1221,7 @@ a.side-row:hover {
 	margin: 4px auto calc(10px + env(safe-area-inset-bottom));
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
@@ -1317,7 +1319,7 @@ a.side-row:hover {
 	width: 72px;
 	height: 72px;
 	object-fit: cover;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	border: 1px solid var(--rule);
 	display: block;
 }
@@ -1518,7 +1520,7 @@ button:disabled {
 	background: var(--bg);
 	color: var(--text);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius) var(--radius) 0 0;
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -1618,7 +1620,7 @@ button:disabled {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 .memory-lines li:hover {
 	border-color: var(--rule);
@@ -1711,7 +1713,7 @@ button.primary.danger {
 /* Token dialog (only before Cloudflare Access is set up) */
 .token {
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	background: var(--surface);
 	color: var(--text);
 	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
@@ -1838,7 +1840,7 @@ button.recording {
 	padding: 12px 14px;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 .today-cards li:not(.today-empty):hover {
 	background: var(--surface);
@@ -1889,7 +1891,7 @@ button.recording {
 	overflow: hidden;
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 	transform: translateX(calc(-100% - 16px));
 	/* Hidden once it has slid away, so its shadow doesn't darken the screen's edge. */
