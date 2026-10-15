@@ -2628,7 +2628,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	text-decoration: none;
 }
 .artifact-card .artifact-text {
-	padding: 8px 40px 10px 10px;
+	padding: 8px 84px 10px 10px;
 }
 .artifact-preview {
 	position: relative;
@@ -2656,10 +2656,15 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	right: 6px;
 	background: var(--surface);
 }
-.artifact-card .artifact-copy {
+/* Delete and copy, side by side at the card's foot. */
+.artifact-card .artifact-actions {
 	position: absolute;
 	right: 2px;
 	bottom: 4px;
+	display: flex;
+}
+.artifact-delete[data-armed] {
+	color: var(--danger);
 }
 a.side-row > * {
 	white-space: nowrap;

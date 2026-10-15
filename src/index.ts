@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { accessConfigured, authorizeClient } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
+import { deleteSharedFile, sharedFileId } from "./files/shares.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
 import { galleryRoute } from "./gallery.ts";
@@ -196,6 +197,12 @@ export default {
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent();
+		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
+		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
+			const id = sharedFileId(url.pathname);
+			if (id === undefined || env.FILES === undefined) return Response.json({ error: "not found" }, { status: 404 });
+			return (await deleteSharedFile(env.FILES, id)) ? Response.json({ deleted: true }) : Response.json({ error: "not found" }, { status: 404 });
+		}
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
 			if (route === undefined || env.FILES === undefined) return new Response("not found", { status: 404 });

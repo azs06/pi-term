@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
 import type { UploadResult } from "../runner/protocol.ts";
+import { type GalleryItem, sharedFiles } from "../gallery.ts";
 
 /**
  * Files the agent shares with the user: uploaded from a machine into R2 (`files/<id>/<name>`), kept until deleted, and
@@ -65,6 +66,20 @@ export function randomId(bytes = 16): string {
 
 export const FILE_ID = /^[A-Za-z0-9_-]{22}$/;
 
+/** Remove a shared file and its public link, if it had one; false when there was no such file. */
+export async function deleteSharedFile(bucket: R2Bucket, id: string): Promise<boolean> {
+	if (!FILE_ID.test(id)) return false;
+	const listed = await bucket.list({ prefix: `files/${id}/` });
+	await bucket.delete([...listed.objects.map((object) => object.key), `public/${id}`]);
+	return listed.objects.length > 0;
+}
+
+/** A shared file's id from the id itself or either of its links (`/files/<id>/…`, `/s/<id>/…`). */
+export function sharedFileId(text: string): string | undefined {
+	const id = text.trim().match(/(?:^|\/(?:files|s)\/)([A-Za-z0-9_-]{22})(?:\/|$)/)?.[1];
+	return id !== undefined && FILE_ID.test(id) ? id : undefined;
+}
+
 /** The file's own name, kept readable but without characters that would confuse a URL or a download. */
 export function fileName(path: string): string {
 	const base = path.split("/").filter(Boolean).at(-1) ?? "file";
@@ -94,6 +109,16 @@ export class FileShares {
 		this.bucket = bucket;
 		this.baseUrl = baseUrl.replace(/\/$/, "");
 		this.agent = agent;
+	}
+
+	/** The shared files, newest first (the Artifacts page's list). */
+	list(): Promise<GalleryItem[]> {
+		return sharedFiles(this.bucket, this.baseUrl);
+	}
+
+	/** Delete a shared file by its id; false when there was none. */
+	remove(id: string): Promise<boolean> {
+		return deleteSharedFile(this.bucket, id);
 	}
 
 	/** Upload a file from the machine; returns its private link. Throws with a message for the agent. */
