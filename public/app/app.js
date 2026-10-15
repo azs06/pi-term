@@ -1316,7 +1316,13 @@ function approvalCard(approval) {
 		if (schedule) {
 			// Approve says what the user would type, so the agent hears it too; Dismiss just drops the proposal.
 			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
-			else await api(`/jobs/proposals/${encodeURIComponent(approval.code)}`, { method: "DELETE" }).catch(() => gone());
+			else {
+				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.
+				await api(`/jobs/proposals/${encodeURIComponent(approval.code)}`, { method: "DELETE" }).catch((error) => {
+					if (error.status === 404) gone();
+					else for (const button of buttons) button.disabled = false;
+				});
+			}
 			return;
 		}
 		const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
@@ -2325,7 +2331,7 @@ const today = {
 async function api(path, init = {}) {
 	const response = await fetch(path, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) } });
 	const body = await response.json().catch(() => ({}));
-	if (!response.ok) throw new Error(body.error ?? `${path}: ${response.status}`);
+	if (!response.ok) throw Object.assign(new Error(body.error ?? `${path}: ${response.status}`), { status: response.status });
 	return body;
 }
 

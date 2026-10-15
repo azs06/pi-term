@@ -81,6 +81,8 @@ export const MAX_FAILURES = 3;
 export const PER_RUN_CAP_USD = 0.05;
 export const jobTiming = { runMs: 10 * 60_000, macWaitMs: 6 * 60 * 60_000 };
 const PROPOSAL_TTL_MS = 60 * 60_000;
+/** How many answered request IDs are remembered, so a resent message cannot answer a second proposal. */
+const ANSWERED_KEPT = 50;
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 
 export type JobsDeps = {
@@ -202,6 +204,11 @@ export class Jobs {
 		return (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
 	}
 
+	/** When a proposal stops being accepted. */
+	expiresAt(proposal: Proposal): number {
+		return proposal.at + PROPOSAL_TTL_MS;
+	}
+
 	/** Drop a waiting proposal; false when there is none with that code. */
 	dismiss(given: string): boolean {
 		const all = this.proposals();
@@ -223,16 +230,20 @@ export class Jobs {
 	 * Carry out a proposal if `text` is "confirm schedule <code>", or a plain "approve"/"confirm" while exactly one
 	 * proposal waits; returns the confirmed job, or undefined.
 	 */
-	async confirm(text: string, github: GateDeps["github"]): Promise<{ job?: Job; error?: string } | undefined> {
+	async confirm(text: string, github: GateDeps["github"], requestId?: string): Promise<{ job?: Job; error?: string } | undefined> {
 		const trimmed = text.trim();
+		// A message resent with the same request ID (a lost ack) was answered already; it must not answer another proposal.
+		const answered = this.deps.kv.get<string[]>("job-answered") ?? [];
+		if (requestId !== undefined && answered.includes(requestId)) return undefined;
 		const proposals = this.proposals();
 		let given = trimmed.match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
 		if (given === undefined && /^(approve|approved|confirm)\.?$/i.test(trimmed) && proposals.length === 1) given = proposals[0]?.code;
 		if (given === undefined) return undefined;
+		if (requestId !== undefined) this.deps.kv.put("job-answered", [...answered, requestId].slice(-ANSWERED_KEPT));
 		const proposal = proposals.find((p) => p.code === given);
 		this.deps.kv.put("job-proposals", proposals.filter((p) => p !== proposal));
 		this.deps.onProposals?.();
-		if (proposal === undefined) return undefined;
+		if (proposal === undefined) return { error: "that schedule proposal expired or was already answered. Ask again." };
 		try {
 			return { job: await this.save(proposal.draft, "agent", github) };
 		} catch (error) {

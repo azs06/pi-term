@@ -560,7 +560,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
-		this.clients.afterSubmit = (text) => this.confirmProposals(text);
+		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.prepareInput = async (text, photos) =>
 			photoInput(text, photos, {
 				models: this.registry!,
@@ -868,7 +868,7 @@ export class AgentDO extends DurableObject<Env> {
 					context,
 				);
 				await this.keepAlive();
-				await this.confirmProposals(body.text);
+				await this.confirmProposals(body.text, body.requestId);
 				return Response.json({ submissionId: submission.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
@@ -1759,14 +1759,14 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Approvals waiting, plus schedule proposals, which the app shows as cards with an Approve button. */
 	private pendingWithProposals(pending: readonly unknown[] = this.approvals.pending()): unknown[] {
-		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `schedule ${this.jobs.describe(p.draft)}`, detail: `${p.draft.prompt}\n\nConfirm code: ${p.code}`, at: p.at, code: p.code }));
+		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `schedule ${this.jobs.describe(p.draft)}`, detail: `${p.draft.prompt}\n\nConfirm code: ${p.code}`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
 		return [...pending, ...cards];
 	}
 
 	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */
-	private async confirmProposals(text: string): Promise<void> {
+	private async confirmProposals(text: string, requestId?: string): Promise<void> {
 		await this.confirmForget(text);
-		const confirmed = await this.jobs.confirm(text, () => this.github);
+		const confirmed = await this.jobs.confirm(text, () => this.github, requestId);
 		if (confirmed?.job !== undefined) this.clients.broadcastNotice(`Scheduled: ${this.jobs.summary(confirmed.job)}`);
 		else if (confirmed?.error !== undefined) this.clients.broadcastNotice(`Could not schedule that: ${confirmed.error}`);
 	}
@@ -2389,7 +2389,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, true);
 		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
 		await this.keepAlive();
-		await this.confirmProposals(incoming.text);
+		await this.confirmProposals(incoming.text, `telegram:${incoming.updateId}`);
 	}
 
 	private async keepAlive(): Promise<void> {
