@@ -2767,6 +2767,8 @@ function moveCommand(step) {
 }
 
 function closeCommands() {
+	// Closed without a pick: a lone "/" would otherwise start the next message.
+	if (els.input.value === "/") els.input.value = "";
 	commandActive = 0;
 	commandSheet.hidden = true;
 	commandSheet.replaceChildren();
