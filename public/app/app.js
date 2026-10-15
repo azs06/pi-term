@@ -36,7 +36,6 @@ const els = {
 	tokenError: $("token-error"),
 	notify: $("notify"),
 	approvals: $("approvals"),
-	notifyLabel: $("notify-label"),
 };
 
 let state = emptyState();
@@ -392,7 +391,9 @@ async function start() {
 		setTimeout(start, 3000);
 		return;
 	}
-	appsUrl = (await response.json().catch(() => ({}))).appsUrl ?? undefined;
+	const who = await response.json().catch(() => ({}));
+	appsUrl = who.appsUrl ?? undefined;
+	formerUrls = who.formerUrls ?? {};
 	connect();
 }
 
@@ -430,8 +431,9 @@ function connect() {
 		}
 		state = reduce(state, message);
 		scheduleRender();
-		// The agent may have changed its repos: after a run, a file write, or a command.
-		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)))) {
+		// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a
+		// GitHub card: CI, a review, a merge).
+		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event"))) {
 			refreshGitSoon();
 		}
 		// A machine came online or went away: its repos appear or go.
@@ -734,6 +736,20 @@ function markdown(text) {
 /** Where the agent's apps live (from /whoami); their links get a public-link control. */
 let appsUrl;
 
+/** Origins pi-term and its apps host had before → where they are now ("" for this site), from /whoami. */
+let formerUrls = {};
+
+/** A link to a former address, at the current one (relative, for this site); anything else as it was. */
+function atCurrentAddress(href) {
+	try {
+		const url = new URL(href, location.href);
+		const now = formerUrls[url.origin];
+		return now === undefined ? href : `${now}${url.pathname}${url.search}${url.hash}`;
+	} catch {
+		return href;
+	}
+}
+
 /** An app's link (`<appsUrl>/<name>/`, or its public `/p/<name>/`), giving its name. */
 function appName(href) {
 	if (!appsUrl) return undefined;
@@ -761,7 +777,7 @@ function sharedFileId(href) {
 /**
  * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
- * shared get a control to make a public link.
+ * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones.
  */
 function enhance(html) {
 	const template = document.createElement("template");
@@ -769,6 +785,9 @@ function enhance(html) {
 	const images = template.content.querySelectorAll("img[src]");
 	const links = template.content.querySelectorAll("a[href]");
 	if (images.length === 0 && links.length === 0) return html;
+	// Older messages point at pi-term's and the apps host's former addresses; draw them at the current ones.
+	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src")));
+	for (const link of links) link.setAttribute("href", atCurrentAddress(link.getAttribute("href")));
 	for (const img of images) {
 		const src = img.getAttribute("src");
 		const local =
@@ -1011,7 +1030,7 @@ const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1
 const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
 
 /**
- * Under a message: its reactions, and under a reply a button to add one (shown on hover, or once the reply is tapped).
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover; a touch screen taps the reply).
  * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
  */
 function reactionRow(item) {
@@ -1148,11 +1167,14 @@ for (const type of ["pointerup", "pointercancel"]) {
 	});
 }
 
-// On a phone, which has no hover, tapping a reply shows its react button.
+// On a touch screen, which has no hover to show the react button, a tap on a reply opens its menu. A tap on a link, a
+// control, a code block or media keeps its own meaning, and one that ends a text selection leaves the selection be.
+const noHover = matchMedia("(hover: none)");
 els.log.addEventListener("click", (event) => {
-	const li = event.target.closest?.(".item.assistant");
-	for (const shown of els.log.querySelectorAll(".item[data-picked]")) if (shown !== li) delete shown.dataset.picked;
-	if (li) li.dataset.picked = "true";
+	if (!noHover.matches || event.target.closest?.("a, button, summary, input, textarea, pre, img, video, audio")) return;
+	const found = menuItem(event.target);
+	if (found?.item.kind !== "assistant" || getSelection()?.toString()) return;
+	openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
 });
 
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
@@ -1260,7 +1282,8 @@ function approvalCard(approval) {
 	const card = document.createElement("article");
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : `Approve? ${approval.what}`);
+	const schedule = approval.kind === "schedule";
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : schedule ? approval.what : `Approve? ${approval.what}`);
 	const body = [];
 	if (ci) {
 		// The risk and how long the answer lasts stay in view; only the inventory folds away.
@@ -1283,13 +1306,13 @@ function approvalCard(approval) {
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
 	} else {
-		body.push(el("pre", "approval-detail", approval.detail));
+		// A schedule card is its title and buttons only.
+		if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
 		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
-	const schedule = approval.kind === "schedule";
-	const deny = el("button", "ghost", push ? "No" : schedule ? "Dismiss" : "Deny");
+	const deny = el("button", "ghost", push ? "No" : "Deny");
 	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
 	const always = push ? el("button", "ghost", "Always") : undefined;
 	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
@@ -1314,7 +1337,7 @@ function approvalCard(approval) {
 	const decide = (yes, forGood = false) => async () => {
 		for (const button of buttons) button.disabled = true;
 		if (schedule) {
-			// Approve says what the user would type, so the agent hears it too; Dismiss just drops the proposal.
+			// Approve says what the user would type, so the agent hears it too; Deny just drops the proposal.
 			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
 			else {
 				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.
@@ -1414,6 +1437,9 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
+	dialog: $("memory"),
+	open: $("memory-open"),
+	close: $("memory-close"),
 	stats: $("memory-stats"),
 	compact: $("memory-compact"),
 	filter: $("memory-filter"),
@@ -1536,6 +1562,14 @@ function memoryRow(line) {
 	return li;
 }
 
+/** Memory is a page of its own, opened from the sidebar's dock. */
+function openMemory() {
+	memoryUi.dialog.showModal();
+	void loadMemory();
+}
+memoryUi.open.addEventListener("click", () => goTo("#memory"));
+memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
+memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 /** Both compact buttons, the Memory panel's and the composer's beside the context meter, run this. */
 async function compactMemory(button) {
@@ -1546,7 +1580,7 @@ async function compactMemory(button) {
 		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
 		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
-		if (settingsUi.dialog.open) await loadMemory();
+		if (memoryUi.dialog.open) await loadMemory();
 	} catch (error) {
 		toast("error", `Could not compact memory: ${error.message ?? error}`);
 	} finally {
@@ -1556,10 +1590,12 @@ async function compactMemory(button) {
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
 els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
 
-/* ---------- Settings: the theme, and the access token this browser keeps ---------- */
+/* ---------- The theme (the header's toggle), and Settings: the access token this browser keeps ---------- */
 
 const THEME_KEY = "pi-term.theme";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), theme: $("theme"), token: $("setting-token"), forget: $("token-forget") };
+const THEMES = ["system", "light", "dark"];
+const themeToggle = $("theme-toggle");
+const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), token: $("setting-token"), forget: $("token-forget") };
 /** The page's colour per theme, for the browser's own bar when a theme is chosen over the system's. */
 const THEME_COLORS = { dark: "#0b1424", light: "#edf1f6" };
 
@@ -1569,30 +1605,33 @@ function applyTheme(theme) {
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
 		meta.content = THEME_COLORS[theme] ?? (meta.media.includes("dark") ? THEME_COLORS.dark : THEME_COLORS.light);
 	}
+	const label = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
+	themeToggle.dataset.themeChoice = theme;
+	themeToggle.setAttribute("aria-label", label);
+	themeToggle.title = label;
 }
 
 function readTheme() {
 	try {
-		return localStorage.getItem(THEME_KEY) ?? "system";
+		const theme = localStorage.getItem(THEME_KEY);
+		return THEMES.includes(theme) ? theme : "system";
 	} catch {
 		return "system";
 	}
 }
 
 function openSettings() {
-	const theme = readTheme();
-	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 	settingsUi.token.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
 	void loadConnectors();
-	void loadMemory();
 	void loadGrants();
 }
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
-settingsUi.theme.addEventListener("change", (event) => {
-	const theme = event.target.value;
+// Each press moves to the next of System, Light, Dark.
+themeToggle.addEventListener("click", () => {
+	const theme = THEMES[(THEMES.indexOf(themeToggle.dataset.themeChoice) + 1) % THEMES.length];
 	try {
 		if (theme === "system") localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
@@ -1836,10 +1875,10 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 });
 signInReturn();
 
-/* ---------- Repos: the git state of the agent's folders, in the sidebar ---------- */
+/* ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar ---------- */
 
 /** Tools whose end may have changed a repo. */
-const GIT_TOOLS = new Set(["bash", "write", "edit"]);
+const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
 const gitBar = document.getElementById("git");
 const gitEmpty = document.getElementById("git-empty");
 let gitTimer;
@@ -1872,42 +1911,25 @@ async function refreshGit() {
 /** The repos last listed, for the diff view's file list. */
 let lastGit;
 
-function renderGit({ machine, repos }) {
+function renderGit({ machine, repos = [], github = [] }) {
 	lastGit = { machine, repos };
 	if (diffDialog.open) renderDiffFiles();
-	gitBar.hidden = !repos?.length;
+	gitBar.hidden = !repos.length && !github.length;
 	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
+	const where = machine === "cloud" ? "cloud" : "Mac";
 	gitBar.replaceChildren(
-		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Repos" }),
+		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
 		...repos.map((repo) => {
-			const details = document.createElement("details");
-			details.className = "git-repo";
-			details.open = gitOpen.has(repo.path);
-			details.addEventListener("toggle", () => (details.open ? gitOpen.add(repo.path) : gitOpen.delete(repo.path)));
-			const summary = document.createElement("summary");
-			summary.title = `${repo.path} on ${machine}`;
-			const span = (className, text) => {
-				const el = document.createElement("span");
-				el.className = className;
-				el.textContent = text;
-				return el;
-			};
 			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 			const count = repo.changes.length + (repo.more ? "+" : "");
-			// Name, a rule out to the state at the far edge (Amp's sidebar rows).
-			const icon = document.createElement("span");
-			icon.className = "git-icon";
-			icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>`;
-			summary.append(
-				icon,
-				span("git-name", repo.path.split("/").at(-1)),
-				span("git-leader", ""),
-				span("git-branch", repo.branch ?? "detached"),
-				...(sync ? [span("git-sync", sync)] : []),
-				span(repo.changes.length ? "git-dirty" : "git-clean", repo.changes.length ? `${count} changed` : "clean"),
-			);
-			details.append(summary);
+			const state = repo.changes.length ? ["git-dirty", `${count} changed`] : openCount(repo.prs) ? ["git-clean", openCount(repo.prs)] : ["git-clean", "clean"];
+			const details = projectRow(repo.path, repo.path.split("/").at(-1), where, state, `${repo.path} on ${machine}`);
+			const branch = Object.assign(document.createElement("p"), { className: "project-branch" });
+			branch.append(Object.assign(document.createElement("span"), { className: "git-branch", textContent: repo.branch ?? "detached" }));
+			if (sync) branch.append(` ${sync}`);
+			if (repo.changes.length) branch.append(` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}`);
+			details.append(branch);
 			if (repo.changes.length) {
 				// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
 				let files = gitTrees.get(repo.path);
@@ -1919,6 +1941,13 @@ function renderGit({ machine, repos }) {
 				details.append(files.mount);
 				if (repo.more) details.append(Object.assign(document.createElement("p"), { className: "git-more", textContent: "… more not shown" }));
 			}
+			if (repo.github) details.append(...pullRequestList(repo.github, repo.prs ?? []));
+			return details;
+		}),
+		// Repos with the agent's PRs that no machine here has a clone of.
+		...github.map((project) => {
+			const details = projectRow(`github:${project.repo}`, project.repo.split("/").at(-1), "GitHub", ["git-clean", openCount(project.prs) || "no open PRs"], project.repo);
+			details.append(...pullRequestList(project.repo, project.prs));
 			return details;
 		}),
 	);
@@ -1927,6 +1956,76 @@ function renderGit({ machine, repos }) {
 		files.cleanUp();
 		gitTrees.delete(path);
 	}
+}
+
+/** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
+function projectRow(key, name, where, [stateClass, stateText], title) {
+	const details = document.createElement("details");
+	details.className = "git-repo";
+	details.open = gitOpen.has(key);
+	details.addEventListener("toggle", () => (details.open ? gitOpen.add(key) : gitOpen.delete(key)));
+	const summary = document.createElement("summary");
+	summary.title = title;
+	const span = (className, text) => Object.assign(document.createElement("span"), { className, textContent: text });
+	const icon = document.createElement("span");
+	icon.className = "git-icon";
+	icon.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>`;
+	summary.append(icon, span("git-name", name), span("project-where", where), span("git-leader", ""), span(stateClass, stateText));
+	details.append(summary);
+	return details;
+}
+
+function openCount(prs = []) {
+	const open = prs.filter((pr) => pr.state === "open").length;
+	return open ? `${open} open PR${open === 1 ? "" : "s"}` : "";
+}
+
+/** Pull requests shown under a project: the open ones first, then the latest merged or closed. */
+const PRS_SHOWN = 5;
+const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L11 8";
+const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
+
+/** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
+function prStatus(pr) {
+	if (pr.state === "merged") return ["merged", `merged ${ago(pr.updatedAt)}`];
+	if (pr.state === "closed") return ["done", "closed"];
+	if (pr.failing.length) return ["failed", "checks failed"];
+	if (pr.review === "changes_requested") return ["waiting", "changes requested"];
+	if (pr.review === "approved") return ["ready", pr.passed ? "approved, checks passed" : "approved"];
+	if (pr.passed) return ["ready", "checks passed"];
+	return ["done", "open"];
+}
+
+function ago(at) {
+	const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
+	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
+}
+
+function pullRequestList(repo, prs) {
+	const all = `https://github.com/${repo}/pulls`;
+	if (!prs.length) return [Object.assign(document.createElement("p"), { className: "project-note", textContent: "No pull requests from the agent yet." })];
+	// The server lists them newest first.
+	const shown = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")].slice(0, PRS_SHOWN);
+	const list = document.createElement("ul");
+	list.className = "pr-list";
+	list.setAttribute("aria-label", `Pull requests in ${repo}`);
+	for (const pr of shown) {
+		const [tone, text] = prStatus(pr);
+		const item = document.createElement("li");
+		const link = Object.assign(document.createElement("a"), { className: `pr-row pr-${tone}`, href: pr.url, target: "_blank", rel: "noopener noreferrer" });
+		const icon = `<svg class="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="5" r="1.75" /><circle cx="6" cy="15" r="1.75" /><circle cx="14" cy="${pr.state === "merged" ? 10 : 15}" r="1.75" /><path d="${pr.state === "merged" ? PR_MERGED_ICON : PR_OPEN_ICON}" /></svg>`;
+		link.innerHTML = icon;
+		const body = Object.assign(document.createElement("span"), { className: "pr-text" });
+		const meta = Object.assign(document.createElement("span"), { className: "pr-meta" });
+		meta.append(Object.assign(document.createElement("span"), { className: "pr-number", textContent: `#${pr.number}` }), " · ", Object.assign(document.createElement("span"), { className: "pr-state", textContent: text }));
+		body.append(Object.assign(document.createElement("span"), { className: "pr-title", textContent: pr.title }), meta);
+		link.append(body);
+		link.title = `${pr.title} (#${pr.number}, ${text}): opens on GitHub`;
+		item.append(link);
+		list.append(item);
+	}
+	const more = Object.assign(document.createElement("a"), { className: "project-more", href: all, target: "_blank", rel: "noopener noreferrer", textContent: "All on GitHub" });
+	return [list, more];
 }
 
 /* Changed files as a tree (@pierre/trees): in the repos above, and down the diff view's left. */
@@ -2375,7 +2474,7 @@ function renderBell(on) {
 	const denied = Notification.permission === "denied";
 	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
 	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
-	els.notifyLabel.textContent = on && !denied ? "Alerts on" : "Alerts";
+	els.notify.setAttribute("aria-label", on && !denied ? "Alerts on" : "Alerts");
 }
 
 let toastTimer;
@@ -2514,11 +2613,11 @@ async function refreshToday() {
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a tab (the chat has none); #settings, #artifacts and #diff?repo=…&path=… a page over it. A page
+ * #files and #today name a tab (the chat has none); #settings, #memory, #artifacts and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
-const pages = { settings: settingsUi.dialog, artifacts: artifactsUi.dialog, diff: diffDialog };
+const pages = { settings: settingsUi.dialog, memory: memoryUi.dialog, artifacts: artifactsUi.dialog, diff: diffDialog };
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
 
@@ -2540,6 +2639,7 @@ function route() {
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
+	if (name === "memory" && !memoryUi.dialog.open) openMemory();
 	if (name === "artifacts" && !artifactsUi.dialog.open) void openArtifacts();
 	const repo = params.get("repo");
 	const path = params.get("path");

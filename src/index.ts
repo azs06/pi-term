@@ -23,6 +23,9 @@ export interface Env {
 	ARTIFACTS?: Artifacts;
 	/** Where the apps host (apps/, its own Worker) serves the agent's apps; unset, the agent has no app tool. */
 	APPS_URL?: string;
+	/** Earlier addresses of this Worker and of the apps host (comma-separated); the app rewrites links to them. */
+	FORMER_PUBLIC_URLS?: string;
+	FORMER_APPS_URLS?: string;
 	/** Files the agent shares with the user (src/files/). */
 	FILES?: R2Bucket;
 	/** Dynamic Workers, where codemode scripts run (src/codemode/); without it the agent has no codemode tool. */
@@ -191,7 +194,7 @@ export default {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);
 		}
-		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null });
+		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent();
 		if (url.pathname.startsWith("/files/")) {
 			const route = fileRoute(url.pathname, "/files/");
@@ -213,3 +216,13 @@ export default {
 		return env.ASSETS.fetch(request);
 	},
 } satisfies ExportedHandler<Env>;
+
+/** Each origin this Worker or the apps host had before → where it is now ("" for this Worker: the origin the app is open at). */
+function formerUrls(env: Env): Record<string, string> {
+	const origins = (list?: string) => (list ?? "").split(",").flatMap((url) => URL.parse(url.trim())?.origin ?? []);
+	const appsOrigin = env.APPS_URL ? URL.parse(env.APPS_URL)?.origin : undefined;
+	return Object.fromEntries([
+		...origins(env.FORMER_PUBLIC_URLS).map((origin) => [origin, ""]),
+		...(appsOrigin ? origins(env.FORMER_APPS_URLS).map((origin) => [origin, appsOrigin]) : []),
+	]);
+}
