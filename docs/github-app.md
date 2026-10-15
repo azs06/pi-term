@@ -1,9 +1,12 @@
 # Setting up GitHub access for the agent
 
 The agent can work on your GitHub repos, on the Mac or on the cloud machine while the Mac is asleep (phase 3 of
-[cloud-sandbox.md](cloud-sandbox.md)). It clones a repo, works on a branch named `pi/<topic>`, pushes that branch, and
-opens a pull request for you to review. It can push no other branch: not your default branch, not your own branches,
-not tags.
+[cloud-sandbox.md](cloud-sandbox.md)). It clones a repo, works on a new branch (named `pi/<topic>` unless you ask for
+another name), pushes that branch, and opens a pull request for you to review, without asking you first: the push
+waits for no approval, in the chat or in a scheduled job, and neither does `github_pr` in the main chat (a scheduled
+job's run still can't open a pull request). It can push no protected branch:
+not the repo's default branch, not `main`, `master`, `dev`, `develop` or `release/*` (or the patterns you set for the
+repo), and never tags or deletes.
 
 It does this as a **GitHub App** that you create and install on your account, not with a personal access token:
 
@@ -100,18 +103,28 @@ wouldn't be covered. pi-term enforces it itself, and the token never leaves the 
   Each request must carry a random path prefix that only the agent's environment knows, so other
   local programs can't use the port.
 - **A repo with GitHub Actions takes no pushes until you've checked its CI** (see below).
-- **The Worker reads every push before passing it on.** If any branch in it is outside `pi/`, nothing reaches GitHub,
-  and git prints `[remote rejected] main -> main (pi-term pushes only branches named pi/<topic>)`. This covers every
+- **The Worker reads every push before passing it on.** If any update in it is a tag (or another kind of ref), a
+  delete, or a protected branch, nothing reaches GitHub, and git prints the reason next to each branch, e.g.
+  `[remote rejected] main -> main (pi-term: main is protected (the default branch); push a new branch and open a pull
+  request)`. A branch is protected when it is the repo's default branch, which the Worker reads from GitHub for every
+  push (a push is refused if it can't), or when it matches the repo's patterns: `main`, `master`, `dev`, `develop`,
+  `release/*` by default, or the list you saved for the repo in the app (Settings → Approvals → Protected branches,
+  or `PUT /branch-rules`). In a pattern `*` matches within one part of a name and `**` across `/`. This covers every
   repo, including future ones. Pushes over 32 MB are refused (the Worker holds a push in memory to check it).
-- **API access goes through two tools that run in the Worker:** `github_pr` opens a pull request from a `pi/` branch,
-  and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change settings.
+- **No approval, because of the above.** A plain `git push` that git sends to the runner's forwarder (asked on the
+  machine before it runs, after every URL rewrite) goes through the Worker, so the agent may run it without asking you;
+  one your own git config rewrites straight to GitHub, a push to any other remote, a force push, or one the approval
+  check can't read still asks (README, "Approvals").
+- **API access goes through two tools that run in the Worker:** `github_pr` opens a pull request from a branch the
+  agent pushed, and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change
+  settings.
 
 Commits keep your name, as on the Mac: on the cloud machine they use the git identity your Mac reports. The push and the
 pull request show as the App.
 
 ## Repos with GitHub Actions
 
-A workflow that runs on the agent's `pi/` branch or its pull request runs code the agent wrote: tests, build scripts,
+A workflow that runs on a branch the agent pushed or its pull request runs code the agent wrote: tests, build scripts,
 `package.json` scripts. If that workflow has a token that can write to the repo, or your secrets, the agent's code could
 push to your default branch from inside CI, past pi-term's check, or send the secrets elsewhere.
 
@@ -130,7 +143,8 @@ A repo is safe to approve when either:
   default branch or to tags, `release`, `schedule`, and `workflow_dispatch` don't run on the agent's push or PR. The
   self-deploy tool can request a manual deployment, but only after your approval and only for a commit on main.
   `pull_request`, `pull_request_target` that checks
-  out the PR's code, and `push` without a branch filter (or one that matches `pi/…`) run the agent's code. Or:
+  out the PR's code, and `push` without a branch filter (or one that matches any branch the agent may push, which is
+  any unprotected one) run the agent's code. Or:
 - **those workflows run with a read-only token and no secrets.**
   - **Token:** repo → **Settings** → **Actions** → **General** → **Workflow permissions** must be **Read repository
     contents and packages permissions**, and no such workflow may ask for more in its own `permissions:` (e.g.
@@ -143,7 +157,7 @@ default branch (below) would stop that, but rulesets need a public repo or GitHu
 
 Repository approvals are stored in the agent's Durable Object, survive restarts, and cover only that repo, its workflow
 list (IDs, paths, states), and the versions of `.github/workflows` it had on its branches and tags when you approved.
-Every branch and tag counts, not only the default branch: the agent can start a `pi/` branch from any of them, and a
+Every branch and tag counts, not only the default branch: the agent can start a branch from any of them, and a
 push runs the workflows of the commit pushed. The App has no Workflows permission, so GitHub refuses a push that
 changes workflow files, and that commit carries one of the versions already in the repo: the review relies on that. A push goes through while every branch and tag has one of the approved versions
 (deleting a branch never asks); a new version, or enabling a workflow, asks again, and approving that replaces the
@@ -157,8 +171,8 @@ The review does **not** cover repository settings, token defaults, secrets, exte
 workflow versions that exist only on other refs (such as a fork's pull request head).
 Check again and revoke the grant if those change. `GET /github-ci` lists runtime grants;
 `DELETE /github-ci?repo=owner/name` revokes one (both use the normal client auth and optional `?agent=` selection).
-Revocation also clears that repo's pending/denied reviews so a later push can ask again. Ordinary per-push approvals
-still apply: repository approval authorizes the CI risk, not every outward action.
+Revocation also clears that repo's pending/denied reviews so a later push can ask again. This review applies even
+though plain pushes to GitHub no longer ask: repository approval authorizes the CI risk, not every outward action.
 
 Existing entries in `GITHUB_CI_REPOS` remain trusted for compatibility; they bypass fingerprint checks and are not
 runtime grants. To revoke those, remove the entry and deploy. **New repos do not need entries here**:
@@ -184,12 +198,13 @@ Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **N
 
 ## Webhooks
 
-The App's webhook tells pi-term about the agent's own work. Each of these becomes a card in the chat, and the agent
-sees it in its memory; nothing starts a turn, so you decide what happens next ("fix it"):
+The App's webhook tells pi-term about the agent's own work: a branch counts as the agent's when it is an old `pi/` one,
+one GitHub took from its push through pi-term (the branches GitHub reported `ok`, remembered for 30 days), or the head of a pull request it opened. Each of these becomes
+a card in the chat, and the agent sees it in its memory; nothing starts a turn, so you decide what happens next ("fix it"):
 
 | Event | Card |
 |---|---|
-| **Workflow run** | A GitHub Actions workflow failed on a `pi/` branch, or passes again after failing |
+| **Workflow run** | A GitHub Actions workflow failed on one of the agent's branches, or passes again after failing |
 | **Check run** | The same for other CI (Vercel, Cloudflare Pages…); Actions jobs are skipped here, since a workflow run covers them |
 | **Pull request review** | Someone approved, requested changes on, or commented on the agent's pull request |
 | **Pull request** | The agent's pull request was merged or closed |

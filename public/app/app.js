@@ -1312,7 +1312,7 @@ function approvalCard(approval) {
 	if (ci) {
 		// The risk and how long the answer lasts stay in view; only the inventory folds away.
 		body.push(
-			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets. Allow only if CI does not run on pi/ branches and PRs, or uses a read-only token and no secrets."),
+			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets, and the agent pushes any branch that isn't protected. Allow only if CI does not run on the agent's branches and PRs, or uses a read-only token and no secrets."),
 			el("p", "approval-note approval-muted", "This lasts until the workflow files change, then you are asked again. Repository settings and secrets are not checked: revoke if those change. Deny hides this request for a day."),
 		);
 		// Each link opens the workflow files at a commit that has them, the version the approval covers.
@@ -1680,6 +1680,7 @@ function openSettings() {
 	settingsUi.dialog.showModal();
 	void loadConnectors();
 	void loadGrants();
+	void loadBranchRules();
 }
 settingsUi.open.addEventListener("click", () => goTo("#settings"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
@@ -1728,6 +1729,77 @@ grantsUi.revoke.addEventListener("click", async () => {
 	await api("/approval-grants?kind=push", { method: "DELETE" }).catch(() => undefined);
 	grantsUi.revoke.disabled = false;
 	await loadGrants();
+});
+
+/* ---------- Settings → Approvals → Protected branches: what the agent may not push, per repo (src/github/branches.ts) ---------- */
+
+const branchRulesUi = { defaults: $("branch-rules-defaults"), note: $("branch-rules-note"), list: $("branch-rules-list"), add: $("branch-rules-add"), form: $("branch-rules-form"), error: $("branch-rules-error") };
+/** The patterns every repo without its own rules uses, as the server last said. */
+let branchDefaults = ["main", "master", "dev", "develop", "release/*"];
+const patternList = (text) => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);
+
+async function loadBranchRules() {
+	try {
+		renderBranchRules(await api("/branch-rules"));
+		branchRulesUi.note.hidden = true;
+	} catch (error) {
+		branchRulesUi.note.hidden = false;
+		branchRulesUi.note.textContent = `Could not load protected branches: ${error.message}`;
+	}
+}
+
+function renderBranchRules({ defaults, repos }) {
+	branchDefaults = defaults;
+	branchRulesUi.defaults.textContent = `Every repo: its default branch, ${defaults.join(", ")}. Tags and deletes are always refused.`;
+	branchRulesUi.list.replaceChildren(
+		...repos.map(({ repo, protect }) => {
+			const item = tag("li", "branch-rule");
+			const input = Object.assign(tag("input", ""), { value: protect.join(", "), autocomplete: "off", spellcheck: false });
+			input.setAttribute("aria-label", `Protected branches in ${repo}`);
+			input.setAttribute("autocapitalize", "off");
+			const save = Object.assign(tag("button", "", "Save"), { type: "button" });
+			const reset = Object.assign(tag("button", "", "Reset to defaults"), { type: "button" });
+			const error = Object.assign(tag("p", "connector-error"), { hidden: true, role: "alert" });
+			const run = async (button, init) => {
+				button.disabled = true;
+				error.hidden = true;
+				try {
+					renderBranchRules(await api(init.method === "DELETE" ? `/branch-rules?repo=${encodeURIComponent(repo)}` : "/branch-rules", init));
+				} catch (failure) {
+					error.hidden = false;
+					error.textContent = failure.message;
+					button.disabled = false;
+				}
+			};
+			save.addEventListener("click", () => run(save, { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.value) }) }));
+			reset.addEventListener("click", () => run(reset, { method: "DELETE" }));
+			item.append(tag("span", "branch-rule-repo", repo), input, save, reset, error);
+			return item;
+		}),
+	);
+}
+
+branchRulesUi.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const submit = branchRulesUi.form.querySelector('button[type="submit"]');
+	const field = (name) => branchRulesUi.form.elements.namedItem(name);
+	submit.disabled = true;
+	branchRulesUi.error.hidden = true;
+	try {
+		const rules = await api("/branch-rules", { method: "PUT", body: JSON.stringify({ repo: field("repo").value.trim(), protect: patternList(field("protect").value) }) });
+		branchRulesUi.form.reset();
+		branchRulesUi.add.open = false;
+		renderBranchRules(rules);
+	} catch (error) {
+		branchRulesUi.error.hidden = false;
+		branchRulesUi.error.textContent = error.message;
+	} finally {
+		submit.disabled = false;
+	}
+});
+// A new repo starts from the defaults, to edit from there.
+branchRulesUi.add.addEventListener("toggle", () => {
+	if (branchRulesUi.add.open && !branchRulesUi.form.elements.namedItem("protect").value) branchRulesUi.form.elements.namedItem("protect").value = branchDefaults.join(", ");
 });
 
 /* ---------- Settings → Connectors: the MCP servers the agent may use (src/mcp/) ---------- */

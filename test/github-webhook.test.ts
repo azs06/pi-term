@@ -57,7 +57,6 @@ describe("which deliveries become cards", () => {
 	it("marks a pass as a candidate, and skips other conclusions and the user's own branches", () => {
 		expect(describeDelivery("workflow_run", workflowRun("success"))?.ci).toEqual({ key: "me/app|pi/fix-tests|workflow:11", failed: false });
 		expect(describeDelivery("workflow_run", workflowRun("cancelled"))).toBeUndefined();
-		expect(describeDelivery("workflow_run", workflowRun("failure", "main"))).toBeUndefined();
 		expect(describeDelivery("workflow_run", { ...workflowRun("failure"), action: "in_progress" })).toBeUndefined();
 		expect(describeDelivery("workflow_run", { ...workflowRun("failure"), repository: undefined })).toBeUndefined();
 	});
@@ -98,7 +97,6 @@ describe("which deliveries become cards", () => {
 		expect(describeDelivery("pull_request", pr("synchronize", false))).toMatchObject({ pushed: true, pr: { number: 4 } });
 		expect(describeDelivery("pull_request", pr("closed", false))).toMatchObject({ title: "PR #4 closed", text: '#4 "Fix" (pi/fix-tests in me/app) was closed without merging.' });
 		expect(describeDelivery("pull_request", pr("opened", false))).toBeUndefined();
-		expect(describeDelivery("pull_request", pr("closed", true, "feature"))).toBeUndefined();
 	});
 
 	it("keeps links to github.com only", () => {
@@ -109,7 +107,7 @@ describe("which deliveries become cards", () => {
 });
 
 describe("the webhook route", () => {
-	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean } = {}) {
+	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean; ours?: (repo: string, branch: string) => Promise<boolean> } = {}) {
 		const json = JSON.stringify(payload);
 		const body = init.form ? new URLSearchParams({ payload: json }).toString() : json;
 		const posted: { notice: GitHubNotice; id: string }[] = [];
@@ -123,7 +121,7 @@ describe("the webhook route", () => {
 			},
 			body: init.method === "GET" ? undefined : body,
 		});
-		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }));
+		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }), init.ours ?? (async (_repo, branch) => branch.startsWith("pi/")));
 		return { status: response.status, posted };
 	}
 
@@ -145,6 +143,17 @@ describe("the webhook route", () => {
 		expect(await deliver("ping", { zen: "hi" })).toEqual({ status: 200, posted: [] });
 		expect(await deliver("workflow_run", workflowRun("failure", "main"))).toEqual({ status: 202, posted: [] });
 		expect(await deliver("issues", { action: "opened", repository })).toEqual({ status: 202, posted: [] });
+	});
+
+	it("takes the agent's branches of any name, as the AgentDO tells them, and nothing about other branches", async () => {
+		const asked: string[] = [];
+		const ours = async (repo: string, branch: string) => (asked.push(`${repo} ${branch}`), repo === "me/app" && branch === "feature/login");
+		const posted = await deliver("workflow_run", workflowRun("failure", "feature/login"), { ours });
+		expect(posted.posted.map((p) => p.notice.text)).toEqual(["CI failed on feature/login in me/app (PR #4). Commit: Fix the parser"]);
+		expect(await deliver("workflow_run", workflowRun("failure", "feature/other"), { ours })).toEqual({ status: 202, posted: [] });
+		expect(asked).toEqual(["me/app feature/login", "me/app feature/other"]);
+		// Whose a branch is, is the route's question, not describe's.
+		expect(describeDelivery("workflow_run", workflowRun("failure", "feature/login"))?.branch).toBe("feature/login");
 	});
 
 	it("checks signatures in constant-size form", async () => {

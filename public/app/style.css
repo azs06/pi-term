@@ -2884,3 +2884,55 @@ a.side-row > * {
 .connector-form button[type="submit"] {
 	justify-self: start;
 }
+
+/* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
+.branch-rules {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 4px;
+}
+.branch-rule {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: 4px 8px;
+	padding: 6px 8px;
+}
+.branch-rule-repo {
+	grid-column: 1 / -1;
+	font: var(--type-label);
+	overflow-wrap: anywhere;
+}
+.branch-rule input {
+	font: var(--type-text);
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 6px 10px;
+	min-width: 0;
+}
+.branch-rule button {
+	font: var(--type-control);
+	min-height: 0;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--radius);
+}
+.branch-rule button:hover {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.branch-rule .connector-error {
+	grid-column: 1 / -1;
+}
+/* A phone: the buttons go under the patterns. */
+@media (max-width: 420px) {
+	.branch-rule {
+		grid-template-columns: auto auto 1fr;
+	}
+	.branch-rule input {
+		grid-column: 1 / -1;
+	}
+}
