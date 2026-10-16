@@ -210,12 +210,12 @@ Models are tried in this order, and a failure moves on to the next. The agent ca
 
 | Model | Needs | ~$/image |
 |---|---|---|
-| `gpt-image`: OpenAI GPT Image 2.5 Flare | `OPENAI_API_KEY` secret | 0.05 |
-| `nano-banana`: Google Nano Banana 2.1 (paid tier, SynthID-marked) | `GEMINI_API_KEY` secret | 0.03 |
-| `flux-3`: FLUX 3 Image via OpenRouter | `OPENROUTER_API_KEY` secret | 0.05 |
+| `gpt-image`: OpenAI GPT Image 2.5 Flare | `IMAGES_OPENAI_API_KEY` secret | 0.05 |
+| `nano-banana`: Google Nano Banana 2.1 (paid tier, SynthID-marked) | `IMAGES_GEMINI_API_KEY` secret | 0.03 |
+| `flux-3`: FLUX 3 Image via OpenRouter | `IMAGES_OPENROUTER_API_KEY` secret | 0.05 |
 | `flux-2-klein-4b`, `flux-1-schnell`, `flux-2-klein-9b`, `lucid-origin` (Workers AI) | nothing (the AI binding) | 0.001, <0.001, 0.015, 0.03 |
 
-Without any key, the default is FLUX.2 [klein] 4B on Workers AI, billed in neurons (10,000 a day free, about 95 pictures). Each key you set puts its model ahead of Workers AI's.
+Without any key, the default is FLUX.2 [klein] 4B on Workers AI, billed in neurons (10,000 a day free, about 95 pictures). Each key you set puts its model ahead of Workers AI's. The secrets are prefixed `IMAGES_` so pi doesn't also take them as chat-model credentials (`npx wrangler secret put IMAGES_OPENAI_API_KEY`).
 
 ## Telegram
 

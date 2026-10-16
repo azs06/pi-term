@@ -434,9 +434,9 @@ export type AgentDeps = {
 /** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
 function imageMakers(env: Env): ImageMaker[] {
 	return [
-		...(env.OPENAI_API_KEY ? [openAiMaker(env.OPENAI_API_KEY)] : []),
-		...(env.GEMINI_API_KEY ? [geminiMaker(env.GEMINI_API_KEY)] : []),
-		...(env.OPENROUTER_API_KEY ? [openRouterMaker(env.OPENROUTER_API_KEY)] : []),
+		...(env.IMAGES_OPENAI_API_KEY ? [openAiMaker(env.IMAGES_OPENAI_API_KEY)] : []),
+		...(env.IMAGES_GEMINI_API_KEY ? [geminiMaker(env.IMAGES_GEMINI_API_KEY)] : []),
+		...(env.IMAGES_OPENROUTER_API_KEY ? [openRouterMaker(env.IMAGES_OPENROUTER_API_KEY)] : []),
 		...(env.AI ? workersAiMakers(env.AI) : []),
 	];
 }
