@@ -99,6 +99,17 @@ describe("plainPush", () => {
 			"git branch -D main && git push",
 			"git branch --set-upstream-to=evil/main && git push",
 			"git branch evil && git push",
+			// Tags come along, and pi-term refuses the whole push.
+			"git push --follow-tags origin pi/x",
+			// A cd the push might not follow: the probe would read another folder's remote.
+			"true || cd /ghrepo; git push origin main",
+			"echo x | cd /ghrepo; git push origin feature",
+			"cd /ghrepo & git push origin feature",
+			"cd /evil || cd /ghrepo; git push origin x",
+			"cd /ghrepo; git push origin x",
+			"git status | git log && cd /ghrepo && git push origin x || true",
+			"echo '&&' | cd /ghrepo && git push origin x",
+			"echo x | 'cd' /ghrepo && git push origin x",
 		]) {
 			expect(plainPush(command), command).toBe(false);
 		}
@@ -106,10 +117,11 @@ describe("plainPush", () => {
 });
 
 describe("pushProbe", () => {
-	it("asks git where each push goes, from the same folders", () => {
-		expect(pushProbe("cd /tmp/t && git status -sb | head -3 && git push -u origin pi/a 2>&1 | tail -5")).toBe("'cd' '/tmp/t' && git remote get-url --push 'origin'");
-		expect(pushProbe('git -C "my dir" push origin HEAD:pi/a')).toBe("git -C 'my dir' remote get-url --push 'origin'");
-		expect(pushProbe("cd ~/cloud/pi-term && git push origin pi/a")).toBe("'cd' ~/'cloud/pi-term' && git remote get-url --push 'origin'");
+	it("asks git where each push goes, from the same folders, after the runner's rewriting and any other", () => {
+		const forwarder = `printf 'forwarder %s\\n' "\${GIT_CONFIG_KEY_0-}"`;
+		expect(pushProbe("cd /tmp/t && git status -sb | head -3 && git push -u origin pi/a 2>&1 | tail -5")).toBe(`${forwarder} && 'cd' '/tmp/t' && git remote get-url --push --all 'origin'`);
+		expect(pushProbe('git -C "my dir" push origin HEAD:pi/a')).toBe(`${forwarder} && git -C 'my dir' remote get-url --push --all 'origin'`);
+		expect(pushProbe("cd ~/cloud/pi-term && git push origin pi/a")).toBe(`${forwarder} && 'cd' ~/'cloud/pi-term' && git remote get-url --push --all 'origin'`);
 	});
 	it("can't tell for a push that names no remote, or a call that isn't a plain push", () => {
 		expect(pushProbe("git push")).toBeUndefined();

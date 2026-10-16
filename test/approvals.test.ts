@@ -5,7 +5,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { APPROVAL_TIMEOUT_MS, type Approval, Approvals, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
+import { APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import type { LentRemote } from "../src/artifacts/git-proxy.ts";
 import { mintRunnerToken } from "./helpers.ts";
 
@@ -93,6 +94,84 @@ it("keeps a push's approval open for a few minutes only", async () => {
 		state.storage.kv.put("push-running:8", { at: now, conversationId: "1" });
 		now += PUSH_RUNNING_MAX_MS;
 		expect(await approvals.pushRecentlyApproved()).toBe(false);
+	});
+});
+
+describe("pushes through pi-term's proxies", () => {
+	/** The runner's forwarder, and what `pushProbe` prints on a machine with it for these push URLs. */
+	const BASE = "http://127.0.0.1:4321/0a1b2c/";
+	const probe = (...urls: string[]) => [`forwarder url.${BASE}.insteadOf`, ...urls].join("\n");
+
+	it("tells a push whose every URL goes to the runner's GitHub forwarder from one that doesn't", () => {
+		expect(readPushProbe(probe(`${BASE}me/x.git`))).toEqual({ to: `${BASE}me/x.git`, github: true });
+		expect(readPushProbe(probe(`${BASE}me/x.git`, `${BASE}me/y.git`))?.github).toBe(true);
+		for (const urls of [
+			// A rewrite of the user's own won: straight to GitHub.
+			["git@github.com:me/x.git"],
+			["https://github.com/me/x.git"],
+			["https://mirror.example/x.git"],
+			[`${BASE}me/x.git`, "https://mirror.example/x.git"],
+			// The Artifacts forwarder checks no branches.
+			[`${BASE}_artifacts/dumps.git`],
+			[BASE],
+			["http://127.0.0.1:1234/other/me/x.git"],
+		]) {
+			expect(readPushProbe(probe(...urls)), urls.join(" ")).toEqual({ to: urls.join("\n"), github: false });
+		}
+		// No forwarder on that machine, or nothing to go by.
+		expect(readPushProbe(`forwarder \n${BASE}me/x.git`)?.github).toBe(false);
+		expect(readPushProbe(`forwarder url.https://evil.example/.insteadOf\nhttps://evil.example/me/x.git`)?.github).toBe(false);
+		for (const out of [undefined, "", `${BASE}me/x.git`, probe()]) expect(readPushProbe(out), String(out)).toBeUndefined();
+	});
+
+	/** The hook's decision on one call, with the machine reporting `destination` for the push's remotes. */
+	const check = async (name: string, command: string, destination: string | undefined, unattended = false) => {
+		const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name));
+		return runInDurableObject(stub, async (_instance, state) => {
+			const announced: Approval[] = [];
+			const approvals = new Approvals({
+				kv: state.storage.kv,
+				unattended: () => unattended,
+				announce: (_pending, added) => void (added && announced.push(added)),
+				pushDestination: async () => destination,
+			});
+			const wait = approvalTiming.waitMs;
+			approvalTiming.waitMs = 0;
+			try {
+				const call = { name: "bash", arguments: { command } };
+				const decision = await approvals.check(call, { conversationId: 5 as ConversationId, taskId: 1 }, BACKGROUND_CONTEXT);
+				return { decision, announced, window: await approvals.pushRecentlyApproved() };
+			} finally {
+				approvalTiming.waitMs = wait;
+			}
+		});
+	};
+
+	it("lets a plain push to the GitHub forwarder through unasked, without opening the Artifacts write window", async () => {
+		expect(await check("proxied-github", "cd repo && git push -u origin feature/x", probe(`${BASE}me/x.git`))).toEqual({ decision: undefined, announced: [], window: false });
+	});
+
+	it("lets it through in a scheduled job too", async () => {
+		expect(await check("proxied-job", "git push origin feature/x", probe(`${BASE}me/x.git`), true)).toMatchObject({ decision: undefined, window: false });
+		// Anything else outward is still refused there, a push straight to github.com too.
+		expect((await check("unproxied-job", "git push origin feature/x", probe("https://mirror.example/x.git"), true)).decision?.block).toContain("a scheduled job can't ask");
+		expect((await check("direct-job", "git push origin main", probe("git@github.com:me/x.git"), true)).decision?.block).toContain("a scheduled job can't ask");
+	});
+
+	it("still asks for a push to another remote, one whose machine can't tell, and a push that isn't plain", async () => {
+		for (const [name, command, destination] of [
+			["other-remote", "git push origin feature/x", probe("https://mirror.example/x.git")],
+			["mixed-remote", "git push origin feature/x", probe(`${BASE}me/x.git`, "https://mirror.example/x.git")],
+			["direct-github", "git push origin main", probe("https://github.com/me/x.git")],
+			["artifacts", "git push origin main", probe(`${BASE}_artifacts/dumps.git`)],
+			["offline", "git push origin feature/x", undefined],
+			["force", "git push --force origin feature/x", probe(`${BASE}me/x.git`)],
+		] as const) {
+			const { decision, announced, window } = await check(name, command, destination);
+			expect(announced.map((a) => a.what), name).toEqual(["Push code"]);
+			expect(decision?.block, name).toContain("No answer from the user");
+			expect(window, name).toBe(false);
+		}
 	});
 });
 
@@ -274,12 +353,14 @@ describe("which calls need approval", () => {
 		expect(bash("npm publish")).toBe("Publish a package");
 		expect(bash("npx wrangler deploy")).toBe("Deploy or change a hosted service");
 		expect(bash("ssh host uptime")).toBe("Connect to another machine");
-		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", title: "Fix" } as never })).toEqual({ what: "Open a pull request", detail: "azs06/pi-term: Fix" });
 		const long = `Looks good.${" padding".repeat(200)} And the secret is here at the end.`;
 		expect(outwardCall({ name: "github_comment", arguments: { repo: "azs06/pi-term", number: 76, body: long } as never })).toEqual({ what: "Comment on GitHub", detail: `azs06/pi-term#76:\n\n${long}` });
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });
+	});
+	it("lets the agent open a pull request without asking", () => {
+		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", head: "fix/login", title: "Fix" } as never })).toBeUndefined();
 	});
 	it("marks plain pushes, and only those, as ones the user may always allow", () => {
 		const kind = (command: string) => outwardCall({ name: "bash", arguments: { command } })?.kind;

@@ -134,8 +134,10 @@ export const ARTIFACTS_GIT_BASE = "https://artifacts.pi-term/";
 
 /**
  * Environment for the agent's commands that sends git's GitHub traffic (https, and ssh-style URLs too: the agent has no
- * SSH key) and its Artifacts repos' traffic through `base`. These apply over any git config, so they win over the
- * user's own URL rewrites.
+ * SSH key) and its Artifacts repos' traffic through `base`. git applies one rewrite per URL, the longest matching
+ * prefix (the first read on a tie, and config files are read before these), so a rewrite of the user's own for the same
+ * or a longer prefix wins and sends that push elsewhere: the approval check asks git where a push really goes
+ * (src/approvals/shell.ts `pushProbe`). The probe reads `base` from the first of these settings, so it stays first.
  */
 export function gitConfigEnv(base: string): Record<string, string> {
 	const entries = [

@@ -56,6 +56,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
 import { helpersExtension } from "./helpers/extension.ts";
@@ -512,6 +513,7 @@ export class AgentDO extends DurableObject<Env> {
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
 	private readonly prs: PullRequests;
+	private readonly branches: Branches;
 	private push!: Push;
 	private browserTab: BrowserTab | undefined;
 	/** The user's Telegram bot; undefined until its secrets are set. */
@@ -568,6 +570,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
+		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
@@ -1032,6 +1035,25 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json({ revoked: true });
 				}
 			}
+			// The branches the agent may not push, per repo (src/github/branches.ts); a repo without its own uses the defaults.
+			if (url.pathname === "/branch-rules") {
+				if (request.method === "GET") return Response.json(this.branches.view());
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as { repo?: unknown; protect?: unknown };
+					const repo = repoKey(body.repo);
+					if (repo === undefined) return Response.json({ error: "repo must be owner/name" }, { status: 400 });
+					const protect = validPatterns(body.protect);
+					if (typeof protect === "string") return Response.json({ error: protect }, { status: 400 });
+					this.branches.setRules(repo, protect);
+					return Response.json(this.branches.view());
+				}
+				if (request.method === "DELETE") {
+					const repo = repoKey(url.searchParams.get("repo"));
+					if (repo === undefined) return Response.json({ error: "repo is required (owner/name)" }, { status: 400 });
+					this.branches.clearRules(repo);
+					return Response.json(this.branches.view());
+				}
+			}
 			if (url.pathname === "/approval-grants") {
 				if (request.method === "GET") return Response.json({ grants: this.approvals.grants() });
 				if (request.method === "DELETE") {
@@ -1054,11 +1076,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
 	 * runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
-			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories() };
+			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories(), branchRules: this.branches.rules() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
@@ -1080,6 +1102,18 @@ export class AgentDO extends DurableObject<Env> {
 	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
 		return this.approvals.requestCiRepository(repo, review);
+	}
+
+	/** GitHub took a push through the Worker: those branches are the agent's, for the webhook's filter. */
+	async githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
+		if (repoKey(repo) === undefined) return;
+		this.branches.pushed(repo, branches.filter((branch) => typeof branch === "string" && branch !== "" && branch.length <= 255));
+	}
+
+	/** Whether a webhook delivery's branch is the agent's: an old pi/ one, one it pushed, or the head of a PR it opened. */
+	async agentBranch(repo: string, branch: string): Promise<boolean> {
+		return branch.startsWith("pi/") || this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch);
 	}
 
 	/**

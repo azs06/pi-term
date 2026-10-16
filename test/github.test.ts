@@ -53,7 +53,7 @@ export function fakeGitHub(publicKey: CryptoKey, installations: unknown[] = [{ i
 		}
 		if (!authorization?.startsWith("Bearer ghs_")) return Response.json({ message: "Bad credentials" }, { status: 401 });
 		if (url.pathname === "/installation/repositories") return Response.json({ total_count: 3, repositories: [] });
-		if (url.pathname === "/repos/me/repo" && request.method === "GET") return Response.json({ default_branch: "trunk" });
+		if (url.pathname === "/repos/me/repo" && request.method === "GET") return Response.json({ full_name: "me/repo", default_branch: "trunk" });
 		const commented = url.pathname.match(/^\/repos\/(me\/repo|me\/locked)\/issues\/(\d+)\/comments$/);
 		if (commented && request.method === "POST") {
 			if (commented[1] === "me/locked") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
@@ -178,18 +178,87 @@ describe("git through the Worker", () => {
 		expect((await exports.default.fetch("https://pi-term.example/runner/github/me/repo.git/HEAD")).status).toBe(404);
 	});
 
-	it("refuses a push to the default branch before anything reaches GitHub", async () => {
+	it("refuses a push to a protected branch before anything reaches GitHub", async () => {
 		const token = await mintRunnerToken(env.AGENT.get(env.AGENT.idFromName("git-push")));
-		github.calls.length = 0;
-		const response = await exports.default.fetch("https://pi-term.example/runner/github/me/repo.git/git-receive-pack?agent=git-push&runner=mac", {
-			method: "POST",
-			headers: { authorization: `Bearer ${token}`, "content-type": "application/x-git-receive-pack-request" },
-			body: `${pkt(`${SHA} ${"b".repeat(40)} refs/heads/main\0report-status\n`)}0000PACK`,
+		const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			if (String(input) === "https://api.github.com/repos/me/repo") return Response.json({ full_name: "me/repo", default_branch: "trunk" });
+			throw new Error(`unexpected request to ${String(input)}`);
 		});
-		expect(response.status).toBe(200);
-		expect(new TextDecoder().decode(await response.arrayBuffer())).toContain("ng refs/heads/main pi-term pushes only branches named pi/<topic>");
-		// The token was made (the credential was good), but no git request went to GitHub.
-		expect(github.calls.every((call) => call.path.startsWith("/app/"))).toBe(true);
+		try {
+			const push = async (ref: string) => {
+				const response = await exports.default.fetch("https://pi-term.example/runner/github/me/repo.git/git-receive-pack?agent=git-push&runner=mac", {
+					method: "POST",
+					headers: { authorization: `Bearer ${token}`, "content-type": "application/x-git-receive-pack-request" },
+					body: `${pkt(`${SHA} ${"b".repeat(40)} refs/heads/${ref}\0report-status\n`)}0000PACK`,
+				});
+				expect(response.status).toBe(200);
+				return new TextDecoder().decode(await response.arrayBuffer());
+			};
+			expect(await push("main")).toContain("ng refs/heads/main pi-term: main is protected (rule main); push a new branch and open a pull request");
+			expect(await push("trunk")).toContain("ng refs/heads/trunk pi-term: trunk is protected (the default branch)");
+			// The token was made (the credential was good), but no git request went to GitHub.
+			expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(["https://api.github.com/repos/me/repo", "https://api.github.com/repos/me/repo"]);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("keeps each repo's branch rules, checks what the app sends, and remembers the branches the agent pushed", async () => {
+		const name = "git-branch-rules";
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		const token = await mintRunnerToken(stub);
+		const testEnv = { ...env, PI_TERM_TOKEN: "client-only" } as Env;
+		const client = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://agent${path}${path.includes("?") ? "&" : "?"}agent=${name}`, {
+			...init, headers: { authorization: "Bearer client-only" },
+		}), testEnv);
+		const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const url = String(input);
+			if (url === "https://api.github.com/repos/me/repo") return Response.json({ full_name: "Me/Repo", default_branch: "main" });
+			if (url.includes("/actions/workflows")) return Response.json({ total_count: 0, workflows: [] });
+			if (url.startsWith("https://api.github.com/")) throw new Error(`unexpected request to ${url}`);
+			// GitHub's report: it takes every branch but feature/taken, still with HTTP 200.
+			const ref = new TextDecoder().decode(init?.body as Uint8Array).match(/refs\/heads\/([^\s\0]+)/)?.[1] ?? "";
+			return new Response(`${pkt("unpack ok\n")}${pkt(ref === "feature/taken" ? `ng refs/heads/${ref} protected branch hook declined\n` : `ok refs/heads/${ref}\n`)}0000`);
+		});
+		const accepted = (ref: string) => `${pkt("unpack ok\n")}${pkt(`ok refs/heads/${ref}\n`)}0000`;
+		const push = async (ref: string) => (await worker.fetch(new Request(`https://agent/runner/github/me/repo.git/git-receive-pack?agent=${name}&runner=mac`, {
+			method: "POST", headers: { authorization: `Bearer ${token}` },
+			body: `${pkt(`${ZERO} ${SHA} refs/heads/${ref}\0report-status\n`)}0000PACK`,
+		}), testEnv)).text();
+		const listener = stub as unknown as { agentBranch(repo: string, branch: string): Promise<boolean> };
+		try {
+			expect(await (await client("/branch-rules")).json()).toEqual({ defaults: ["main", "master", "dev", "develop", "release/*"], repos: [] });
+			for (const body of [{ repo: "me", protect: ["main"] }, { repo: "me/../x", protect: ["main"] }, { repo: "me/repo", protect: "main" }, { repo: "me/repo", protect: [""] }, { repo: "me/repo", protect: ["a b"] }, { repo: "me/repo", protect: ["x".repeat(101)] }, { repo: "me/repo", protect: Array.from({ length: 51 }, (_, i) => `b${i}`) }]) {
+				expect((await client("/branch-rules", { method: "PUT", body: JSON.stringify(body) })).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+			}
+			expect((await client("/branch-rules", { method: "DELETE" })).status).toBe(400);
+
+			expect(await listener.agentBranch("me/repo", "feature/login")).toBe(false);
+			expect(await push("feature/login")).toBe(accepted("feature/login"));
+			// Recorded under GitHub's name for the repo, whatever its case.
+			expect(await listener.agentBranch("me/repo", "feature/login")).toBe(true);
+			expect(await listener.agentBranch("ME/REPO", "feature/login")).toBe(true);
+			expect(await listener.agentBranch("me/repo", "feature/other")).toBe(false);
+			expect(await listener.agentBranch("me/repo", "pi/old")).toBe(true);
+			// A branch GitHub refused (with HTTP 200, as it does) isn't the agent's.
+			expect(await push("feature/taken")).toContain("ng refs/heads/feature/taken");
+			expect(await listener.agentBranch("me/repo", "feature/taken")).toBe(false);
+			for (const protect of [["refs/heads/main"], ["release/"], ["/x"]]) {
+				expect((await client("/branch-rules", { method: "PUT", body: JSON.stringify({ repo: "me/repo", protect }) })).status, protect[0]).toBe(400);
+			}
+
+			const saved = await client("/branch-rules", { method: "PUT", body: JSON.stringify({ repo: "Me/Repo", protect: ["feature/*", "feature/*"] }) });
+			expect(await saved.json()).toEqual({ defaults: ["main", "master", "dev", "develop", "release/*"], repos: [{ repo: "me/repo", protect: ["feature/*"] }] });
+			expect(await push("feature/login")).toContain("feature/login is protected (rule feature/*)");
+			// Its own list replaces the defaults, but never the default branch.
+			expect(await push("dev")).toBe(accepted("dev"));
+			expect(await push("main")).toContain("main is protected (the default branch)");
+			expect((await client("/branch-rules?repo=me/repo", { method: "DELETE" })).status).toBe(200);
+			expect(await push("feature/login")).toBe(accepted("feature/login"));
+			expect(await push("dev")).toContain("dev is protected (rule dev)");
+		} finally {
+			fetcher.mockRestore();
+		}
 	});
 
 	it("asks once per repository workflow review, persists user approval, and requires another review after changes", async () => {
@@ -202,6 +271,8 @@ describe("git through the Worker", () => {
 		const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
 			const url = String(input);
 			if (url.startsWith("https://api.github.com/")) {
+				const repo = url.match(/^https:\/\/api\.github\.com\/repos\/(me\/[a-z]+)$/)?.[1];
+				if (repo !== undefined) return Response.json({ full_name: repo, default_branch: "main" });
 				if (apiStatus !== 200) return new Response(null, { status: apiStatus });
 				if (url.includes("/actions/workflows")) return Response.json({ total_count: 1, workflows: [{ id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" }] });
 				if (url === "https://api.github.com/graphql") return Response.json(refs([{ name: "main", target: { oid: "c".repeat(40), file: { oid: sha } } }]));
@@ -236,7 +307,7 @@ describe("git through the Worker", () => {
 			await evictDurableObject(stub);
 			expect(await (await push()).text()).toBe("push accepted");
 			expect(await pending()).toEqual([]);
-			expect(await (await push("me/ci", "main")).text()).toContain("pushes only branches named pi/<topic>");
+			expect(await (await push("me/ci", "main")).text()).toContain("main is protected (the default branch)");
 			// The client's extra repo field cannot widen a stored approval's scope.
 			expect(await (await push("me/other")).text()).toContain("repository approval is required");
 			const [other] = await pending();
@@ -405,13 +476,15 @@ describe("GitHub tools", () => {
 		expect(git.github).toMatchObject([{ repo: "me/repo", prs: [{ number: 12, head: "pi/fix", state: "open", url: "https://github.com/me/repo/pull/12" }] }]);
 	});
 
-	it("returns the open pull request when one exists, and refuses other branches", async () => {
+	it("returns the open pull request when one exists, and takes any branch name but not a malformed one", async () => {
 		expect((await toolResult("github_pr", { repo: "me/repo", head: "pi/again", title: "Again" }, "gh-pr-again")).text).toContain("#9 https://github.com/me/repo/pull/9");
 		const git = (await (await env.AGENT.get(env.AGENT.idFromName("gh-pr-again")).fetch("https://agent/git")).json()) as { github: unknown[] };
 		expect(git.github).toMatchObject([{ repo: "me/repo", prs: [{ number: 9, head: "pi/again" }] }]);
-		const main = await toolResult("github_pr", { repo: "me/repo", head: "main", title: "No" }, "gh-pr-main");
-		expect(main.isError).toBe(true);
-		expect(main.text).toContain("pi/<topic>");
+		expect((await toolResult("github_pr", { repo: "me/repo", head: "feature/login", title: "Login" }, "gh-pr-any")).text).toContain("Opened pull request #12");
+		expect(github.pulls.at(-1)).toMatchObject({ head: "feature/login", base: "trunk" });
+		const spaced = await toolResult("github_pr", { repo: "me/repo", head: "my branch", title: "No" }, "gh-pr-spaced");
+		expect(spaced.isError).toBe(true);
+		expect(spaced.text).toContain("head must be the name of a branch you pushed");
 	});
 
 	it("offers no comment tool while approvals are off", async () => {

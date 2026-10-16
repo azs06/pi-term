@@ -1,9 +1,10 @@
 /**
  * GitHub's webhook deliveries for the App (docs/github-app.md, "Webhooks"). The route is public, since GitHub can't log
  * in through Access, so every delivery must carry an HMAC signature made with the webhook secret. Only news about the
- * agent's own work gets through: CI that failed (or passes again) on a `pi/` branch, a review on its pull request, and
- * the pull request being merged or closed. Each becomes a card in the chat; nothing starts a turn, so the user decides
- * what happens next. New commits on the pull request, or its reopening, only update the sidebar's list of the agent's PRs (prs.ts).
+ * agent's own work gets through: CI that failed (or passes again) on one of its branches, a review on its pull request,
+ * and the pull request being merged or closed. Its branches are not told by name: one is the agent's when it is an old
+ * `pi/` one, one GitHub took from its push through pi-term, or the head of a pull request it opened (the AgentDO knows
+ * which). Each becomes a card in the chat; nothing starts a turn, so the user decides what happens next. New commits on the pull request, or its reopening, only update the sidebar's list of the agent's PRs (prs.ts).
  * Names and quoted text in a card come from GitHub, not the user.
  */
 
@@ -36,7 +37,6 @@ export type GitHubNotice = {
 
 /** GitHub caps deliveries at 25 MB; the events read here are tens of KB. */
 const MAX_BODY = 4 * 1024 * 1024;
-const AGENT_BRANCH = /^pi\//;
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 const REVIEW_STATES: Record<string, string> = { approved: "approved", changes_requested: "requested changes on", commented: "commented on" };
 
@@ -81,7 +81,7 @@ function ciNotice(repo: string, branch: string, key: string, failed: boolean, na
 		: { repo, branch, title: `CI passes again: ${name}`, text: `${name} passes again on ${where}.`, url, ci: { key, failed }, ...about };
 }
 
-/** The notice for one delivery, or undefined when it isn't news about the agent's own work. */
+/** The notice for one delivery, whatever its branch, or undefined when it isn't news (`handleWebhook` asks whose it is). */
 export function describe(event: string, payload: unknown): GitHubNotice | undefined {
 	const body = object(payload);
 	const repo = string(object(body.repository).full_name);
@@ -91,7 +91,7 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 		const run = object(body.workflow_run);
 		const branch = string(run.head_branch);
 		const failed = outcome(run.conclusion);
-		if (!AGENT_BRANCH.test(branch) || failed === undefined) return undefined;
+		if (!branch || failed === undefined) return undefined;
 		const name = line(run.name, 80) || "A workflow";
 		const commit = line(string(object(run.head_commit).message).split("\n")[0], 100);
 		const pr = Array.isArray(run.pull_requests) ? run.pull_requests[0] : undefined;
@@ -105,7 +105,7 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 		if (app.slug === "github-actions") return undefined;
 		const branch = string(object(check.check_suite).head_branch);
 		const failed = outcome(check.conclusion);
-		if (!AGENT_BRANCH.test(branch) || failed === undefined) return undefined;
+		if (!branch || failed === undefined) return undefined;
 		const name = [line(app.name, 40), line(check.name, 80)].filter(Boolean).join(": ") || "A check";
 		const pr = Array.isArray(check.pull_requests) ? check.pull_requests[0] : undefined;
 		return ciNotice(repo, branch, `${repo}|${branch}|check:${app.id}:${line(check.name, 80)}`, failed, name, githubUrl(check.html_url), pr, "");
@@ -113,7 +113,7 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 
 	const pr = object(body.pull_request);
 	const branch = string(object(pr.head).ref);
-	if (!AGENT_BRANCH.test(branch)) return undefined;
+	if (!branch) return undefined;
 	const about = `#${pr.number} "${line(pr.title, 100)}" (${branch} in ${repo})`;
 	const which = typeof pr.number === "number" ? { pr: { number: pr.number, title: line(pr.title, 200), url: githubUrl(pr.html_url) } } : {};
 
@@ -199,13 +199,15 @@ async function readBody(request: Request): Promise<Uint8Array | undefined> {
 const text = (body: string, status: number) => new Response(`${body}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 
 /**
- * Answer one delivery: check its signature, and hand news to `deliver` with the delivery's id (the same on a
- * redelivery, so a card is never posted twice). Anything else gets a 2xx too, since GitHub marks other answers failed.
+ * Answer one delivery: check its signature, and hand news about a branch `ours` says is the agent's to `deliver` with
+ * the delivery's id (the same on a redelivery, so a card is never posted twice). Anything else gets a 2xx too, since
+ * GitHub marks other answers failed.
  */
 export async function handleWebhook(
 	request: Request,
 	secret: string | undefined,
 	deliver: (notice: GitHubNotice, deliveryId: string) => Promise<void>,
+	ours: (repo: string, branch: string) => Promise<boolean>,
 ): Promise<Response> {
 	if (request.method !== "POST") return text("pi-term: GitHub webhooks are POSTed", 405);
 	if (!secret) return text("pi-term: the webhook secret is not set (docs/github-app.md)", 503);
@@ -225,8 +227,9 @@ export async function handleWebhook(
 	} catch {
 		return text("pi-term: the delivery is not JSON", 400);
 	}
+	// Every branch first, so only news is checked against the agent's branches (which the AgentDO holds).
 	const notice = describe(event, payload);
-	if (notice === undefined || !deliveryId) return text("ignored", 202);
+	if (notice === undefined || !deliveryId || !(await ours(notice.repo, notice.branch))) return text("ignored", 202);
 	await deliver(notice, deliveryId);
 	return text("posted", 200);
 }
