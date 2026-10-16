@@ -2315,6 +2315,7 @@ function deleteButton(item) {
 
 function artifactLink(item, className) {
 	const link = Object.assign(document.createElement("a"), { className, href: item.url, target: "_blank", rel: "noopener" });
+	if (item.kind === "file") link.dataset.type = item.contentType;
 	link.title = `${item.name}, ${artifactMeta(item)}${item.publicUrl ? ", public" : ", private"}`;
 	return link;
 }
@@ -2391,6 +2392,69 @@ async function openArtifacts() {
 	if (gallery) renderArtifacts(gallery.items ?? []);
 }
 artifactsUi.close.addEventListener("click", () => artifactsUi.dialog.close());
+
+/*
+ * A shared file opens in the app, over whatever was showing, with a close button: followed as a link, it would replace
+ * the app (an app added to the Home Screen has no back button). Pictures, video, audio, PDFs and text show here; other
+ * files download as before.
+ */
+const viewerUi = { dialog: $("viewer"), title: $("viewer-title"), body: $("viewer-body"), download: $("viewer-download"), close: $("viewer-close") };
+const FILE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain" };
+
+/** How the viewer shows a type, or undefined for a file it leaves to the browser (a download). */
+function viewerKind(type) {
+	if (/^(image|video|audio)\//.test(type)) return type.split("/")[0];
+	if (type === "application/pdf") return "frame";
+	if (type.startsWith("text/plain")) return "text";
+	return undefined;
+}
+
+function openViewer(url, name, type) {
+	const kind = viewerKind(type);
+	const media =
+		kind === "image"
+			? Object.assign(document.createElement("img"), { src: url, alt: name })
+			: kind === "video" || kind === "audio"
+				? Object.assign(document.createElement(kind), { src: url, controls: true, playsInline: true })
+				: kind === "text"
+					? Object.assign(document.createElement("pre"), { className: "viewer-text", textContent: "Loading…" })
+					: Object.assign(document.createElement("iframe"), { src: url, title: name });
+	// Text is read here and shown as text, in the app's own type, whatever the browser would do with the file.
+	if (kind === "text") {
+		fetch(url, { headers: authHeaders() })
+			.then((response) => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
+			.then((text) => (media.textContent = text))
+			.catch((error) => (media.textContent = `Could not load ${name} (${error.message}).`));
+	}
+	viewerUi.title.textContent = name;
+	viewerUi.download.href = url;
+	viewerUi.download.download = name;
+	viewerUi.body.dataset.kind = kind;
+	viewerUi.body.replaceChildren(media);
+	viewerUi.dialog.showModal();
+}
+viewerUi.close.addEventListener("click", () => viewerUi.dialog.close());
+// Closed, it lets go of the file, so a video stops playing.
+viewerUi.dialog.addEventListener("close", () => viewerUi.body.replaceChildren());
+
+// Any link to a shared file, on the Artifacts page or in the chat (/files/<id>/<name>, or its public /s/ link).
+document.addEventListener("click", (event) => {
+	const link = event.target.closest?.("a[href]");
+	if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute("download")) return;
+	const url = new URL(link.href, location.href);
+	const match = url.origin === location.origin && /^\/(?:files|s)\/[A-Za-z0-9_-]+\/([^/]+)$/.exec(url.pathname);
+	if (!match) return;
+	let name;
+	try {
+		name = decodeURIComponent(match[1]);
+	} catch {
+		return;
+	}
+	const type = link.dataset.type || FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] || "";
+	if (!viewerKind(type)) return;
+	event.preventDefault();
+	openViewer(url.href, name, type);
+});
 artifactsUi.dialog.addEventListener("click", (event) => event.target === artifactsUi.dialog && artifactsUi.dialog.close());
 
 // The elapsed times move on while the sidebar is open.
