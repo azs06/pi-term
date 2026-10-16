@@ -15,7 +15,7 @@
  *   agent: any,
  *   usage: any,
  *   runners: Runner[],
- *   choices: { value: string, label: string, viaMac: boolean }[],
+ *   choices: { value: string, label: string, viaMac: boolean, fallbacks?: string[] }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
@@ -248,11 +248,11 @@ export function transcript(state) {
 	/** @type {any[]} */
 	const items = [];
 	const toolItems = new Map();
-	const answering = { model: undefined };
+	const answering = { key: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
 		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
-		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering);
+		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
@@ -264,7 +264,7 @@ export function transcript(state) {
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
-	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering);
+	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
 	for (const tool of state.tools.values()) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
@@ -312,12 +312,58 @@ function attachReactions(items, byEntry) {
 	}
 }
 
-function pushAssistant(items, toolItems, message, id, live, answering) {
-	// Mark where the answering model changes, e.g. to a fallback while the Mac sleeps.
+/** A model's name as the picker shows it (`openai/gpt-6.1-sol` → "GPT-6.1 Sol"), else its id. */
+export function modelLabel(state, value) {
+	return state.choices.find((choice) => choice.value === value)?.label ?? value.slice(value.indexOf("/") + 1);
+}
+
+/** The Mac's runner, if it is connected (never another machine standing in for it). */
+export function macRunner(state) {
+	return state.runners.find((runner) => runner.runnerId === "mac");
+}
+
+/**
+ * Who will answer the next message: the chosen model itself (`direct`, or `mac` when it runs on the Mac's login), or,
+ * when the Mac is asleep or doesn't relay that model, the first fallback (`fallback`, with who stands in and why).
+ * The same check the server makes (the Mac is connected and lists the model), so this is what will happen.
+ * `state` is a few words for the picker ("Mac asleep"); `why` says it in a sentence.
+ * @returns {{ kind: "direct" | "mac" | "fallback", label: string, standIn?: string, why?: string, state?: string }}
+ */
+export function answerPath(state) {
+	const model = state.agent?.model;
+	if (!model) return { kind: "direct", label: "default model" };
+	const value = `${model.provider}/${model.modelId}`;
+	const label = modelLabel(state, value);
+	const choice = state.choices.find((c) => c.value === value);
+	if (!choice?.viaMac) return { kind: "direct", label };
+	const mac = macRunner(state);
+	if (mac?.online && mac.models?.includes(value)) return { kind: "mac", label };
+	return mac?.online
+		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }
+		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac is asleep", state: "Mac asleep" };
+}
+
+/** Why a fallback answered, from the reasons the relay gave (src/runner/relay-provider.ts): short, for a divider. */
+function fallbackWhy(reasons) {
+	const first = String(reasons?.[0] ?? "");
+	if (first.includes("no connected runner relays it")) return "the Mac was asleep or not relaying it";
+	const detail = first.slice(first.indexOf(": ") + 2).split(" (also tried")[0];
+	return detail ? `it failed: ${detail.length > 80 ? `${detail.slice(0, 80)}…` : detail}` : "it failed";
+}
+
+function pushAssistant(items, toolItems, message, id, live, answering, state) {
+	// Say which model answered where that changes, and why when it stood in for the chosen one (a fallback while the Mac
+	// sleeps): from the message itself, so it stays right after the choice changes. An error answered nothing.
 	const model = message.provider && message.model ? `${message.provider}/${message.model}` : undefined;
-	if (model !== undefined) {
-		if (answering.model !== undefined && model !== answering.model) items.push({ kind: "divider", id: `${id}:model`, text: `Now answering: ${model}` });
-		answering.model = model;
+	if (model !== undefined && message.stopReason !== "error") {
+		const fallback = message.fallback;
+		const key = fallback ? `${model}<${fallback.requested}` : model;
+		if (key !== answering.key && (answering.key !== undefined || fallback)) {
+			const label = modelLabel(state, model);
+			const text = fallback ? `${label} answered for ${modelLabel(state, fallback.requested)}: ${fallbackWhy(fallback.reasons)}` : `Now answering: ${label}`;
+			items.push({ kind: "divider", id: `${id}:model`, text, ...(fallback && { fallback: true }) });
+		}
+		answering.key = key;
 	}
 	message.content.forEach((block, index) => {
 		if (!block) return;

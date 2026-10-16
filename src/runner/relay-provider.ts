@@ -81,6 +81,13 @@ export type RelayTarget = {
 	readonly fallbacks?: readonly ((context: TranscriptContext, options?: SimpleStreamOptions) => AssistantMessageEventStream | undefined)[];
 };
 
+/**
+ * Stamped on an answer that came from a fallback (`message.fallback`): the model that was asked for, and why each one
+ * before didn't answer. pi-durable keeps the message as the provider made it, so the stamp reaches the transcript and
+ * the app, which says which model answered and why. Providers read only the fields they know, so it never reaches one.
+ */
+export type FallbackStamp = { readonly requested: string; readonly reasons: readonly string[] };
+
 /** An attempt at answering: a stream, or why there is none. */
 type Attempt = () => AssistantMessageEventStream | string;
 
@@ -103,6 +110,15 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 				continue;
 			}
 			const held: AssistantMessageEvent[] = [];
+			// The first attempt is the model asked for; any later one is a fallback, and says so on every message it sends.
+			const fallback: FallbackStamp | undefined = index === 0 ? undefined : { requested: `${model.provider}/${model.id}`, reasons: [...skipped] };
+			const stamp = (event: AssistantMessageEvent): AssistantMessageEvent => {
+				if (fallback === undefined) return event;
+				for (const message of [(event as { partial?: AssistantMessage }).partial, (event as { message?: AssistantMessage }).message, (event as { error?: AssistantMessage }).error]) {
+					if (message !== undefined) (message as AssistantMessage & { fallback?: FallbackStamp }).fallback = fallback;
+				}
+				return event;
+			};
 			let committed = false;
 			let failed: AssistantMessage | undefined;
 			for await (const event of started) {
@@ -116,10 +132,10 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 						break;
 					}
 					committed = true;
-					for (const early of held.splice(0)) out.push(early);
+					for (const early of held.splice(0)) out.push(stamp(early));
 				}
 				if (event.type === "error" && skipped.length > 0) event.error.errorMessage = `${event.error.errorMessage ?? "failed"} (also tried: ${skipped.join("; ")})`;
-				out.push(event);
+				out.push(stamp(event));
 				if (event.type === "done" || event.type === "error") {
 					out.end(event.type === "done" ? event.message : event.error);
 					return;

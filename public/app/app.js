@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { addReaction, dropReaction, emptyState, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
+import { addReaction, answerPath, dropReaction, emptyState, macRunner, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1396,7 +1396,7 @@ function renderDevices() {
 }
 
 function renderStatus() {
-	const mac = state.runners.find((r) => r.runnerId === "mac") ?? state.runners[0];
+	const mac = macRunner(state);
 	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
 	els.connection.hidden = connected;
 	els.connectionLabel.textContent = outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting";
@@ -1409,17 +1409,28 @@ function renderStatus() {
 	// The server's short list; the current model stays selectable even when it isn't on it.
 	const choices = [...state.choices];
 	if (current && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: current.slice(current.indexOf("/") + 1), viaMac: false });
-	const signature = choices.map((choice) => choice.value).join("|") + "#" + current;
+	// Who answers the chosen model now: through the Mac, or a fallback while it can't (it changes as the Mac comes and goes).
+	const path = answerPath(state);
+	const signature = `${choices.map((choice) => `${choice.value}:${(choice.fallbacks ?? []).join(",")}`).join("|")}#${current}#${path.kind}:${path.why ?? ""}`;
 	if (els.model.dataset.signature !== signature) {
 		els.model.replaceChildren(
 			...choices.map((choice) => {
 				const option = document.createElement("option");
 				option.value = choice.value;
-				option.textContent = choice.viaMac ? `${choice.label} · via Mac` : choice.label;
-				option.title = choice.viaMac ? `${choice.value}: your ChatGPT login on the Mac; while it sleeps, Claude or DeepSeek answers` : choice.value;
+				const standIns = choice.fallbacks?.length ? choice.fallbacks.join(", then ") : "another model";
+				if (choice.value === current && path.kind === "fallback") {
+					// Short, for a phone's top bar; who stands in is in the title and on the answers.
+					option.textContent = `${choice.label} · ${path.state}`;
+					option.title = `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers until it can run there`;
+				} else {
+					option.textContent = choice.viaMac ? `${choice.label} · via Mac` : choice.label;
+					option.title = choice.viaMac ? `${choice.value}: your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers` : choice.value;
+				}
 				return option;
 			}),
 		);
+		els.modelWrap.dataset.path = path.kind;
+		els.modelWrap.title = els.model.selectedOptions[0]?.title ?? "";
 		els.model.value = current;
 		els.model.dataset.signature = signature;
 	}
