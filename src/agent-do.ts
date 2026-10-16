@@ -46,6 +46,7 @@ import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { screenshotExtension } from "./screenshot.ts";
+import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -426,7 +427,19 @@ export type AgentDeps = {
 	pushFetch?: typeof fetch;
 	/** How the agent's email is sent (default: the EMAIL binding); tests supply a fake. */
 	email?: EmailSender;
+	/** The image models generate_image tries, in order (default: imageMakers(env)); tests supply fakes. */
+	images?: readonly ImageMaker[];
 };
+
+/** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
+function imageMakers(env: Env): ImageMaker[] {
+	return [
+		...(env.IMAGES_OPENAI_API_KEY ? [openAiMaker(env.IMAGES_OPENAI_API_KEY)] : []),
+		...(env.IMAGES_GEMINI_API_KEY ? [geminiMaker(env.IMAGES_GEMINI_API_KEY)] : []),
+		...(env.IMAGES_OPENROUTER_API_KEY ? [openRouterMaker(env.IMAGES_OPENROUTER_API_KEY)] : []),
+		...(env.AI ? workersAiMakers(env.AI) : []),
+	];
+}
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
 function webAccess(env: Env): WebAccess {
@@ -589,7 +602,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, images = imageMakers(env) } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -722,6 +735,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshotExtension(),
+				...(images.length > 0 && env.FILES && env.PUBLIC_URL ? [imagesExtension(images, env.FILES, env.PUBLIC_URL)] : []),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
 				...(emailTools === undefined ? [] : [emailTools]),
