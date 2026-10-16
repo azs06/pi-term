@@ -1165,6 +1165,12 @@ a.side-row:hover {
 .item:hover .react-add {
 	opacity: 1;
 }
+/* A touch screen has no hover: the button stays in view under each reply, as in the ChatGPT and Claude apps. */
+@media (hover: none) {
+	.reactions .react-add {
+		opacity: 1;
+	}
+}
 
 .message-menu {
 	position: fixed;
@@ -2628,7 +2634,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	text-decoration: none;
 }
 .artifact-card .artifact-text {
-	padding: 8px 40px 10px 10px;
+	padding: 8px 84px 10px 10px;
 }
 .artifact-preview {
 	position: relative;
@@ -2656,10 +2662,15 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	right: 6px;
 	background: var(--surface);
 }
-.artifact-card .artifact-copy {
+/* Delete and copy, side by side at the card's foot. */
+.artifact-card .artifact-actions {
 	position: absolute;
 	right: 2px;
 	bottom: 4px;
+	display: flex;
+}
+.artifact-delete[data-armed] {
+	color: var(--danger);
 }
 a.side-row > * {
 	white-space: nowrap;
@@ -2935,4 +2946,55 @@ a.side-row > * {
 	.branch-rule input {
 		grid-column: 1 / -1;
 	}
+}
+
+/* A shared file, shown in the app: the whole screen under the title bar, the file fitted inside it (only while open: a
+   closed dialog must stay display: none). */
+.sheet.viewer[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	overflow: hidden;
+}
+.sheet.viewer > .viewer-body {
+	max-width: none;
+	width: 100%;
+	min-height: 0;
+	display: grid;
+	place-items: center;
+}
+.viewer-actions {
+	display: flex;
+	gap: 4px;
+}
+#viewer-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.viewer-body img,
+.viewer-body video {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
+}
+.sheet.viewer > .viewer-body[data-kind="text"] {
+	place-items: stretch;
+}
+.viewer-text {
+	margin: 0;
+	padding: 12px var(--gutter) calc(16px + env(safe-area-inset-bottom));
+	overflow: auto;
+	font: var(--type-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.viewer-body audio {
+	width: min(480px, 100%);
+}
+.viewer-body iframe {
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #fff;
 }

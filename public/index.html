@@ -321,6 +321,20 @@
 		</section>
 	</dialog>
 
+	<dialog id="viewer" class="sheet page viewer" aria-labelledby="viewer-title">
+		<header class="panel-head">
+			<h2 id="viewer-title"></h2>
+			<span class="viewer-actions">
+				<a id="viewer-download" class="icon-button" download aria-label="Download" title="Download">
+					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3.5v9M6 8.5l4 4 4-4M4 16h12" /></svg>
+				</a>
+				<button type="button" id="viewer-close" class="icon-button" aria-label="Close" title="Close">
+					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+				</button>
+			</span>
+		</header>
+		<div id="viewer-body" class="viewer-body"></div>
+	</dialog>
 	<dialog id="artifacts" class="sheet page" aria-labelledby="artifacts-title">
 		<header class="panel-head">
 			<h2 id="artifacts-title">Artifacts</h2>

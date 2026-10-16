@@ -1031,7 +1031,7 @@ const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1
 const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
 
 /**
- * Under a message: its reactions, and under a reply a button to add one (shown on hover; a touch screen taps the reply).
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover, and always on a touch screen).
  * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
  */
 function reactionRow(item) {
@@ -1167,16 +1167,6 @@ for (const type of ["pointerup", "pointercancel"]) {
 		press = undefined;
 	});
 }
-
-// On a touch screen, which has no hover to show the react button, a tap on a reply opens its menu. A tap on a link, a
-// control, a code block or media keeps its own meaning, and one that ends a text selection leaves the selection be.
-const noHover = matchMedia("(hover: none)");
-els.log.addEventListener("click", (event) => {
-	if (!noHover.matches || event.target.closest?.("a, button, summary, input, textarea, pre, img, video, audio")) return;
-	const found = menuItem(event.target);
-	if (found?.item.kind !== "assistant" || getSelection()?.toString()) return;
-	openMessageMenu(found.item, pointRect(event.clientX, event.clientY));
-});
 
 // Imported here, next to its one use, so this change stays apart from others to the import line above.
 import { groupTools } from "./state.js";
@@ -2317,6 +2307,7 @@ const ARTIFACT_ICONS = {
 	page: "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4M7 10.5h6M7 13h4",
 	file: "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5",
 };
+const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
 const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
 
 const iconSvg = (path) => `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${path}" /></svg>`;
@@ -2353,8 +2344,50 @@ function copyButton(item) {
 	return button;
 }
 
+/**
+ * Deletes an app or a shared file for good: a first tap arms it (it turns red and says so), a second within a few
+ * seconds deletes. An app goes with every version and its public link; a file with its public link.
+ */
+function deleteButton(item) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-delete" });
+	const label = `Delete ${item.name}`;
+	button.setAttribute("aria-label", label);
+	button.title = label;
+	button.innerHTML = iconSvg(TRASH_ICON);
+	let armed;
+	button.addEventListener("click", async () => {
+		if (!armed) {
+			button.dataset.armed = "true";
+			button.setAttribute("aria-label", `Tap again to delete ${item.name}`);
+			toast("info", `Tap again to delete ${item.name}.`);
+			armed = setTimeout(() => {
+				armed = undefined;
+				delete button.dataset.armed;
+				button.setAttribute("aria-label", label);
+			}, 4000);
+			return;
+		}
+		clearTimeout(armed);
+		armed = undefined;
+		button.disabled = true;
+		const path = item.kind === "file" ? `/files/${item.id}` : `/apps/${encodeURIComponent(item.name)}`;
+		const response = await fetch(path, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
+		// Gone already (deleted elsewhere, or by the agent) counts as deleted.
+		if (response?.ok || response?.status === 404) {
+			renderArtifacts(artifacts.filter((other) => other !== item));
+			toast("info", `Deleted ${item.name}.`);
+		} else {
+			button.disabled = false;
+			delete button.dataset.armed;
+			toast("error", `Could not delete ${item.name}.`);
+		}
+	});
+	return button;
+}
+
 function artifactLink(item, className) {
 	const link = Object.assign(document.createElement("a"), { className, href: item.url, target: "_blank", rel: "noopener" });
+	if (item.kind === "file") link.dataset.type = item.contentType;
 	link.title = `${item.name}, ${artifactMeta(item)}${item.publicUrl ? ", public" : ", private"}`;
 	return link;
 }
@@ -2414,7 +2447,9 @@ function renderArtifactsPage() {
 			const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
 			text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
 			link.append(preview, text);
-			card.append(link, copyButton(item));
+			const actions = Object.assign(document.createElement("span"), { className: "artifact-actions" });
+			actions.append(deleteButton(item), copyButton(item));
+			card.append(link, actions);
 			return card;
 		}),
 	);
@@ -2429,6 +2464,69 @@ async function openArtifacts() {
 	if (gallery) renderArtifacts(gallery.items ?? []);
 }
 artifactsUi.close.addEventListener("click", () => artifactsUi.dialog.close());
+
+/*
+ * A shared file opens in the app, over whatever was showing, with a close button: followed as a link, it would replace
+ * the app (an app added to the Home Screen has no back button). Pictures, video, audio, PDFs and text show here; other
+ * files download as before.
+ */
+const viewerUi = { dialog: $("viewer"), title: $("viewer-title"), body: $("viewer-body"), download: $("viewer-download"), close: $("viewer-close") };
+const FILE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain" };
+
+/** How the viewer shows a type, or undefined for a file it leaves to the browser (a download). */
+function viewerKind(type) {
+	if (/^(image|video|audio)\//.test(type)) return type.split("/")[0];
+	if (type === "application/pdf") return "frame";
+	if (type.startsWith("text/plain")) return "text";
+	return undefined;
+}
+
+function openViewer(url, name, type) {
+	const kind = viewerKind(type);
+	const media =
+		kind === "image"
+			? Object.assign(document.createElement("img"), { src: url, alt: name })
+			: kind === "video" || kind === "audio"
+				? Object.assign(document.createElement(kind), { src: url, controls: true, playsInline: true })
+				: kind === "text"
+					? Object.assign(document.createElement("pre"), { className: "viewer-text", textContent: "Loading…" })
+					: Object.assign(document.createElement("iframe"), { src: url, title: name });
+	// Text is read here and shown as text, in the app's own type, whatever the browser would do with the file.
+	if (kind === "text") {
+		fetch(url, { headers: authHeaders() })
+			.then((response) => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
+			.then((text) => (media.textContent = text))
+			.catch((error) => (media.textContent = `Could not load ${name} (${error.message}).`));
+	}
+	viewerUi.title.textContent = name;
+	viewerUi.download.href = url;
+	viewerUi.download.download = name;
+	viewerUi.body.dataset.kind = kind;
+	viewerUi.body.replaceChildren(media);
+	viewerUi.dialog.showModal();
+}
+viewerUi.close.addEventListener("click", () => viewerUi.dialog.close());
+// Closed, it lets go of the file, so a video stops playing.
+viewerUi.dialog.addEventListener("close", () => viewerUi.body.replaceChildren());
+
+// Any link to a shared file, on the Artifacts page or in the chat (/files/<id>/<name>, or its public /s/ link).
+document.addEventListener("click", (event) => {
+	const link = event.target.closest?.("a[href]");
+	if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute("download")) return;
+	const url = new URL(link.href, location.href);
+	const match = url.origin === location.origin && /^\/(?:files|s)\/[A-Za-z0-9_-]+\/([^/]+)$/.exec(url.pathname);
+	if (!match) return;
+	let name;
+	try {
+		name = decodeURIComponent(match[1]);
+	} catch {
+		return;
+	}
+	const type = link.dataset.type || FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] || "";
+	if (!viewerKind(type)) return;
+	event.preventDefault();
+	openViewer(url.href, name, type);
+});
 artifactsUi.dialog.addEventListener("click", (event) => event.target === artifactsUi.dialog && artifactsUi.dialog.close());
 
 // The elapsed times move on while the sidebar is open.

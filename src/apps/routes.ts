@@ -1,9 +1,10 @@
-import { APP_NAME, currentApp, listApps, makeAppPrivate, makeAppPublic, PUBLIC_PREFIX, publicApp } from "./store.ts";
+import { APP_NAME, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /**
  * The user's control over an app's public link (pi-term's Worker, behind sign-in; the agent has no way to call it):
  * GET `/apps` lists every app, newest first (the sidebar's Artifacts read `/gallery`, src/gallery.ts); GET `/apps/<name>` reports one; POST
- * `/apps/<name>/public` makes the current version public (or moves the public link to it); DELETE takes it down.
+ * `/apps/<name>/public` makes the current version public (or moves the public link to it); DELETE takes it down. DELETE
+ * `/apps/<name>` removes the app, every version and its public link.
  */
 export async function appsRoute(request: Request, bucket: R2Bucket, appsUrl: string, path: string): Promise<Response> {
 	const base = appsUrl.replace(/\/$/, "");
@@ -21,6 +22,9 @@ export async function appsRoute(request: Request, bucket: R2Bucket, appsUrl: str
 	}
 	const [name = "", action, ...extra] = path.split("/");
 	if (!APP_NAME.test(name) || extra.length > 0 || (action !== undefined && action !== "public")) return Response.json({ error: "not found" }, { status: 404 });
+	if (action === undefined && request.method === "DELETE") {
+		return (await deleteApp(bucket, name)) ? Response.json({ deleted: true }) : Response.json({ error: `there is no app ${name}` }, { status: 404 });
+	}
 	if (action === "public" && request.method === "POST") await makeAppPublic(bucket, name);
 	else if (action === "public" && request.method === "DELETE") await makeAppPrivate(bucket, name);
 	else if (request.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405 });

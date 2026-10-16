@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { makeAppPublic, publishApp } from "../src/apps/store.ts";
+import { appsRoute } from "../src/apps/routes.ts";
+import { currentApp, makeAppPublic, publicApp, publishApp } from "../src/apps/store.ts";
+import { deleteSharedFile, sharedFileId } from "../src/files/shares.ts";
 import { galleryRoute } from "../src/gallery.ts";
 
 const bucket = () => env.FILES!;
@@ -41,4 +43,43 @@ it("lists apps, pages, and shared files newest first, each with its links", asyn
 
 it("answers only GET", async () => {
 	expect((await galleryRoute(new Request("https://pi.example/gallery", { method: "POST" }), bucket(), undefined, "https://pi.example")).status).toBe(405);
+});
+
+it("deletes a shared file with its public link, and only that file", async () => {
+	const id = "a".repeat(22);
+	const other = "b".repeat(22);
+	await bucket().put(`files/${id}/notes.txt`, "x");
+	await bucket().put(`public/${id}`, new Uint8Array());
+	await bucket().put(`files/${other}/keep.txt`, "y");
+
+	expect(await deleteSharedFile(bucket(), id)).toBe(true);
+	expect(await bucket().head(`files/${id}/notes.txt`)).toBeNull();
+	expect(await bucket().head(`public/${id}`)).toBeNull();
+	expect(await bucket().head(`files/${other}/keep.txt`)).not.toBeNull();
+	// Gone already, or not an id at all: nothing to delete, and nothing else touched.
+	expect(await deleteSharedFile(bucket(), id)).toBe(false);
+	expect(await deleteSharedFile(bucket(), "../apps")).toBe(false);
+});
+
+it("reads a shared file's id from the id or either link", () => {
+	const id = "Ab_-".repeat(5) + "xy";
+	expect(sharedFileId(id)).toBe(id);
+	expect(sharedFileId(`https://pi.example/files/${id}/report.csv`)).toBe(id);
+	expect(sharedFileId(`https://pi.example/s/${id}/report.csv`)).toBe(id);
+	expect(sharedFileId(`/files/${id}`)).toBe(id);
+	expect(sharedFileId("report.csv")).toBeUndefined();
+	expect(sharedFileId(`https://pi.example/apps/${id}/`)).toBeUndefined();
+});
+
+it("deletes an app with every version and its public link", async () => {
+	await publishApp(bucket(), "doomed", { "index.html": "1" }, 1_000);
+	await publishApp(bucket(), "doomed", { "index.html": "2" }, 2_000);
+	await makeAppPublic(bucket(), "doomed");
+	const del = (name: string) => appsRoute(new Request(`https://pi.example/apps/${name}`, { method: "DELETE" }), bucket(), "https://apps.example/", name);
+
+	expect((await del("doomed")).status).toBe(200);
+	expect(await currentApp(bucket(), "doomed")).toBeUndefined();
+	expect(await publicApp(bucket(), "doomed")).toBeUndefined();
+	expect((await bucket().list({ prefix: "apps/doomed/" })).objects).toEqual([]);
+	expect((await del("doomed")).status).toBe(404);
 });
