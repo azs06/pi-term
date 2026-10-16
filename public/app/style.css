@@ -405,16 +405,22 @@ body {
 .bar .view-back,
 .bar .tree-refresh,
 body[data-tab="files"] .model,
-body[data-tab="today"] .model {
+body[data-tab="today"] .model,
+body[data-tab="artifacts"] .model,
+body[data-tab="memory"] .model {
 	display: none;
 }
 body[data-tab="files"] .view-back,
 body[data-tab="today"] .view-back,
+body[data-tab="artifacts"] .view-back,
+body[data-tab="memory"] .view-back,
 body[data-tab="files"] .tree-refresh {
 	display: inline-grid;
 }
 body[data-tab="files"] .bar,
-body[data-tab="today"] .bar {
+body[data-tab="today"] .bar,
+body[data-tab="artifacts"] .bar,
+body[data-tab="memory"] .bar {
 	border-bottom: 1px solid var(--rule);
 }
 /* Beside the docked sidebar the picker sits at the chat's left edge (ChatGPT on a computer). */
@@ -478,9 +484,11 @@ body > .panels {
 	min-height: 0;
 	min-width: 0;
 }
-/* With the composer hidden on Files and Today, nothing else keeps the page's foot clear of the home indicator. */
+/* With the composer hidden off the chat, nothing else keeps the page's foot clear of the home indicator. */
 body[data-tab="files"],
-body[data-tab="today"] {
+body[data-tab="today"],
+body[data-tab="artifacts"],
+body[data-tab="memory"] {
 	padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -1996,8 +2004,8 @@ button:disabled {
 .sheet-filter {
 	font: var(--type-text);
 	display: block;
-	width: calc(100% - 16px);
-	margin: 4px 8px 8px;
+	width: 100%;
+	margin: 4px 0 8px;
 	box-sizing: border-box;
 	color: var(--text);
 	background: transparent;
@@ -2014,8 +2022,6 @@ button:disabled {
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	/* In line with the cards' edge below. */
-	padding-right: 8px;
 }
 .memory-head button {
 	font: var(--type-control);
@@ -2028,23 +2034,14 @@ button:disabled {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 .memory-lines {
-	display: grid;
-	gap: 10px;
-	list-style: none;
-	margin: 8px 8px 0;
-	padding: 0;
+	margin-top: 4px;
 }
-/* Each remembered line a card: a light border on the raised surface, with room around and inside it. */
-.memory-lines li {
+/* Each remembered line a row of the card: the line, then its messages and buttons beneath. */
+.page-list.memory-lines > li {
 	display: grid;
+	align-items: stretch;
 	gap: 6px;
-	padding: 12px 14px;
-	background: var(--surface);
-	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius-lg);
-}
-.memory-lines li:hover {
-	border-color: var(--rule);
+	padding: 12px 8px 8px 14px;
 }
 .memory-lines li > p:not(.sheet-note) {
 	font: var(--type-text);
@@ -2056,9 +2053,6 @@ button:disabled {
 	font: var(--type-hint);
 	color: var(--muted);
 	padding: 0;
-}
-.memory-lines li.editing {
-	border-color: var(--rule);
 }
 .memory-lines textarea {
 	font: var(--type-text);
@@ -2091,8 +2085,7 @@ button:disabled {
 	min-width: 8ch;
 }
 /* Text buttons, like the tree's Refresh. */
-.memory-lines button,
-.today-list button {
+.page-list button {
 	font: var(--type-control);
 	flex: none;
 	min-height: 0;
@@ -2101,8 +2094,7 @@ button:disabled {
 	border-radius: var(--radius);
 	color: var(--muted);
 }
-.memory-lines button:hover,
-.today-list button:hover {
+.page-list button:hover {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
@@ -2201,72 +2193,31 @@ button.primary.danger {
 	white-space: pre-wrap;
 }
 
-/* Today: reminders, scheduled jobs, and notes waiting for the Mac, in the Files tree's rows. */
-.today {
+/* Today, Artifacts and Memory: one scrolling page each in the chat's place, its content in the chat's column, in
+   Settings' look: a small muted heading over a card of rows. */
+.page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 8px calc(var(--gutter) - 8px) 24px;
+	padding: 12px max(var(--gutter), (100% - 760px) / 2) 24px;
 }
-.today > section {
-	max-width: 760px;
-	margin: 0 0 28px;
+.page-view > section + section {
+	margin-top: 24px;
 }
-/* A section's name: in the text color and heavier than anything under it, so a heading never reads as an empty
-   list's hint. Where its items live, if anywhere, follows small and muted. */
-.today-heading {
-	font: var(--type-section);
-	color: var(--text);
-	display: flex;
-	align-items: baseline;
-	gap: 10px;
-	margin: 0 0 4px;
-	padding: 6px 8px;
+.settings-head small {
+	font: var(--type-hint);
+	margin-left: 6px;
+	opacity: 0.8;
 }
-.today-heading small {
-	font: var(--type-code);
-	color: var(--muted);
-}
-.today-list {
+.page-list {
 	list-style: none;
-	margin: 0;
-	padding: 0;
 }
-.today-list li {
+.page-list > li {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	min-height: 32px;
-	padding: 6px 8px;
-	border-radius: var(--radius);
-}
-.today-list li:not(.today-empty):hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-/* Scheduled jobs as cards, like Memory's lines: the text across the card, its buttons on a row beneath, at the end. */
-.today-cards {
-	display: grid;
-	gap: 10px;
-	margin: 6px 8px 0;
-}
-.today-cards li:not(.today-empty) {
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: 6px 4px;
-	padding: 12px 14px;
-	background: var(--surface);
-	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius-lg);
-}
-.today-cards li:not(.today-empty):hover {
-	background: var(--surface);
-	border-color: var(--rule);
-}
-.today-cards .today-text {
-	flex-basis: 100%;
-	gap: 4px;
-}
-.today-cards li.today-empty {
-	padding: 6px 0;
+	min-height: 52px;
+	padding: 8px 8px 8px 14px;
+	box-sizing: border-box;
 }
 .today-text {
 	font: var(--type-label);
@@ -2280,9 +2231,10 @@ button.primary.danger {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-.today-empty {
+.page-list > li.today-empty {
 	font: var(--type-text);
 	color: var(--muted);
+	padding-right: 14px;
 }
 
 /*
@@ -2647,7 +2599,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-	padding: 8px 8px 4px;
+	padding-bottom: 8px;
 }
 .artifact-filter button {
 	font: var(--type-control);
@@ -2668,14 +2620,15 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 	gap: 10px;
 	margin: 0;
-	padding: 8px;
+	padding: 0;
 }
 .artifact-card {
 	position: relative;
 	min-width: 0;
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
 }
 .artifact-card:hover {
 	border-color: var(--rule);
@@ -2686,7 +2639,12 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	text-decoration: none;
 }
 .artifact-card .artifact-text {
-	padding: 8px 84px 10px 10px;
+	padding: 8px 40px 10px 10px;
+}
+.artifact-card .artifact-meta {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .artifact-preview {
 	position: relative;
@@ -2714,15 +2672,18 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	right: 6px;
 	background: var(--surface);
 }
-/* Delete and copy, side by side at the card's foot. */
-.artifact-card .artifact-actions {
+/* The ⋯ button at the card's foot, beside the name and its line. */
+.artifact-card .artifact-more {
 	position: absolute;
 	right: 2px;
-	bottom: 4px;
-	display: flex;
+	bottom: 6px;
 }
-.artifact-delete[data-armed] {
+.message-menu .menu-row.danger,
+.message-menu .menu-row.danger:hover {
 	color: var(--danger);
+}
+.message-menu .menu-row[data-armed] {
+	background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 a.side-row > * {
 	white-space: nowrap;

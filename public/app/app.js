@@ -196,11 +196,11 @@ function swipeEnd(event) {
 
 document.addEventListener("touchstart", swipeStart, { passive: true });
 
-/* ---------- Views: the chat, or the agent's folders or its day in its place, picked in the sidebar ---------- */
+/* ---------- Views: the chat, or the agent's folders, its day, what it made or what it remembers in its place, picked in the sidebar ---------- */
 
 /** Each view's row in the sidebar's list, marked while it is on screen. */
-const views = { agent: $("nav-agent"), files: $("nav-files"), today: $("nav-today") };
-const VIEW_TITLES = { files: "Files", today: "Today" };
+const views = { agent: $("nav-agent"), files: $("nav-files"), today: $("nav-today"), artifacts: $("nav-artifacts"), memory: $("nav-memory") };
+const VIEW_TITLES = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory" };
 const viewTitle = $("view-title");
 const viewBack = $("view-back");
 
@@ -219,6 +219,8 @@ function showTab(name) {
 	els.scroller.hidden = !onAgent;
 	files.panel.hidden = name !== "files";
 	today.panel.hidden = name !== "today";
+	artifactsUi.panel.hidden = name !== "artifacts";
+	memoryUi.panel.hidden = name !== "memory";
 	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
 	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
@@ -235,6 +237,8 @@ function showTab(name) {
 	// as they were.
 	if (name === "files") void loadTree();
 	if (name === "today") void refreshToday();
+	if (name === "artifacts") void loadArtifacts();
+	if (name === "memory") void loadMemory();
 }
 
 // Picking a view closes the drawer on a phone; a docked sidebar stays.
@@ -1633,9 +1637,7 @@ setInterval(renderNotices, 5000);
 import { parseMemoryView } from "./state.js";
 
 const memoryUi = {
-	dialog: $("memory"),
-	open: $("memory-open"),
-	close: $("memory-close"),
+	panel: $("memory"),
 	stats: $("memory-stats"),
 	compact: $("memory-compact"),
 	filter: $("memory-filter"),
@@ -1758,17 +1760,6 @@ function memoryRow(line) {
 	return li;
 }
 
-/** Memory is a page of its own, opened from the sidebar's list. */
-function openMemory() {
-	memoryUi.dialog.showModal();
-	void loadMemory();
-}
-memoryUi.open.addEventListener("click", () => {
-	closeDrawer();
-	goTo("#memory");
-});
-memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
-memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
 /** Both compact buttons, the Memory panel's and the composer's + menu's, run this. */
 async function compactMemory(button) {
@@ -1779,7 +1770,7 @@ async function compactMemory(button) {
 		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
 		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
-		if (memoryUi.dialog.open) await loadMemory();
+		if (!memoryUi.panel.hidden) await loadMemory();
 	} catch (error) {
 		toast("error", `Could not compact memory: ${error.message ?? error}`);
 	} finally {
@@ -2518,7 +2509,7 @@ function renderRuns(list) {
 
 /** The artifacts last listed, newest first. */
 let artifacts = [];
-const artifactsUi = { dialog: $("artifacts"), open: $("artifacts-open"), count: $("artifacts-count"), close: $("artifacts-close"), filter: $("artifacts-filter"), empty: $("artifacts-empty"), grid: $("artifacts-grid") };
+const artifactsUi = { panel: $("artifacts"), count: $("artifacts-count"), filter: $("artifacts-filter"), empty: $("artifacts-empty"), grid: $("artifacts-grid") };
 /** The page's filter: all, app, page, or file. */
 let artifactKind = "all";
 const ARTIFACT_KINDS = [
@@ -2551,61 +2542,67 @@ function artifactMeta(item) {
 	return [kind, item.kind === "file" ? "" : `v${item.version}`, sinceText(item.updatedAt)].filter(Boolean).join(" · ");
 }
 
-/** Copies the public link when there is one, else the private one. */
-function copyButton(item) {
-	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-copy" });
-	const label = item.publicUrl ? `Copy the public link to ${item.name}` : `Copy the link to ${item.name}`;
-	button.setAttribute("aria-label", label);
-	button.title = label;
-	button.innerHTML = iconSvg(LINK_ICON);
-	button.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(item.publicUrl ?? item.url);
-			toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
-		} catch {
-			toast("error", "Could not copy the link.");
-		}
-	});
-	return button;
+const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
+
+/** A menu row: an icon and its words. */
+function artifactMenuRow(icon, label) {
+	const row = Object.assign(document.createElement("button"), { type: "button", className: "menu-row" });
+	row.setAttribute("role", "menuitem");
+	row.innerHTML = `${iconSvg(icon)}<span></span>`;
+	row.querySelector("span").textContent = label;
+	return row;
 }
 
 /**
- * Deletes an app or a shared file for good: a first tap arms it (it turns red and says so), a second within a few
- * seconds deletes. An app goes with every version and its public link; a file with its public link.
+ * An artifact's ⋯ button, at its card's foot: its menu copies the public link when there is one (else the private one),
+ * and deletes it for good. Delete's first tap arms it (it turns red and says so), a second within a few seconds deletes.
+ * An app goes with every version and its public link; a file with its public link.
  */
-function deleteButton(item) {
-	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-delete" });
-	const label = `Delete ${item.name}`;
-	button.setAttribute("aria-label", label);
-	button.title = label;
-	button.innerHTML = iconSvg(TRASH_ICON);
-	let armed;
-	button.addEventListener("click", async () => {
-		if (!armed) {
-			button.dataset.armed = "true";
-			button.setAttribute("aria-label", `Tap again to delete ${item.name}`);
-			toast("info", `Tap again to delete ${item.name}.`);
-			armed = setTimeout(() => {
-				armed = undefined;
-				delete button.dataset.armed;
-				button.setAttribute("aria-label", label);
-			}, 4000);
-			return;
-		}
-		clearTimeout(armed);
-		armed = undefined;
-		button.disabled = true;
-		const path = item.kind === "file" ? `/files/${item.id}` : `/apps/${encodeURIComponent(item.name)}`;
-		const response = await fetch(path, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
-		// Gone already (deleted elsewhere, or by the agent) counts as deleted.
-		if (response?.ok || response?.status === 404) {
-			renderArtifacts(artifacts.filter((other) => other !== item));
-			toast("info", `Deleted ${item.name}.`);
-		} else {
-			button.disabled = false;
-			delete button.dataset.armed;
-			toast("error", `Could not delete ${item.name}.`);
-		}
+function artifactMenuButton(item) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-more" });
+	button.setAttribute("aria-label", `More for ${item.name}`);
+	button.setAttribute("aria-haspopup", "menu");
+	button.title = "Copy link, delete";
+	button.innerHTML = iconSvg(MORE_ICON);
+	button.addEventListener("click", () => {
+		const copy = artifactMenuRow(LINK_ICON, item.publicUrl ? "Copy public link" : "Copy link");
+		copy.addEventListener("click", async () => {
+			messageMenu.hidePopover();
+			try {
+				await navigator.clipboard.writeText(item.publicUrl ?? item.url);
+				toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
+			} catch {
+				toast("error", "Could not copy the link.");
+			}
+		});
+		const remove = artifactMenuRow(TRASH_ICON, "Delete");
+		remove.classList.add("danger");
+		let armed;
+		remove.addEventListener("click", async () => {
+			if (!armed) {
+				remove.dataset.armed = "true";
+				remove.querySelector("span").textContent = "Tap again to delete";
+				armed = setTimeout(() => {
+					armed = undefined;
+					delete remove.dataset.armed;
+					remove.querySelector("span").textContent = "Delete";
+				}, 4000);
+				return;
+			}
+			clearTimeout(armed);
+			messageMenu.hidePopover();
+			const path = item.kind === "file" ? `/files/${item.id}` : `/apps/${encodeURIComponent(item.name)}`;
+			const response = await fetch(path, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
+			// Gone already (deleted elsewhere, or by the agent) counts as deleted.
+			if (response?.ok || response?.status === 404) {
+				renderArtifacts(artifacts.filter((other) => other !== item));
+				toast("info", `Deleted ${item.name}.`);
+			} else toast("error", `Could not delete ${item.name}.`);
+		});
+		messageMenu.replaceChildren(copy, remove);
+		if (!messageMenu.matches(":popover-open")) messageMenu.showPopover();
+		place(button.getBoundingClientRect());
+		copy.focus();
 	});
 	return button;
 }
@@ -2621,7 +2618,7 @@ const publicBadge = () => Object.assign(document.createElement("span"), { classN
 
 function renderArtifacts(list) {
 	artifacts = list;
-	if (artifactsUi.dialog.open) renderArtifactsPage();
+	if (!artifactsUi.panel.hidden) renderArtifactsPage();
 	artifactsUi.count.textContent = list.length ? String(list.length) : "";
 }
 
@@ -2657,27 +2654,19 @@ function renderArtifactsPage() {
 			const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
 			text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
 			link.append(preview, text);
-			const actions = Object.assign(document.createElement("span"), { className: "artifact-actions" });
-			actions.append(deleteButton(item), copyButton(item));
-			card.append(link, actions);
+			card.append(link, artifactMenuButton(item));
 			return card;
 		}),
 	);
 }
 
-async function openArtifacts() {
+async function loadArtifacts() {
 	renderArtifactsPage();
-	artifactsUi.dialog.showModal();
 	const gallery = await fetch("/gallery", { headers: authHeaders() })
 		.then((r) => (r.ok ? r.json() : undefined))
 		.catch(() => undefined);
 	if (gallery) renderArtifacts(gallery.items ?? []);
 }
-artifactsUi.open.addEventListener("click", () => {
-	closeDrawer();
-	goTo("#artifacts");
-});
-artifactsUi.close.addEventListener("click", () => artifactsUi.dialog.close());
 
 /*
  * A shared file opens in the app, over whatever was showing, with a close button: followed as a link, it would replace
@@ -2741,7 +2730,6 @@ document.addEventListener("click", (event) => {
 	event.preventDefault();
 	openViewer(url.href, name, type);
 });
-artifactsUi.dialog.addEventListener("click", (event) => event.target === artifactsUi.dialog && artifactsUi.dialog.close());
 
 // The elapsed times move on while the sidebar is open.
 setInterval(() => runs.length && renderRuns(runs), 30_000);
@@ -3063,11 +3051,11 @@ async function refreshToday() {
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a view (the chat has none); #settings, #memory, #artifacts and #diff?repo=…&path=… a page over it. A page
+ * #files, #today, #artifacts and #memory name a view (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
-const pages = { settings: settingsUi.dialog, memory: memoryUi.dialog, artifacts: artifactsUi.dialog, diff: diffDialog };
+const pages = { settings: settingsUi.dialog, diff: diffDialog };
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
 
@@ -3089,8 +3077,6 @@ function route() {
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in views && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
-	if (name === "memory" && !memoryUi.dialog.open) openMemory();
-	if (name === "artifacts" && !artifactsUi.dialog.open) void openArtifacts();
 	const repo = params.get("repo");
 	const path = params.get("path");
 	if (name === "diff" && repo && path && (diffShown?.repo !== repo || diffShown?.path !== path || !diffDialog.open)) showDiff(repo, path);
