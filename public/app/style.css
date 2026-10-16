@@ -924,7 +924,7 @@ a.side-row:hover {
 .approvals {
 	display: grid;
 	gap: 8px;
-	padding: 8px var(--gutter) 0;
+	padding: 8px var(--gutter) 4px;
 	/* Several cards, or a long one with the keyboard up, scroll here instead of covering the conversation. */
 	max-height: 50dvh;
 	overflow-y: auto;
@@ -934,16 +934,63 @@ a.side-row:hover {
 	box-sizing: border-box;
 }
 .approval {
-	border: 1px solid var(--live);
 	border-radius: var(--radius-lg);
-	padding: 10px 12px;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 10px rgb(0 0 0 / 0.08);
+	padding: 6px 8px 6px 12px;
 	background: var(--surface);
 	display: grid;
 	gap: 6px;
 }
+/* One line: the chevron, the question (cut short) and the buttons; a narrow screen moves the buttons under it. */
+.approval-row {
+	min-width: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+}
+.approval-more {
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	margin-left: -6px;
+	flex: none;
+	border: 0;
+	background: none;
+	color: var(--muted);
+}
+.approval-more .icon {
+	transition: transform 0.15s;
+}
+.approval-more[aria-expanded="true"] .icon {
+	transform: rotate(90deg);
+}
 .approval-what {
 	font: var(--type-label);
 	margin: 0;
+	flex: 1 1 7em;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* Opened, or with nothing more to show, the question is read whole. */
+.approval-open .approval-what {
+	white-space: normal;
+}
+.approval-toggle {
+	cursor: pointer;
+}
+.approval-peek {
+	font: var(--type-text);
+	color: var(--muted);
+}
+.approval-body {
+	display: grid;
+	gap: 6px;
+	padding-bottom: 4px;
 }
 .approval-detail {
 	font: var(--type-code);
@@ -983,13 +1030,23 @@ a.side-row:hover {
 .approval-actions {
 	display: flex;
 	justify-content: flex-end;
-	gap: 8px;
+	gap: 6px;
+	margin-left: auto;
+}
+/* Small buttons: the card is a line, not a dialog. */
+.approval-actions button {
+	min-height: 32px;
+	padding: 4px 12px;
+	font: var(--type-hint);
 }
 .approval-gone {
-	border-color: var(--rule);
+	box-shadow: none;
+	outline: 1px solid var(--rule);
+	outline-offset: -1px;
 }
 .approval-gone .approval-what {
 	font: var(--type-text);
+	white-space: normal;
 }
 
 .notices {
@@ -1452,6 +1509,45 @@ a.side-row:hover {
 	color: var(--live);
 	text-transform: none;
 	letter-spacing: 0.02em;
+}
+
+/* Folded, a card is its label and the first line of its text; open, the whole text under the label. */
+.item .card > summary {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	cursor: pointer;
+	list-style: none;
+}
+.item .card > summary::-webkit-details-marker {
+	display: none;
+}
+.item .card > summary::after {
+	content: "+";
+	margin-left: auto;
+	color: var(--muted);
+}
+.item .card[open] > summary::after {
+	content: "−";
+}
+.item .card .item-label {
+	flex: none;
+	margin-bottom: 0;
+}
+.card-peek {
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.item .card[open] .card-peek {
+	visibility: hidden;
+}
+.item .card .body {
+	margin-top: 6px;
 }
 
 .item.github {

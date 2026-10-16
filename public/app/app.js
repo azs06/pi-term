@@ -1000,25 +1000,22 @@ function renderItem(item) {
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
 	} else if (item.kind === "divider") {
 		li.textContent = item.text;
-	} else if (item.kind === "job") {
-		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
+	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github") {
+		// A job report, a note or a GitHub event folds to one line, its label and the first line of its text; a tap
+		// shows the rest.
+		li.innerHTML = `<details class="card"><summary><span class="item-label"></span><span class="card-peek"></span></summary><div class="body"></div></details>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
-	} else if (item.kind === "capture") {
-		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
-		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `Note${when ? ` · ${when}` : ""}`;
-		li.querySelector(".body").textContent = item.text;
-	} else if (item.kind === "github") {
-		// Names and quoted words come from GitHub, so the card shows them as plain text, not Markdown.
-		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
-		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `${item.title}${when ? ` · ${when}` : ""}`;
-		li.querySelector(".body").textContent = item.text;
-		if (item.url.startsWith("https://github.com/")) {
+		const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+		li.querySelector(".item-label").textContent = `${title}${when ? ` · ${when}` : ""}`;
+		li.querySelector(".card-peek").textContent = peek(item.text);
+		const body = li.querySelector(".body");
+		// Names and quoted words come from GitHub, and a note is the user's own words, so both show as plain text.
+		if (item.kind === "job") body.innerHTML = markdown(item.text);
+		else body.textContent = item.text;
+		if (item.kind === "github" && item.url.startsWith("https://github.com/")) {
 			const link = Object.assign(document.createElement("a"), { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open on GitHub" });
 			link.className = "github-link";
-			li.querySelector(".body").append(" ", link);
+			body.append(" ", link);
 		}
 	} else if (item.kind === "error") {
 		li.innerHTML = `<div class="body"></div>`;
@@ -1026,6 +1023,12 @@ function renderItem(item) {
 	}
 	if (item.kind === "user" || (item.kind === "assistant" && item.entry !== undefined)) li.append(reactionRow(item));
 	return li;
+}
+
+/** The first line of some text, without Markdown's marks, for a folded card. */
+function peek(text) {
+	const line = text.split("\n").find((l) => l.trim()) ?? "";
+	return line.replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/, "").replace(/[*_`]+/g, "").trim();
 }
 
 /* ---------- Reactions ---------- */
@@ -1300,10 +1303,12 @@ function approvalCard(approval) {
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
 	const schedule = approval.kind === "schedule";
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : schedule ? approval.what : `Approve? ${approval.what}`);
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : approval.what);
+	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
+	if (!ci && !schedule && approval.detail) title.append(" ", el("span", "approval-peek", peek(approval.detail).replace(/:$/, "")));
+	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body = [];
 	if (ci) {
-		// The risk and how long the answer lasts stay in view; only the inventory folds away.
 		body.push(
 			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets, and the agent pushes any branch that isn't protected. Allow only if CI does not run on the agent's branches and PRs, or uses a read-only token and no secrets."),
 			el("p", "approval-note approval-muted", "This lasts until the workflow files change, then you are asked again. Repository settings and secrets are not checked: revoke if those change. Deny hides this request for a day."),
@@ -1322,10 +1327,22 @@ function approvalCard(approval) {
 			: approval.detail;
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
-	} else {
-		// A schedule card is its title and buttons only.
-		if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
-		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
+	} else if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
+	// Approving a parked request means something else, so that stays in view.
+	const parked = approval.parkedAt ? el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again.") : undefined;
+	const more = body.length > 0 ? memoryIcon("Details", "M7.5 5l5 5-5 5", "approval-more") : undefined;
+	const folded = el("div", "approval-body");
+	folded.append(...body);
+	const fold = (open) => {
+		folded.hidden = !open;
+		card.classList.toggle("approval-open", open || !more);
+		more?.setAttribute("aria-expanded", String(open));
+	};
+	fold(false);
+	more?.addEventListener("click", () => fold(folded.hidden));
+	if (more) {
+		title.addEventListener("click", () => fold(folded.hidden));
+		title.classList.add("approval-toggle");
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
@@ -1342,7 +1359,8 @@ function approvalCard(approval) {
 		if (card.classList.contains("approval-gone")) return;
 		card.classList.add("approval-gone");
 		title.textContent = ci ? `The request to push to ${ci.repo} expired. Ask the agent to push again.` : "No longer waiting for an answer.";
-		for (const node of body) node.remove();
+		title.classList.remove("approval-toggle");
+		for (const node of [more, folded, parked]) node?.remove();
 		const dismiss = el("button", "ghost", "Dismiss");
 		dismiss.type = "button";
 		dismiss.addEventListener("click", () => {
@@ -1374,7 +1392,9 @@ function approvalCard(approval) {
 	deny.addEventListener("click", decide(false));
 	approve.addEventListener("click", decide(true));
 	always?.addEventListener("click", decide(true, true));
-	card.append(title, ...body, actions);
+	const row = el("div", "approval-row");
+	row.append(...(more ? [more] : []), title, actions);
+	card.append(row, ...(parked ? [parked] : []), ...(body.length ? [folded] : []));
 	card.parked = Boolean(approval.parkedAt);
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
 	// server refuses a late answer and the card turns into this notice then).
