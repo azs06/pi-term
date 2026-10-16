@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { accessConfigured, authorizeClient } from "./auth.ts";
+import { accessConfigured, authorizeClient, forUser, type Identity } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { deleteSharedFile, sharedFileId } from "./files/shares.ts";
@@ -27,6 +27,12 @@ export interface Env {
 	/** Earlier addresses of this Worker and of the apps host (comma-separated); the app rewrites links to them. */
 	FORMER_PUBLIC_URLS?: string;
 	FORMER_APPS_URLS?: string;
+	/** Cloudflare Email Sending, for the agent's send_email tool (src/email/); absent in tests. */
+	EMAIL?: SendEmail;
+	/** The address the agent's email comes from: one the EMAIL binding allows. Unset, the agent has no send_email tool. */
+	EMAIL_FROM?: string;
+	/** The user's own address for email, when Access (which otherwise tells it) is not set up. */
+	EMAIL_OWNER?: string;
 	/** Files the agent shares with the user (src/files/). */
 	FILES?: R2Bucket;
 	/** Dynamic Workers, where codemode scripts run (src/codemode/); without it the agent has no codemode tool. */
@@ -86,17 +92,18 @@ export interface Env {
 	COMPACTOR_REASONING?: string;
 }
 
-/** Git traffic may request a repository approval, never decide it; both RPCs verify the runner's credential. */
+/** Git traffic may request a repository approval, never decide it; every RPC verifies the runner's credential. */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }>;
+	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
 	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
+	githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void>;
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
-/** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
-type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
+/** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then a card in the chat. */
+type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
 
 /** Empty SQLite-backed object that tests use to open storage inside a real DO. */
 export class StorageProbeDO extends DurableObject<Env> {}
@@ -105,12 +112,13 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		const agent = () => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(request);
+		// Every request the AgentDO gets says who signed in only if the Worker checked it (forUser).
+		const agent = (identity?: Identity) => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(forUser(request, identity));
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
@@ -129,10 +137,17 @@ export default {
 			const lent = await stub.githubToken(runnerId, runnerToken ?? "");
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
-			// The grants came with the token, so a push to an approved repo needs no second call to the AgentDO.
+			// The grants and branch rules came with the token, so a push to an approved repo needs no second call to the AgentDO.
 			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
-			return proxyGit(request, route, lent.token, fetch, checkedCi, async (repo, review) =>
-				covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review));
+			return proxyGit(
+				request,
+				route,
+				lent.token,
+				fetch,
+				checkedCi,
+				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review)),
+				{ protect: (repo) => lent.branchRules[repo], onPushed: (repo, branches) => stub.githubPushed(runnerId, runnerToken ?? "", repo, branches) },
+			);
 		}
 
 		// The agent's git traffic to its Artifacts repos, forwarded by its runner (Access bypasses /runner): the AgentDO
@@ -150,7 +165,7 @@ export default {
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
-			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId));
+			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId), (repo, branch) => stub.agentBranch(repo, branch));
 		}
 
 		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.
@@ -181,7 +196,7 @@ export default {
 
 		// The browser back from a connector's sign-in page: a plain navigation, so no bearer token before Access is set up.
 		// The one-time state the AgentDO issued is its credential; under Access, the user's login still guards the path.
-		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(request);
+		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(forUser(request));
 
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
@@ -196,7 +211,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent();
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent(identity);
 		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);

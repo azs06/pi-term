@@ -2,13 +2,14 @@
  * Git over HTTPS to github.com for the agent's machines, with the App's token added here so no machine ever holds it.
  *
  * A runner forwards the agent's git traffic to `/runner/github/<owner>/<repo>.git/<smart-HTTP path>`; this adds an
- * installation token and passes it on. Fetches pass through. A push may only create, update, or delete branches under
- * `pi/`: the agent never touches the default branch, the user's own branches, or tags. A refused push is answered
- * the way GitHub answers one, so git prints the reason next to each branch.
+ * installation token and passes it on. Fetches pass through. A push may create or update any branch that is not
+ * protected: never the repo's default branch, never one the branch rules name (`DEFAULT_PROTECTED`, or the list the user
+ * saved for the repo in the app), and never a tag, another kind of ref, or a delete. A refused push is answered the
+ * way GitHub answers one, so git prints the reason next to each branch.
  */
 
-/** The only branches the agent may push. */
-export const AGENT_BRANCH_PREFIX = "refs/heads/pi/";
+/** Branches the agent may not push in a repo the user has not set rules for (besides its default branch, always). */
+export const DEFAULT_PROTECTED: readonly string[] = ["main", "master", "dev", "develop", "release/*"];
 
 /** A fetch request (wants and haves, uncompressed) larger than this is refused; it is held so a redirect can resend it. */
 export const MAX_FETCH_REQUEST_BYTES = 16 * 1024 * 1024;
@@ -63,10 +64,35 @@ export function readCommands(body: Uint8Array): { commands: RefUpdate[]; capabil
 	}
 }
 
-/** Why the agent may not push `ref`, or undefined when it may. */
-export function refusal(ref: string): string | undefined {
-	if (!ref.startsWith(AGENT_BRANCH_PREFIX) || ref.length === AGENT_BRANCH_PREFIX.length) return "pi-term pushes only branches named pi/<topic>";
-	return undefined;
+/** A branch rule as a regex: `*` matches within one path segment, `**` across them. */
+function globRegex(pattern: string): RegExp {
+	const source = pattern
+		.split("**")
+		.map((part) => part.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
+		.join(".*");
+	return new RegExp(`^${source}$`);
+}
+
+/** Why branch `name` is protected (its default branch, or the rule that names it), or undefined when the agent may push it. */
+export function protectedBy(name: string, defaultBranch: string, patterns: readonly string[]): string | undefined {
+	if (name === defaultBranch) return "the default branch";
+	const rule = patterns.find((pattern) => globRegex(pattern).test(name));
+	return rule === undefined ? undefined : `rule ${rule}`;
+}
+
+const HEADS = "refs/heads/";
+const ZERO_ID = /^0+$/;
+
+/**
+ * Why the agent may not make this update, or undefined when it may. Without `rules` only what is never allowed is
+ * checked (tags, other refs, deletes); with them, the protected branches too.
+ */
+export function refusal(update: RefUpdate, rules?: { readonly defaultBranch: string; readonly patterns: readonly string[] }): string | undefined {
+	if (!update.ref.startsWith(HEADS) || update.ref.length === HEADS.length) return "pi-term never pushes tags or other refs";
+	if (ZERO_ID.test(update.newId)) return "pi-term never deletes branches";
+	const name = update.ref.slice(HEADS.length);
+	const why = rules === undefined ? undefined : protectedBy(name, rules.defaultBranch, rules.patterns);
+	return why === undefined ? undefined : `pi-term: ${name} is protected (${why}); push a new branch and open a pull request`;
 }
 
 function pkt(text: string | Uint8Array): Uint8Array {
@@ -90,16 +116,41 @@ function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
 const FLUSH = new TextEncoder().encode("0000");
 
 /** A receive-pack answer that rejects every update, the way GitHub reports a rejected branch. */
-export function rejectedPush(commands: readonly RefUpdate[], capabilities: readonly string[], reason: (ref: string) => string | undefined = refusal): Response {
+export function rejectedPush(commands: readonly RefUpdate[], capabilities: readonly string[], reason: (command: RefUpdate) => string | undefined): Response {
 	const report = concat([
 		pkt("unpack ok\n"),
-		...commands.map((command) => pkt(`ng ${command.ref} ${reason(command.ref) ?? "refused with the other branches of this push"}\n`)),
+		...commands.map((command) => pkt(`ng ${command.ref} ${reason(command) ?? "refused with the other branches of this push"}\n`)),
 		FLUSH,
 	]);
 	// With side-band, the report travels on band 1.
 	const sideband = capabilities.includes("side-band-64k") || capabilities.includes("side-band");
 	const body = sideband ? concat([pkt(concat([new Uint8Array([1]), report])), FLUSH]) : report;
 	return new Response(body, { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
+}
+
+/** pkt-lines' payloads, up to the end or a flush (undefined when they aren't pkt-lines). */
+function pktLines(body: Uint8Array): Uint8Array[] | undefined {
+	const lines: Uint8Array[] = [];
+	for (let at = 0; at + 4 <= body.length; ) {
+		const length = Number.parseInt(new TextDecoder("latin1").decode(body.subarray(at, at + 4)), 16);
+		if (!Number.isFinite(length) || (length !== 0 && length < 4) || at + length > body.length) return undefined;
+		if (length === 0) break;
+		lines.push(body.subarray(at + 4, at + length));
+		at += length;
+	}
+	return lines;
+}
+
+/** The branches a receive-pack answer reports updated (`ok refs/heads/<branch>`); GitHub answers 200 with `ng` too. */
+export function acceptedBranches(answer: Uint8Array, capabilities: readonly string[]): string[] {
+	const sideband = capabilities.includes("side-band-64k") || capabilities.includes("side-band");
+	const lines = pktLines(answer) ?? [];
+	// With side-band, the report travels on band 1, as pkt-lines of its own.
+	const report = sideband ? (pktLines(concat(lines.filter((line) => line[0] === 1).map((line) => line.subarray(1)))) ?? []) : lines;
+	return report
+		.map((line) => new TextDecoder().decode(line).replace(/\n$/, ""))
+		.filter((line) => line.startsWith(`ok ${HEADS}`))
+		.map((line) => line.slice(`ok ${HEADS}`.length));
 }
 
 /** The answer to a repository approval request (src/approvals/). */
@@ -243,8 +294,8 @@ export async function ciRefusal(
 				`Active workflows: ${names.join(", ")}`,
 				`Workflow files on branches and tags (${versions.length} version${versions.length === 1 ? "" : "s"}):`,
 				...listed.map((line) => `- ${line}`),
-				"Approve only if CI does not run on pi/ branches/PRs, or uses a read-only token and no secrets.",
-				"Allows future pi/ pushes while every branch and tag has one of these versions. A new version asks again. Settings and secrets are not checked; revoke if those change.",
+				"The agent pushes any branch that is not protected, and push workflows run on any branch. Approve only if CI does not run on the agent's branches/PRs, or uses a read-only token and no secrets.",
+				"Allows future agent pushes while every branch and tag has one of these versions. A new version asks again. Settings and secrets are not checked; revoke if those change.",
 			].join("\n"),
 			active: names,
 			versions: listed,
@@ -263,6 +314,40 @@ export async function ciRefusal(
 function textError(status: number, message: string): Response {
 	return new Response(`${message}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 }
+
+type Push = { readonly commands: RefUpdate[]; readonly capabilities: string[] };
+
+/** The whole push refused: next to each branch when git asked for a report, else the first reason as plain text. */
+function refusedPush(push: Push, reason: (command: RefUpdate) => string | undefined): Response {
+	if (!push.capabilities.includes("report-status") && !push.capabilities.includes("report-status-v2")) {
+		return textError(403, push.commands.map(reason).find((why) => why !== undefined) ?? "pi-term refused the push");
+	}
+	return rejectedPush(push.commands, push.capabilities, reason);
+}
+
+/** The repo's current name and default branch, or why they could not be read (the push is refused then). */
+async function repository(route: GitRoute, token: string, fetcher: typeof fetch): Promise<{ fullName: string; defaultBranch: string } | string> {
+	const repo = `${route.owner}/${route.repo}`;
+	const headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" };
+	try {
+		const response = await fetcher(`https://api.github.com/repos/${route.owner}/${route.repo}`, { headers });
+		if (response.status === 404) return `pi-term: GitHub has no ${repo} the pi-term GitHub App can see. Either it does not exist, or the App is not installed on it: the user can add it at https://github.com/settings/installations.`;
+		if (!response.ok) return `pi-term could not read ${repo}'s default branch (HTTP ${response.status}), so it cannot tell which branches are protected; retry the push`;
+		const { full_name: fullName, default_branch: defaultBranch } = (await response.json()) as { full_name?: unknown; default_branch?: unknown };
+		if (typeof fullName !== "string" || typeof defaultBranch !== "string" || defaultBranch === "") return `pi-term could not read ${repo}'s default branch, so it cannot tell which branches are protected; retry the push`;
+		return { fullName, defaultBranch };
+	} catch (error) {
+		return `pi-term could not read ${repo}'s default branch (${error instanceof Error ? error.message : String(error)}); retry the push`;
+	}
+}
+
+/** What a push is checked against, and who hears about the branches it pushed. */
+export type BranchRules = {
+	/** The protected patterns the user saved for a repo (owner/name, lowercase); undefined for `DEFAULT_PROTECTED`. */
+	readonly protect?: (repo: string) => readonly string[] | undefined;
+	/** GitHub took a push: the repo (owner/name, as GitHub names it) and the branches it created or updated. */
+	readonly onPushed?: (repo: string, branches: string[]) => Promise<void>;
+};
 
 async function readAll(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
 	if (body === null) return new Uint8Array();
@@ -294,6 +379,7 @@ export async function proxyGit(
 	checkedCi: ReadonlySet<string> = new Set(),
 	/** Request a durable user approval, or accept an existing grant covering these workflow versions. */
 	approveCi?: (repo: string, review: CiReview) => Promise<CiRequest>,
+	branches: BranchRules = {},
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const service = url.searchParams.get("service");
@@ -312,19 +398,15 @@ export async function proxyGit(
 
 	// Held in memory, not streamed: a redirect must be able to send it again.
 	let body: Uint8Array<ArrayBuffer> | null = null;
-	let push: { commands: RefUpdate[]; capabilities: string[] } | undefined;
+	let push: Push | undefined;
 	if (route.path === "git-receive-pack") {
 		if (request.headers.get("content-encoding")) return textError(415, "pi-term: compressed pushes are not supported");
 		const bytes = await readAll(request.body, MAX_PUSH_BYTES);
 		if (bytes === undefined) return textError(413, `pi-term: pushes are limited to ${MAX_PUSH_BYTES / 1024 / 1024} MB`);
 		const parsed = readCommands(bytes);
 		if ("error" in parsed) return textError(400, `pi-term: ${parsed.error}`);
-		if (parsed.commands.some((command) => refusal(command.ref) !== undefined)) {
-			if (!parsed.capabilities.includes("report-status") && !parsed.capabilities.includes("report-status-v2")) {
-				return textError(403, `pi-term: ${refusal(parsed.commands.find((command) => refusal(command.ref))!.ref)}`);
-			}
-			return rejectedPush(parsed.commands, parsed.capabilities);
-		}
+		// Tags, other refs and deletes, before asking GitHub anything; one bad update refuses the whole push.
+		if (parsed.commands.some((command) => refusal(command) !== undefined)) return refusedPush(parsed, (command) => refusal(command));
 		push = parsed;
 		body = bytes;
 	} else if (route.path === "git-upload-pack") {
@@ -339,15 +421,20 @@ export async function proxyGit(
 
 	let target = route;
 	let response: Response;
+	let pushedTo = "";
 	const cleared = new Set(checkedCi);
 	for (let hops = 0; ; hops++) {
-		// Check each destination, including renames/transfers, and preserve git's useful rejection message.
+		// Check each destination, including renames/transfers, and preserve git's useful rejection message: its protected
+		// branches first (the default branch is read each time, so a rule can't go stale), then its CI.
 		if (push !== undefined) {
+			const repo = await repository(target, token, fetcher);
+			if (typeof repo === "string") return refusedPush(push, () => repo);
+			const patterns = branches.protect?.(repo.fullName.toLowerCase()) ?? branches.protect?.(`${target.owner}/${target.repo}`.toLowerCase()) ?? DEFAULT_PROTECTED;
+			const rules = { defaultBranch: repo.defaultBranch, patterns };
+			if (push.commands.some((command) => refusal(command, rules) !== undefined)) return refusedPush(push, (command) => refusal(command, rules));
 			const ci = await ciRefusal(target, token, cleared, fetcher, approveCi);
-			if (ci !== undefined) {
-				if (!push.capabilities.includes("report-status") && !push.capabilities.includes("report-status-v2")) return textError(403, ci);
-				return rejectedPush(push.commands, push.capabilities, () => ci);
-			}
+			if (ci !== undefined) return refusedPush(push, () => ci);
+			pushedTo = repo.fullName;
 		}
 		const upstream = new URL(`https://github.com/${target.owner}/${target.repo}.git/${target.path}`);
 		if (service !== null) upstream.searchParams.set("service", service);
@@ -370,11 +457,20 @@ export async function proxyGit(
 			`pi-term: GitHub refused access to ${target.owner}/${target.repo} (HTTP ${response.status}). Either it does not exist, or the pi-term GitHub App is not installed on it: the user can add it at https://github.com/settings/installations.`,
 		);
 	}
+	// The branches GitHub took are the agent's from now on: its news about them reaches the chat (webhook.ts). The
+	// answer is small, so it is read whole for its report.
+	let answerBody: BodyInit | null = response.body;
+	if (push !== undefined && response.status === 200 && branches.onPushed !== undefined) {
+		const answer = new Uint8Array(await response.arrayBuffer());
+		answerBody = answer;
+		const accepted = acceptedBranches(answer, push.capabilities);
+		if (accepted.length > 0) await branches.onPushed(pushedTo, accepted).catch((error: unknown) => console.error(`could not record pushed branches: ${String(error)}`));
+	}
 	const out = new Headers();
 	// The body arrives decoded, so its encoding is not passed on.
 	for (const name of ["content-type", "cache-control", "expires", "pragma"]) {
 		const value = response.headers.get(name);
 		if (value !== null) out.set(name, value);
 	}
-	return new Response(response.body, { status: response.status, headers: out });
+	return new Response(answerBody, { status: response.status, headers: out });
 }

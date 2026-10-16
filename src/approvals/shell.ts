@@ -132,7 +132,7 @@ function readsOnly(sub: string, args: readonly string[]): boolean {
 	return !args.some((arg) => WRITING_OPTION.test(arg));
 }
 /** `git push` options a plain push may use: set the upstream, and say more or less. */
-const PLAIN_PUSH_OPTIONS = /^(?:-[uvq]+|--set-upstream|--verbose|--quiet|--porcelain|--progress|--no-progress|--follow-tags)$/;
+const PLAIN_PUSH_OPTIONS = /^(?:-[uvq]+|--set-upstream|--verbose|--quiet|--porcelain|--progress|--no-progress)$/;
 /** A remote by name (not a URL or a path), and a refspec that neither forces (`+`) nor deletes (`:dst`). */
 const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const REFSPEC = /^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._/-]*)?$/;
@@ -167,7 +167,23 @@ export function plainPush(line: string): boolean {
 		if (positional.slice(1).some((refspec) => !REFSPEC.test(refspec))) return false;
 		pushes++;
 	}
-	return pushes > 0;
+	return pushes > 0 && foldersInSequence(bare);
+}
+
+const MOVES = new Set(["cd", "pushd", "popd"]);
+
+/**
+ * Whether every cd, pushd and popd in the line runs in plain sequence, so each push runs in the folder `pushProbe`
+ * reads: with one, commands may be joined only by `&&` (and pipes between other commands). After `;`, `||` or `&`, or
+ * in a pipeline's subshell, a push could run where a cd failed, was skipped or never applied.
+ */
+function foldersInSequence(bare: string): boolean {
+	// Separators inside quotes are only text: dropped, so what is left splits as bash splits it.
+	const unquoted = bare.replace(/'([^']*)'?|"([^"]*)"?/g, (_, single?: string, double?: string) => `'${(single ?? double ?? "").replace(/[;&|]/g, "")}'`);
+	const moves = (text: string) => simpleCommands(text).some((words) => MOVES.has(words[0]!));
+	if (!moves(unquoted)) return true;
+	if (/;|\|\||(?<!&)&(?!&)/.test(unquoted)) return false;
+	return unquoted.split("&&").every((step) => !step.includes("|") || !moves(step));
 }
 
 /** Where a plain push goes: each push's remote and refspecs, folders left out (`undefined` when it isn't one). */
@@ -185,15 +201,18 @@ export function plainPushTarget(line: string): string | undefined {
 }
 
 /**
- * A script that prints where a plain push's remotes send it (`git remote get-url --push` for each push, from the same
- * folders), so a late approval can be matched to the same destination; undefined when it isn't a plain push or a push
- * names no remote (git would choose one from its config).
+ * A script that prints where a plain push's remotes send it, run with the runner's git settings as the push would be:
+ * first `forwarder ` and the runner's rewrite of GitHub URLs (runner/git-proxy.ts `gitConfigEnv`, empty without one),
+ * then `git remote get-url --push --all` for each push, from the same folders: every URL after all rewriting, one a line.
+ * A push whose every URL goes to the forwarder goes through pi-term, which enforces the branch rules, so it needs no
+ * approval (`readPushProbe`, approvals.ts); and a late approval can be matched to the same destination. Undefined when
+ * it isn't a plain push or a push names no remote (git would choose one from its config).
  */
 export function pushProbe(line: string): string | undefined {
 	if (!plainPush(line)) return undefined;
 	// A leading ~/ stays bare, so the shell still expands it.
 	const quoteWord = (word: string): string => (word.startsWith("~/") ? `~/${quoteWord(word.slice(2))}` : `'${word.replaceAll("'", `'\\''`)}'`);
-	const steps: string[] = [];
+	const steps = [`printf 'forwarder %s\\n' "\${GIT_CONFIG_KEY_0-}"`];
 	for (const words of simpleCommands(line.replace(/\s\d?>&\d\b/g, " "))) {
 		if (words[0] === "cd" || words[0] === "pushd" || words[0] === "popd") {
 			steps.push(words.map(quoteWord).join(" "));
@@ -209,7 +228,7 @@ export function pushProbe(line: string): string | undefined {
 		if (words[i] !== "push") continue;
 		const remote = words.slice(i + 1).find((arg) => !arg.startsWith("-"));
 		if (remote === undefined) return undefined;
-		steps.push(["git", ...dirs.flatMap((dir) => ["-C", quoteWord(dir)]), "remote", "get-url", "--push", quoteWord(remote)].join(" "));
+		steps.push(["git", ...dirs.flatMap((dir) => ["-C", quoteWord(dir)]), "remote", "get-url", "--push", "--all", quoteWord(remote)].join(" "));
 	}
 	return steps.join(" && ");
 }

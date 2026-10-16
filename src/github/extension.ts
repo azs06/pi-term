@@ -27,7 +27,7 @@ const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
 const PullRequestParameters = Type.Object({
 	repo: Type.String({ description: "owner/name, e.g. azs06/pi-term" }),
-	head: Type.String({ description: "Your branch, pushed already: pi/<topic>" }),
+	head: Type.String({ description: "Your branch, pushed already (e.g. pi/<topic>)" }),
 	title: Type.String({ minLength: 1, maxLength: 256 }),
 	body: Type.Optional(Type.String({ description: "What changed and why, and how you checked it (Markdown)" })),
 	base: Type.Optional(Type.String({ description: "The branch to merge into (default: the repo's default branch)" })),
@@ -47,7 +47,7 @@ const ApiParameters = Type.Object({
 
 export const GITHUB_TEXT = [
 	"GitHub: you work on GitHub as the user's pi-term GitHub App. git in your shell reaches github.com through pi-term, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
-	"You may push only branches named pi/<topic>; a push to any other branch (the default branch, the user's branches, tags) is refused. To change a repo: work on a pi/ branch, commit, push it, and open a pull request with github_pr for the user to review and merge.",
+	"Push any branch except protected ones (the default branch, main, master, dev, develop, release/* unless the user changed a repo's rules) and tags; deleting branches is refused. Name new branches pi/<topic> unless the user asks otherwise. Push with a named remote (git push -u origin <branch>, no --follow-tags) so it needs no approval; then open a PR with github_pr (from the main chat only: a scheduled job reports the pushed branch instead). To change a repo: work on a new branch, commit, push it, and open a pull request for the user to review and merge.",
 	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered until its workflow files change; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
 	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
 ].join("\n");
@@ -107,7 +107,7 @@ export function githubExtension(
 ) {
 	const pullRequest = defineTool({
 		name: "github_pr",
-		description: "Open a pull request on GitHub for a pi/ branch you pushed. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
+		description: "Open a pull request on GitHub for a branch you pushed to the repo itself (not a fork), from the main chat. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
 		parameters: PullRequestParameters,
 		async execute(args, api, context) {
 			// An unattended run (a scheduled job, which may have read untrusted pages) must not act on GitHub on its own.
@@ -115,7 +115,7 @@ export function githubExtension(
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);
-			if (!/^pi\/[^\s]+$/.test(args.head)) return error("head must be a pi/<topic> branch you pushed.");
+			if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(args.head)) return error("head must be the name of a branch you pushed to this repo (no owner: prefix).");
 			const [owner] = args.repo.split("/");
 			let base = args.base;
 			if (base === undefined) {

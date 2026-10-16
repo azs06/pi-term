@@ -87,7 +87,7 @@ function setSidebar(open, { remember = true } = {}) {
 	sidebar.toggle.setAttribute("aria-expanded", String(open));
 	// A drawer covers the chat, so the backdrop takes the taps that would land on it; a docked panel sits beside it.
 	const drawer = open && !wide.matches;
-	sidebar.backdrop.hidden = !drawer;
+	sidebar.backdrop.classList.toggle("shown", drawer);
 	// An open drawer is modal: what it covers takes neither focus nor a screen reader's cursor. The notices stay live,
 	// so news is still announced.
 	for (const el of document.querySelectorAll("body > .bar, body > .panels, #approvals, #composer")) el.inert = drawer;
@@ -120,6 +120,81 @@ sidebar.close.addEventListener("click", () => setSidebar(false));
 sidebar.backdrop.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
 wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false }));
+
+/*
+ * Slide the drawer on a phone: a swipe right from the left edge pulls it open, a swipe left on it (or on the chat
+ * behind it) pushes it shut. It follows the finger, then settles open or shut by how far and how fast it went.
+ */
+const EDGE_PX = 24;
+/** A flick is judged by the finger's last moments, and a finger that stopped before it let go isn't flicking. */
+const FLICK_MS = 100;
+let swipe;
+
+// The move and end listeners exist only during a swipe: a page-wide touchmove listener that may cancel would make every
+// scroll of the chat wait for this code first.
+function swipeStart(event) {
+	if (swipe || wide.matches || event.touches.length !== 1 || document.querySelector("dialog[open]")) return;
+	const touch = event.touches[0];
+	const open = document.body.dataset.sidebar === "open";
+	if (open ? !event.target.closest("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
+	swipe = { open, x: touch.clientX, y: touch.clientY, dx: 0, dragging: false, last: { x: touch.clientX, t: event.timeStamp }, velocity: 0 };
+	document.addEventListener("touchmove", swipeMove, { passive: false });
+	document.addEventListener("touchend", swipeEnd);
+	document.addEventListener("touchcancel", swipeEnd);
+}
+
+function swipeStop() {
+	swipe = undefined;
+	document.removeEventListener("touchmove", swipeMove);
+	document.removeEventListener("touchend", swipeEnd);
+	document.removeEventListener("touchcancel", swipeEnd);
+}
+
+function swipeMove(event) {
+	if (!swipe) return;
+	const touch = event.touches[0];
+	const dx = touch.clientX - swipe.x;
+	const dy = touch.clientY - swipe.y;
+	if (!swipe.dragging) {
+		if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+		// A scroll, or a swipe the wrong way for the drawer's state: not ours.
+		if (Math.abs(dy) > Math.abs(dx) || (swipe.open ? dx > 0 : dx < 0)) {
+			swipeStop();
+			return;
+		}
+		swipe.dragging = true;
+		swipe.travel = sidebar.el.offsetWidth + 16;
+		sidebar.el.style.transition = "none";
+		sidebar.el.style.visibility = "visible";
+		sidebar.backdrop.style.transition = "none";
+		sidebar.backdrop.style.visibility = "visible";
+	}
+	if (event.cancelable) event.preventDefault();
+	const elapsed = event.timeStamp - swipe.last.t;
+	if (elapsed > 0) {
+		swipe.velocity = (touch.clientX - swipe.last.x) / elapsed;
+		swipe.last = { x: touch.clientX, t: event.timeStamp };
+	}
+	swipe.dx = dx;
+	swipe.progress = Math.min(1, Math.max(0, (swipe.open ? 1 : 0) + dx / swipe.travel));
+	sidebar.el.style.transform = `translateX(${(swipe.progress - 1) * swipe.travel}px)`;
+	sidebar.backdrop.style.opacity = String(swipe.progress);
+}
+
+function swipeEnd(event) {
+	const drag = swipe;
+	swipeStop();
+	if (!drag?.dragging) return;
+	const velocity = event.timeStamp - drag.last.t > FLICK_MS ? 0 : drag.velocity;
+	// A flick decides it; a slow drag goes by which side of halfway it let go on. Both slide on from where the finger left
+	// them (the stylesheet's transitions take over from the inline position).
+	const open = event.type === "touchcancel" ? drag.open : Math.abs(velocity) > 0.4 ? velocity > 0 : drag.progress > 0.5;
+	for (const el of [sidebar.el, sidebar.backdrop]) el.removeAttribute("style");
+	setSidebar(open);
+	if (open) refreshGitSoon();
+}
+
+document.addEventListener("touchstart", swipeStart, { passive: true });
 
 /* ---------- Views: the chat, or the agent's folders or its day in its place, picked in the sidebar ---------- */
 
@@ -1068,30 +1143,30 @@ function renderItem(item) {
 		li.querySelector(".tool-name").textContent = item.name;
 		li.querySelector(".tool-cmd").textContent = toolSummary(item.name, item.args);
 		li.querySelector(".tool-state").textContent = stateLabel;
-		li.querySelector(".tool-output").textContent = output || (item.status === "done" ? "(no output)" : "…");
+		const pre = li.querySelector(".tool-output");
+		pre.textContent = output || "(no output)";
+		// A call still starting or running with nothing printed yet shows no box: the state on its line says it's working.
+		pre.hidden = !output && item.status !== "done";
 		// Running commands open so their output streams in view; finished ones fold away.
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
 	} else if (item.kind === "divider") {
 		li.textContent = item.text;
-	} else if (item.kind === "job") {
-		li.innerHTML = `<span class="item-label"></span><div class="body">${markdown(item.text)}</div>`;
+	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github") {
+		// A job report, a note or a GitHub event folds to one line, its label and the first line of its text; a tap
+		// shows the rest.
+		li.innerHTML = `<details class="card"><summary><span class="item-label"></span><span class="card-peek"></span></summary><div class="body"></div></details>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `⏰ ${item.title}${when ? ` · ${when}` : ""}`;
-	} else if (item.kind === "capture") {
-		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
-		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `Note${when ? ` · ${when}` : ""}`;
-		li.querySelector(".body").textContent = item.text;
-	} else if (item.kind === "github") {
-		// Names and quoted words come from GitHub, so the card shows them as plain text, not Markdown.
-		li.innerHTML = `<span class="item-label"></span><div class="body"></div>`;
-		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-		li.querySelector(".item-label").textContent = `${item.title}${when ? ` · ${when}` : ""}`;
-		li.querySelector(".body").textContent = item.text;
-		if (item.url.startsWith("https://github.com/")) {
+		const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+		li.querySelector(".item-label").textContent = `${title}${when ? ` · ${when}` : ""}`;
+		li.querySelector(".card-peek").textContent = peek(item.text);
+		const body = li.querySelector(".body");
+		// Names and quoted words come from GitHub, and a note is the user's own words, so both show as plain text.
+		if (item.kind === "job") body.innerHTML = markdown(item.text);
+		else body.textContent = item.text;
+		if (item.kind === "github" && item.url.startsWith("https://github.com/")) {
 			const link = Object.assign(document.createElement("a"), { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open on GitHub" });
 			link.className = "github-link";
-			li.querySelector(".body").append(" ", link);
+			body.append(" ", link);
 		}
 	} else if (item.kind === "error") {
 		li.innerHTML = `<div class="body"></div>`;
@@ -1099,6 +1174,12 @@ function renderItem(item) {
 	}
 	if (item.kind === "user" || (item.kind === "assistant" && item.entry !== undefined)) li.append(reactionRow(item));
 	return li;
+}
+
+/** The first line of some text, without Markdown's marks, for a folded card. */
+function peek(text) {
+	const line = text.split("\n").find((l) => l.trim()) ?? "";
+	return line.replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/, "").replace(/[*_`]+/g, "").trim();
 }
 
 /* ---------- Reactions ---------- */
@@ -1382,12 +1463,14 @@ function approvalCard(approval) {
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
 	const schedule = approval.kind === "schedule";
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : schedule ? approval.what : `Approve? ${approval.what}`);
+	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : approval.what);
+	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
+	if (!ci && !schedule && approval.detail) title.append(" ", el("span", "approval-peek", peek(approval.detail).replace(/:$/, "")));
+	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body = [];
 	if (ci) {
-		// The risk and how long the answer lasts stay in view; only the inventory folds away.
 		body.push(
-			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets. Allow only if CI does not run on pi/ branches and PRs, or uses a read-only token and no secrets."),
+			el("p", "approval-note", "CI can run agent-written code with repository tokens or secrets, and the agent pushes any branch that isn't protected. Allow only if CI does not run on the agent's branches and PRs, or uses a read-only token and no secrets."),
 			el("p", "approval-note approval-muted", "This lasts until the workflow files change, then you are asked again. Repository settings and secrets are not checked: revoke if those change. Deny hides this request for a day."),
 		);
 		// Each link opens the workflow files at a commit that has them, the version the approval covers.
@@ -1404,10 +1487,22 @@ function approvalCard(approval) {
 			: approval.detail;
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
-	} else {
-		// A schedule card is its title and buttons only.
-		if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
-		if (approval.parkedAt) body.push(el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again."));
+	} else if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
+	// Approving a parked request means something else, so that stays in view.
+	const parked = approval.parkedAt ? el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again.") : undefined;
+	const more = body.length > 0 ? memoryIcon("Details", "M7.5 5l5 5-5 5", "approval-more") : undefined;
+	const folded = el("div", "approval-body");
+	folded.append(...body);
+	const fold = (open) => {
+		folded.hidden = !open;
+		card.classList.toggle("approval-open", open || !more);
+		more?.setAttribute("aria-expanded", String(open));
+	};
+	fold(false);
+	more?.addEventListener("click", () => fold(folded.hidden));
+	if (more) {
+		title.addEventListener("click", () => fold(folded.hidden));
+		title.classList.add("approval-toggle");
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
 	const push = !ci && approval.kind === "push";
@@ -1424,7 +1519,8 @@ function approvalCard(approval) {
 		if (card.classList.contains("approval-gone")) return;
 		card.classList.add("approval-gone");
 		title.textContent = ci ? `The request to push to ${ci.repo} expired. Ask the agent to push again.` : "No longer waiting for an answer.";
-		for (const node of body) node.remove();
+		title.classList.remove("approval-toggle");
+		for (const node of [more, folded, parked]) node?.remove();
 		const dismiss = el("button", "ghost", "Dismiss");
 		dismiss.type = "button";
 		dismiss.addEventListener("click", () => {
@@ -1456,7 +1552,9 @@ function approvalCard(approval) {
 	deny.addEventListener("click", decide(false));
 	approve.addEventListener("click", decide(true));
 	always?.addEventListener("click", decide(true, true));
-	card.append(title, ...body, actions);
+	const row = el("div", "approval-row");
+	row.append(...(more ? [more] : []), title, actions);
+	card.append(row, ...(parked ? [parked] : []), ...(body.length ? [folded] : []));
 	card.parked = Boolean(approval.parkedAt);
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
 	// server refuses a late answer and the card turns into this notice then).
@@ -1784,6 +1882,7 @@ function openSettings() {
 	settingsStart = "general";
 	void loadConnectors();
 	void loadGrants();
+	void loadBranchRules();
 }
 settingsUi.open.addEventListener("click", () => {
 	closeDrawer();
@@ -1844,6 +1943,77 @@ grantsUi.revoke.addEventListener("click", async () => {
 	await api("/approval-grants?kind=push", { method: "DELETE" }).catch(() => undefined);
 	grantsUi.revoke.disabled = false;
 	await loadGrants();
+});
+
+/* ---------- Settings → Approvals → Protected branches: what the agent may not push, per repo (src/github/branches.ts) ---------- */
+
+const branchRulesUi = { defaults: $("branch-rules-defaults"), note: $("branch-rules-note"), list: $("branch-rules-list"), add: $("branch-rules-add"), form: $("branch-rules-form"), error: $("branch-rules-error") };
+/** The patterns every repo without its own rules uses, as the server last said. */
+let branchDefaults = ["main", "master", "dev", "develop", "release/*"];
+const patternList = (text) => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);
+
+async function loadBranchRules() {
+	try {
+		renderBranchRules(await api("/branch-rules"));
+		branchRulesUi.note.hidden = true;
+	} catch (error) {
+		branchRulesUi.note.hidden = false;
+		branchRulesUi.note.textContent = `Could not load protected branches: ${error.message}`;
+	}
+}
+
+function renderBranchRules({ defaults, repos }) {
+	branchDefaults = defaults;
+	branchRulesUi.defaults.textContent = `Every repo: its default branch, ${defaults.join(", ")}. Tags and deletes are always refused.`;
+	branchRulesUi.list.replaceChildren(
+		...repos.map(({ repo, protect }) => {
+			const item = tag("li", "branch-rule");
+			const input = Object.assign(tag("input", ""), { value: protect.join(", "), autocomplete: "off", spellcheck: false });
+			input.setAttribute("aria-label", `Protected branches in ${repo}`);
+			input.setAttribute("autocapitalize", "off");
+			const save = Object.assign(tag("button", "", "Save"), { type: "button" });
+			const reset = Object.assign(tag("button", "", "Reset to defaults"), { type: "button" });
+			const error = Object.assign(tag("p", "connector-error"), { hidden: true, role: "alert" });
+			const run = async (button, init) => {
+				button.disabled = true;
+				error.hidden = true;
+				try {
+					renderBranchRules(await api(init.method === "DELETE" ? `/branch-rules?repo=${encodeURIComponent(repo)}` : "/branch-rules", init));
+				} catch (failure) {
+					error.hidden = false;
+					error.textContent = failure.message;
+					button.disabled = false;
+				}
+			};
+			save.addEventListener("click", () => run(save, { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.value) }) }));
+			reset.addEventListener("click", () => run(reset, { method: "DELETE" }));
+			item.append(tag("span", "branch-rule-repo", repo), input, save, reset, error);
+			return item;
+		}),
+	);
+}
+
+branchRulesUi.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const submit = branchRulesUi.form.querySelector('button[type="submit"]');
+	const field = (name) => branchRulesUi.form.elements.namedItem(name);
+	submit.disabled = true;
+	branchRulesUi.error.hidden = true;
+	try {
+		const rules = await api("/branch-rules", { method: "PUT", body: JSON.stringify({ repo: field("repo").value.trim(), protect: patternList(field("protect").value) }) });
+		branchRulesUi.form.reset();
+		branchRulesUi.add.open = false;
+		renderBranchRules(rules);
+	} catch (error) {
+		branchRulesUi.error.hidden = false;
+		branchRulesUi.error.textContent = error.message;
+	} finally {
+		submit.disabled = false;
+	}
+});
+// A new repo starts from the defaults, to edit from there.
+branchRulesUi.add.addEventListener("toggle", () => {
+	if (branchRulesUi.add.open && !branchRulesUi.form.elements.namedItem("protect").value) branchRulesUi.form.elements.namedItem("protect").value = branchDefaults.join(", ");
 });
 
 /* ---------- Settings → Connectors: the MCP servers the agent may use (src/mcp/) ---------- */

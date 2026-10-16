@@ -39,6 +39,9 @@ import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
+import { type EmailSender, emailExtension } from "./email/extension.ts";
+import { OWNER_EMAIL_KEY, ownerAddress } from "./email/recipients.ts";
+import { USER_EMAIL_HEADER } from "./auth.ts";
 import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
@@ -53,6 +56,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
 import { helpersExtension } from "./helpers/extension.ts";
@@ -420,6 +424,8 @@ export type AgentDeps = {
 	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
+	/** How the agent's email is sent (default: the EMAIL binding); tests supply a fake. */
+	email?: EmailSender;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -507,6 +513,7 @@ export class AgentDO extends DurableObject<Env> {
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
 	private readonly prs: PullRequests;
+	private readonly branches: Branches;
 	private push!: Push;
 	private browserTab: BrowserTab | undefined;
 	/** The user's Telegram bot; undefined until its secrets are set. */
@@ -563,6 +570,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
+		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
@@ -581,7 +589,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -613,6 +621,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				skipsApproval: (server, tool) => mcpSkipsApproval(ctx.storage.kv, server, tool),
+				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
 					const live = await this.harness.snapshot(LiveDoc, Number(conversationId) as ConversationId, context);
@@ -682,6 +691,10 @@ export class AgentDO extends DurableObject<Env> {
 			this.connectors = new Connectors(ctx.storage.kv, connectorsKey ?? env.CONNECTORS_KEY);
 			this.connectorsEnabled = approvals !== undefined;
 			this.mcpFetch = mcpFetch;
+			// Email: once Email Sending is bound and has a from-address. Main chat and job runs (a job may email the user its report).
+			// Anyone but the user only with approvals on, like the other outward tools: without them it would go unasked.
+			const sender = email ?? (env.EMAIL ? (message: EmailMessageBuilder) => env.EMAIL!.send(message) : undefined);
+			const emailTools = sender === undefined || !env.EMAIL_FROM ? undefined : emailExtension({ send: sender, from: env.EMAIL_FROM, owner: () => this.ownerEmail(), files: env.FILES, others: approvals !== undefined });
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
@@ -711,6 +724,7 @@ export class AgentDO extends DurableObject<Env> {
 				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
+				...(emailTools === undefined ? [] : [emailTools]),
 				// Creating and deleting repos only with approvals on: without them they would run unasked.
 				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
@@ -748,6 +762,7 @@ export class AgentDO extends DurableObject<Env> {
 					...(job.machine === "none" ? [] : [machine]),
 					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
+					...(emailTools === undefined ? [] : [emailTools]),
 					jobRun,
 				],
 			});
@@ -833,6 +848,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
+		// The Worker names the user who signed in through Access (and strips any client's claim): their address for email.
+		const userEmail = request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase();
+		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
 		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
@@ -1017,6 +1035,25 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json({ revoked: true });
 				}
 			}
+			// The branches the agent may not push, per repo (src/github/branches.ts); a repo without its own uses the defaults.
+			if (url.pathname === "/branch-rules") {
+				if (request.method === "GET") return Response.json(this.branches.view());
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as { repo?: unknown; protect?: unknown };
+					const repo = repoKey(body.repo);
+					if (repo === undefined) return Response.json({ error: "repo must be owner/name" }, { status: 400 });
+					const protect = validPatterns(body.protect);
+					if (typeof protect === "string") return Response.json({ error: protect }, { status: 400 });
+					this.branches.setRules(repo, protect);
+					return Response.json(this.branches.view());
+				}
+				if (request.method === "DELETE") {
+					const repo = repoKey(url.searchParams.get("repo"));
+					if (repo === undefined) return Response.json({ error: "repo is required (owner/name)" }, { status: 400 });
+					this.branches.clearRules(repo);
+					return Response.json(this.branches.view());
+				}
+			}
 			if (url.pathname === "/approval-grants") {
 				if (request.method === "GET") return Response.json({ grants: this.approvals.grants() });
 				if (request.method === "DELETE") {
@@ -1039,11 +1076,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
 	 * runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
-			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories() };
+			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories(), branchRules: this.branches.rules() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
@@ -1065,6 +1102,18 @@ export class AgentDO extends DurableObject<Env> {
 	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
 		return this.approvals.requestCiRepository(repo, review);
+	}
+
+	/** GitHub took a push through the Worker: those branches are the agent's, for the webhook's filter. */
+	async githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void> {
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
+		if (repoKey(repo) === undefined) return;
+		this.branches.pushed(repo, branches.filter((branch) => typeof branch === "string" && branch !== "" && branch.length <= 255));
+	}
+
+	/** Whether a webhook delivery's branch is the agent's: an old pi/ one, one it pushed, or the head of a PR it opened. */
+	async agentBranch(repo: string, branch: string): Promise<boolean> {
+		return branch.startsWith("pi/") || this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch);
 	}
 
 	/**
@@ -1905,6 +1954,11 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		await hello;
 		await this.restoreCloudWorkspace();
+	}
+
+	/** The user's own address: the one they last signed in to Access with, else EMAIL_OWNER. */
+	private ownerEmail(): string | undefined {
+		return ownerAddress(this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY), this.env.EMAIL_OWNER);
 	}
 
 	/** Whether the cloud machine's ~/cloud is kept between starts (src/cloud/workspace.ts); CLOUD_WORKSPACE=off stops it. */

@@ -60,7 +60,7 @@
 		</div>
 	</header>
 
-	<div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+	<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 	<aside id="sidebar" class="sidebar" aria-label="Sidebar">
 		<div class="sidebar-head">
 			<span class="sidebar-title">PiTerm</span>
@@ -363,13 +363,30 @@
 				</section>
 				<section data-page="approvals" aria-labelledby="grants-title">
 					<h3 id="grants-title" class="settings-head">Approvals</h3>
+					<p class="sheet-note">Pushes to GitHub and pull requests don't ask: the agent pushes any branch that isn't protected, and opens pull requests for you to merge.</p>
 					<div class="settings-card">
-						<p id="grants-none" class="sheet-note">Every push asks first. Answer Always on a push to stop asking.</p>
+						<p id="grants-none" class="sheet-note">Pushes to other remotes, and force pushes, ask first. Answer Always on a plain push to stop asking.</p>
 						<div id="grant-push" class="setting" hidden>
 							<span class="setting-text"><span>Plain pushes are always allowed</span><small id="grant-push-since"></small></span>
 							<button type="button" id="grant-push-revoke" class="danger">Revoke</button>
 						</div>
 					</div>
+					<div class="settings-card">
+						<div class="setting">
+							<span class="setting-text"><span>Protected branches</span><small id="branch-rules-defaults">Every repo: its default branch, main, master, dev, develop, release/*. Tags and deletes are always refused.</small></span>
+						</div>
+						<ul id="branch-rules-list" class="branch-rules"></ul>
+					</div>
+					<details id="branch-rules-add" class="connector-add settings-card">
+						<summary>Add a repo</summary>
+						<form id="branch-rules-form" class="connector-form" novalidate>
+							<label>Repo<input name="repo" required placeholder="owner/name" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+							<label>Protected branches<input name="protect" required autocomplete="off" autocapitalize="off" spellcheck="false" /><small>Comma-separated. * matches within one part of a name, ** across /. The repo's default branch is protected whatever this says.</small></label>
+							<p id="branch-rules-error" class="connector-error" role="alert" hidden></p>
+							<button type="submit" class="primary">Save</button>
+						</form>
+					</details>
+					<p id="branch-rules-note" class="sheet-note connectors-warn" hidden></p>
 				</section>
 			</div>
 		</div>

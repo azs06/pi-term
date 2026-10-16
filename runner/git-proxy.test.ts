@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type CiRequest, type CiReview, gitRoute, proxyGit } from "../src/github/git-proxy.ts";
+import { type BranchRules, type CiRequest, type CiReview, DEFAULT_PROTECTED, gitRoute, protectedBy, proxyGit } from "../src/github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, proxyArtifactsGit } from "../src/artifacts/git-proxy.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 
@@ -32,6 +32,15 @@ async function uploadPack(repo: string, request: Request, body: Buffer): Promise
 	return new Response(Buffer.concat([prefix, ...out]), { headers: { "content-type": type } });
 }
 
+/** Each repo's name and default branch on the API; me/broken's can't be read. */
+const REPOS: Record<string, { full_name: string; default_branch: string }> = {
+	"me/repo": { full_name: "me/repo", default_branch: "main" },
+	"me/trunk": { full_name: "me/trunk", default_branch: "trunk" },
+	"me/ci": { full_name: "me/ci", default_branch: "main" },
+	// The API follows a rename itself, so the old name answers with the new one.
+	"me/moved": { full_name: "me/ci", default_branch: "main" },
+};
+
 /** github.com as far as the tests need it: me/repo is an empty repo that accepts any push; me/source can be cloned. */
 function fakeGitHub() {
 	const seen: { method: string; url: string; authorization: string | null; bytes: number }[] = [];
@@ -48,6 +57,9 @@ function fakeGitHub() {
 		if (request.url.startsWith("https://github.com/me/moved.git/")) {
 			return new Response(null, { status: 301, headers: { location: request.url.replace("/me/moved.git/", "/me/ci.git/") } });
 		}
+		const repo = request.url.match(/^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/?]+)$/)?.[1];
+		if (repo === "me/broken") return new Response("oops", { status: 500 });
+		if (repo !== undefined && REPOS[repo] !== undefined) return Response.json(REPOS[repo]);
 		if (request.url === "https://api.github.com/repos/me/ci/actions/workflows?per_page=100") return Response.json({ total_count: 1, workflows: [{ id: 1, name: "Test", path: ".github/workflows/test.yml", state: "active" }] });
 		if (request.url === "https://api.github.com/graphql" && JSON.parse(body.toString()).variables.name === "ci") {
 			const page = { hasNextPage: false, endCursor: null };
@@ -60,7 +72,8 @@ function fakeGitHub() {
 			const advertisement = Buffer.concat([
 				pkt("# service=git-receive-pack\n"),
 				FLUSH,
-				pkt(`${"0".repeat(40)} capabilities^{}\0report-status side-band-64k delete-refs ofs-delta agent=fake\n`),
+				// One branch for the agent to try to delete.
+				pkt(`${"a".repeat(40)} refs/heads/feature/old\0report-status side-band-64k delete-refs ofs-delta agent=fake\n`),
 				FLUSH,
 			]);
 			return new Response(advertisement, { headers: { "content-type": "application/x-git-receive-pack-advertisement" } });
@@ -83,6 +96,10 @@ let github: ReturnType<typeof fakeGitHub>;
 let checkedCi = new Set<string>();
 let ciSha = "1".repeat(40);
 let ciApproval: ((repo: string, review: CiReview) => Promise<CiRequest>) | undefined;
+/** The user's own rules per repo, and the branches GitHub took. */
+let saved: Record<string, string[]> = {};
+const pushed: { repo: string; branches: string[] }[] = [];
+const branchRules: BranchRules = { protect: (repo) => saved[repo], onPushed: async (repo, branches) => void pushed.push({ repo, branches }) };
 const workerSeen: { url: string; authorization: string | undefined }[] = [];
 
 const ARTIFACTS_REMOTE = "https://acct.artifacts.cloudflare.net/git/pi-term/";
@@ -111,7 +128,7 @@ const worker = (async (input: RequestInfo | URL, init?: RequestInit) => {
 	}
 	const route = gitRoute(url.pathname.slice("/runner/github/".length));
 	if (route === undefined) return new Response("not a repo", { status: 404 });
-	return proxyGit(request, route, "ghs_app", github.fetcher, checkedCi, ciApproval);
+	return proxyGit(request, route, "ghs_app", github.fetcher, checkedCi, ciApproval, branchRules);
 }) as typeof fetch;
 
 function git(args: string[], cwd = join(dir, "repo")) {
@@ -131,12 +148,28 @@ beforeAll(async () => {
 	await git(["add", "a.txt"]);
 	await git(["commit", "-q", "-m", "first"]);
 	await git(["branch", "pi/fix"]);
+	await git(["tag", "v1"]);
 	await run("git", ["clone", "-q", "--bare", join(dir, "repo"), join(dir, "source.git")]);
 });
 
 afterAll(() => {
 	proxy.close();
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("protected branches", () => {
+	it("protects the default branch and what a rule names: * within one part of a name, ** across /", () => {
+		expect(protectedBy("trunk", "trunk", [])).toBe("the default branch");
+		expect(protectedBy("main", "trunk", DEFAULT_PROTECTED)).toBe("rule main");
+		expect(protectedBy("release/1.2", "main", DEFAULT_PROTECTED)).toBe("rule release/*");
+		expect(protectedBy("release/1.2/hotfix", "main", DEFAULT_PROTECTED)).toBeUndefined();
+		expect(protectedBy("release/1.2/hotfix", "main", ["release/**"])).toBe("rule release/**");
+		expect(protectedBy("team/a/release", "main", ["**/release"])).toBe("rule **/release");
+		expect(protectedBy("v1.2", "main", ["v*"])).toBe("rule v*");
+		expect(protectedBy("v1x2", "main", ["v1.2"])).toBeUndefined(); // a dot is a dot
+		expect(protectedBy("mainline", "trunk", DEFAULT_PROTECTED)).toBeUndefined();
+		expect(protectedBy("pi/fix", "main", DEFAULT_PROTECTED)).toBeUndefined();
+	});
 });
 
 describe("the agent's git to its Artifacts repos, through the runner and the Worker", () => {
@@ -161,7 +194,9 @@ describe("the agent's git to its Artifacts repos, through the runner and the Wor
 describe("the agent's git through the runner and the Worker", () => {
 	it("pushes a pi/ branch with the App's token, which the machine never sees", async () => {
 		github.seen.length = 0;
+		pushed.length = 0;
 		await git(["push", "https://github.com/me/repo.git", "pi/fix"]);
+		expect(pushed).toEqual([{ repo: "me/repo", branches: ["pi/fix"] }]);
 		const post = github.seen.find((request) => request.method === "POST");
 		expect(post?.url).toBe("https://github.com/me/repo.git/git-receive-pack");
 		expect(post?.authorization).toBe(`Basic ${btoa("x-access-token:ghs_app")}`);
@@ -171,19 +206,61 @@ describe("the agent's git through the runner and the Worker", () => {
 		expect(workerSeen.at(-1)?.url).toContain("runner=mac");
 	});
 
-	it("rejects the default branch and tags, and git says why next to each", async () => {
-		github.seen.length = 0;
-		const push = git(["push", "https://github.com/me/repo.git", "main", "pi/fix:refs/tags/v1"]);
-		await expect(push).rejects.toMatchObject({ stderr: expect.stringContaining("[remote rejected] main -> main (pi-term pushes only branches named pi/<topic>)") });
-		await expect(push).rejects.toMatchObject({ stderr: expect.stringContaining("pi/fix -> v1 (pi-term pushes only branches named pi/<topic>)") });
-		expect(github.seen.some((request) => request.method === "POST")).toBe(false);
+	it("pushes a branch of any name that isn't protected, and says which it pushed", async () => {
+		pushed.length = 0;
+		await git(["push", "https://github.com/me/repo.git", "pi/fix:feature/login"]);
+		expect(github.seen.some((request) => request.method === "POST" && request.url === "https://github.com/me/repo.git/git-receive-pack")).toBe(true);
+		expect(pushed).toEqual([{ repo: "me/repo", branches: ["feature/login"] }]);
 	});
 
-	it("refuses a mixed push whole, so a pi/ branch cannot carry a main update along", async () => {
+	const refused = async (args: string[], ...reasons: string[]) => {
 		github.seen.length = 0;
-		const push = git(["push", "https://github.com/me/repo.git", "main", "pi/fix"]);
-		await expect(push).rejects.toMatchObject({ stderr: expect.stringContaining("pi/fix -> pi/fix (refused with the other branches of this push)") });
+		pushed.length = 0;
+		const push = git(["push", ...args]);
+		for (const reason of reasons) await expect(push).rejects.toMatchObject({ stderr: expect.stringContaining(reason) });
 		expect(github.seen.some((request) => request.method === "POST")).toBe(false);
+		expect(pushed).toEqual([]);
+	};
+
+	it("rejects the default protected branches, and git says why next to each", async () => {
+		await refused(
+			["https://github.com/me/repo.git", "main", "pi/fix:dev", "pi/fix:master", "pi/fix:develop", "pi/fix:release/2.0"],
+			"[remote rejected] main -> main (pi-term: main is protected (the default branch); push a new branch and open a pull request)",
+			"pi/fix -> dev (pi-term: dev is protected (rule dev); push a new branch and open a pull request)",
+			"pi/fix -> master (pi-term: master is protected (rule master)",
+			"pi/fix -> develop (pi-term: develop is protected (rule develop)",
+			"pi/fix -> release/2.0 (pi-term: release/2.0 is protected (rule release/*)",
+		);
+	});
+
+	it("rejects the repo's own default branch even when no rule names it", async () => {
+		await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "pi/fix -> trunk (pi-term: trunk is protected (the default branch)");
+	});
+
+	it("uses a repo's own rules instead of the defaults, never leaving its default branch unprotected", async () => {
+		saved = { "me/trunk": ["main", "hotfix/**"] };
+		try {
+			pushed.length = 0;
+			await git(["push", "https://github.com/me/trunk.git", "pi/fix:dev"]);
+			expect(pushed).toEqual([{ repo: "me/trunk", branches: ["dev"] }]);
+			await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "trunk is protected (the default branch)");
+			await refused(["https://github.com/me/trunk.git", "pi/fix:hotfix/a/b"], "hotfix/a/b is protected (rule hotfix/**)");
+		} finally {
+			saved = {};
+		}
+	});
+
+	it("never pushes tags or deletes branches", async () => {
+		await refused(["https://github.com/me/repo.git", "v1"], "v1 -> v1 (pi-term never pushes tags or other refs)");
+		await refused(["https://github.com/me/repo.git", ":feature/old"], "feature/old (pi-term never deletes branches)");
+	});
+
+	it("refuses a mixed push whole, so a branch cannot carry a main update along", async () => {
+		await refused(["https://github.com/me/repo.git", "main", "pi/fix"], "pi/fix -> pi/fix (refused with the other branches of this push)");
+	});
+
+	it("refuses a push when it can't read the repo's default branch", async () => {
+		await refused(["https://github.com/me/broken.git", "pi/fix"], "pi-term could not read me/broken's default branch (HTTP 500)");
 	});
 
 	it("routes ssh-style GitHub URLs the same way (the agent has no SSH key)", async () => {
