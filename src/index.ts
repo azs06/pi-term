@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { accessConfigured, authorizeClient } from "./auth.ts";
+import { accessConfigured, authorizeClient, forUser, type Identity } from "./auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { deleteSharedFile, sharedFileId } from "./files/shares.ts";
@@ -27,6 +27,12 @@ export interface Env {
 	/** Earlier addresses of this Worker and of the apps host (comma-separated); the app rewrites links to them. */
 	FORMER_PUBLIC_URLS?: string;
 	FORMER_APPS_URLS?: string;
+	/** Cloudflare Email Sending, for the agent's send_email tool (src/email/); absent in tests. */
+	EMAIL?: SendEmail;
+	/** The address the agent's email comes from: one the EMAIL binding allows. Unset, the agent has no send_email tool. */
+	EMAIL_FROM?: string;
+	/** The user's own address for email, when Access (which otherwise tells it) is not set up. */
+	EMAIL_OWNER?: string;
 	/** Files the agent shares with the user (src/files/). */
 	FILES?: R2Bucket;
 	/** Dynamic Workers, where codemode scripts run (src/codemode/); without it the agent has no codemode tool. */
@@ -111,7 +117,8 @@ const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		const agent = () => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(request);
+		// Every request the AgentDO gets says who signed in only if the Worker checked it (forUser).
+		const agent = (identity?: Identity) => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(forUser(request, identity));
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload carries a one-time token the AgentDO checks.
@@ -189,7 +196,7 @@ export default {
 
 		// The browser back from a connector's sign-in page: a plain navigation, so no bearer token before Access is set up.
 		// The one-time state the AgentDO issued is its credential; under Access, the user's login still guards the path.
-		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(request);
+		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(forUser(request));
 
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
@@ -204,7 +211,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent();
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent(identity);
 		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);

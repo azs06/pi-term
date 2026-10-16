@@ -133,6 +133,20 @@ export async function authorizeClient(request: Request, env: AuthEnv, fetcher?: 
 	return undefined;
 }
 
+/** The header the Worker tells the AgentDO the signed-in user's address in (their Access login). */
+export const USER_EMAIL_HEADER = "x-pi-user-email";
+
+/**
+ * The request as the AgentDO should get it: never with a client's own USER_EMAIL_HEADER (it could claim to be anyone),
+ * and with the user's Access address when that is who signed in.
+ */
+export function forUser(request: Request, identity?: Identity): Request {
+	const headers = new Headers(request.headers);
+	headers.delete(USER_EMAIL_HEADER);
+	if (identity?.kind === "user") headers.set(USER_EMAIL_HEADER, identity.email);
+	return new Request(request, { headers });
+}
+
 /** Test hook: forget cached signing keys. */
 export function clearAccessKeyCache(): void {
 	caches.clear();

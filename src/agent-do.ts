@@ -39,6 +39,9 @@ import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
+import { type EmailSender, emailExtension } from "./email/extension.ts";
+import { OWNER_EMAIL_KEY, ownerAddress } from "./email/recipients.ts";
+import { USER_EMAIL_HEADER } from "./auth.ts";
 import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
@@ -421,6 +424,8 @@ export type AgentDeps = {
 	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
 	pushFetch?: typeof fetch;
+	/** How the agent's email is sent (default: the EMAIL binding); tests supply a fake. */
+	email?: EmailSender;
 };
 
 /** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
@@ -584,7 +589,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -616,6 +621,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				skipsApproval: (server, tool) => mcpSkipsApproval(ctx.storage.kv, server, tool),
+				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
 					const live = await this.harness.snapshot(LiveDoc, Number(conversationId) as ConversationId, context);
@@ -685,6 +691,10 @@ export class AgentDO extends DurableObject<Env> {
 			this.connectors = new Connectors(ctx.storage.kv, connectorsKey ?? env.CONNECTORS_KEY);
 			this.connectorsEnabled = approvals !== undefined;
 			this.mcpFetch = mcpFetch;
+			// Email: once Email Sending is bound and has a from-address. Main chat and job runs (a job may email the user its report).
+			// Anyone but the user only with approvals on, like the other outward tools: without them it would go unasked.
+			const sender = email ?? (env.EMAIL ? (message: EmailMessageBuilder) => env.EMAIL!.send(message) : undefined);
+			const emailTools = sender === undefined || !env.EMAIL_FROM ? undefined : emailExtension({ send: sender, from: env.EMAIL_FROM, owner: () => this.ownerEmail(), files: env.FILES, others: approvals !== undefined });
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
@@ -714,6 +724,7 @@ export class AgentDO extends DurableObject<Env> {
 				screenshotExtension(),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
+				...(emailTools === undefined ? [] : [emailTools]),
 				// Creating and deleting repos only with approvals on: without them they would run unasked.
 				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
 				...(approvals === undefined ? [] : [approvals]),
@@ -751,6 +762,7 @@ export class AgentDO extends DurableObject<Env> {
 					...(job.machine === "none" ? [] : [machine]),
 					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
+					...(emailTools === undefined ? [] : [emailTools]),
 					jobRun,
 				],
 			});
@@ -836,6 +848,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
+		// The Worker names the user who signed in through Access (and strips any client's claim): their address for email.
+		const userEmail = request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase();
+		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
 		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
@@ -1939,6 +1954,11 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		await hello;
 		await this.restoreCloudWorkspace();
+	}
+
+	/** The user's own address: the one they last signed in to Access with, else EMAIL_OWNER. */
+	private ownerEmail(): string | undefined {
+		return ownerAddress(this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY), this.env.EMAIL_OWNER);
 	}
 
 	/** Whether the cloud machine's ~/cloud is kept between starts (src/cloud/workspace.ts); CLOUD_WORKSPACE=off stops it. */

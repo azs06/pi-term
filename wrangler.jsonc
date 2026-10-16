@@ -40,6 +40,8 @@
 		// Where both lived before (comma-separated): links in older messages are drawn with the current addresses.
 		"FORMER_PUBLIC_URLS": "https://pi-term.atik-aiub.workers.dev",
 		"FORMER_APPS_URLS": "https://pi-term-apps.atik-aiub.workers.dev",
+		// The agent's email comes from here (send_email, src/email/); it has no inbox, so replies go to the user.
+		"EMAIL_FROM": "pi@soikat.dev",
 		// Legacy pre-approved CI repos (owner/name, comma-separated). New repos use persistent approval in the app,
 		// with no config edit or deploy; these existing entries remain trusted without checking their workflow files.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
@@ -52,6 +54,8 @@
 	"artifacts": [{ "binding": "ARTIFACTS", "namespace": "pi-term" }],
 	// Files the agent shares with the user (share_file), kept until deleted; see src/files/.
 	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }],
+	// Cloudflare Email Sending (enabled for soikat.dev): the agent's send_email tool, from this address only.
+	"send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["pi@soikat.dev"] }],
 	// Dynamic Workers: codemode runs the agent's scripts in their own isolate, with no network (src/codemode/).
 	"worker_loaders": [{ "binding": "LOADER" }],
 	// web_search: Cloudflare's Web Search API through AI Gateway (or Brave, when BRAVE_API_KEY is set).
