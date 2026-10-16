@@ -48,6 +48,10 @@ export interface Env {
 	STORAGE_PROBE: DurableObjectNamespace<StorageProbeDO>;
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;
+	/** Optional image-model keys for generate_image (src/images/), tried before Workers AI's models; each unset, that model is off. */
+	OPENAI_API_KEY?: string;
+	GEMINI_API_KEY?: string;
+	OPENROUTER_API_KEY?: string;
 	/** The user's Anthropic API key: Claude models, and the fallback while the Mac sleeps (else DeepSeek Flash). */
 	ANTHROPIC_API_KEY?: string;
 	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */

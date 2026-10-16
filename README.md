@@ -202,6 +202,21 @@ For pages `web_fetch` can't handle (forms, buttons, pages behind clicks), the ag
 
 The agent's `screenshot` tool covers what Browser Run can't reach: a page on the run's machine, usually its own dev server on `localhost`. Headless Chromium opens the page at the width asked for (set through DevTools, so phone widths lay out as on a phone), waits for it to load and settle, and the picture goes back to the model. It needs no approval; it's a read. On the cloud machine it uses the image's Chromium. On the Mac it uses Chromium or Google Chrome if one is installed, with a throwaway profile, so your own Chrome is never touched.
 
+## Images
+
+The agent's `generate_image` tool draws a picture from a prompt and saves it to your files (R2, like `share_file`), so it shows in the chat and on the Artifacts page. It runs in the Worker, so it works while the Mac is asleep. The relayed ChatGPT-subscription models can't make images themselves: pi sends them only function tools, never OpenAI's hosted `image_generation` tool, and OpenAI doesn't offer image generation through "Sign in with ChatGPT".
+
+Models are tried in this order, and a failure moves on to the next. The agent can also name one, e.g. `lucid-origin` for text in the image.
+
+| Model | Needs | ~$/image |
+|---|---|---|
+| `gpt-image`: OpenAI GPT Image 2.5 Flare | `OPENAI_API_KEY` secret | 0.05 |
+| `nano-banana`: Google Nano Banana 2.1 (paid tier, SynthID-marked) | `GEMINI_API_KEY` secret | 0.03 |
+| `flux-3`: FLUX 3 Image via OpenRouter | `OPENROUTER_API_KEY` secret | 0.05 |
+| `flux-2-klein-4b`, `flux-1-schnell`, `flux-2-klein-9b`, `lucid-origin` (Workers AI) | nothing (the AI binding) | 0.001, <0.001, 0.015, 0.03 |
+
+Without any key, the default is FLUX.2 [klein] 4B on Workers AI, billed in neurons (10,000 a day free, about 95 pictures). Each key you set puts its model ahead of Workers AI's.
+
 ## Telegram
 
 Your own Telegram bot is a second way in: anything you write to it goes to the agent like a message from the app, and the answer comes back there. Scheduled-job reports, GitHub cards, reminders, and approval requests arrive there too, beside the push notifications. Only your own private chat (`TELEGRAM_CHAT_ID`) is heard; photos and voice go through the app for now. Setup:
