@@ -2236,6 +2236,7 @@ body[data-sidebar="open"] .sidebar {
 	z-index: 19;
 	inset: 0;
 	background: rgb(0 0 0 / 0.4);
+	transition: opacity 0.2s ease;
 }
 @media (min-width: 960px) {
 	body {

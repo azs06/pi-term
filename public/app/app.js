@@ -119,6 +119,64 @@ sidebar.backdrop.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (event) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer());
 wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref() !== "closed", { remember: false }));
 
+/*
+ * Slide the drawer on a phone: a swipe right from the left edge pulls it open, a swipe left on it (or on the chat
+ * behind it) pushes it shut. It follows the finger, then settles open or shut by how far and how fast it went.
+ */
+const EDGE_PX = 24;
+let swipe;
+
+function swipeStart(event) {
+	if (swipe || wide.matches || event.touches.length !== 1 || document.querySelector("dialog[open]")) return;
+	const touch = event.touches[0];
+	const open = document.body.dataset.sidebar === "open";
+	if (open ? !event.target.closest("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
+	swipe = { open, x: touch.clientX, y: touch.clientY, t: event.timeStamp, dx: 0, dragging: false };
+}
+
+function swipeMove(event) {
+	if (!swipe) return;
+	const touch = event.touches[0];
+	const dx = touch.clientX - swipe.x;
+	const dy = touch.clientY - swipe.y;
+	if (!swipe.dragging) {
+		if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+		// A scroll, or a swipe the wrong way for the drawer's state: not ours.
+		if (Math.abs(dy) > Math.abs(dx) || (swipe.open ? dx > 0 : dx < 0)) {
+			swipe = undefined;
+			return;
+		}
+		swipe.dragging = true;
+		swipe.travel = sidebar.el.offsetWidth + 16;
+		sidebar.el.style.transition = "none";
+		sidebar.el.style.visibility = "visible";
+		sidebar.backdrop.style.transition = "none";
+		sidebar.backdrop.hidden = false;
+	}
+	if (event.cancelable) event.preventDefault();
+	swipe.dx = dx;
+	swipe.progress = Math.min(1, Math.max(0, (swipe.open ? 1 : 0) + dx / swipe.travel));
+	sidebar.el.style.transform = `translateX(${(swipe.progress - 1) * swipe.travel}px)`;
+	sidebar.backdrop.style.opacity = String(swipe.progress);
+}
+
+function swipeEnd(event) {
+	const drag = swipe;
+	swipe = undefined;
+	if (!drag?.dragging) return;
+	const velocity = drag.dx / Math.max(1, event.timeStamp - drag.t);
+	// A flick decides it; a slow drag goes by which side of halfway it let go on.
+	const open = event.type === "touchcancel" ? drag.open : Math.abs(velocity) > 0.4 ? velocity > 0 : drag.progress > 0.5;
+	for (const el of [sidebar.el, sidebar.backdrop]) el.removeAttribute("style");
+	setSidebar(open);
+	if (open) refreshGitSoon();
+}
+
+document.addEventListener("touchstart", swipeStart, { passive: true });
+document.addEventListener("touchmove", swipeMove, { passive: false });
+document.addEventListener("touchend", swipeEnd);
+document.addEventListener("touchcancel", swipeEnd);
+
 /* ---------- Tabs: the chat, or the agent's folders or its day in its place (Amp's Agent | Files) ---------- */
 
 const tabs = { agent: $("tab-agent"), files: $("tab-files"), today: $("tab-today") };
