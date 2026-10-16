@@ -992,7 +992,10 @@ function renderItem(item) {
 		li.querySelector(".tool-name").textContent = item.name;
 		li.querySelector(".tool-cmd").textContent = toolSummary(item.name, item.args);
 		li.querySelector(".tool-state").textContent = stateLabel;
-		li.querySelector(".tool-output").textContent = output || (item.status === "done" ? "(no output)" : "…");
+		const pre = li.querySelector(".tool-output");
+		pre.textContent = output || "(no output)";
+		// A call still starting or running with nothing printed yet shows no box: the state on its line says it's working.
+		pre.hidden = !output && item.status !== "done";
 		// Running commands open so their output streams in view; finished ones fold away.
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
 	} else if (item.kind === "divider") {
