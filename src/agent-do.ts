@@ -740,10 +740,10 @@ export class AgentDO extends DurableObject<Env> {
 				claudeCodeExtension(() => {
 					const link = this.link(DEFAULT_RUNNER);
 					if (!link?.alive || link.hello === undefined) return undefined;
-					const env = new RemoteExecutionEnv(DEFAULT_RUNNER, link.hello.home, () => this.link(DEFAULT_RUNNER));
 					return {
 						hello: link.hello,
-						exec: async (command, { timeout, onOutput }, context) => {
+						exec: async (command, { cwd, timeout, onOutput }, context) => {
+							const env = new RemoteExecutionEnv(DEFAULT_RUNNER, cwd, () => this.link(DEFAULT_RUNNER));
 							const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
 							return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
 						},

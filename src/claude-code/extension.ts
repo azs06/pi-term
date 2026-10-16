@@ -21,8 +21,8 @@ import type { RunnerHello } from "../runner/protocol.ts";
 
 export type MacAccess = {
 	readonly hello: RunnerHello;
-	/** Run a command on the Mac. */
-	readonly exec: (command: string, options: { timeout: number; onOutput: (text: string) => void }, context: Context) => Promise<{ ok: true; exitCode: number } | { ok: false; message: string }>;
+	/** Run a command on the Mac, starting in `cwd` (the runner refuses a folder its access config doesn't grant). */
+	readonly exec: (command: string, options: { cwd: string; timeout: number; onOutput: (text: string) => void }, context: Context) => Promise<{ ok: true; exitCode: number } | { ok: false; message: string }>;
 };
 
 /** Lines the Mac-side filter prints for the Worker; everything else is Claude Code's or the shell's own output. */
@@ -45,24 +45,30 @@ export const APPENDED_PROMPT =
 export function piScript(): string {
 	const patterns = JSON.stringify(OUTWARD_COMMANDS.map(([pattern, what]) => [pattern.source, pattern.flags, what]));
 	return `
+import { writeSync } from "node:fs";
 const mode = process.argv[2];
+process.stdin.setEncoding("utf8");
 const MARK = ${JSON.stringify(MARK)};
 const patterns = ${patterns}.map(([source, flags, what]) => [new RegExp(source, flags), what]);
 // Stricter than the approvals' parser: any git line with a push in it is refused (git log | grep push too); the agent can run it.
 patterns.push([/\\bgit\\b[\\s\\S]*\\bpush\\b/, "Push code"]);
-const out = (event) => process.stdout.write(MARK + JSON.stringify(event) + "\\n");
+// Synchronous writes: an exit right after must not drop what is still queued for the pipe.
+const out = (event) => writeSync(1, MARK + JSON.stringify(event) + "\\n");
+const say = (text) => writeSync(2, text + "\\n");
 const clip = (text, n) => { const flat = String(text ?? "").replace(/\\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n) + "…" : flat; };
 async function stdin() { let text = ""; for await (const chunk of process.stdin) text += chunk; return text; }
 
 if (mode === "hook") {
 	let call;
-	try { call = JSON.parse(await stdin()); } catch { console.error("pi-term: unreadable tool call, refused"); process.exit(2); }
+	try { call = JSON.parse(await stdin()); } catch { say("pi-term: unreadable tool call, refused"); process.exit(2); }
 	const input = call.tool_input ?? {};
-	const refuse = (what, detail) => { console.error("Refused by the user's pi-term policy (" + what + "): " + detail + ". Don't work around it; finish the rest and list this command in your final message, and pi-term's agent will run it with the user's approval."); process.exit(2); };
+	const refuse = (what, detail) => { say("Refused by the user's pi-term policy (" + what + "): " + detail + ". Don't work around it; finish the rest and list this command in your final message, and pi-term's agent will run it with the user's approval."); process.exit(2); };
 	if (String(call.tool_name).startsWith("mcp__")) refuse("Use a connector", call.tool_name);
 	if (call.tool_name === "Bash") {
 		const command = String(input.command ?? "");
-		const hit = patterns.find(([pattern]) => pattern.test(command));
+		// Quotes and backslashes out too, as the shell takes them out: g'it' pu""sh is a push.
+		const bare = command.replace(/['"\\\\]/g, "");
+		const hit = patterns.find(([pattern]) => pattern.test(command) || pattern.test(bare));
 		if (hit) refuse(hit[1], clip(command, 300));
 	}
 	const path = String(input.file_path ?? input.notebook_path ?? "");
@@ -79,6 +85,7 @@ if (mode === "auth") {
 }
 
 if (mode === "filter") {
+	const group = Number(process.argv[3]) || 0;
 	const summary = (name, input) => {
 		const pick = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt ?? "";
 		return clip(pick, 160);
@@ -90,8 +97,9 @@ if (mode === "filter") {
 		try { event = JSON.parse(text); } catch { return out({ t: "raw", text: clip(text, 400) }); }
 		if (event.type === "system" && event.subtype === "init") {
 			out({ t: "init", session: event.session_id, model: event.model, apiKeySource: event.apiKeySource });
-			// Never bill an API key: this tool is for the subscription. Exiting closes the pipe, which stops Claude Code.
-			if (event.apiKeySource && event.apiKeySource !== "none") { out({ t: "fail", why: "Claude Code would use an API key (" + event.apiKeySource + "), not the Claude subscription; stopped" }); process.exit(6); }
+			// Never bill an API key: this tool is for the subscription. Claude Code in -p mode outlives a closed pipe, so the
+			// whole command's process group (Claude Code, this filter, the shell) is stopped, when the command has one of its own.
+			if (event.apiKeySource && event.apiKeySource !== "none") { out({ t: "fail", why: "Claude Code would use an API key (" + event.apiKeySource + "), not the Claude subscription; stopped" }); if (group) process.kill(-group, "SIGTERM"); process.exit(6); }
 		} else if (event.type === "assistant") {
 			for (const block of event.message?.content ?? []) {
 				if (block.type === "tool_use") out({ t: "tool", name: block.name, on: summary(block.name, block.input ?? {}) });
@@ -139,7 +147,7 @@ export type ClaudeCodeRun = {
 export function claudeCodeCommand(run: ClaudeCodeRun): string {
 	const script = piScript();
 	const end = delimiter([script, run.task]);
-	const settings = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `node ${run.dir}/pi.mjs hook` }] }] } });
+	const settings = JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `node ${run.dir}/pi.mjs hook` }] }] } });
 	const flags = [
 		"-p",
 		"--output-format stream-json",
@@ -159,6 +167,8 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		"set -o pipefail",
 		`dir=${quote(run.dir)}`,
 		`trap 'rm -rf "$dir"' EXIT`,
+		// A run killed at its time limit or stopped (SIGKILL) never reaches the trap: clear what such runs left.
+		`find /tmp -maxdepth 1 -name 'pi-term-claude-*' -user "$(id -u)" -mmin +${MAX_MINUTES + 10} -exec rm -rf {} + 2>/dev/null`,
 		`mkdir -p "$dir" && chmod 700 "$dir" || exit 3`,
 		`cat > "$dir/pi.mjs" <<'${end}'`,
 		script,
@@ -170,8 +180,10 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		`command -v claude >/dev/null || { echo '${MARK}{"t":"fail","why":"Claude Code (claude) is not installed on the Mac, or not on the PATH commands get"}'; exit 3; }`,
 		`claude auth status 2>/dev/null | node "$dir/pi.mjs" auth || exit 4`,
 		`cd ${quote(run.folder)} || exit 5`,
+		// The runner starts each command as its own process group; only then may the filter stop the whole group.
+		`group=$(ps -o pgid= -p $$ | tr -d ' '); [ "$group" = "$$" ] || group=""`,
 		// Its own login only: an API key in the environment would win over the subscription.
-		`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude ${flags.join(" ")} < "$dir/task.txt" 2>&1 | node "$dir/pi.mjs" filter`,
+		`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude ${flags.join(" ")} < "$dir/task.txt" 2>&1 | node "$dir/pi.mjs" filter "$group"`,
 		"code=$?",
 		`if git rev-parse --git-dir >/dev/null 2>&1; then echo '${MARK}{"t":"status"}'; git status --short 2>/dev/null | head -60; fi`,
 		"exit $code",
@@ -214,12 +226,17 @@ export class RunReader {
 		this.rest = "";
 	}
 
+	/** The last few lines that weren't Claude Code's events, for an error report. */
+	private keep(line: string): void {
+		this.raw.push(line.slice(0, 400));
+		if (this.raw.length > 20) this.raw.shift();
+	}
+
 	private line(line: string): void {
 		if (!line.startsWith(MARK)) {
 			if (this.inStatus) {
 				if (line.trim() !== "") this.changed.push(line);
-			} else if (line.trim() !== "") this.raw.push(line.slice(0, 400));
-			if (this.raw.length > 20) this.raw.shift();
+			} else if (line.trim() !== "") this.keep(line);
 			return;
 		}
 		let event: Marked;
@@ -234,7 +251,7 @@ export class RunReader {
 		} else if (event.t === "tool") this.progress(`${event.name}${event.on ? `: ${event.on}` : ""}`);
 		else if (event.t === "say") this.progress(`> ${event.text}`);
 		else if (event.t === "fail") this.failure = event.why;
-		else if (event.t === "raw") this.raw.push(event.text);
+		else if (event.t === "raw") this.keep(event.text);
 		else if (event.t === "status") this.inStatus = true;
 		else if (event.t === "result") {
 			this.result = event;
@@ -243,20 +260,21 @@ export class RunReader {
 	}
 }
 
-/** Where the folder is in the Mac's access config, or why it can't be used: `~` expanded, inside a granted folder. */
-export function grantedFolder(hello: RunnerHello, asked: string | undefined): { path: string; access: "read" | "read-write" } | { error: string } {
-	const raw = (asked ?? hello.defaultCwd ?? hello.home).replace(/\/+$/, "") || "/";
-	const path = raw === "~" ? hello.home : raw.startsWith("~/") ? `${hello.home}/${raw.slice(2)}` : raw;
+/**
+ * The folder asked for, with `~` expanded, and whether a grant in the Mac's access config lets the agent write there
+ * (any covering read-write grant does, as on the runner). The runner checks the folder itself when the command starts
+ * there, canonically (symlinks, case), so a folder no grant seems to cover here is left for it to refuse.
+ */
+export function grantedFolder(hello: RunnerHello, asked: string | undefined): { path: string; writable: boolean | undefined } | { error: string } {
+	const expand = (raw: string) => (raw === "~" ? hello.home : raw.startsWith("~/") ? `${hello.home}/${raw.slice(2)}` : raw).replace(/\/+$/, "") || "/";
+	const path = expand(asked ?? hello.defaultCwd ?? hello.home);
 	if (!path.startsWith("/")) return { error: `Give the folder as an absolute path or ~/…, not ${asked}.` };
 	if (path.split("/").includes("..")) return { error: `The folder can't contain "..": ${asked}.` };
-	const folders = hello.access?.folders ?? [];
-	const shown = folders.map((folder) => `${folder.path} (${folder.access})`).join(", ") || "none";
-	const inside = folders
-		.map((folder) => ({ ...folder, path: folder.path.replace(/\/+$/, "") }))
-		.filter((folder) => path === folder.path || path.startsWith(`${folder.path}/`))
-		.sort((a, b) => b.path.length - a.path.length)[0];
-	if (inside === undefined) return { error: `${path} is not in a folder the Mac grants (${shown}).` };
-	return { path, access: inside.access };
+	const covering = (hello.access?.folders ?? []).filter((folder) => {
+		const root = expand(folder.path);
+		return root === "/" || path === root || path.startsWith(`${root}/`);
+	});
+	return { path, writable: covering.length === 0 ? undefined : covering.some((folder) => folder.access === "read-write") };
 }
 
 const Parameters = Type.Object({
@@ -291,7 +309,7 @@ export function claudeCodeExtension(mac: () => MacAccess | undefined) {
 			const folder = grantedFolder(access.hello, args.folder);
 			if ("error" in folder) return out(folder.error, true);
 			const mode = args.mode ?? "edit";
-			if (mode === "edit" && folder.access === "read")
+			if (mode === "edit" && folder.writable === false)
 				return out(`${folder.path} is read-only for the agent on the Mac. Use mode "read", or clone the repo into a read-write folder and work there.`, true);
 			const reader = new RunReader((line) => api.output(`${line}\n`));
 			const command = claudeCodeCommand({
@@ -303,7 +321,7 @@ export function claudeCodeExtension(mac: () => MacAccess | undefined) {
 				resume: args.resume,
 				model: args.model,
 			});
-			const ran = await access.exec(command, { timeout: (args.minutes ?? DEFAULT_MINUTES) * 60, onOutput: (text) => reader.push(text) }, context);
+			const ran = await access.exec(command, { cwd: folder.path, timeout: (args.minutes ?? DEFAULT_MINUTES) * 60, onOutput: (text) => reader.push(text) }, context);
 			reader.end();
 			const session = reader.session === undefined ? "" : `\nSession: ${reader.session} (pass it as resume to continue).`;
 			if (!ran.ok) return out(`Claude Code did not finish: ${ran.message}${session}${tail(reader)}`, true);

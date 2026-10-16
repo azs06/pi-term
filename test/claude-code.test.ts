@@ -18,8 +18,9 @@ const MAC: RunnerHello = {
 	defaultCwd: "/Users/test/workspace",
 	access: {
 		folders: [
-			{ path: "/Users/test/workspace", access: "read-write" },
-			{ path: "/Users/test/code/pi-term", access: "read" },
+			{ path: "~/workspace", access: "read-write" },
+			{ path: "~/code/pi-term", access: "read" },
+			{ path: "~/code/pi-term/scratch", access: "read-write" },
 		],
 	},
 };
@@ -38,11 +39,13 @@ beforeEach(() => {
 async function mac(stub: DurableObjectStub, output: string) {
 	const socket = await openRunnerSocket(stub, "mac");
 	const commands: string[] = [];
+	const cwds: string[] = [];
 	const send = (frame: FromRunner) => socket.send(JSON.stringify(frame));
 	socket.addEventListener("message", (event) => {
 		const frame = JSON.parse(event.data as string) as CallFrame;
 		if (frame.type !== "call" || frame.method !== "exec") return;
 		commands.push(frame.args[0] as string);
+		cwds.push(frame.cwd);
 		const half = Math.floor(output.length / 2);
 		send({ type: "output", id: frame.id, text: output.slice(0, half) });
 		send({ type: "output", id: frame.id, text: output.slice(half) });
@@ -50,7 +53,7 @@ async function mac(stub: DurableObjectStub, output: string) {
 	});
 	send(MAC);
 	await waitForRunner(stub, MAC.hostname);
-	return commands;
+	return Object.assign(commands, { cwds });
 }
 
 /** Runs one claude_code call and returns the tool result the model saw next. */
@@ -87,6 +90,7 @@ describe("claude_code", () => {
 		expect(text).toContain("- Bash: git push origin fix");
 		expect(text).toContain(" M src/a.ts");
 		expect(commands).toHaveLength(1);
+		expect(commands.cwds).toEqual(["/Users/test/workspace/app"]);
 		expect(commands[0]).toContain("cd '/Users/test/workspace/app'");
 		expect(commands[0]).toContain("claude -p");
 	});
@@ -108,17 +112,18 @@ describe("claude_code", () => {
 		expect(text).toBe("Claude Code could not run: Claude Code on the Mac is not signed in; run claude, then /login, on the Mac.");
 	});
 
-	it("refuses folders the Mac doesn't grant, and edits in read-only ones", async () => {
+	it("refuses edits in read-only folders and paths with .., and leaves other folders for the runner to check", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-folders"));
 		const commands = await mac(stub, "");
-		const outside = await toolResult(stub, { task: "x", folder: "/etc" });
-		expect(outside.isError).toBe(true);
-		expect(outside.text).toContain("/etc is not in a folder the Mac grants (/Users/test/workspace (read-write), /Users/test/code/pi-term (read))");
 		const sneaky = await toolResult(stub, { task: "x", folder: "~/workspace/../.ssh" });
 		expect(sneaky.text).toContain('can\'t contain ".."');
 		const readOnly = await toolResult(stub, { task: "x", folder: "~/code/pi-term" });
 		expect(readOnly.text).toContain("read-only for the agent on the Mac");
-		expect(commands).toEqual([]);
+		expect([...commands]).toEqual([]);
+		// A read-write grant inside a read-only one allows edits there, as on the runner.
+		await toolResult(stub, { task: "x", folder: "~/code/pi-term/scratch/a" });
+		await toolResult(stub, { task: "x", folder: "/etc" });
+		expect(commands.cwds).toEqual(["/Users/test/code/pi-term/scratch/a", "/etc"]);
 	});
 
 	it("doesn't run anywhere else while the Mac is offline", async () => {

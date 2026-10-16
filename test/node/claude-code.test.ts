@@ -33,6 +33,13 @@ describe("the PreToolUse hook", () => {
 			"curl -X POST https://example.com",
 			"ssh host ls",
 			"git remote set-url origin git@github.com:a/b",
+			// The shell takes quotes and backslashes out of words.
+			"g'it' push",
+			"git pu''sh origin main",
+			"cd x && g''it push origin main",
+			'bash -c "g\'it\' push"',
+			"gi\\t push",
+			"/usr/bin/g''it push",
 		]) {
 			expect(hook("Bash", { command }).code, command).toBe(2);
 		}
@@ -66,6 +73,30 @@ describe("the auth check", () => {
 const events = (...list: object[]) => `${list.map((e) => JSON.stringify(e)).join("\n")}\n`;
 
 describe("the filter", () => {
+	it("keeps a character split across reads, and its last line when the reader is slow", () => {
+		const text = "é😀".repeat(5_000);
+		const stream = events(...Array.from({ length: 300 }, (_, i) => ({ type: "assistant", message: { content: [{ type: "text", text: `step ${i} ${"x".repeat(250)}` }] } })), {
+			type: "result",
+			subtype: "success",
+			result: text,
+			session_id: "s",
+			num_turns: 1,
+		});
+		const input = join(dir, "events.jsonl");
+		writeFileSync(input, stream);
+		// Feeds the filter in 1001-byte pieces, and reads its output only after a second.
+		const ran = spawnSync("bash", ["-c", `node -e 'const b=require("fs").readFileSync(process.argv[1]);let i=0;const t=setInterval(()=>{if(i>=b.length){clearInterval(t);return}process.stdout.write(b.subarray(i,i+=1001))},0)' ${input} | node ${script} filter | (sleep 1; cat)`], {
+			encoding: "utf8",
+			maxBuffer: 10_000_000,
+		});
+		const result = ran.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line.slice(5)))
+			.find((event) => event.t === "result");
+		expect(result?.text).toBe(text.slice(0, 20_000));
+	});
+
 	it("condenses the stream into marked events, and stops an API-key run at once", () => {
 		const stream = events(
 			{ type: "system", subtype: "init", session_id: "s1", model: "claude-opus-5-5", apiKeySource: "none" },
@@ -109,6 +140,7 @@ const args = process.argv.slice(2);
 if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: ${JSON.stringify(authMethod)} })); process.exit(0); }
 fs.writeFileSync(${JSON.stringify(join(dir, "args.json"))}, JSON.stringify({ args, env: { key: process.env.ANTHROPIC_API_KEY ?? null }, task: fs.readFileSync(0, "utf8"), cwd: process.cwd() }));
 const settings = JSON.parse(fs.readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+fs.writeFileSync(${JSON.stringify(join(dir, "settings.json"))}, JSON.stringify(settings));
 const hook = settings.hooks.PreToolUse[0].hooks[0].command;
 const push = spawnSync("sh", ["-c", hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push" } }) }).status;
 const out = (e) => console.log(JSON.stringify(e));
@@ -146,6 +178,8 @@ out({ type: "result", subtype: "success", is_error: false, result: "push hook ex
 		expect(seen.env.key).toBeNull();
 		expect(seen.cwd).toBe(execFileSync("realpath", [folder], { encoding: "utf8" }).trim());
 		const flags = seen.args.join(" ");
+		const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+		expect(settings.disableAllHooks).toBe(false);
 		for (const flag of ["-p", "--output-format stream-json", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Bash", "--disallowedTools Edit,Write,NotebookEdit", "--max-turns 7", "--resume sess-1", "--model opus"]) {
 			expect(flags).toContain(flag);
 		}
@@ -158,6 +192,30 @@ out({ type: "result", subtype: "success", is_error: false, result: "push hook ex
 		expect(reader.result).toMatchObject({ text: "push hook exit 2", session: "sess-9", turns: 2 });
 		expect(reader.changed).toEqual([" M a.txt"]);
 		expect(existsSync(work)).toBe(false);
+	});
+
+	it("stops Claude Code at once if it would bill an API key, though it outlives a closed pipe", () => {
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(
+			join(bin, "claude"),
+			`#!/usr/bin/env node
+if (process.argv[2] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exit(0); }
+process.stdout.on("error", () => {});
+console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "apiKeyHelper" }));
+setTimeout(() => {}, 60_000);
+`,
+		);
+		chmodSync(join(bin, "claude"), 0o755);
+		const started = Date.now();
+		// Its own process group, as the runner starts commands (detached).
+		const ran = spawnSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "bash", "-c", claudeCodeCommand({ dir: join(dir, "work"), folder: repo(), task: "x", mode: "edit", maxTurns: 5 })], {
+			encoding: "utf8",
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+			timeout: 30_000,
+		});
+		expect(Date.now() - started).toBeLessThan(15_000);
+		expect(ran.stdout).toContain("not the Claude subscription; stopped");
 	});
 
 	it("stops before Claude Code runs when it isn't signed in with a subscription", () => {
