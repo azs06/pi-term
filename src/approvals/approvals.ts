@@ -4,7 +4,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
-import { gitPushes, plainPush, plainPushTarget } from "./shell.ts";
+import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
@@ -50,12 +50,6 @@ export function readPushProbe(out: string | undefined): { readonly to: string; r
 	return { to: urls.join("\n"), github };
 }
 
-/**
- * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
- * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
- * This pattern asks wherever a push might be (even inside quotes); `gitPushes` (shell.ts) decides what really pushes.
- */
-const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
 const PREFIX = "approval:";
 const CI_PREFIX = "github-ci-approved:";
 /** Kinds of call the user chose to always allow: `approval-grant:<kind>`. */
@@ -112,21 +106,6 @@ export type Approval = {
 	/** Where a plain push's remotes send it, resolved on the machine when asked. */
 	readonly pushTo?: string;
 };
-
-/** Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. */
-const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
-	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+push\b`), "Push code"],
-	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
-	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
-	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
-	[/\b(?:npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/, "Publish a package"],
-	[/\b(?:wrangler|vercel|netlify|fly|flyctl|firebase)\s+(?:deploy|publish|secret|login)\b/, "Deploy or change a hosted service"],
-	[/(?:^|[\s;&|(])(?:ssh|scp|rsync|sftp)\s/, "Connect to another machine"],
-	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
-	// Where and how a later push goes: a plain push the user always allows must stay plain.
-	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+(?:remote\s+(?:add|set-url|rename)\b|config\b(?![^;&|]*\s--(?:get|get-all|get-regexp|list)\b)[^;&|]*\b(?:remote\.\S+\.(?:push|pushurl|mirror|receivepack|url)|url\.\S+\.(?:pushinsteadof|insteadof)|core\.(?:hookspath|sshcommand)|push\.))`, "i"), "Change where git pushes"],
-	[/(?:>|\btee\b|\bcp\b|\bmv\b|\bln\b|\binstall\b|\bsed\s+-i)[^;&|]*\.git\/(?:hooks|config)\b/, "Change where git pushes"],
-];
 
 /** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
 export function outwardCall(

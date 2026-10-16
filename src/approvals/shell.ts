@@ -232,3 +232,28 @@ export function pushProbe(line: string): string | undefined {
 	}
 	return steps.join(" && ");
 }
+
+/**
+ * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
+ * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
+ * This pattern asks wherever a push might be (even inside quotes); `gitPushes` decides what really pushes.
+ */
+export const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
+
+/**
+ * Shell commands that reach out: pushes, GitHub writes, mutating HTTP, publishing, deploying, remote shells. The
+ * approvals check (approvals.ts) asks for them, and Claude Code's hook (src/claude-code/) refuses them.
+ */
+export const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
+	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+push\b`), "Push code"],
+	[/\bgh\s+(?:pr|issue|release|repo|api|workflow|secret|gist)\s+(?:create|merge|close|edit|delete|comment|review|run|set|-X)\b|\bgh\s+api\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\s|--field)/, "Change something on GitHub"],
+	[/\bcurl\b.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|\s-d\s|--data|\s-F\s|--form|-T\s|--upload-file)/, "Send a request that changes something"],
+	[/\b(?:wget)\b.*--post/, "Send a request that changes something"],
+	[/\b(?:npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/, "Publish a package"],
+	[/\b(?:wrangler|vercel|netlify|fly|flyctl|firebase)\s+(?:deploy|publish|secret|login)\b/, "Deploy or change a hosted service"],
+	[/(?:^|[\s;&|(])(?:ssh|scp|rsync|sftp)\s/, "Connect to another machine"],
+	[/\b(?:sendmail|mail|mutt)\s/, "Send email"],
+	// Where and how a later push goes: a plain push the user always allows must stay plain.
+	[new RegExp(String.raw`\bgit${GIT_OPTIONS}\s+(?:remote\s+(?:add|set-url|rename)\b|config\b(?![^;&|]*\s--(?:get|get-all|get-regexp|list)\b)[^;&|]*\b(?:remote\.\S+\.(?:push|pushurl|mirror|receivepack|url)|url\.\S+\.(?:pushinsteadof|insteadof)|core\.(?:hookspath|sshcommand)|push\.))`, "i"), "Change where git pushes"],
+	[/(?:>|\btee\b|\bcp\b|\bmv\b|\bln\b|\binstall\b|\bsed\s+-i)[^;&|]*\.git\/(?:hooks|config)\b/, "Change where git pushes"],
+];

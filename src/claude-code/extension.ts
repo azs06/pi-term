@@ -1,0 +1,330 @@
+import type { Context } from "@earendil-works/chord";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
+import { OUTWARD_COMMANDS } from "../approvals/shell.ts";
+import type { RunnerHello } from "../runner/protocol.ts";
+
+/**
+ * `claude_code`: hand a task to Claude Code on the user's Mac, signed in with their own Claude subscription. It runs
+ * the unmodified `claude` CLI headless (`claude -p`) with its own prompt, tools and CLAUDE.md, the way the user would
+ * script it themselves: Claude Code doing a task, never a model behind pi-term's loop (a subscription login powering
+ * another agent is what Anthropic's terms keep for its own apps). So only on the Mac, only from the main chat, and
+ * never as a fallback: with the Mac asleep the tool says so.
+ *
+ * It runs through the runner's `exec`, inside the same sandbox as the agent's bash (the folders in access.jsonc; the
+ * Claude login needs `keychain` and `~/.claude` in `toolWritePaths`). pi-term's approvals check the agent's own
+ * commands, not Claude Code's, so a PreToolUse hook refuses the same outward commands the approvals would ask about
+ * (pushes, deploys, publishing, requests that change something, remote shells, mail): Claude Code reports them, and
+ * the agent runs them through its own bash, where they wait for the user. Like the approvals, the hook reads command
+ * lines; it is not a wall (`python -c "requests.post(…)"` passes both).
+ */
+
+export type MacAccess = {
+	readonly hello: RunnerHello;
+	/** Run a command on the Mac. */
+	readonly exec: (command: string, options: { timeout: number; onOutput: (text: string) => void }, context: Context) => Promise<{ ok: true; exitCode: number } | { ok: false; message: string }>;
+};
+
+/** Lines the Mac-side filter prints for the Worker; everything else is Claude Code's or the shell's own output. */
+const MARK = "@@PI ";
+
+/** Final text kept for the agent; Claude Code's summary is usually far shorter. */
+export const MAX_RESULT_CHARS = 20_000;
+
+const DEFAULT_MINUTES = 30;
+const MAX_MINUTES = 120;
+
+/** Added to Claude Code's own system prompt (not replacing it), so it knows what is refused and who reads its answer. */
+export const APPENDED_PROMPT =
+	"You were started by pi-term, the user's personal agent, which reads your final message and reports to the user. Commands that reach outside this machine (git push, deploys, publishing, requests that change something, gh writes, ssh) are refused here by the user's policy. Don't work around a refusal: finish the rest, commit locally if that's the task, and end your final message with the exact commands that were refused.";
+
+/**
+ * The script the Mac runs beside Claude Code: `hook` is the PreToolUse hook (refuse outward commands), `filter`
+ * condenses Claude Code's stream-json into short marked lines, `auth` checks `claude auth status` is a claude.ai login.
+ */
+export function piScript(): string {
+	const patterns = JSON.stringify(OUTWARD_COMMANDS.map(([pattern, what]) => [pattern.source, pattern.flags, what]));
+	return `
+const mode = process.argv[2];
+const MARK = ${JSON.stringify(MARK)};
+const patterns = ${patterns}.map(([source, flags, what]) => [new RegExp(source, flags), what]);
+// Stricter than the approvals' parser: any git line with a push in it is refused (git log | grep push too); the agent can run it.
+patterns.push([/\\bgit\\b[\\s\\S]*\\bpush\\b/, "Push code"]);
+const out = (event) => process.stdout.write(MARK + JSON.stringify(event) + "\\n");
+const clip = (text, n) => { const flat = String(text ?? "").replace(/\\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n) + "…" : flat; };
+async function stdin() { let text = ""; for await (const chunk of process.stdin) text += chunk; return text; }
+
+if (mode === "hook") {
+	let call;
+	try { call = JSON.parse(await stdin()); } catch { console.error("pi-term: unreadable tool call, refused"); process.exit(2); }
+	const input = call.tool_input ?? {};
+	const refuse = (what, detail) => { console.error("Refused by the user's pi-term policy (" + what + "): " + detail + ". Don't work around it; finish the rest and list this command in your final message, and pi-term's agent will run it with the user's approval."); process.exit(2); };
+	if (String(call.tool_name).startsWith("mcp__")) refuse("Use a connector", call.tool_name);
+	if (call.tool_name === "Bash") {
+		const command = String(input.command ?? "");
+		const hit = patterns.find(([pattern]) => pattern.test(command));
+		if (hit) refuse(hit[1], clip(command, 300));
+	}
+	const path = String(input.file_path ?? input.notebook_path ?? "");
+	if (/(?:^|\\/)\\.git\\/(?:config$|hooks\\/)/.test(path)) refuse("Change where git pushes", path);
+	process.exit(0);
+}
+
+if (mode === "auth") {
+	let status = {};
+	try { status = JSON.parse(await stdin()); } catch {}
+	if (status.loggedIn === true && status.authMethod === "claude.ai") process.exit(0);
+	out({ t: "fail", why: status.loggedIn ? "Claude Code on the Mac is signed in with " + status.authMethod + ", not a Claude subscription (claude.ai); run claude /login there" : "Claude Code on the Mac is not signed in; run claude, then /login, on the Mac" });
+	process.exit(4);
+}
+
+if (mode === "filter") {
+	const summary = (name, input) => {
+		const pick = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt ?? "";
+		return clip(pick, 160);
+	};
+	let rest = "";
+	const line = (text) => {
+		if (text.trim() === "") return;
+		let event;
+		try { event = JSON.parse(text); } catch { return out({ t: "raw", text: clip(text, 400) }); }
+		if (event.type === "system" && event.subtype === "init") {
+			out({ t: "init", session: event.session_id, model: event.model, apiKeySource: event.apiKeySource });
+			// Never bill an API key: this tool is for the subscription. Exiting closes the pipe, which stops Claude Code.
+			if (event.apiKeySource && event.apiKeySource !== "none") { out({ t: "fail", why: "Claude Code would use an API key (" + event.apiKeySource + "), not the Claude subscription; stopped" }); process.exit(6); }
+		} else if (event.type === "assistant") {
+			for (const block of event.message?.content ?? []) {
+				if (block.type === "tool_use") out({ t: "tool", name: block.name, on: summary(block.name, block.input ?? {}) });
+				else if (block.type === "text" && block.text.trim()) out({ t: "say", text: clip(block.text, 300) });
+			}
+		} else if (event.type === "result") {
+			const denials = (event.permission_denials ?? []).map((d) => d.tool_name + ": " + clip(d.tool_input?.command ?? d.tool_input?.file_path ?? JSON.stringify(d.tool_input ?? {}), 300));
+			out({ t: "result", subtype: event.subtype, isError: event.is_error === true, text: String(event.result ?? "").slice(0, ${MAX_RESULT_CHARS}), session: event.session_id, turns: event.num_turns, denials });
+		}
+	};
+	for await (const chunk of process.stdin) {
+		const lines = (rest + chunk).split("\\n");
+		rest = lines.pop();
+		for (const text of lines) line(text);
+	}
+	line(rest);
+	process.exit(0);
+}
+process.exit(64);
+`;
+}
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** A heredoc delimiter that occurs in none of the texts. */
+function delimiter(texts: readonly string[]): string {
+	for (;;) {
+		const bytes = crypto.getRandomValues(new Uint8Array(8));
+		const word = `PI_TERM_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+		if (!texts.some((text) => text.includes(word))) return word;
+	}
+}
+
+export type ClaudeCodeRun = {
+	readonly dir: string;
+	readonly folder: string;
+	readonly task: string;
+	readonly mode: "edit" | "read";
+	readonly maxTurns: number;
+	readonly resume?: string;
+	readonly model?: string;
+};
+
+/** The whole run as one shell command: write the helper files, check the login, run Claude Code, list what changed. */
+export function claudeCodeCommand(run: ClaudeCodeRun): string {
+	const script = piScript();
+	const end = delimiter([script, run.task]);
+	const settings = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `node ${run.dir}/pi.mjs hook` }] }] } });
+	const flags = [
+		"-p",
+		"--output-format stream-json",
+		"--verbose",
+		`--settings ${quote(`${run.dir}/settings.json`)}`,
+		// The user's MCP connectors (mail, docs…) act outside the machine where no hook can read them.
+		"--strict-mcp-config",
+		"--permission-mode acceptEdits",
+		"--allowedTools Bash",
+		...(run.mode === "read" ? ["--disallowedTools 'Edit,Write,NotebookEdit'"] : []),
+		`--append-system-prompt ${quote(APPENDED_PROMPT)}`,
+		`--max-turns ${run.maxTurns}`,
+		...(run.resume ? [`--resume ${quote(run.resume)}`] : []),
+		...(run.model ? [`--model ${quote(run.model)}`] : []),
+	];
+	return [
+		"set -o pipefail",
+		`dir=${quote(run.dir)}`,
+		`trap 'rm -rf "$dir"' EXIT`,
+		`mkdir -p "$dir" && chmod 700 "$dir" || exit 3`,
+		`cat > "$dir/pi.mjs" <<'${end}'`,
+		script,
+		end,
+		`cat > "$dir/task.txt" <<'${end}'`,
+		run.task,
+		end,
+		`printf '%s' ${quote(settings)} > "$dir/settings.json"`,
+		`command -v claude >/dev/null || { echo '${MARK}{"t":"fail","why":"Claude Code (claude) is not installed on the Mac, or not on the PATH commands get"}'; exit 3; }`,
+		`claude auth status 2>/dev/null | node "$dir/pi.mjs" auth || exit 4`,
+		`cd ${quote(run.folder)} || exit 5`,
+		// Its own login only: an API key in the environment would win over the subscription.
+		`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude ${flags.join(" ")} < "$dir/task.txt" 2>&1 | node "$dir/pi.mjs" filter`,
+		"code=$?",
+		`if git rev-parse --git-dir >/dev/null 2>&1; then echo '${MARK}{"t":"status"}'; git status --short 2>/dev/null | head -60; fi`,
+		"exit $code",
+	].join("\n");
+}
+
+type Marked =
+	| { t: "init"; session?: string; model?: string }
+	| { t: "tool"; name: string; on: string }
+	| { t: "say"; text: string }
+	| { t: "fail"; why: string }
+	| { t: "raw"; text: string }
+	| { t: "status" }
+	| { t: "result"; subtype?: string; isError: boolean; text: string; session?: string; turns?: number; denials: string[] };
+
+/** Reads the run's output as it streams: marked events, then (after `status`) `git status --short` lines. */
+export class RunReader {
+	result: Extract<Marked, { t: "result" }> | undefined;
+	session: string | undefined;
+	failure: string | undefined;
+	readonly changed: string[] = [];
+	readonly raw: string[] = [];
+	private rest = "";
+	private inStatus = false;
+
+	private readonly progress: (line: string) => void;
+
+	constructor(progress: (line: string) => void) {
+		this.progress = progress;
+	}
+
+	push(chunk: string): void {
+		const lines = (this.rest + chunk).split("\n");
+		this.rest = lines.pop() ?? "";
+		for (const line of lines) this.line(line);
+	}
+
+	end(): void {
+		if (this.rest !== "") this.line(this.rest);
+		this.rest = "";
+	}
+
+	private line(line: string): void {
+		if (!line.startsWith(MARK)) {
+			if (this.inStatus) {
+				if (line.trim() !== "") this.changed.push(line);
+			} else if (line.trim() !== "") this.raw.push(line.slice(0, 400));
+			if (this.raw.length > 20) this.raw.shift();
+			return;
+		}
+		let event: Marked;
+		try {
+			event = JSON.parse(line.slice(MARK.length)) as Marked;
+		} catch {
+			return;
+		}
+		if (event.t === "init") {
+			this.session = event.session;
+			this.progress(`Claude Code started (${event.model ?? "default model"})`);
+		} else if (event.t === "tool") this.progress(`${event.name}${event.on ? `: ${event.on}` : ""}`);
+		else if (event.t === "say") this.progress(`> ${event.text}`);
+		else if (event.t === "fail") this.failure = event.why;
+		else if (event.t === "raw") this.raw.push(event.text);
+		else if (event.t === "status") this.inStatus = true;
+		else if (event.t === "result") {
+			this.result = event;
+			this.session = event.session ?? this.session;
+		}
+	}
+}
+
+/** Where the folder is in the Mac's access config, or why it can't be used: `~` expanded, inside a granted folder. */
+export function grantedFolder(hello: RunnerHello, asked: string | undefined): { path: string; access: "read" | "read-write" } | { error: string } {
+	const raw = (asked ?? hello.defaultCwd ?? hello.home).replace(/\/+$/, "") || "/";
+	const path = raw === "~" ? hello.home : raw.startsWith("~/") ? `${hello.home}/${raw.slice(2)}` : raw;
+	if (!path.startsWith("/")) return { error: `Give the folder as an absolute path or ~/…, not ${asked}.` };
+	if (path.split("/").includes("..")) return { error: `The folder can't contain "..": ${asked}.` };
+	const folders = hello.access?.folders ?? [];
+	const shown = folders.map((folder) => `${folder.path} (${folder.access})`).join(", ") || "none";
+	const inside = folders
+		.map((folder) => ({ ...folder, path: folder.path.replace(/\/+$/, "") }))
+		.filter((folder) => path === folder.path || path.startsWith(`${folder.path}/`))
+		.sort((a, b) => b.path.length - a.path.length)[0];
+	if (inside === undefined) return { error: `${path} is not in a folder the Mac grants (${shown}).` };
+	return { path, access: inside.access };
+}
+
+const Parameters = Type.Object({
+	task: Type.String({
+		minLength: 1,
+		maxLength: 20_000,
+		description:
+			"The whole brief, as you'd give a capable engineer who hasn't seen this chat: the goal, the relevant files or links, constraints, how to check the work (tests to run), and what to report back. For a follow-up with resume, just the next instruction.",
+	}),
+	folder: Type.Optional(Type.String({ description: "Where it works on the Mac: a repo or folder inside the granted folders (absolute or ~/…). Default: the Mac's starting folder" })),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("edit"), Type.Literal("read")], {
+			description: "edit (default): it may change files there and run commands; read: no file edits (reviews, investigations; its commands still run, inside the sandbox)",
+		}),
+	),
+	resume: Type.Optional(Type.String({ description: "A session id from an earlier claude_code result, to continue that session" })),
+	model: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9._\\-\\[\\]]{1,60}$", description: "Claude Code's --model (opus, sonnet, haiku, or a full model id); default: the Mac's Claude Code default" })),
+	max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Most agent turns it may take (default 60)" })),
+	minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MINUTES, description: `Time limit (default ${DEFAULT_MINUTES})` })),
+});
+
+export function claudeCodeExtension(mac: () => MacAccess | undefined) {
+	const claudeCode = defineTool({
+		name: "claude_code",
+		description:
+			"Delegate a coding task to Claude Code on the user's Mac, using their Claude subscription: fixing a bug, implementing a change, refactoring, reviewing code or a diff, investigating a codebase. It works on its own with its own tools (minutes, not seconds) and returns its final report, a session id to continue it, and the files it changed. Only while the Mac is online; it never runs elsewhere. It can't push, deploy, publish or send requests that change something (those are refused and listed in its report): do those steps yourself afterwards, where the user's approvals apply. Check its work (git diff, tests) before telling the user it's done. Use it when the user asks for Claude Code, or for substantial coding work in a repo on the Mac.",
+		parameters: Parameters,
+		async execute(args, api, context) {
+			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const access = mac();
+			if (access === undefined) return out("The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way.", true);
+			const folder = grantedFolder(access.hello, args.folder);
+			if ("error" in folder) return out(folder.error, true);
+			const mode = args.mode ?? "edit";
+			if (mode === "edit" && folder.access === "read")
+				return out(`${folder.path} is read-only for the agent on the Mac. Use mode "read", or clone the repo into a read-write folder and work there.`, true);
+			const reader = new RunReader((line) => api.output(`${line}\n`));
+			const command = claudeCodeCommand({
+				dir: `/tmp/pi-term-claude-${crypto.randomUUID()}`,
+				folder: folder.path,
+				task: args.task,
+				mode,
+				maxTurns: args.max_turns ?? 60,
+				resume: args.resume,
+				model: args.model,
+			});
+			const ran = await access.exec(command, { timeout: (args.minutes ?? DEFAULT_MINUTES) * 60, onOutput: (text) => reader.push(text) }, context);
+			reader.end();
+			const session = reader.session === undefined ? "" : `\nSession: ${reader.session} (pass it as resume to continue).`;
+			if (!ran.ok) return out(`Claude Code did not finish: ${ran.message}${session}${tail(reader)}`, true);
+			if (reader.failure !== undefined) return out(`Claude Code could not run: ${reader.failure}.`, true);
+			const result = reader.result;
+			if (result === undefined) return out(`Claude Code ended without a result (exit ${ran.exitCode}).${session}${tail(reader)}`, true);
+			const how =
+				result.subtype === "error_max_turns"
+					? `It stopped at the turn limit before finishing (${result.turns} turns); resume to let it continue.`
+					: result.isError
+						? `It ended with an error (${result.subtype ?? "error"}).`
+						: `Finished in ${result.turns ?? "?"} turns.`;
+			const refused = result.denials.length === 0 ? "" : `\n\nRefused by policy (run these yourself if they are needed; they will ask the user):\n${result.denials.map((d) => `- ${d}`).join("\n")}`;
+			const changed = reader.changed.length === 0 ? "" : `\n\nChanged in ${folder.path} (git status):\n${reader.changed.join("\n")}`;
+			const text = `Claude Code in ${folder.path} (${mode}). ${how}${session}\n\nIts report:\n${result.text || "(empty)"}${refused}${changed}`;
+			return { ...out(text, result.isError), details: { session: reader.session ?? null, turns: result.turns ?? null, folder: folder.path } };
+		},
+	});
+	return defineExtension({ name: "claude-code", tools: [claudeCode] });
+}
+
+function tail(reader: RunReader): string {
+	return reader.raw.length === 0 ? "" : `\nLast output:\n${reader.raw.slice(-8).join("\n")}`;
+}
