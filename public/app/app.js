@@ -1229,6 +1229,14 @@ function react(item, emoji, on) {
 const messageMenu = Object.assign(document.createElement("div"), { className: "message-menu", role: "menu" });
 messageMenu.popover = "auto";
 document.body.append(messageMenu);
+// The arrow keys move through its rows, as in the + menu.
+messageMenu.addEventListener("keydown", (event) => {
+	if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+	event.preventDefault();
+	const rows = [...messageMenu.querySelectorAll("button:not([hidden])")].filter((row) => row.offsetParent);
+	const step = event.key === "ArrowDown" ? 1 : -1;
+	rows[(rows.indexOf(document.activeElement) + step + rows.length) % rows.length]?.focus();
+});
 
 /** The menu of a message, at `at` (a rect: the button's, or the point pressed): emoji for a reply, then Copy. */
 function openMessageMenu(item, at) {
@@ -1668,7 +1676,7 @@ async function loadMemory() {
 function renderMemory() {
 	const filter = memoryUi.filter.value.trim().toLowerCase();
 	const shown = memoryLines.filter((line) => !filter || line.text.toLowerCase().includes(filter)).slice(0, 300);
-	memoryUi.lines.replaceChildren(...shown.map(memoryRow));
+	memoryUi.lines.replaceChildren(...(shown.length ? shown.map(memoryRow) : [empty(filter ? "No line matches." : "Nothing remembered yet.")]));
 }
 
 const CHECK = "M4.5 10.5l3.5 3.5 7.5-8";
@@ -2564,6 +2572,7 @@ function artifactMenuButton(item) {
 	button.setAttribute("aria-haspopup", "menu");
 	button.title = "Copy link, delete";
 	button.innerHTML = iconSvg(MORE_ICON);
+	let deleting = false;
 	button.addEventListener("click", () => {
 		const copy = artifactMenuRow(LINK_ICON, item.publicUrl ? "Copy public link" : "Copy link");
 		copy.addEventListener("click", async () => {
@@ -2579,9 +2588,11 @@ function artifactMenuButton(item) {
 		remove.classList.add("danger");
 		let armed;
 		remove.addEventListener("click", async () => {
+			if (deleting) return;
 			if (!armed) {
 				remove.dataset.armed = "true";
 				remove.querySelector("span").textContent = "Tap again to delete";
+				toast("info", `Tap Delete again to delete ${item.name}.`);
 				armed = setTimeout(() => {
 					armed = undefined;
 					delete remove.dataset.armed;
@@ -2591,11 +2602,18 @@ function artifactMenuButton(item) {
 			}
 			clearTimeout(armed);
 			messageMenu.hidePopover();
+			deleting = true;
+			button.disabled = true;
 			const path = item.kind === "file" ? `/files/${item.id}` : `/apps/${encodeURIComponent(item.name)}`;
 			const response = await fetch(path, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
 			// Gone already (deleted elsewhere, or by the agent) counts as deleted.
+			deleting = false;
+			button.disabled = false;
+			// By what the delete named (a file's id, an app's name), not by object: the list may have been fetched afresh
+			// while the menu was open.
 			if (response?.ok || response?.status === 404) {
-				renderArtifacts(artifacts.filter((other) => other !== item));
+				const same = (other) => (item.kind === "file" ? other.kind === "file" && other.id === item.id : other.kind !== "file" && other.name === item.name);
+				renderArtifacts(artifacts.filter((other) => !same(other)));
 				toast("info", `Deleted ${item.name}.`);
 			} else toast("error", `Could not delete ${item.name}.`);
 		});

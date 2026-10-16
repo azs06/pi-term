@@ -2628,7 +2628,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	background: var(--surface);
 	border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
 	border-radius: var(--radius-lg);
-	overflow: hidden;
 }
 .artifact-card:hover {
 	border-color: var(--rule);
@@ -2652,6 +2651,8 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	place-items: center;
 	height: 104px;
 	overflow: hidden;
+	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
 	color: var(--muted);
 	background: color-mix(in srgb, var(--text) 6%, transparent);
 	border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
@@ -3005,11 +3006,11 @@ label.setting {
 		display: block;
 	}
 	/* On the dialog's own surface the cards go flat: their rows on rules. */
-	.settings-card {
+	.settings .settings-card {
 		background: transparent;
 		border: 1px solid var(--rule);
 	}
-	.settings-card > .setting {
+	.settings .settings-card > .setting {
 		padding-inline: 12px;
 	}
 	/* Theme: the name on the left, the three choices on a tray at the far edge. */
