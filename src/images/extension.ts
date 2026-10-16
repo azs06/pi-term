@@ -1,6 +1,7 @@
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { fileName, randomId } from "../files/shares.ts";
+import { MAX_PHOTO_CHARS } from "../photos.ts";
 
 /**
  * Image generation. The relayed ChatGPT-subscription models can't make images here: pi-ai sends them only function
@@ -212,16 +213,25 @@ export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket,
 				}
 				const id = randomId();
 				const name = imageFileName(args.prompt, image.mimeType);
-				await bucket.put(`files/${id}/${name}`, image.bytes, {
-					httpMetadata: { contentType: image.mimeType },
-					customMetadata: { sharedAt: new Date().toISOString(), generatedBy: maker.id, prompt: args.prompt.slice(0, 1000) },
-				});
+				try {
+					// R2 keeps 2 KB of custom metadata: 300 characters of the prompt fit even at 4 bytes each.
+					await bucket.put(`files/${id}/${name}`, image.bytes, {
+						httpMetadata: { contentType: image.mimeType },
+						customMetadata: { sharedAt: new Date().toISOString(), generatedBy: maker.id, prompt: args.prompt.slice(0, 300) },
+					});
+				} catch (error) {
+					return out(`${maker.id} drew it, but it could not be saved: ${error instanceof Error ? error.message : String(error)}`, true);
+				}
 				const url = `${base}/files/${id}/${encodeURIComponent(name)}`;
 				const alt = args.prompt.replace(/[[\]\n]/g, " ").slice(0, 120);
 				const tried = failures.length === 0 ? "" : `\n(Tried first, and failed: ${failures.join("; ")}.)`;
-				const text = `Drew it with ${maker.id}. Put this in your reply to show it:\n![${alt}](${url})${tried}`;
+				// A transcript row holds 2 MB, like a photo's (src/photos.ts): a larger picture is saved but not shown to the model.
+				const data = args.look ? bytesToBase64(image.bytes) : "";
+				const shown = data.length > 0 && data.length <= MAX_PHOTO_CHARS;
+				const unseen = args.look && !shown ? "\n(It is too large to show you here; it was saved.)" : "";
+				const text = `Drew it with ${maker.id}. Put this in your reply to show it:\n![${alt}](${url})${tried}${unseen}`;
 				return {
-					content: [{ type: "text" as const, text }, ...(args.look ? [{ type: "image" as const, data: bytesToBase64(image.bytes), mimeType: image.mimeType }] : [])],
+					content: [{ type: "text" as const, text }, ...(shown ? [{ type: "image" as const, data, mimeType: image.mimeType }] : [])],
 					details: { url, model: maker.id, size: image.bytes.byteLength },
 				};
 			}

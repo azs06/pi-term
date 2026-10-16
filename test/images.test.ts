@@ -65,6 +65,8 @@ describe("generate_image", () => {
 		const object = await env.FILES!.get(`files/${url![2]}/${url![3]}`);
 		expect(object?.httpMetadata?.contentType).toBe("image/png");
 		expect(object?.customMetadata).toMatchObject({ generatedBy: "good", prompt: "A red fox in snow, watercolor" });
+		const long = await toolResult({ prompt: "狐".repeat(1000) }, "images-long");
+		expect(long.isError).toBeFalsy();
 		expect(new Uint8Array(await object!.arrayBuffer())).toEqual(PNG);
 	});
 
@@ -72,6 +74,11 @@ describe("generate_image", () => {
 		const chosen = await toolResult({ prompt: "a cat", model: "good", look: true }, "images-chosen");
 		expect(asked.map((a) => a.id)).toEqual(["good"]);
 		expect(chosen.content.find((c) => c.type === "image")?.mimeType).toBe("image/png");
+
+		makers[1] = maker("good", async () => ({ bytes: new Uint8Array([...PNG, ...new Uint8Array(1_100_000)]), mimeType: "image/png" }));
+		const large = await toolResult({ prompt: "a cat", model: "good", look: true }, "images-large");
+		expect(large.content.some((c) => c.type === "image")).toBe(false);
+		expect(large.text).toContain("too large to show you here");
 
 		const unknown = await toolResult({ prompt: "a cat", model: "dall-e-2" }, "images-unknown");
 		expect(unknown.isError).toBe(true);
