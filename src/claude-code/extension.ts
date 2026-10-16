@@ -86,6 +86,10 @@ if (mode === "auth") {
 }
 
 if (mode === "filter") {
+	// Any crash ends at once (a signal: exit would wait on the blocked FIFO read), and the command then stops Claude Code.
+	const crash = (error) => { say("pi-term filter: " + (error?.stack ?? error)); process.kill(process.pid, "SIGTERM"); };
+	process.on("uncaughtException", crash);
+	process.on("unhandledRejection", crash);
 	const summary = (name, input) => {
 		const pick = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt ?? "";
 		return clip(pick, 160);
@@ -103,7 +107,7 @@ if (mode === "filter") {
 		} else if (event.type === "assistant") {
 			for (const block of event.message?.content ?? []) {
 				if (block.type === "tool_use") out({ t: "tool", name: block.name, on: summary(block.name, block.input ?? {}) });
-				else if (block.type === "text" && block.text.trim()) out({ t: "say", text: clip(block.text, 300) });
+				else if (block.type === "text" && String(block.text ?? "").trim()) out({ t: "say", text: clip(block.text, 300) });
 			}
 		} else if (event.type === "result") {
 			const denials = (event.permission_denials ?? []).map((d) => d.tool_name + ": " + clip(d.tool_input?.command ?? d.tool_input?.file_path ?? JSON.stringify(d.tool_input ?? {}), 300));
@@ -179,6 +183,10 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		`command -v claude >/dev/null || { echo '${MARK}{"t":"fail","why":"Claude Code (claude) is not installed on the Mac, or not on the PATH commands get"}'; exit 3; }`,
 		`claude auth status 2>/dev/null | node "$dir/pi.mjs" auth || exit 4`,
 		`cd ${quote(run.folder)} || exit 5`,
+		// Edits need a folder the sandbox lets the agent write (the runner checked only that it may be read).
+		...(run.mode === "edit"
+			? [`probe=$(mktemp ./.pi-term-write-probe.XXXXXX 2>/dev/null) && rm -f "$probe" || { echo '${MARK}{"t":"fail","why":"the folder is read-only for the agent on the Mac; use mode read, or clone the repo into a read-write folder"}'; exit 7; }`]
+			: []),
 		// Its own login only: an API key in the environment would win over the subscription.
 		// Claude Code in the background, through a FIFO, so its pid is known: in -p mode it outlives a closed pipe, so when
 		// the filter stops early (an API key would be billed) the command stops it.

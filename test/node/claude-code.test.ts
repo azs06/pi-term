@@ -217,6 +217,40 @@ setTimeout(() => {}, 60_000);
 		expect(ran.stdout).toContain("not the Claude subscription; stopped");
 	});
 
+	it("won't start an edit run in a folder it can't write", () => {
+		const bin = fakeClaude();
+		const folder = repo();
+		chmodSync(folder, 0o555);
+		try {
+			const ran = spawnSync("bash", ["-c", claudeCodeCommand({ dir: join(dir, "work"), folder, task: "x", mode: "edit", maxTurns: 5 })], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+			expect(ran.status).toBe(7);
+			expect(ran.stdout).toContain("read-only for the agent");
+			expect(existsSync(join(dir, "args.json"))).toBe(false);
+		} finally {
+			chmodSync(folder, 0o755);
+		}
+	});
+
+	it("stops Claude Code at once when the filter crashes", () => {
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(
+			join(bin, "claude"),
+			`#!/usr/bin/env node
+if (process.argv[2] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exit(0); }
+process.stdout.on("error", () => {});
+console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }));
+console.log(JSON.stringify({ type: "assistant", message: { content: 5 } }));
+setTimeout(() => console.log("late"), 20_000);
+`,
+		);
+		chmodSync(join(bin, "claude"), 0o755);
+		const started = Date.now();
+		const ran = spawnSync("bash", ["-c", claudeCodeCommand({ dir: join(dir, "work"), folder: repo(), task: "x", mode: "read", maxTurns: 5 })], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 40_000 });
+		expect(Date.now() - started).toBeLessThan(10_000);
+		expect(ran.status).not.toBe(0);
+	});
+
 	it("stops before Claude Code runs when it isn't signed in with a subscription", () => {
 		const bin = fakeClaude("api_key");
 		const ran = spawnSync("bash", ["-c", claudeCodeCommand({ dir: join(dir, "work"), folder: repo(), task: "x", mode: "edit", maxTurns: 5 })], {
