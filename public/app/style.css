@@ -1359,6 +1359,10 @@ a.side-row:hover {
 	border: 1px solid var(--rule);
 	padding: 4px 8px;
 	text-align: left;
+	/* Words stay whole in a cell (the body's "anywhere" would let a column shrink to a letter) and each column keeps
+	   some width: a table wider than the screen scrolls sideways instead. */
+	overflow-wrap: break-word;
+	min-width: 6em;
 }
 
 .item.thinking details {
@@ -1531,11 +1535,21 @@ a.side-row:hover {
 	content: "−";
 }
 .item .card .item-label {
-	flex: none;
+	/* Folded, a long title (a GitHub event's) is cut short too, rather than pushing the line past the screen's edge. The
+	   first line of text gets only the room left over. */
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	margin-bottom: 0;
 }
+.item .card[open] .item-label {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .card-peek {
-	flex: 1;
+	flex: 1 1 0;
 	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
@@ -1544,7 +1558,7 @@ a.side-row:hover {
 	color: var(--muted);
 }
 .item .card[open] .card-peek {
-	visibility: hidden;
+	display: none;
 }
 .item .card .body {
 	margin-top: 6px;
