@@ -312,6 +312,27 @@ describe("which calls need approval", () => {
 		for (const command of ["git" + " -c -c".repeat(2000) + " x", "git " + "-C ".repeat(2000) + "x", "git" + " -C --git-dir".repeat(2000) + " x"]) expect(bash(command)).toBeUndefined();
 		expect(Date.now() - started).toBeLessThan(500);
 	});
+	it("asks before an email to anyone but the user, showing the whole message", () => {
+		const owner = (): string | undefined => "me@example.com";
+		const email = (args: Record<string, unknown>, known = owner) => outwardCall({ name: "send_email", arguments: { subject: "Notes", text: "Hello", ...args } as never }, undefined, undefined, known);
+		const body = `Here they are.${" more".repeat(300)} The last line.`;
+		expect(email({ to: ["bob@example.org"], text: body, attach: ["a".repeat(22)] })).toEqual({
+			what: "Send an email",
+			detail: `To: bob@example.org\nSubject: Notes\nAttached: ${"a".repeat(22)}\nReplies go to you (me@example.com).\n\n${body}`,
+		});
+		// Only to the user ("me" or the address itself, in any case): no approval, so a scheduled job may send it too.
+		expect(email({ to: ["me"] })).toBeUndefined();
+		expect(email({ to: ["Me@Example.com"], cc: ["me"] })).toBeUndefined();
+		// Anyone else among them asks, in To or Cc.
+		expect(email({ to: ["me", "bob@example.org"] })?.detail).toContain("To: me@example.com, bob@example.org\n");
+		expect(email({ to: ["me"], cc: ["bob@example.org"] })?.detail).toContain("Cc: bob@example.org\n");
+		// "me" with the user's address unknown: nothing to approve, since the tool refuses it (saying how to fix that).
+		expect(email({ to: ["me"] }, () => undefined)).toBeUndefined();
+		expect(email({ to: ["bob@example.org"], cc: ["me"] }, () => undefined)).toBeUndefined();
+		expect(email({ to: ["bob@example.org"], html: "<b>Hello</b>" }, () => undefined)?.detail).toBe("To: bob@example.org\nSubject: Notes\nReplies are lost (your address isn't known, so there's no Reply-To).\n\nHello\n\nHTML version:\n\n<b>Hello</b>");
+		// With the user's address unknown, every email asks, even one that might be to them.
+		expect(email({ to: ["me@example.com"] }, () => undefined)?.what).toBe("Send an email");
+	});
 	it("lets every artifact read through", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
 	});

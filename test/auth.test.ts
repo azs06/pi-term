@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { authorizeClient, clearAccessKeyCache, type JwksFetcher, verifyAccessJwt } from "../src/auth.ts";
+import { authorizeClient, clearAccessKeyCache, forUser, type JwksFetcher, USER_EMAIL_HEADER, verifyAccessJwt } from "../src/auth.ts";
 
 const TEAM = "team.cloudflareaccess.com";
 const AUD = "aud-123";
@@ -92,4 +92,14 @@ it("accepts the bearer token as a WebSocket subprotocol before Access is configu
 	expect(await authorizeClient(offered("pi-term, bearer.nope"), { PI_TERM_TOKEN: "secret" })).toBeUndefined();
 	const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, PI_TERM_TOKEN: "secret" };
 	expect(await authorizeClient(offered("pi-term, bearer.secret"), env, fetcher)).toBeUndefined();
+});
+
+it("tells the agent only the address Access vouched for", async () => {
+	const claimed = new Request("https://x/submit", { method: "POST", body: "hi", headers: { [USER_EMAIL_HEADER]: "eve@example.org", authorization: "Bearer secret" } });
+	expect(forUser(claimed.clone()).headers.get(USER_EMAIL_HEADER)).toBeNull();
+	expect(forUser(claimed.clone(), { kind: "bearer" }).headers.get(USER_EMAIL_HEADER)).toBeNull();
+	const signedIn = forUser(claimed, { kind: "user", email: "me@example.com" });
+	expect(signedIn.headers.get(USER_EMAIL_HEADER)).toBe("me@example.com");
+	expect(signedIn.headers.get("authorization")).toBe("Bearer secret");
+	expect(await signedIn.text()).toBe("hi");
 });

@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
+import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import { gitPushes, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
@@ -115,6 +116,8 @@ export function outwardCall(
 	skipsApproval: (server: string, tool: string) => boolean = () => false,
 	/** The browser element the agent saw as number n (src/browser/): a link click needs no approval. */
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
+	/** The user's own address (src/email/recipients.ts): an email only to them needs no approval. */
+	ownerEmail: () => string | undefined = () => undefined,
 ): { what: string; detail: string; kind?: GrantKind } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
@@ -144,6 +147,26 @@ export function outwardCall(
 		// The whole text, not a prefix: approving it publishes all of it, so all of it is what the user approves.
 		return { what: "Comment on GitHub", detail: `${String(args.repo ?? "?")}#${String(args.number ?? "?")}:\n\n${String(args.body ?? "")}` };
 	}
+	if (call.name === "send_email") {
+		const owner = ownerEmail();
+		const to = addressList(args.to, owner);
+		const cc = addressList(args.cc, owner);
+		if (onlyOwner([...to, ...cc], owner)) return undefined;
+		// "me" with the user's address unknown: the tool refuses that call before sending anything (and says how to fix
+		// it), so there is nothing to approve, and a scheduled job gets that reason rather than a refused approval.
+		if ([...to, ...cc].includes(ME)) return undefined;
+		// The whole message, as for a comment: approving sends all of it.
+		const attach = Array.isArray(args.attach) ? args.attach.map(String) : [];
+		const lines = [
+			`To: ${to.join(", ") || "?"}`,
+			...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []),
+			`Subject: ${String(args.subject ?? "")}`,
+			...(attach.length > 0 ? [`Attached: ${attach.join(", ")}`] : []),
+			owner === undefined ? "Replies are lost (your address isn't known, so there's no Reply-To)." : `Replies go to you (${owner}).`,
+		];
+		const html = typeof args.html === "string" && args.html !== "" ? `\n\nHTML version:\n\n${args.html}` : "";
+		return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}${html}` };
+	}
 	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	// A file tool writing git's own settings or hooks changes what a later push does, as `git config` would.
 	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
@@ -172,6 +195,8 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
+	/** The user's own address, if known: an email only to them goes unasked. */
+	readonly ownerEmail?: () => string | undefined;
 	/**
 	 * Whether a tool call is still running, so an approved push keeps its write window only while it really runs: a
 	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
@@ -439,13 +464,13 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes (git push to a named remote, no force or delete, with only cd and git reads beside it in the command); write pushes that way.",
+						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes (git push to a named remote, no force or delete, with only cd and git reads beside it in the command); write pushes that way.",
 				),
 			],
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: async (call, api, context) => {
-						const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement);
+						const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement, this.deps.ownerEmail);
 						if (outward === undefined) return undefined;
 						if (this.deps.unattended(api.conversationId)) {
 							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
