@@ -18,11 +18,12 @@ const els = {
 	composer: $("composer"),
 	input: $("input"),
 	send: $("send"),
-	attach: $("attach"),
-	photoInput: $("photo-input"),
+	add: $("add"),
+	addMenu: $("add-menu"),
+	camera: $("add-camera"),
+	note: $("note"),
 	tray: $("tray"),
 	queue: $("queue"),
-	note: $("note"),
 	voice: $("voice"),
 	voiceLabel: $("voice-label"),
 	stop: $("stop"),
@@ -30,12 +31,13 @@ const els = {
 	meter: $("meter"),
 	meterSummary: $("meter-summary"),
 	meterModels: $("meter-models"),
-	meterCompact: $("meter-compact"),
 	tokenDialog: $("token-dialog"),
 	tokenForm: $("token-form"),
 	tokenInput: $("token-input"),
 	tokenError: $("token-error"),
 	notify: $("notify"),
+	notifyNote: $("notify-note"),
+	alerts: $("setting-alerts"),
 	approvals: $("approvals"),
 };
 
@@ -66,7 +68,7 @@ function writeToken(token) {
 
 let memoryToken = readToken();
 
-/* ---------- Sidebar: the panels and the repos, docked on a wide screen and a drawer on a phone ---------- */
+/* ---------- Sidebar: the views and pages, the machines and the repos, docked on a wide screen and a drawer on a phone ---------- */
 
 const SIDEBAR_KEY = "pi-term.sidebar";
 const sidebar = { el: $("sidebar"), toggle: $("sidebar-toggle"), close: $("sidebar-close"), backdrop: $("sidebar-backdrop") };
@@ -88,7 +90,7 @@ function setSidebar(open, { remember = true } = {}) {
 	sidebar.backdrop.classList.toggle("shown", drawer);
 	// An open drawer is modal: what it covers takes neither focus nor a screen reader's cursor. The notices stay live,
 	// so news is still announced.
-	for (const el of document.querySelectorAll("body > .bar, body > .tabs, body > .panels, #approvals, #composer")) el.inert = drawer;
+	for (const el of document.querySelectorAll("body > .bar, body > .panels, #approvals, #composer")) el.inert = drawer;
 	// Focus inside a sidebar about to go inert would fall to the page's top: it goes back to the toggle instead (once
 	// the header is live again, above).
 	if (!open && sidebar.el.contains(document.activeElement)) sidebar.toggle.focus();
@@ -194,25 +196,32 @@ function swipeEnd(event) {
 
 document.addEventListener("touchstart", swipeStart, { passive: true });
 
-/* ---------- Tabs: the chat, or the agent's folders or its day in its place (Amp's Agent | Files) ---------- */
+/* ---------- Views: the chat, or the agent's folders or its day in its place, picked in the sidebar ---------- */
 
-const tabs = { agent: $("tab-agent"), files: $("tab-files"), today: $("tab-today") };
+/** Each view's row in the sidebar's list, marked while it is on screen. */
+const views = { agent: $("nav-agent"), files: $("nav-files"), today: $("nav-today") };
+const VIEW_TITLES = { files: "Files", today: "Today" };
+const viewTitle = $("view-title");
+const viewBack = $("view-back");
 
-/** Whether the chat was pinned to its newest message when another tab took its place. */
+/** Whether the chat was pinned to its newest message when another view took its place. */
 let stuckBeforeFiles = true;
 
 function showTab(name) {
 	const onAgent = name === "agent";
 	if (!onAgent && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
-	for (const [key, tab] of Object.entries(tabs)) {
-		tab.setAttribute("aria-selected", String(key === name));
-		tab.tabIndex = key === name ? 0 : -1;
+	for (const [key, row] of Object.entries(views)) {
+		if (key === name) row.setAttribute("aria-current", "page");
+		else row.removeAttribute("aria-current");
 	}
+	// The bar names the view in the model picker's place (style.css, keyed on body[data-tab]).
+	viewTitle.textContent = VIEW_TITLES[name] ?? "";
 	els.scroller.hidden = !onAgent;
 	files.panel.hidden = name !== "files";
 	today.panel.hidden = name !== "today";
-	// Approvals stay in view on every tab: they have deadlines.
+	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
+	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
 	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
 	// the composer is back, which shortens it).
 	if (onAgent) {
@@ -220,7 +229,7 @@ function showTab(name) {
 		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 	}
 	document.body.dataset.tab = name;
-	// The tab in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through tabs.
+	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views.
 	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search : `#${name}`);
 	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
 	// as they were.
@@ -228,18 +237,17 @@ function showTab(name) {
 	if (name === "today") void refreshToday();
 }
 
-for (const [name, tab] of Object.entries(tabs)) tab.addEventListener("click", () => showTab(name));
-// Arrow keys move between the tabs, wrapping at the ends, as in any tab list.
-const tabOrder = Object.keys(tabs);
-for (const [name, tab] of Object.entries(tabs)) {
-	tab.addEventListener("keydown", (event) => {
-		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-		const step = event.key === "ArrowRight" ? 1 : -1;
-		const next = tabOrder[(tabOrder.indexOf(name) + step + tabOrder.length) % tabOrder.length];
-		showTab(next);
-		tabs[next].focus();
+// Picking a view closes the drawer on a phone; a docked sidebar stays.
+for (const [name, row] of Object.entries(views)) {
+	row.addEventListener("click", () => {
+		closeDrawer();
+		showTab(name);
 	});
 }
+viewBack.addEventListener("click", () => {
+	showTab("agent");
+	sidebar.toggle.focus();
+});
 
 /* ---------- Files: a read-only tree of the agent's folders on the connected machine ---------- */
 
@@ -265,7 +273,7 @@ async function browseApi(params) {
 
 const TREE_ICON = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z" /></svg>`;
 
-/** The whole tab's state while there is no tree to show: the Files icon over a muted line, centered (Amp). */
+/** The whole view's state while there is no tree to show: the Files icon over a muted line, centered (Amp). */
 function treeState(text) {
 	const div = Object.assign(document.createElement("div"), { className: "tree-state" });
 	div.innerHTML = TREE_ICON;
@@ -400,7 +408,7 @@ async function loadTree() {
 		fitFolders();
 		for (const [key, entry] of folderKeys) if (entry.kind === "root" && treeOpen.has(entry.path)) folders.getItem(key)?.expand();
 	} catch (error) {
-		// No machine yet: listed again when one comes online, on Refresh, or when the tab opens again.
+		// No machine yet: listed again when one comes online, on Refresh, or when Files opens again.
 		if (listing !== treeListing) return;
 		tree.machine.hidden = true;
 		tree.list.replaceChildren(treeState(`Can't list folders: ${error.message ?? error}`));
@@ -584,6 +592,7 @@ function renderTray() {
 		remove.addEventListener("click", () => {
 			attachments.splice(index, 1);
 			renderTray();
+			renderSend();
 		});
 		chip.append(remove);
 		return chip;
@@ -598,6 +607,7 @@ function renderTray() {
 			remove.addEventListener("click", () => {
 				photos.splice(index, 1);
 				renderTray();
+				renderSend();
 			});
 			figure.append(img, remove);
 			return figure;
@@ -605,12 +615,54 @@ function renderTray() {
 	);
 }
 
-els.attach.addEventListener("click", () => els.photoInput.click());
-els.photoInput.addEventListener("change", async () => {
-	const chosen = [...els.photoInput.files];
-	const files = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - photos.length);
-	els.photoInput.value = "";
-	els.attach.disabled = true;
+/* The + menu: photos, the camera, any file, then the typed text as a note, and compacting memory. A popover, so a tap
+   outside, Escape or a pick closes it; the + button toggles it (popovertarget). */
+const addItems = [...els.addMenu.querySelectorAll('[role="menuitem"]')];
+const touch = matchMedia("(pointer: coarse)");
+const showCamera = () => (els.camera.hidden = !touch.matches);
+showCamera();
+touch.addEventListener("change", showCamera);
+
+// Above the + button, its left edges in line; anchored by its bottom, so it needs no measuring before it shows.
+els.addMenu.addEventListener("beforetoggle", (event) => {
+	if (event.newState !== "open") return;
+	const at = els.add.getBoundingClientRect();
+	els.addMenu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 256))}px`;
+	els.addMenu.style.top = "auto";
+	els.addMenu.style.bottom = `${innerHeight - at.top + 8}px`;
+	// A short screen (landscape, keyboard up) may not fit every row above the button; the menu scrolls instead.
+	els.addMenu.style.maxHeight = `${Math.max(120, at.top - 16)}px`;
+});
+els.addMenu.addEventListener("toggle", (event) => {
+	const open = event.newState === "open";
+	els.add.setAttribute("aria-expanded", String(open));
+	els.add.setAttribute("aria-label", open ? "Close add menu" : "Add");
+	if (open) addItems.find((item) => !item.hidden)?.focus();
+});
+// Up and Down move between the items, wrapping at the ends.
+els.addMenu.addEventListener("keydown", (event) => {
+	if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+	event.preventDefault();
+	const shown = addItems.filter((item) => !item.hidden);
+	const step = event.key === "ArrowDown" ? 1 : -1;
+	shown[(shown.indexOf(document.activeElement) + step + shown.length) % shown.length]?.focus();
+});
+
+/** A menu item: closes the menu, then acts. */
+function addItem(id, run) {
+	$(id).addEventListener("click", () => {
+		els.addMenu.hidePopover();
+		run();
+	});
+}
+addItem("add-photos", () => $("photos-input").click());
+addItem("add-camera", () => $("camera-input").click());
+addItem("add-files", () => $("files-input").click());
+
+/** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
+async function addFiles(chosen) {
+	const images = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - photos.length);
+	els.add.disabled = true;
 	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
 		try {
 			attachments.push(await uploadAttachment(file));
@@ -618,7 +670,7 @@ els.photoInput.addEventListener("change", async () => {
 			state.notices.push({ level: "error", text: `Could not attach ${file.name}: ${error.message ?? error}`, at: Date.now() });
 		}
 	}
-	for (const file of files.filter((f) => f.type.startsWith("image/"))) {
+	for (const file of images) {
 		try {
 			const photo = await shrink(file);
 			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
@@ -630,10 +682,17 @@ els.photoInput.addEventListener("change", async () => {
 			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
 		}
 	}
-	els.attach.disabled = false;
+	els.add.disabled = false;
 	renderTray();
 	render();
-});
+}
+for (const input of document.querySelectorAll(".attach-input")) {
+	input.addEventListener("change", () => {
+		const chosen = [...input.files];
+		input.value = "";
+		void addFiles(chosen);
+	});
+}
 
 function submit(steer) {
 	const typed = els.input.value.trim();
@@ -647,6 +706,8 @@ function submit(steer) {
 	renderTray();
 	els.input.value = "";
 	autosize();
+	// send() rendered the composer while the text was still in it.
+	renderSend();
 	stickToBottom = true;
 }
 
@@ -725,11 +786,11 @@ els.voice.addEventListener("click", async () => {
 	}
 });
 
-/* Quick capture: straight into workspace/inbox.md (and the chat), no model call. */
-els.note.addEventListener("click", async () => {
+/* Save as note: the typed text straight into workspace/inbox.md (and the chat), no model call. */
+addItem("note", async () => {
 	const text = els.input.value.trim();
 	if (!text) return els.input.focus();
-	els.note.disabled = true;
+	els.add.disabled = true;
 	const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
 	try {
 		const response = await fetch("/capture", { method: "POST", headers, body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
@@ -742,7 +803,7 @@ els.note.addEventListener("click", async () => {
 	} catch (error) {
 		toast("error", `Could not save the note: ${error.message ?? error}`);
 	} finally {
-		els.note.disabled = false;
+		els.add.disabled = false;
 		render();
 	}
 });
@@ -761,9 +822,24 @@ function autosize() {
 	els.input.style.height = "auto";
 	els.input.style.height = `${els.input.scrollHeight}px`;
 }
-els.input.addEventListener("input", autosize);
+els.input.addEventListener("input", () => {
+	autosize();
+	renderSend();
+});
+
+/** A select is as wide as its longest option: sized to the chosen one instead, so the chevron sits just after its name. */
+function fitModel() {
+	const style = getComputedStyle(els.model);
+	const context = (fitModel.canvas ??= document.createElement("canvas")).getContext("2d");
+	context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+	const text = els.model.selectedOptions[0]?.textContent ?? "";
+	els.model.style.width = `${Math.ceil(context.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) + 2}px`;
+}
+// A style's own font (Vercel's Geist) arrives after the first measure.
+void document.fonts?.ready.then(fitModel);
 
 els.model.addEventListener("change", () => {
+	fitModel();
 	const [provider, ...rest] = els.model.value.split("/");
 	send({ type: "configure", model: { provider, modelId: rest.join("/") } });
 });
@@ -1334,6 +1410,7 @@ function renderStatus() {
 		els.model.dataset.signature = signature;
 	}
 	els.modelWrap.hidden = !connected;
+	if (connected) fitModel();
 }
 
 function renderComposer() {
@@ -1348,6 +1425,14 @@ function renderComposer() {
 	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
+	renderSend();
+}
+
+/** Idle with nothing to send, the microphone takes Send's place as the filled button; once there is, Send is back. */
+function renderSend() {
+	const something = els.input.value.trim() !== "" || photos.length > 0 || attachments.length > 0;
+	els.send.hidden = !state.busy && voiceSupported && !something;
+	els.voice.classList.toggle("primary", !something);
 }
 
 /* Outward actions the agent wants to take, waiting for the user's OK (src/approvals/). */
@@ -1495,7 +1580,6 @@ let meterSignature = "";
 function renderMeter() {
 	const m = meter(state);
 	els.meter.hidden = m.total === 0 && m.context === undefined;
-	els.meterCompact.hidden = m.context === undefined;
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
@@ -1674,16 +1758,19 @@ function memoryRow(line) {
 	return li;
 }
 
-/** Memory is a page of its own, opened from the sidebar's dock. */
+/** Memory is a page of its own, opened from the sidebar's list. */
 function openMemory() {
 	memoryUi.dialog.showModal();
 	void loadMemory();
 }
-memoryUi.open.addEventListener("click", () => goTo("#memory"));
+memoryUi.open.addEventListener("click", () => {
+	closeDrawer();
+	goTo("#memory");
+});
 memoryUi.close.addEventListener("click", () => memoryUi.dialog.close());
 memoryUi.dialog.addEventListener("click", (event) => event.target === memoryUi.dialog && memoryUi.dialog.close());
 memoryUi.filter.addEventListener("input", renderMemory);
-/** Both compact buttons, the Memory panel's and the composer's beside the context meter, run this. */
+/** Both compact buttons, the Memory panel's and the composer's + menu's, run this. */
 async function compactMemory(button) {
 	button.disabled = true;
 	try {
@@ -1700,15 +1787,31 @@ async function compactMemory(button) {
 	}
 }
 memoryUi.compact.addEventListener("click", () => compactMemory(memoryUi.compact));
-els.meterCompact.addEventListener("click", () => compactMemory(els.meterCompact));
+addItem("compact", () => compactMemory(els.add));
 
-/* ---------- The theme: its mode (the header's toggle) and its style (Settings); and the access token this browser keeps ---------- */
+/* ---------- Settings: the theme's mode and style, the access token this browser keeps, and its pages ---------- */
 
 const THEME_KEY = "pi-term.theme";
 const THEMES = ["system", "light", "dark"];
-const themeToggle = $("theme-toggle");
 const STYLE_KEY = "pi-term.style";
-const settingsUi = { dialog: $("settings"), open: $("settings-open"), close: $("settings-close"), style: $("style"), token: $("setting-token"), forget: $("token-forget") };
+const settingsUi = {
+	dialog: $("settings"),
+	open: $("settings-open"),
+	close: $("settings-close"),
+	nav: $("settings-nav"),
+	back: $("settings-back"),
+	agent: $("settings-agent"),
+	tokenRow: $("settings-token-row"),
+	connectors: $("settings-connectors-count"),
+	theme: $("theme"),
+	style: $("style"),
+	token: $("setting-token"),
+	forget: $("token-forget"),
+};
+/** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
+const settingsWide = matchMedia("(min-width: 760px)");
+/** The page Settings opens on next: General, unless a sign-in sends it back to Connectors. */
+let settingsStart = "general";
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 const STYLE_COLORS = {
 	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
@@ -1727,10 +1830,7 @@ function applyTheme(theme) {
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
 		meta.content = colors[theme] ?? (meta.media.includes("dark") ? colors.dark : colors.light);
 	}
-	const label = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
-	themeToggle.dataset.themeChoice = theme;
-	themeToggle.setAttribute("aria-label", label);
-	themeToggle.title = label;
+	for (const input of settingsUi.theme.querySelectorAll("input")) input.checked = input.value === theme;
 }
 
 function readStyle() {
@@ -1748,6 +1848,8 @@ function applyStyle(style) {
 	const href = STYLE_FONTS[style];
 	if (href && !document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
 	applyTheme(readTheme());
+	fitModel();
+	void document.fonts?.ready.then(fitModel);
 }
 
 function readTheme() {
@@ -1759,23 +1861,47 @@ function readTheme() {
 	}
 }
 
+/** Shows one page of Settings (style.css hides the others). */
+function showSettingsPage(page) {
+	settingsUi.dialog.dataset.page = page;
+	for (const button of settingsUi.nav.querySelectorAll("button")) {
+		if (button.dataset.page === page) button.setAttribute("aria-current", "page");
+		else button.removeAttribute("aria-current");
+	}
+}
+
 function openSettings() {
+	showSettingsPage(settingsStart);
 	const style = readStyle();
 	for (const input of settingsUi.style.querySelectorAll("input")) input.checked = input.value === style;
 	// The cards show their own fonts: Geist only arrives once asked for.
 	if (!document.querySelector(`link[href="${STYLE_FONTS.vercel}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: STYLE_FONTS.vercel }));
 	settingsUi.token.hidden = !memoryToken;
+	settingsUi.tokenRow.hidden = !memoryToken;
 	settingsUi.dialog.showModal();
+	settingsStart = "general";
 	void loadConnectors();
 	void loadGrants();
 	void loadBranchRules();
 }
-settingsUi.open.addEventListener("click", () => goTo("#settings"));
+settingsUi.open.addEventListener("click", () => {
+	closeDrawer();
+	goTo("#settings");
+});
+// Switched in place, never in the URL: #settings stays, or route() would close the dialog.
+for (const list of [settingsUi.nav, settingsUi.agent]) {
+	list.addEventListener("click", (event) => {
+		const button = event.target.closest("button");
+		if (button) showSettingsPage(button.dataset.page);
+	});
+}
+settingsUi.back.addEventListener("click", () => showSettingsPage("general"));
+// The token is a page only on a phone; widened, it is back on General.
+settingsWide.addEventListener("change", () => settingsWide.matches && settingsUi.dialog.dataset.page === "token" && showSettingsPage("general"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
 settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
-// Each press moves to the next of System, Light, Dark.
-themeToggle.addEventListener("click", () => {
-	const theme = THEMES[(THEMES.indexOf(themeToggle.dataset.themeChoice) + 1) % THEMES.length];
+settingsUi.theme.addEventListener("change", (event) => {
+	const theme = event.target.value;
 	try {
 		if (theme === "system") localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
@@ -1924,6 +2050,7 @@ function renderConnectors({ enabled, canStoreTokens, servers }) {
 		? TOKEN_NOTE
 		: "Tokens and sign-ins need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need neither work now.";
 	connectorsUi.list.replaceChildren(...(servers.length > 0 ? servers.map(connectorRow) : [tag("li", "connector-empty", "None yet.")]));
+	settingsUi.connectors.textContent = servers.length > 0 ? String(servers.length) : "";
 }
 
 /** A button in a connector's row; a failure shows under the add form's error line, then the list reloads. */
@@ -2045,7 +2172,8 @@ function signInReturn() {
 	history.replaceState(null, "", location.pathname);
 	if (name) connectorsOpen.add(name);
 	connectorNotice = error ? { text: `${name ? `${name}: ` : ""}${error}` } : { text: `Signed in to ${name}.`, ok: true };
-	settingsUi.open.click();
+	settingsStart = "connectors";
+	goTo("#settings");
 }
 
 /** A name from the server's host: mcp.linear.app → linear. */
@@ -2098,7 +2226,6 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 		}
 	}
 });
-signInReturn();
 
 /* ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar ---------- */
 
@@ -2159,7 +2286,10 @@ function renderGit({ machine, repos = [], github = [] }) {
 				// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
 				let files = gitTrees.get(repo.path);
 				if (!files) {
-					files = changedFilesTree((path) => goTo(diffHash(repo.path, path)));
+					files = changedFilesTree((path) => {
+						closeDrawer();
+						goTo(diffHash(repo.path, path));
+					});
 					gitTrees.set(repo.path, files);
 				}
 				files.update(repo.changes);
@@ -2326,10 +2456,9 @@ function changedFilesTree(onPick) {
 	};
 }
 
-/* ---------- Background and Artifacts: what the agent is doing now, and what it has made, in the sidebar ---------- */
+/* ---------- Background and Artifacts: what the agent is doing now in the sidebar, and what it has made on a page ---------- */
 
 const runsSection = $("background");
-const appsSection = $("apps");
 /** The background runs last listed, kept to tick their elapsed time. */
 let runs = [];
 /** Which runs' tasks are open, kept across refreshes. */
@@ -2385,13 +2514,11 @@ function renderRuns(list) {
 	);
 }
 
-/* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), a few in the sidebar, all on a page. */
+/* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), counted in the sidebar, all on a page. */
 
 /** The artifacts last listed, newest first. */
 let artifacts = [];
-/** Shown in the sidebar; the rest are on the Artifacts page. */
-const ARTIFACTS_SHOWN = 5;
-const artifactsUi = { dialog: $("artifacts"), close: $("artifacts-close"), filter: $("artifacts-filter"), empty: $("artifacts-empty"), grid: $("artifacts-grid") };
+const artifactsUi = { dialog: $("artifacts"), open: $("artifacts-open"), count: $("artifacts-count"), close: $("artifacts-close"), filter: $("artifacts-filter"), empty: $("artifacts-empty"), grid: $("artifacts-grid") };
 /** The page's filter: all, app, page, or file. */
 let artifactKind = "all";
 const ARTIFACT_KINDS = [
@@ -2495,22 +2622,7 @@ const publicBadge = () => Object.assign(document.createElement("span"), { classN
 function renderArtifacts(list) {
 	artifacts = list;
 	if (artifactsUi.dialog.open) renderArtifactsPage();
-	appsSection.hidden = !list.length;
-	if (!list.length) return appsSection.replaceChildren();
-	const rows = list.slice(0, ARTIFACTS_SHOWN).map((item) => {
-		const row = Object.assign(document.createElement("div"), { className: "artifact-row" });
-		const link = artifactLink(item, "artifact-link");
-		const tile = Object.assign(document.createElement("span"), { className: "artifact-tile" });
-		tile.innerHTML = iconSvg(ARTIFACT_ICONS[item.kind]);
-		const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
-		text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
-		link.append(tile, text, ...(item.publicUrl ? [publicBadge()] : []));
-		row.append(link, copyButton(item));
-		return row;
-	});
-	const all = Object.assign(document.createElement("button"), { type: "button", className: "artifact-all", textContent: list.length > ARTIFACTS_SHOWN ? `See all ${list.length}` : "Open Artifacts" });
-	all.addEventListener("click", () => goTo("#artifacts"));
-	appsSection.replaceChildren(sideHeading("Artifacts", String(list.length)), ...rows, all);
+	artifactsUi.count.textContent = list.length ? String(list.length) : "";
 }
 
 function renderArtifactsPage() {
@@ -2561,6 +2673,10 @@ async function openArtifacts() {
 		.catch(() => undefined);
 	if (gallery) renderArtifacts(gallery.items ?? []);
 }
+artifactsUi.open.addEventListener("click", () => {
+	closeDrawer();
+	goTo("#artifacts");
+});
 artifactsUi.close.addEventListener("click", () => artifactsUi.dialog.close());
 
 /*
@@ -2632,7 +2748,7 @@ setInterval(() => runs.length && renderRuns(runs), 30_000);
 
 /*
  * The diff view, full screen: the repo's changed files down the left, as in an editor, and the chosen one's diff against
- * HEAD beside them (@pierre/diffs, highlighted by Shiki). On a phone the two take turns, like the Files tab.
+ * HEAD beside them (@pierre/diffs, highlighted by Shiki). On a phone the two take turns, like the Files view.
  */
 const diffDialog = document.getElementById("diff");
 const diffUi = {
@@ -2786,11 +2902,11 @@ async function setupPush() {
 	if (!pushSupported) return;
 	pushRegistration = await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
 	if (!pushRegistration) return;
-	els.notify.hidden = false;
+	els.alerts.hidden = false;
 	const subscription = await pushRegistration.pushManager.getSubscription();
 	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
 	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() }).catch(() => {});
-	renderBell(Boolean(subscription));
+	renderAlerts(Boolean(subscription));
 }
 
 function fromBase64Url(text) {
@@ -2803,11 +2919,12 @@ function deviceLabel() {
 	return /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : "Browser";
 }
 
-function renderBell(on) {
+/** The switch follows the subscription, not the tap: the browser flips it before anything is known. */
+function renderAlerts(on) {
 	const denied = Notification.permission === "denied";
-	els.notify.dataset.state = on && !denied ? "online" : denied ? "offline" : "unknown";
-	els.notify.title = denied ? "Notifications are blocked in this browser's settings" : on ? "Notifications on: tap to turn off" : "Get a notification when your agent has news";
-	els.notify.setAttribute("aria-label", on && !denied ? "Alerts on" : "Alerts");
+	els.notify.checked = on && !denied;
+	els.notifyNote.textContent = denied ? "Blocked in this browser's settings" : "Approvals, reminders, finished tasks";
+	els.notifyNote.classList.toggle("setting-blocked", denied);
 }
 
 let toastTimer;
@@ -2837,7 +2954,7 @@ els.toast.addEventListener("click", hideToast);
 
 els.notify.addEventListener("click", async () => {
 	// Safari shows the permission prompt only inside the tap itself, so ask before anything is awaited: asked after the
-	// subscription lookup, it was refused without a prompt and the bell did nothing.
+	// subscription lookup, it was refused without a prompt and the switch did nothing.
 	const permission = Notification.permission === "default" ? Notification.requestPermission() : Promise.resolve(Notification.permission);
 	els.notify.disabled = true;
 	try {
@@ -2846,12 +2963,12 @@ els.notify.addEventListener("click", async () => {
 			await postJSON("/push/unsubscribe", { endpoint: current.endpoint }).catch(() => {});
 			await current.unsubscribe();
 			toast("info", "Notifications off on this device.");
-			return renderBell(false);
+			return renderAlerts(false);
 		}
 		const answer = await permission;
 		if (answer !== "granted") {
-			toast("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then tap the bell again." : "Notifications weren't allowed.");
-			return renderBell(false);
+			toast("error", answer === "denied" ? "Notifications are blocked for this site: allow them in the browser's settings, then turn Alerts on again." : "Notifications weren't allowed.");
+			return renderAlerts(false);
 		}
 		const response = await fetch("/push", { headers: authHeaders() });
 		if (!response.ok) throw new Error(`/push: ${response.status}`);
@@ -2859,17 +2976,17 @@ els.notify.addEventListener("click", async () => {
 		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
 		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
 		toast("info", "Notifications on: you'll get one when your agent has news.");
-		renderBell(true);
+		renderAlerts(true);
 	} catch (error) {
 		console.warn("notifications:", error);
 		toast("error", `Could not change notifications: ${error.message ?? error}`);
-		renderBell(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
+		renderAlerts(Boolean(await pushRegistration.pushManager.getSubscription().catch(() => null)));
 	} finally {
 		els.notify.disabled = false;
 	}
 });
 
-/* ---------- Today tab: reminders, scheduled jobs, notes waiting for the Mac ---------- */
+/* ---------- Today: reminders, scheduled jobs, notes waiting for the Mac ---------- */
 
 const today = {
 	panel: $("today"),
@@ -2941,12 +3058,12 @@ async function refreshToday() {
 			: [empty("No scheduled jobs. Ask for a morning brief or a page watch.")]),
 	);
 	const queued = inbox?.queued ?? [];
-	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with Note or Voice land in workspace/inbox.md.")]));
+	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with + → Save as note, or as a voice note, land in workspace/inbox.md.")]));
 }
 
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
- * #files and #today name a tab (the chat has none); #settings, #memory, #artifacts and #diff?repo=…&path=… a page over it. A page
+ * #files and #today name a view (the chat has none); #settings, #memory, #artifacts and #diff?repo=…&path=… a page over it. A page
  * opened here is pushed, so Back closes it; one the URL opened (a reload) is replaced on closing, as there is nothing of
  * this app to go back to.
  */
@@ -2970,7 +3087,7 @@ function route() {
 	const { name, params } = readRoute();
 	if (!(name in pages)) pagePushed = false;
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
-	if (name in tabs && document.body.dataset.tab !== name) showTab(name);
+	if (name in views && document.body.dataset.tab !== name) showTab(name);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
 	if (name === "memory" && !memoryUi.dialog.open) openMemory();
 	if (name === "artifacts" && !artifactsUi.dialog.open) void openArtifacts();
@@ -2989,6 +3106,8 @@ for (const [key, dialog] of Object.entries(pages)) {
 }
 addEventListener("hashchange", route);
 
+// Before route(): a sign-in's return names #settings, so the first route opens it.
+signInReturn();
 route();
 start();
 setupPush();

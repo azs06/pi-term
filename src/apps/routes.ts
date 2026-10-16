@@ -2,7 +2,7 @@ import { APP_NAME, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPubli
 
 /**
  * The user's control over an app's public link (pi-term's Worker, behind sign-in; the agent has no way to call it):
- * GET `/apps` lists every app, newest first (the sidebar's Artifacts read `/gallery`, src/gallery.ts); GET `/apps/<name>` reports one; POST
+ * GET `/apps` lists every app, newest first (the app's Artifacts page reads `/gallery`, src/gallery.ts); GET `/apps/<name>` reports one; POST
  * `/apps/<name>/public` makes the current version public (or moves the public link to it); DELETE takes it down. DELETE
  * `/apps/<name>` removes the app, every version and its public link.
  */
