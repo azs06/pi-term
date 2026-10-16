@@ -553,6 +553,8 @@ export class AgentDO extends DurableObject<Env> {
 	private restarting = false;
 	/** The model registry, for the app's model choices. */
 	private registry: MutableModels | undefined;
+	/** The models that answer, in order, while a relayed model can't: the app names them. */
+	private fallbackModels: readonly ModelRef[] = [];
 	/** Resolves when the named runner says hello. */
 	private readonly helloWaiters = new Map<string, Set<() => void>>();
 	/** The machine choice in progress per conversation, so parallel tool calls of one round share it. */
@@ -608,6 +610,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
+			this.fallbackModels = fallbacks;
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
@@ -1934,13 +1937,16 @@ export class AgentDO extends DurableObject<Env> {
 		return { code, messages: plan.messages.length, repeating: plan.repeating.length, first: plan.first, last: plan.last };
 	}
 
-	/** The app's model picker: MODEL_CHOICES this deployment can serve. */
+	/** The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while the Mac can't. */
 	private modelChoices(): ModelChoice[] {
 		const relayed = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
+		const label = (ref: ModelRef) => MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId)?.label ?? ref.modelId;
+		const fallbacks = this.fallbackModels.filter((ref) => this.registry?.getModel(ref.provider, ref.modelId) !== undefined).map(label);
 		return MODEL_CHOICES.filter((choice) => this.registry?.getModel(choice.provider, choice.modelId) !== undefined).map((choice) => ({
 			value: `${choice.provider}/${choice.modelId}`,
 			label: choice.label,
 			viaMac: relayed.has(choice.provider),
+			...(relayed.has(choice.provider) && { fallbacks }),
 		}));
 	}
 

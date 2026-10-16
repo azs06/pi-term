@@ -35,6 +35,8 @@ export type ModelChoice = {
 	readonly label: string;
 	/** Runs through the Mac's own login (a ChatGPT subscription), with a fallback while it sleeps. */
 	readonly viaMac: boolean;
+	/** For a model via the Mac: the models that answer instead, in order, while the Mac can't (their labels). */
+	readonly fallbacks?: readonly string[];
 };
 
 export type ServerToClient =

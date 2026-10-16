@@ -6,7 +6,7 @@ import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import type { FromRunner } from "../src/runner/protocol.ts";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, reduce, transcript } from "../public/app/state.js";
+import { answerPath, emptyState, reduce, transcript } from "../public/app/state.js";
 import { openRunnerSocket } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }], tokensPerSecond: 60 });
@@ -128,23 +128,54 @@ it("answers a status request with current runner status", async () => {
 	expect(await client.next((m) => m.type === "runners")).toMatchObject({ type: "runners", runners: [] });
 });
 
-it("marks where the answering model changes", () => {
-	const reply = (id: string, provider: string, model: string) => ({
+const CHOICES = [
+	{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["Claude Sonnet 5.5", "DeepSeek V4.1 Flash"] },
+	{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", viaMac: false },
+];
+
+it("says which model answered where that changes, and why a fallback stood in", () => {
+	const reply = (id: number, provider: string, model: string, extra: object = {}) => ({
 		id,
 		kind: "pi.assistant",
-		model: [{ role: "assistant", provider, model, content: [{ type: "text", text: `from ${model}` }], stopReason: "stop" }],
+		model: [{ role: "assistant", provider, model, content: [{ type: "text", text: `from ${model}` }], stopReason: "stop", ...extra }],
 	});
-	const state = {
-		...emptyState(),
-		entries: [reply("a", "openai", "gpt-6.1-sol"), reply("b", "openai", "gpt-6.1-sol"), reply("c", "anthropic", "claude-sonnet-5-5")],
-	};
-	const items = transcript(state as never);
-	expect(items.map((item: { kind: string; text?: string }) => (item.kind === "divider" ? item.text : item.kind))).toEqual([
+	const asleep = { fallback: { requested: "openai/gpt-6.1-sol", reasons: ["openai/gpt-6.1-sol: OpenAI (via your Mac) is unavailable: no connected runner relays it (the Mac may be asleep)"] } };
+	const failed = { fallback: { requested: "openai/gpt-6.1-sol", reasons: ["openai/gpt-6.1-sol: usage limit reached"] } };
+	const shown = (entries: object[]) =>
+		transcript({ ...emptyState(), choices: CHOICES, entries } as never).map((item: { kind: string; text?: string }) => (item.kind === "divider" ? item.text : item.kind));
+
+	// The first answer after a reload says so too when it was a fallback; a deliberate switch is named without a reason.
+	expect(shown([reply(1, "anthropic", "claude-sonnet-5-5", asleep), reply(2, "anthropic", "claude-sonnet-5-5", asleep), reply(3, "openai", "gpt-6.1-sol")])).toEqual([
+		"Claude Sonnet 5.5 answered for GPT-6.1 Sol: the Mac was asleep or not relaying it",
 		"assistant",
 		"assistant",
-		"Now answering: anthropic/claude-sonnet-5-5",
+		"Now answering: GPT-6.1 Sol",
 		"assistant",
 	]);
+	expect(shown([reply(1, "openai", "gpt-6.1-sol"), reply(2, "anthropic", "claude-sonnet-5-5", failed), reply(3, "anthropic", "claude-sonnet-5-5")])).toEqual([
+		"assistant",
+		"Claude Sonnet 5.5 answered for GPT-6.1 Sol: it failed: usage limit reached",
+		"assistant",
+		"Now answering: Claude Sonnet 5.5",
+		"assistant",
+	]);
+	// An error answered nothing: it moves no marker.
+	const error = { id: 2, kind: "pi.assistant", model: [{ role: "assistant", provider: "openai", model: "gpt-6.1-sol", content: [], stopReason: "error", errorMessage: "boom" }] };
+	expect(shown([reply(1, "anthropic", "claude-sonnet-5-5"), error, reply(3, "anthropic", "claude-sonnet-5-5")])).toEqual(["assistant", "error", "assistant"]);
+});
+
+it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or isn't relaying the model", () => {
+	const state = (runners: object[], model = { provider: "openai", modelId: "gpt-6.1-sol" }) => ({ ...emptyState(), choices: CHOICES, agent: { model }, runners }) as never;
+	const mac = (online: boolean, models: string[]) => ({ runnerId: "mac", hostname: "m", online, models });
+	expect(answerPath(state([mac(true, ["openai/gpt-6.1-sol"])]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
+	expect(answerPath(state([]))).toEqual({ kind: "fallback", label: "GPT-6.1 Sol", standIn: "Claude Sonnet 5.5", why: "your Mac is asleep", state: "Mac asleep" });
+	expect(answerPath(state([mac(true, [])]))).toMatchObject({ kind: "fallback", why: expect.stringContaining("isn't relaying it"), state: "not on Mac" });
+	// The cloud machine never stands in for the Mac.
+	expect(answerPath(state([{ runnerId: "cloud", hostname: "c", online: true, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
+	expect(answerPath(state([], { provider: "anthropic", modelId: "claude-sonnet-5-5" }))).toEqual({ kind: "direct", label: "Claude Sonnet 5.5" });
+	// A relayed model off the picker's list (pt's /model takes any): known by its provider, or by the Mac listing it.
+	expect(answerPath(state([], { provider: "openai", modelId: "gpt-5" }))).toMatchObject({ kind: "fallback", standIn: "Claude Sonnet 5.5" });
+	expect(answerPath(state([mac(true, ["openai-codex/gpt-6-sol"])], { provider: "openai-codex", modelId: "gpt-6-sol" }))).toEqual({ kind: "mac", label: "gpt-6-sol" });
 });
 
 it("offers the short model list this deployment can serve, keeping the current model selectable", async () => {
@@ -160,8 +191,8 @@ it("offers the short model list this deployment can serve, keeping the current m
 	const snapshot = (await client.next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
 	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude.
 	expect(snapshot.choices).toEqual([
-		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true },
-		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true },
+		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
 		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", viaMac: false },
 		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", viaMac: false },
 	]);

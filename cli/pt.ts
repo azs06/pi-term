@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, reduce, toolSummary, transcript } from "../public/app/state.js";
+import { answerPath, emptyState, macRunner, reduce, toolSummary, transcript } from "../public/app/state.js";
 import { submissionOutcome } from "./outcome.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
@@ -202,9 +202,11 @@ function sendMessage(session: Session, message: Record<string, unknown>): void {
 /* ---------- Commands ---------- */
 
 function statusLine(state: any): string {
-	const mac = state.runners.find((r: any) => r.runnerId === "mac") ?? state.runners[0];
+	const mac = macRunner(state);
 	const macText = mac?.online ? `Mac online (${mac.hostname})` : "Mac asleep";
-	const model = state.agent?.model ? `${state.agent.model.provider}/${state.agent.model.modelId}` : "default model";
+	// Who answers now: the chosen model (on the Mac, for a relayed one), or a fallback while the Mac can't run it.
+	const path = answerPath(state);
+	const model = path.kind === "mac" ? `${path.label} via Mac` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${path.why})` : path.label;
 	return `${macText} · ${model}${state.busy ? " · working" : ""}`;
 }
 

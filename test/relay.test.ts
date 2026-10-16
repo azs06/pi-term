@@ -128,6 +128,9 @@ it("answers with Claude while no runner relays the chosen model", async () => {
 	expect(settled.status).toBe("done");
 	expect(reply?.provider).toBe("anthropic");
 	expect(JSON.stringify(reply?.content)).toContain("Claude, while the Mac sleeps");
+	// The answer says it stood in, for which model, and why: kept in the transcript the app reads.
+	const stamp = { requested: "openai-codex/gpt-6-sol", reasons: [expect.stringContaining("no connected runner relays it")] };
+	expect((reply as { fallback?: unknown }).fallback).toEqual(stamp);
 });
 
 it("moves on to DeepSeek when Claude fails before answering (e.g. out of credit)", async () => {
@@ -137,6 +140,7 @@ it("moves on to DeepSeek when Claude fails before answering (e.g. out of credit)
 	const { settled, reply } = await askCodex(env.AGENT.get(env.AGENT.idFromName("relay-fallback-deepseek")));
 	expect(settled.status).toBe("done");
 	expect(reply?.provider).toBe("deepseek");
+	expect((reply as { fallback?: { reasons: string[] } }).fallback?.reasons).toEqual([expect.stringContaining("no connected runner relays it"), "anthropic/claude-sonnet-5-5: credit balance is too low"]);
 });
 
 it("falls back when the relayed model fails before answering, but not after part of the answer", async () => {
@@ -147,7 +151,9 @@ it("falls back when the relayed model fails before answering, but not after part
 		send({ type: "model-event", id: frame.id, event: { type: "error", reason: "error", error: { ...codexMessage(""), stopReason: "error", errorMessage: "usage limit reached" } } });
 		send({ type: "result", id: frame.id, ok: true, value: null });
 	});
-	expect((await askCodex(early)).reply?.provider).toBe("anthropic");
+	const tookOver = (await askCodex(early)).reply as { provider?: string; fallback?: { reasons: string[] } };
+	expect(tookOver.provider).toBe("anthropic");
+	expect(tookOver.fallback?.reasons).toEqual(["openai-codex/gpt-6-sol: usage limit reached"]);
 
 	const late = env.AGENT.get(env.AGENT.idFromName("relay-fails-late"));
 	await connectRelay(late, (frame, send) => {
