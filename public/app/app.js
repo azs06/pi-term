@@ -1299,8 +1299,10 @@ const menuItem = (target) => {
 };
 const pointRect = (x, y) => ({ left: x, right: x, top: y, bottom: y });
 
-// Right-click (and a long press on Android) opens a message's menu; a link keeps the browser's own.
+// A long press on Android opens a message's menu (it arrives as a touch "contextmenu"); a right-click with a mouse keeps the
+// browser's own menu. A link keeps the browser's own too.
 els.log.addEventListener("contextmenu", (event) => {
+	if (event.pointerType !== "touch") return;
 	const found = !event.target.closest("a, img, video, audio") && menuItem(event.target);
 	if (!found) return;
 	event.preventDefault();
