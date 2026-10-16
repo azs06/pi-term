@@ -119,7 +119,7 @@ describe("the filter", () => {
 		]);
 
 		const keyed = spawnSync("node", [script, "filter"], { input: events({ type: "system", subtype: "init", apiKeySource: "ANTHROPIC_API_KEY" }, { type: "result", result: "spent" }), encoding: "utf8" });
-		expect(keyed.status).toBe(6);
+		expect(keyed.signal).toBe("SIGTERM");
 		expect(keyed.stdout).toContain("not the Claude subscription");
 		expect(keyed.stdout).not.toContain("spent");
 	});
@@ -180,7 +180,7 @@ out({ type: "result", subtype: "success", is_error: false, result: "push hook ex
 		const flags = seen.args.join(" ");
 		const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
 		expect(settings.disableAllHooks).toBe(false);
-		for (const flag of ["-p", "--output-format stream-json", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Bash", "--disallowedTools Edit,Write,NotebookEdit", "--max-turns 7", "--resume sess-1", "--model opus"]) {
+		for (const flag of ["-p", "--output-format stream-json", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Bash", "--disallowedTools Edit,MultiEdit,Write,NotebookEdit", "--max-turns 7", "--resume sess-1", "--model opus"]) {
 			expect(flags).toContain(flag);
 		}
 		expect(flags).not.toContain("--system-prompt ");
@@ -194,7 +194,7 @@ out({ type: "result", subtype: "success", is_error: false, result: "push hook ex
 		expect(existsSync(work)).toBe(false);
 	});
 
-	it("stops Claude Code at once if it would bill an API key, though it outlives a closed pipe", () => {
+	it("stops Claude Code at once if it would bill an API key, though it outlives a closed pipe (and under the runner's sandbox, where ps is denied)", () => {
 		const bin = join(dir, "bin");
 		mkdirSync(bin);
 		writeFileSync(
@@ -208,8 +208,7 @@ setTimeout(() => {}, 60_000);
 		);
 		chmodSync(join(bin, "claude"), 0o755);
 		const started = Date.now();
-		// Its own process group, as the runner starts commands (detached).
-		const ran = spawnSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "bash", "-c", claudeCodeCommand({ dir: join(dir, "work"), folder: repo(), task: "x", mode: "edit", maxTurns: 5 })], {
+		const ran = spawnSync("bash", ["-c", claudeCodeCommand({ dir: join(dir, "work"), folder: repo(), task: "x", mode: "edit", maxTurns: 5 })], {
 			encoding: "utf8",
 			env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
 			timeout: 30_000,

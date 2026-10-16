@@ -45,9 +45,10 @@ export const APPENDED_PROMPT =
 export function piScript(): string {
 	const patterns = JSON.stringify(OUTWARD_COMMANDS.map(([pattern, what]) => [pattern.source, pattern.flags, what]));
 	return `
-import { writeSync } from "node:fs";
+import { createReadStream, writeSync } from "node:fs";
 const mode = process.argv[2];
-process.stdin.setEncoding("utf8");
+// fd 0 as a file stream, decoded as UTF-8 across reads: process.stdin never ends on a FIFO on macOS.
+const input = () => createReadStream(null, { fd: 0, encoding: "utf8" });
 const MARK = ${JSON.stringify(MARK)};
 const patterns = ${patterns}.map(([source, flags, what]) => [new RegExp(source, flags), what]);
 // Stricter than the approvals' parser: any git line with a push in it is refused (git log | grep push too); the agent can run it.
@@ -56,7 +57,7 @@ patterns.push([/\\bgit\\b[\\s\\S]*\\bpush\\b/, "Push code"]);
 const out = (event) => writeSync(1, MARK + JSON.stringify(event) + "\\n");
 const say = (text) => writeSync(2, text + "\\n");
 const clip = (text, n) => { const flat = String(text ?? "").replace(/\\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n) + "…" : flat; };
-async function stdin() { let text = ""; for await (const chunk of process.stdin) text += chunk; return text; }
+async function stdin() { let text = ""; for await (const chunk of input()) text += chunk; return text; }
 
 if (mode === "hook") {
 	let call;
@@ -85,7 +86,6 @@ if (mode === "auth") {
 }
 
 if (mode === "filter") {
-	const group = Number(process.argv[3]) || 0;
 	const summary = (name, input) => {
 		const pick = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt ?? "";
 		return clip(pick, 160);
@@ -97,9 +97,9 @@ if (mode === "filter") {
 		try { event = JSON.parse(text); } catch { return out({ t: "raw", text: clip(text, 400) }); }
 		if (event.type === "system" && event.subtype === "init") {
 			out({ t: "init", session: event.session_id, model: event.model, apiKeySource: event.apiKeySource });
-			// Never bill an API key: this tool is for the subscription. Claude Code in -p mode outlives a closed pipe, so the
-			// whole command's process group (Claude Code, this filter, the shell) is stopped, when the command has one of its own.
-			if (event.apiKeySource && event.apiKeySource !== "none") { out({ t: "fail", why: "Claude Code would use an API key (" + event.apiKeySource + "), not the Claude subscription; stopped" }); if (group) process.kill(-group, "SIGTERM"); process.exit(6); }
+			// Never bill an API key: this tool is for the subscription. The command stops Claude Code when this exits early.
+			// A signal, not process.exit: exit waits on the read still blocked on the FIFO.
+			if (event.apiKeySource && event.apiKeySource !== "none") { out({ t: "fail", why: "Claude Code would use an API key (" + event.apiKeySource + "), not the Claude subscription; stopped" }); process.kill(process.pid, "SIGTERM"); }
 		} else if (event.type === "assistant") {
 			for (const block of event.message?.content ?? []) {
 				if (block.type === "tool_use") out({ t: "tool", name: block.name, on: summary(block.name, block.input ?? {}) });
@@ -110,7 +110,7 @@ if (mode === "filter") {
 			out({ t: "result", subtype: event.subtype, isError: event.is_error === true, text: String(event.result ?? "").slice(0, ${MAX_RESULT_CHARS}), session: event.session_id, turns: event.num_turns, denials });
 		}
 	};
-	for await (const chunk of process.stdin) {
+	for await (const chunk of input()) {
 		const lines = (rest + chunk).split("\\n");
 		rest = lines.pop();
 		for (const text of lines) line(text);
@@ -157,18 +157,17 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		"--strict-mcp-config",
 		"--permission-mode acceptEdits",
 		"--allowedTools Bash",
-		...(run.mode === "read" ? ["--disallowedTools 'Edit,Write,NotebookEdit'"] : []),
+		...(run.mode === "read" ? ["--disallowedTools 'Edit,MultiEdit,Write,NotebookEdit'"] : []),
 		`--append-system-prompt ${quote(APPENDED_PROMPT)}`,
 		`--max-turns ${run.maxTurns}`,
 		...(run.resume ? [`--resume ${quote(run.resume)}`] : []),
 		...(run.model ? [`--model ${quote(run.model)}`] : []),
 	];
 	return [
-		"set -o pipefail",
 		`dir=${quote(run.dir)}`,
 		`trap 'rm -rf "$dir"' EXIT`,
 		// A run killed at its time limit or stopped (SIGKILL) never reaches the trap: clear what such runs left.
-		`find /tmp -maxdepth 1 -name 'pi-term-claude-*' -user "$(id -u)" -mmin +${MAX_MINUTES + 10} -exec rm -rf {} + 2>/dev/null`,
+		`find /tmp/ -maxdepth 1 -name 'pi-term-claude-*' -user "$(id -u)" -mmin +${MAX_MINUTES + 10} -exec rm -rf {} + 2>/dev/null`,
 		`mkdir -p "$dir" && chmod 700 "$dir" || exit 3`,
 		`cat > "$dir/pi.mjs" <<'${end}'`,
 		script,
@@ -180,11 +179,15 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		`command -v claude >/dev/null || { echo '${MARK}{"t":"fail","why":"Claude Code (claude) is not installed on the Mac, or not on the PATH commands get"}'; exit 3; }`,
 		`claude auth status 2>/dev/null | node "$dir/pi.mjs" auth || exit 4`,
 		`cd ${quote(run.folder)} || exit 5`,
-		// The runner starts each command as its own process group; only then may the filter stop the whole group.
-		`group=$(ps -o pgid= -p $$ | tr -d ' '); [ "$group" = "$$" ] || group=""`,
 		// Its own login only: an API key in the environment would win over the subscription.
-		`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude ${flags.join(" ")} < "$dir/task.txt" 2>&1 | node "$dir/pi.mjs" filter "$group"`,
+		// Claude Code in the background, through a FIFO, so its pid is known: in -p mode it outlives a closed pipe, so when
+		// the filter stops early (an API key would be billed) the command stops it.
+		`mkfifo "$dir/stream" || exit 3`,
+		`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude ${flags.join(" ")} < "$dir/task.txt" > "$dir/stream" 2>&1 &`,
+		"claude_pid=$!",
+		`node "$dir/pi.mjs" filter < "$dir/stream"`,
 		"code=$?",
+		`if [ "$code" -ne 0 ]; then kill "$claude_pid" 2>/dev/null; wait "$claude_pid"; else wait "$claude_pid"; code=$?; fi`,
 		`if git rev-parse --git-dir >/dev/null 2>&1; then echo '${MARK}{"t":"status"}'; git status --short 2>/dev/null | head -60; fi`,
 		"exit $code",
 	].join("\n");
