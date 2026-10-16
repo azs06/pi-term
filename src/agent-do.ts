@@ -46,6 +46,7 @@ import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { screenshotExtension } from "./screenshot.ts";
+import { claudeCodeExtension } from "./claude-code/extension.ts";
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
@@ -738,6 +739,19 @@ export class AgentDO extends DurableObject<Env> {
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshotExtension(),
+				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
+				claudeCodeExtension(() => {
+					const link = this.link(DEFAULT_RUNNER);
+					if (!link?.alive || link.hello === undefined) return undefined;
+					return {
+						hello: link.hello,
+						exec: async (command, { cwd, timeout, onOutput }, context) => {
+							const env = new RemoteExecutionEnv(DEFAULT_RUNNER, cwd, () => this.link(DEFAULT_RUNNER));
+							const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
+							return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
+						},
+					};
+				}),
 				...(images.length > 0 && env.FILES && env.PUBLIC_URL ? [imagesExtension(images, env.FILES, env.PUBLIC_URL)] : []),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				filesExtension(() => this.shares),
