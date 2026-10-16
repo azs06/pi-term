@@ -86,17 +86,18 @@ export interface Env {
 	COMPACTOR_REASONING?: string;
 }
 
-/** Git traffic may request a repository approval, never decide it; both RPCs verify the runner's credential. */
+/** Git traffic may request a repository approval, never decide it; every RPC verifies the runner's credential. */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[] } | { error: string; status: number }>;
+	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
 	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
+	githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void>;
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
-/** What the Worker asks of the AgentDO for a signed webhook delivery: a card in the chat. */
-type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
+/** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then a card in the chat. */
+type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
 
 /** Empty SQLite-backed object that tests use to open storage inside a real DO. */
 export class StorageProbeDO extends DurableObject<Env> {}
@@ -105,7 +106,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -129,10 +130,17 @@ export default {
 			const lent = await stub.githubToken(runnerId, runnerToken ?? "");
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
-			// The grants came with the token, so a push to an approved repo needs no second call to the AgentDO.
+			// The grants and branch rules came with the token, so a push to an approved repo needs no second call to the AgentDO.
 			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
-			return proxyGit(request, route, lent.token, fetch, checkedCi, async (repo, review) =>
-				covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review));
+			return proxyGit(
+				request,
+				route,
+				lent.token,
+				fetch,
+				checkedCi,
+				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review)),
+				{ protect: (repo) => lent.branchRules[repo], onPushed: (repo, branches) => stub.githubPushed(runnerId, runnerToken ?? "", repo, branches) },
+			);
 		}
 
 		// The agent's git traffic to its Artifacts repos, forwarded by its runner (Access bypasses /runner): the AgentDO
@@ -150,7 +158,7 @@ export default {
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
-			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId));
+			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId), (repo, branch) => stub.agentBranch(repo, branch));
 		}
 
 		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.

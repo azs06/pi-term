@@ -6,15 +6,18 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { gitPushes, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
- * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code, opening a PR,
- * sending a request that changes something, deploying, publishing, logging in elsewhere) waits for the user to approve
- * it in the app (with a push notification) before it runs. Denied, unanswered in time, or in a scheduled job (nobody is
- * there to ask), the call is blocked and the agent is told why. The check runs in a `beforeTool` hook, so it covers
- * every conversation that selects the extension: the main chat and its helpers. Pending approvals live in storage, so
- * a restart waits on the same one again.
+ * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
+ * pi-term doesn't guard, sending a request that changes something, deploying, publishing, logging in elsewhere) waits
+ * for the user to approve it in the app (with a push notification) before it runs. Denied, unanswered in time, or in a
+ * scheduled job (nobody is there to ask), the call is blocked and the agent is told why. The check runs in a
+ * `beforeTool` hook, so it covers every conversation that selects the extension: the main chat and its helpers.
+ * Pending approvals live in storage, so a restart waits on the same one again.
  *
- * Two ways past the wait: the user may always allow plain pushes (`plainPush`, shell.ts), on any machine; and in the
- * main chat an approval nobody answered in time stays in the app (parked), so approving it later starts the task again.
+ * A plain push (`plainPush`, shell.ts) that git sends to pi-term's GitHub proxy needs no approval, even in a
+ * scheduled job: the proxy refuses protected branches, tags and deletes (src/github/git-proxy.ts), and opening a pull
+ * request only proposes a change. Pushes to Artifacts repos still ask, since their proxy checks no refs. Two ways past
+ * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
+ * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -30,6 +33,21 @@ export const PUSH_WINDOW_MS = 5 * 60_000;
 export const PUSH_RUNNING_MAX_MS = 60 * 60_000;
 const PUSH_APPROVED_KEY = "push-approved-until";
 const PUSH_RUNNING_PREFIX = "push-running:";
+/** The probe's first line: the runner's rewrite of GitHub URLs to its forwarder (runner/git-proxy.ts `gitConfigEnv`). */
+const FORWARDER_LINE = /^forwarder url\.(http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+\/)\.insteadOf$/;
+
+/**
+ * What a push probe printed (`pushProbe`, shell.ts): where the push goes after all of git's rewriting, one URL a line,
+ * and whether every URL is the runner's GitHub forwarder, so pi-term's GitHub proxy checks it. A URL that still names
+ * github.com goes there directly (a rewrite of the user's own won), and the Artifacts forwarder checks no branches.
+ */
+export function readPushProbe(out: string | undefined): { readonly to: string; readonly github: boolean } | undefined {
+	const [first, ...urls] = out?.split("\n").map((line) => line.trim()).filter(Boolean) ?? [];
+	if (first?.startsWith("forwarder") !== true || urls.length === 0) return undefined;
+	const base = FORWARDER_LINE.exec(first)?.[1];
+	const github = base !== undefined && urls.every((url) => url.startsWith(base) && url.length > base.length && !url.startsWith(`${base}_artifacts/`));
+	return { to: urls.join("\n"), github };
+}
 
 /**
  * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
@@ -144,7 +162,6 @@ export function outwardCall(
 		// The whole text, not a prefix: approving it publishes all of it, so all of it is what the user approves.
 		return { what: "Comment on GitHub", detail: `${String(args.repo ?? "?")}#${String(args.number ?? "?")}:\n\n${String(args.body ?? "")}` };
 	}
-	if (call.name === "github_pr") return { what: "Open a pull request", detail: [args.repo, args.title].filter(Boolean).join(": ") || JSON.stringify(args).slice(0, 300) };
 	// A file tool writing git's own settings or hooks changes what a later push does, as `git config` would.
 	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
 		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
@@ -185,7 +202,7 @@ export type ApprovalDeps = {
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
 	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
 	readonly parkedNote?: (runnerId: string | undefined) => string;
-	/** Where a plain push's remotes send it, read on its machine without starting one (undefined if it can't tell). */
+	/** What `pushProbe` printed for a plain push, run on its machine without starting one (undefined if it can't tell). */
 	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
 	readonly now?: () => number;
 };
@@ -432,6 +449,43 @@ export class Approvals {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}
 
+	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
+	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
+		const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement);
+		if (outward === undefined) return undefined;
+		const conversationId = String(api.conversationId);
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
+		const pushTo = probed?.to;
+		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: it runs unasked, a scheduled
+		// job's too. It opens no Artifacts write window.
+		if (probed?.github === true) return undefined;
+		if (this.deps.unattended(api.conversationId)) {
+			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
+		}
+		if (this.granted(outward.kind)) {
+			// The Artifacts write window opens for its few minutes only: a command kept running can't hold it open.
+			this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+			return undefined;
+		}
+		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
+		const asked = { ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}), ...(pushTo ? { pushTo } : {}), digest: await callDigest(call) };
+		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
+		if (answer === "approved") {
+			this.pushStarted(call, String(api.taskId), conversationId);
+			return undefined;
+		}
+		const parked = this.deps.parks?.(conversationId) === true;
+		return {
+			block:
+				answer === "denied"
+					? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
+					: parked
+						? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
+						: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
+		};
+	}
+
 	extension() {
 		return defineExtension({
 			name: "approvals",
@@ -439,42 +493,12 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Outward actions wait for the user's approval in the app before they run: pushing code, opening or changing pull requests and issues, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes (git push to a named remote, no force or delete, with only cd and git reads beside it in the command); write pushes that way.",
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat only; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, and connecting to other machines. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
 				),
 			],
 			hooks: [
 				hook(ToolTask, {
-					beforeTool: async (call, api, context) => {
-						const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement);
-						if (outward === undefined) return undefined;
-						if (this.deps.unattended(api.conversationId)) {
-							return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
-						}
-						if (this.granted(outward.kind)) {
-							// The Artifacts write window opens for its few minutes only: a command kept running can't hold it open.
-							this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
-							return undefined;
-						}
-						const conversationId = String(api.conversationId);
-						const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
-						const command = (call.arguments as { command?: unknown } | undefined)?.command;
-						const pushTo = outward.kind === "push" && typeof command === "string" ? await this.deps.pushDestination?.(conversationId, command) : undefined;
-						const asked = { ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}), ...(pushTo ? { pushTo } : {}), digest: await callDigest(call) };
-						const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
-						if (answer === "approved") {
-							this.pushStarted(call, String(api.taskId), String(api.conversationId));
-							return undefined;
-						}
-						const parked = this.deps.parks?.(String(api.conversationId)) === true;
-						return {
-							block:
-								answer === "denied"
-									? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
-									: parked
-										? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
-										: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
-						};
-					},
+					beforeTool: (call, api, context) => this.check(call, api, context),
 					afterTool: (_call, _result, api) => {
 						this.pushEnded(String(api.taskId));
 						return undefined;

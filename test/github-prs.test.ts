@@ -46,6 +46,15 @@ describe("the agent's pull requests", () => {
 		expect(prs.list()[0].state).toBe("open");
 	});
 
+	it("knows the branches its PRs come from, for the webhook", () => {
+		const prs = new PullRequests(memoryKv());
+		prs.opened({ ...opened, head: "feature/login" });
+		expect(prs.hasHead("me/app", "feature/login")).toBe(true);
+		expect(prs.hasHead("Me/App", "feature/login")).toBe(true);
+		expect(prs.hasHead("me/app", "Feature/Login")).toBe(false);
+		expect(prs.hasHead("me/other", "feature/login")).toBe(false);
+	});
+
 	it("records a PR it first hears of from a delivery that names it, and ignores CI it can't place", () => {
 		const prs = new PullRequests(memoryKv());
 		prs.update(notice({ branch: "pi/other", ci: { key: "test", failed: true } }));

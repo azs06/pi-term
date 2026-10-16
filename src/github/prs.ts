@@ -3,7 +3,7 @@ import type { GitHubNotice } from "./webhook.ts";
 /**
  * The pull requests the agent opened, for the sidebar's projects: each with its state, its CI, and its review. A PR is
  * recorded when github_pr opens (or finds) it, and kept current by the App's webhook deliveries (webhook.ts), which
- * name only `pi/` branches; one that first shows up in a delivery is recorded then. Nothing here calls GitHub.
+ * name only the agent's branches; one that first shows up in a delivery is recorded then. Nothing here calls GitHub.
  */
 
 export type TrackedPr = {
@@ -72,6 +72,11 @@ export class PullRequests {
 		if (notice.closed) next = { ...next, state: notice.merged ? "merged" : "closed" };
 		if (notice.reopened) next = { ...next, state: "open" };
 		this.put(next);
+	}
+
+	/** Whether a PR the agent opened (any state) is from this branch: the webhook counts its news as the agent's. */
+	hasHead(repo: string, head: string): boolean {
+		return this.list().some((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.head === head);
 	}
 
 	/** Every PR kept, the newest first. */
