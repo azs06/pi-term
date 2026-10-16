@@ -2236,6 +2236,18 @@ body[data-sidebar="open"] .sidebar {
 	z-index: 19;
 	inset: 0;
 	background: rgb(0 0 0 / 0.4);
+	/* Fades out with the drawer, taking no taps while it does. */
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition:
+		opacity 0.2s ease,
+		visibility 0s 0.2s;
+}
+.sidebar-backdrop.shown {
+	opacity: 1;
+	visibility: visible;
+	pointer-events: auto;
 	transition: opacity 0.2s ease;
 }
 @media (min-width: 960px) {

@@ -85,7 +85,7 @@ function setSidebar(open, { remember = true } = {}) {
 	sidebar.toggle.setAttribute("aria-expanded", String(open));
 	// A drawer covers the chat, so the backdrop takes the taps that would land on it; a docked panel sits beside it.
 	const drawer = open && !wide.matches;
-	sidebar.backdrop.hidden = !drawer;
+	sidebar.backdrop.classList.toggle("shown", drawer);
 	// An open drawer is modal: what it covers takes neither focus nor a screen reader's cursor. The notices stay live,
 	// so news is still announced.
 	for (const el of document.querySelectorAll("body > .bar, body > .tabs, body > .panels, #approvals, #composer")) el.inert = drawer;
@@ -124,14 +124,28 @@ wide.addEventListener("change", () => setSidebar(wide.matches && readSidebarPref
  * behind it) pushes it shut. It follows the finger, then settles open or shut by how far and how fast it went.
  */
 const EDGE_PX = 24;
+/** A flick is judged by the finger's last moments, and a finger that stopped before it let go isn't flicking. */
+const FLICK_MS = 100;
 let swipe;
 
+// The move and end listeners exist only during a swipe: a page-wide touchmove listener that may cancel would make every
+// scroll of the chat wait for this code first.
 function swipeStart(event) {
 	if (swipe || wide.matches || event.touches.length !== 1 || document.querySelector("dialog[open]")) return;
 	const touch = event.touches[0];
 	const open = document.body.dataset.sidebar === "open";
 	if (open ? !event.target.closest("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
-	swipe = { open, x: touch.clientX, y: touch.clientY, t: event.timeStamp, dx: 0, dragging: false };
+	swipe = { open, x: touch.clientX, y: touch.clientY, dx: 0, dragging: false, last: { x: touch.clientX, t: event.timeStamp }, velocity: 0 };
+	document.addEventListener("touchmove", swipeMove, { passive: false });
+	document.addEventListener("touchend", swipeEnd);
+	document.addEventListener("touchcancel", swipeEnd);
+}
+
+function swipeStop() {
+	swipe = undefined;
+	document.removeEventListener("touchmove", swipeMove);
+	document.removeEventListener("touchend", swipeEnd);
+	document.removeEventListener("touchcancel", swipeEnd);
 }
 
 function swipeMove(event) {
@@ -143,7 +157,7 @@ function swipeMove(event) {
 		if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
 		// A scroll, or a swipe the wrong way for the drawer's state: not ours.
 		if (Math.abs(dy) > Math.abs(dx) || (swipe.open ? dx > 0 : dx < 0)) {
-			swipe = undefined;
+			swipeStop();
 			return;
 		}
 		swipe.dragging = true;
@@ -151,9 +165,14 @@ function swipeMove(event) {
 		sidebar.el.style.transition = "none";
 		sidebar.el.style.visibility = "visible";
 		sidebar.backdrop.style.transition = "none";
-		sidebar.backdrop.hidden = false;
+		sidebar.backdrop.style.visibility = "visible";
 	}
 	if (event.cancelable) event.preventDefault();
+	const elapsed = event.timeStamp - swipe.last.t;
+	if (elapsed > 0) {
+		swipe.velocity = (touch.clientX - swipe.last.x) / elapsed;
+		swipe.last = { x: touch.clientX, t: event.timeStamp };
+	}
 	swipe.dx = dx;
 	swipe.progress = Math.min(1, Math.max(0, (swipe.open ? 1 : 0) + dx / swipe.travel));
 	sidebar.el.style.transform = `translateX(${(swipe.progress - 1) * swipe.travel}px)`;
@@ -162,10 +181,11 @@ function swipeMove(event) {
 
 function swipeEnd(event) {
 	const drag = swipe;
-	swipe = undefined;
+	swipeStop();
 	if (!drag?.dragging) return;
-	const velocity = drag.dx / Math.max(1, event.timeStamp - drag.t);
-	// A flick decides it; a slow drag goes by which side of halfway it let go on.
+	const velocity = event.timeStamp - drag.last.t > FLICK_MS ? 0 : drag.velocity;
+	// A flick decides it; a slow drag goes by which side of halfway it let go on. Both slide on from where the finger left
+	// them (the stylesheet's transitions take over from the inline position).
 	const open = event.type === "touchcancel" ? drag.open : Math.abs(velocity) > 0.4 ? velocity > 0 : drag.progress > 0.5;
 	for (const el of [sidebar.el, sidebar.backdrop]) el.removeAttribute("style");
 	setSidebar(open);
@@ -173,9 +193,6 @@ function swipeEnd(event) {
 }
 
 document.addEventListener("touchstart", swipeStart, { passive: true });
-document.addEventListener("touchmove", swipeMove, { passive: false });
-document.addEventListener("touchend", swipeEnd);
-document.addEventListener("touchcancel", swipeEnd);
 
 /* ---------- Tabs: the chat, or the agent's folders or its day in its place (Amp's Agent | Files) ---------- */
 
