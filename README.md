@@ -215,7 +215,7 @@ Your own Telegram bot is a second way in: anything you write to it goes to the a
 The agent's `share_file` tool sends you a file from the machine: it uploads it to the R2 bucket `pi-term-files` and replies with a link, `/files/<id>/<name>`, which only you can open (behind Access).
 - Next to the link in the chat, **Get public link** makes `/s/<id>/<name>`, which anyone can open (and copies it); **Stop sharing** turns it off. Only you can do this; the agent cannot.
 - The machine checks the path against its access rules and streams the file in parts of 64 MB or more, straight from one open file, to a one-time upload URL; the Worker writes each part into an R2 multipart upload. Uploads are limited by R2's 10,000 parts and the Worker's 100 MB request limit, so to about 950 GB.
-- Files are kept until deleted (an R2 rule only clears unfinished uploads after a day). Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
+- Files are kept until deleted: by you, with the bin on its card in Artifacts (`DELETE /files/<id>`, which takes the public link down too), or by the agent with its `shared_files` tool (list, delete), when you ask. The same bin deletes an app or page, every version and its public link (`DELETE /apps/<name>`); the agent deletes apps with its `app` tool. An R2 rule only clears unfinished uploads after a day. Media, PDFs, and plain text open in the browser; everything else downloads, so nothing runs as a page on the app's origin.
 - Public links need the Access bypass for `/s` (`scripts/setup-access.ts`, step 6).
 
 ## Files

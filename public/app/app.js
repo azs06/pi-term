@@ -2235,6 +2235,7 @@ const ARTIFACT_ICONS = {
 	page: "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4M7 10.5h6M7 13h4",
 	file: "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5",
 };
+const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
 const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
 
 const iconSvg = (path) => `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${path}" /></svg>`;
@@ -2266,6 +2267,47 @@ function copyButton(item) {
 			toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
 		} catch {
 			toast("error", "Could not copy the link.");
+		}
+	});
+	return button;
+}
+
+/**
+ * Deletes an app or a shared file for good: a first tap arms it (it turns red and says so), a second within a few
+ * seconds deletes. An app goes with every version and its public link; a file with its public link.
+ */
+function deleteButton(item) {
+	const button = Object.assign(document.createElement("button"), { type: "button", className: "icon-button artifact-delete" });
+	const label = `Delete ${item.name}`;
+	button.setAttribute("aria-label", label);
+	button.title = label;
+	button.innerHTML = iconSvg(TRASH_ICON);
+	let armed;
+	button.addEventListener("click", async () => {
+		if (!armed) {
+			button.dataset.armed = "true";
+			button.setAttribute("aria-label", `Tap again to delete ${item.name}`);
+			toast("info", `Tap again to delete ${item.name}.`);
+			armed = setTimeout(() => {
+				armed = undefined;
+				delete button.dataset.armed;
+				button.setAttribute("aria-label", label);
+			}, 4000);
+			return;
+		}
+		clearTimeout(armed);
+		armed = undefined;
+		button.disabled = true;
+		const path = item.kind === "file" ? `/files/${item.id}` : `/apps/${encodeURIComponent(item.name)}`;
+		const response = await fetch(path, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
+		// Gone already (deleted elsewhere, or by the agent) counts as deleted.
+		if (response?.ok || response?.status === 404) {
+			renderArtifacts(artifacts.filter((other) => other !== item));
+			toast("info", `Deleted ${item.name}.`);
+		} else {
+			button.disabled = false;
+			delete button.dataset.armed;
+			toast("error", `Could not delete ${item.name}.`);
 		}
 	});
 	return button;
@@ -2332,7 +2374,9 @@ function renderArtifactsPage() {
 			const text = Object.assign(document.createElement("span"), { className: "artifact-text" });
 			text.append(Object.assign(document.createElement("span"), { className: "artifact-name", textContent: item.name }), Object.assign(document.createElement("span"), { className: "artifact-meta", textContent: artifactMeta(item) }));
 			link.append(preview, text);
-			card.append(link, copyButton(item));
+			const actions = Object.assign(document.createElement("span"), { className: "artifact-actions" });
+			actions.append(deleteButton(item), copyButton(item));
+			card.append(link, actions);
 			return card;
 		}),
 	);

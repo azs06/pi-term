@@ -32,7 +32,8 @@ export const MAX_FILES = 500;
 /** Files with nothing that runs: an app made only of these is a page. */
 const STATIC = /\.(html?|css|md|txt|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?)$/i;
 
-async function sharedFiles(bucket: R2Bucket, base: string): Promise<GalleryItem[]> {
+/** The shared files (src/files/), newest first, at most `MAX_FILES`. */
+export async function sharedFiles(bucket: R2Bucket, base: string): Promise<GalleryItem[]> {
 	const shared = new Set<string>();
 	let cursor: string | undefined;
 	do {
