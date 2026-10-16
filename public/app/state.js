@@ -334,9 +334,13 @@ export function answerPath(state) {
 	if (!model) return { kind: "direct", label: "default model" };
 	const value = `${model.provider}/${model.modelId}`;
 	const label = modelLabel(state, value);
-	const choice = state.choices.find((c) => c.value === value);
-	if (!choice?.viaMac) return { kind: "direct", label };
 	const mac = macRunner(state);
+	// Relayed: a picker choice via the Mac, another model of a relayed provider (pt's /model takes any), or one the Mac lists.
+	const choice =
+		state.choices.find((c) => c.value === value && c.viaMac) ??
+		state.choices.find((c) => c.viaMac && c.value.startsWith(`${model.provider}/`)) ??
+		(mac?.models?.includes(value) ? state.choices.find((c) => c.viaMac) ?? { fallbacks: [] } : undefined);
+	if (choice === undefined) return { kind: "direct", label };
 	if (mac?.online && mac.models?.includes(value)) return { kind: "mac", label };
 	return mac?.online
 		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }

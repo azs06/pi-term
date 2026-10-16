@@ -1429,9 +1429,9 @@ function renderStatus() {
 				return option;
 			}),
 		);
+		els.model.value = current;
 		els.modelWrap.dataset.path = path.kind;
 		els.modelWrap.title = els.model.selectedOptions[0]?.title ?? "";
-		els.model.value = current;
 		els.model.dataset.signature = signature;
 	}
 	els.modelWrap.hidden = !connected;

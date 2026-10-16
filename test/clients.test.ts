@@ -173,6 +173,9 @@ it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or
 	// The cloud machine never stands in for the Mac.
 	expect(answerPath(state([{ runnerId: "cloud", hostname: "c", online: true, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
 	expect(answerPath(state([], { provider: "anthropic", modelId: "claude-sonnet-5-5" }))).toEqual({ kind: "direct", label: "Claude Sonnet 5.5" });
+	// A relayed model off the picker's list (pt's /model takes any): known by its provider, or by the Mac listing it.
+	expect(answerPath(state([], { provider: "openai", modelId: "gpt-5" }))).toMatchObject({ kind: "fallback", standIn: "Claude Sonnet 5.5" });
+	expect(answerPath(state([mac(true, ["openai-codex/gpt-6-sol"])], { provider: "openai-codex", modelId: "gpt-6-sol" }))).toEqual({ kind: "mac", label: "gpt-6-sol" });
 });
 
 it("offers the short model list this deployment can serve, keeping the current model selectable", async () => {
