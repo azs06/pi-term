@@ -1833,12 +1833,13 @@ textarea {
 	padding: 10px 12px;
 }
 
-/* The composer floats as a card over the bottom edge, the input borderless inside it (Amp's composer). */
+/* The composer floats as a card over the bottom edge, the input borderless inside it: one line above the buttons,
+   always, growing only as it is typed in (autosize() in app.js), as ChatGPT's and Claude's do. */
 .composer textarea {
 	background: transparent;
 	border: 0;
 	padding: 4px 8px;
-	min-height: 3.2em;
+	min-height: calc(1.45em + 8px);
 }
 .composer textarea:focus-visible {
 	outline: none;
@@ -1846,28 +1847,6 @@ textarea {
 .composer:focus-within {
 	border-color: var(--live);
 }
-/* Empty and not being typed in: one row, the buttons beside the input. Keyed to the input's focus, not the form's, so
-   pressing a button doesn't reflow the row under the pointer. */
-.composer:has(textarea:placeholder-shown:not(:focus)) {
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	padding: 6px 6px 6px 10px;
-}
-.composer:has(textarea:placeholder-shown:not(:focus)) textarea {
-	grid-column: 1;
-	min-height: 0;
-	/* Over the height autosize() left inline from the last message. */
-	height: calc(1.45em + 8px) !important;
-	overflow: hidden;
-	white-space: nowrap;
-}
-.composer:has(textarea:placeholder-shown:not(:focus)) .actions {
-	grid-column: 2;
-}
-.composer:has(textarea:placeholder-shown:not(:focus)) .actions-gap {
-	display: none;
-}
-
 textarea::placeholder {
 	color: var(--muted);
 }
