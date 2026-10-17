@@ -14,6 +14,7 @@ import {
 	createRegistry,
 	defineExtension,
 	defineTool,
+	type EntryId,
 	Harness,
 	hook,
 	LiveDoc,
@@ -840,7 +841,7 @@ export class AgentDO extends DurableObject<Env> {
 				const call = callFrom(reply, "memory", Date.now());
 				if (call !== undefined) this.usage.record(call);
 			};
-			void this.backfillUsage().catch((error: unknown) => console.warn(`usage backfill: ${String(error)}`));
+			void this.reconcileUsage();
 			// The compactor runs several calls at once: tell the app at most every few seconds.
 			let spendTold: ReturnType<typeof setTimeout> | undefined;
 			this.memory.onSpend = () => {
@@ -2441,29 +2442,39 @@ export class AgentDO extends DurableObject<Env> {
 			void this.notifyFrom(events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
+			if (events.some((e) => e.type === "run_end")) void this.reconcileUsage();
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
 	}
 
 	/**
-	 * Calls made before the ledger existed, read once from the main chat's transcript (each answer keeps its usage and
-	 * time). Side conversations and the compactor's calls from before can't be recovered. Safe to repeat: a call already
-	 * in the ledger is kept once.
+	 * Calls the live hook never saw, read from the main chat's transcript: those made before the ledger existed, and
+	 * replies stopped mid-stream (pi-durable skips `afterResponse` for them, though the partial can carry paid usage).
+	 * Runs at start and after every run; a cursor remembers the last entry read, and a call already in the ledger is kept
+	 * once. Side conversations and the compactor's calls from before can't be recovered.
 	 */
-	private async backfillUsage(): Promise<void> {
-		if (this.ctx.storage.kv.get<boolean>("usage-backfilled") === true) return;
-		let cursor: Parameters<Conversation["entries"]>[2];
-		do {
-			const page = await this.root.entries({}, 200, cursor, context);
-			for (const entry of page.items) {
-				if (entry.kind !== "pi.assistant") continue;
-				const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0);
-				if (call !== undefined && call.at > 0) this.usage.record(call);
-			}
-			cursor = page.next;
-		} while (cursor !== undefined);
-		this.ctx.storage.kv.put("usage-backfilled", true);
+	private usageReconcile: Promise<void> = Promise.resolve();
+	private reconcileUsage(): Promise<void> {
+		this.usageReconcile = this.usageReconcile
+			.then(async () => {
+				const from = this.ctx.storage.kv.get<number>("usage-cursor") ?? 0;
+				let last = from;
+				let cursor: Parameters<Conversation["entries"]>[2];
+				do {
+					const page = await this.root.entries(from > 0 ? { minEntryId: from as EntryId } : {}, 200, cursor, context);
+					for (const entry of page.items) {
+						last = Math.max(last, entry.id);
+						if (entry.kind !== "pi.assistant") continue;
+						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0);
+						if (call !== undefined && call.at > 0) this.usage.record(call);
+					}
+					cursor = page.next;
+				} while (cursor !== undefined);
+				if (last > from) this.ctx.storage.kv.put("usage-cursor", last);
+			})
+			.catch((error: unknown) => console.warn(`usage reconcile: ${String(error)}`));
+		return this.usageReconcile;
 	}
 
 	/** The last answer's text in the main chat, for the notification when the run ends. */

@@ -10,7 +10,7 @@ import { localDay } from "../jobs/schedule.ts";
 export type UsageSource = "chat" | "side" | "memory";
 
 export type UsageCall = {
-	/** When the provider answered, ms since the epoch. */
+	/** When the request was made (the message's own timestamp), ms since the epoch; a call is counted on the day it started. */
 	readonly at: number;
 	readonly source: UsageSource;
 	/** `provider/modelId`, the key pi-durable uses for the same figures. */
@@ -21,12 +21,15 @@ export type UsageCall = {
 	readonly cacheWrite: number;
 	/** Dollars. */
 	readonly cost: number;
+	/** The provider's id for this response, when it gave one: it tells two identical calls apart, and a live row from its transcript copy. */
+	readonly id?: string;
 };
 
 /** The fields of a pi-ai assistant message that a call is read from. */
 export type Answered = {
 	readonly provider?: string;
 	readonly model?: string;
+	readonly responseId?: string;
 	readonly timestamp?: number;
 	readonly usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
 };
@@ -44,6 +47,7 @@ export function callFrom(message: Answered, source: UsageSource, fallbackAt: num
 		cacheRead: usage.cacheRead ?? 0,
 		cacheWrite: usage.cacheWrite ?? 0,
 		cost: usage.cost?.total ?? 0,
+		...(message.responseId !== undefined && message.responseId !== "" ? { id: message.responseId } : {}),
 	};
 	return call.cost === 0 && call.input + call.output + call.cacheRead + call.cacheWrite === 0 ? undefined : call;
 }
@@ -100,7 +104,8 @@ export class UsageLedger {
 
 	/** Keep one call. False when it was already there. Which conversation made it doesn't matter, only the call itself. */
 	record(call: UsageCall): boolean {
-		const key = `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
+		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
+		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
 		const result = this.storage.sql.exec(
 			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			key,

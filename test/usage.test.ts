@@ -24,6 +24,7 @@ const call = (hoursAgo: number, model: string, cost: number, extra: Partial<Para
 it("reads a call from an assistant message, and skips one that cost nothing", () => {
 	const answered = { provider: "deepseek", model: "deepseek-flash", timestamp: 5, usage: { input: 10, output: 2, cacheRead: 7, cost: { total: 0.01 } } };
 	expect(callFrom(answered, "chat", 99)).toEqual({ at: 5, source: "chat", model: "deepseek/deepseek-flash", input: 10, output: 2, cacheRead: 7, cacheWrite: 0, cost: 0.01 });
+	expect(callFrom({ ...answered, responseId: "resp_1" }, "chat", 99)?.id).toBe("resp_1");
 	expect(callFrom({ ...answered, timestamp: undefined }, "side", 99)?.at).toBe(99);
 	expect(callFrom({ provider: "x", model: "y", usage: { input: 0, output: 0, cost: { total: 0 } } }, "chat", 1)).toBeUndefined();
 	expect(callFrom({ provider: "x", model: "y" }, "chat", 1)).toBeUndefined();
@@ -37,8 +38,13 @@ it("keeps a call once however often it is recorded", async () => {
 		// Same moment, different call.
 		expect(ledger.record(call(1, "a/m", 0.5, { output: 101 }))).toBe(true);
 		expect(ledger.count()).toBe(2);
+		// Identical figures at the same moment, but two responses: both count; the same response twice counts once.
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r1" }))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2" }))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2", at: NOW }))).toBe(false);
+		expect(ledger.count()).toBe(4);
 		// A reload keeps them.
-		expect(new UsageLedger(storage).count()).toBe(2);
+		expect(new UsageLedger(storage).count()).toBe(4);
 	});
 });
 
