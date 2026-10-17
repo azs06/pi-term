@@ -73,7 +73,7 @@ import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
-import { braveSearch, browserFetch, cloudflareSearch, type WebAccess, webExtension } from "./web/extension.ts";
+import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule } from "./jobs/schedule.ts";
@@ -471,13 +471,13 @@ function imageMakers(env: Env): ImageMaker[] {
 	];
 }
 
-/** Web search (Brave with the user's key, else Cloudflare's Web Search API) and page reading from this deployment. */
+/**
+ * Web search (Brave with the user's key, else Cloudflare's Web Search API, then DeepSeek's Search API when the one
+ * before it fails) and page reading from this deployment.
+ */
 function webAccess(env: Env): WebAccess {
-	const search = env.BRAVE_API_KEY
-		? braveSearch(env.BRAVE_API_KEY)
-		: env.AI
-			? cloudflareSearch(env.AI, env.AI_GATEWAY ?? "default")
-			: undefined;
+	const primary = env.BRAVE_API_KEY ? braveSearch(env.BRAVE_API_KEY) : env.AI ? cloudflareSearch(env.AI, env.AI_GATEWAY ?? "default") : undefined;
+	const search = searchWithFallback([primary, env.DEEPSEEK_API_KEY ? deepseekSearch(env.DEEPSEEK_API_KEY) : undefined].filter((each) => each !== undefined));
 	return { search, fetchPage: browserFetch(env.BROWSER, env.AI) };
 }
 

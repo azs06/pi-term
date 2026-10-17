@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { braveSearch, browserFetch, PAGE_BYTES, PAGE_CHARS, type WebAccess } from "../src/web/extension.ts";
+import { braveSearch, browserFetch, deepseekSearch, searchWithFallback, PAGE_BYTES, PAGE_CHARS, type WebAccess } from "../src/web/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 let starts = 0;
@@ -83,6 +83,39 @@ describe("providers", () => {
 		expect(await braveSearch("key", fetcher)!("cloudflare kitesurf", 3)).toEqual([
 			{ title: "Kitesurf", url: "https://blog.cloudflare.com/kitesurf/", description: "a browser" },
 		]);
+	});
+
+	it("reads DeepSeek results, cutting a long query at a word", async () => {
+		const sent: { query: string; count: number }[] = [];
+		const fetcher = (async (url: string, init: RequestInit) => {
+			expect(url).toBe("https://api.deepseek.com/v1/tools/search");
+			expect((init.headers as Record<string, string>).authorization).toBe("Bearer key");
+			sent.push(JSON.parse(String(init.body)));
+			return Response.json({ results: [{ title: "V4", url: "https://example.com/v4", snippet: "", summary: "DeepSeek released V4." }] });
+		}) as unknown as typeof fetch;
+		expect(await deepseekSearch("key", fetcher)!("deepseek v4", 3)).toEqual([{ title: "V4", url: "https://example.com/v4", description: "DeepSeek released V4." }]);
+		await deepseekSearch("key", fetcher)!(`${"word ".repeat(30)}tail`, 99);
+		expect(sent[1].query.length).toBeLessThanOrEqual(128);
+		expect(sent[1].query.endsWith("word")).toBe(true);
+		expect(sent[1].count).toBe(50);
+		const failing = (async () => new Response("no balance", { status: 402 })) as unknown as typeof fetch;
+		await expect(deepseekSearch("key", failing)!("x", 1)).rejects.toThrow("HTTP 402");
+	});
+
+	it("falls back to the next search only when one fails", async () => {
+		const tried: string[] = [];
+		const ok = (name: string) => async () => (tried.push(name), [{ title: name, url: `https://${name}.example/`, description: "" }]);
+		const broken = (name: string) => async () => {
+			tried.push(name);
+			throw new Error(`${name} down`);
+		};
+		expect((await searchWithFallback([broken("brave"), ok("deepseek")])!("q", 5))[0].title).toBe("deepseek");
+		expect(tried).toEqual(["brave", "deepseek"]);
+		tried.length = 0;
+		await searchWithFallback([ok("brave"), ok("deepseek")])!("q", 5);
+		expect(tried).toEqual(["brave"]);
+		await expect(searchWithFallback([broken("brave"), broken("deepseek")])!("q", 5)).rejects.toThrow("deepseek down");
+		expect(searchWithFallback([])).toBeUndefined();
 	});
 
 	it("falls back from Kitesurf to Chromium to a plain fetch", async () => {

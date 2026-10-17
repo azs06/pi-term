@@ -109,6 +109,41 @@ export function braveSearch(key: string, fetcher: typeof fetch = fetch): WebAcce
 	};
 }
 
+/** Search through DeepSeek's Search API (https://api-docs.deepseek.com/api/search) with the DeepSeek key; queries are 1–128 characters. */
+export function deepseekSearch(key: string, fetcher: typeof fetch = fetch): WebAccess["search"] {
+	return async (query, limit, signal) => {
+		// A longer query is cut at a word, not refused: a fallback that answers beats one that fails.
+		const cut = query.length <= 128 ? query : query.slice(0, 128).replace(/\s+\S*$/, "") || query.slice(0, 128);
+		const response = await fetcher("https://api.deepseek.com/v1/tools/search", {
+			method: "POST",
+			headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+			body: JSON.stringify({ query: cut, count: Math.min(Math.max(limit, 1), 50) }),
+			signal,
+		});
+		if (!response.ok) throw new Error(`DeepSeek search failed: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
+		const body = (await response.json()) as { results?: { title: string; url: string; snippet?: string; summary?: string }[] };
+		return (body.results ?? []).map(({ title, url, snippet, summary }) => ({ title, url, description: snippet || summary || "" }));
+	};
+}
+
+/** The first search, and the next when it throws; the last error is the one reported. */
+export function searchWithFallback(searches: readonly NonNullable<WebAccess["search"]>[]): WebAccess["search"] {
+	if (searches.length <= 1) return searches[0];
+	return async (query, limit, signal) => {
+		let failure: unknown;
+		for (const search of searches) {
+			if (signal?.aborted) break;
+			try {
+				return await search(query, limit, signal);
+			} catch (error) {
+				console.warn(`web search: ${String(error)}`);
+				failure = error;
+			}
+		}
+		throw failure;
+	};
+}
+
 /** Reads at most `limit` bytes of a body, then cancels the rest of the download. */
 export async function readCapped(response: Response, limit: number): Promise<{ bytes: Uint8Array; cut: boolean }> {
 	const reader = response.body?.getReader();
