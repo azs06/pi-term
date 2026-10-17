@@ -29,7 +29,9 @@ describe("saving the cloud workspace", () => {
 		expect(await saveWorkspace(machine(1234, commands), shares as never, "/Users/me")).toEqual({ saved: true, size: 1234 });
 		expect(commands[0]).toContain("cloud/.tmp-repos"); // /tmp's repositories into their mirror first
 		expect(commands[1]).toContain("touch cloud/.pi-term-saved.new && files > cloud/.pi-term-inventory.new");
-		expect(commands[1]).toContain("tar --exclude=cloud/.pi-term-workspace.tgz --exclude=cloud/.pi-term-saved.new --exclude='cloud/.pi-term-delta*' --exclude='cloud/.pi-term-inventory*' -czf cloud/.pi-term-workspace.tgz cloud;");
+		expect(commands[1]).toContain("tar --exclude=cloud/.pi-term-workspace.tgz --exclude=cloud/projects --exclude=cloud/.pi-term-saved.new --exclude='cloud/.pi-term-delta*' --exclude='cloud/.pi-term-inventory*' -czf cloud/.pi-term-workspace.tgz cloud;");
+		// Folder projects' copies are kept in R2 (src/projects/), not in ~/cloud's save.
+		expect(commands[1]).toContain("-o -path cloud/projects -o");
 		expect(commands[1]).toContain("[ $? -le 1 ]"); // tar's "changed as we read it" (its own tarball grows there) is not a failure
 		// Stored: the marker and the list of files move into place, so the next save sees only later changes.
 		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-saved.new cloud/.pi-term-saved && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory && rm -f cloud/.pi-term-delta");
