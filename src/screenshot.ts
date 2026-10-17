@@ -11,12 +11,32 @@ import { Type } from "typebox";
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 
 /**
- * file:// pages are allowed only inside the folders a machine lets the agent use (the workspace, ~/cloud, /tmp), so
- * the tool can't be turned into a way to read any file on the machine. `..` is refused rather than resolved.
+ * Which pages the tool opens: http(s), and file:// pages inside the folders a machine lets the agent use (the
+ * workspace, ~/cloud, /tmp). The URL is parsed as the browser will parse it (`\` is a separator and `..`, `%2e%2e`
+ * resolve), and the resolved path is what's checked, so no spelling of a path climbs out of those folders. This keeps
+ * the tool to its purpose; it is not the boundary: a page there can still embed other file:// URLs, and what the
+ * browser can read is decided by the machine's sandbox, as for any command.
  */
-const SAFE_FILE = /^file:\/\/(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)[^\s]*$/;
-export const isAllowedPageUrl = (url: string): boolean =>
-	/^https?:\/\/[^\s]+$/.test(url) || (SAFE_FILE.test(url) && !/(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i.test(url));
+const SAFE_FILE_PATH = /^(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)/;
+export function isAllowedPageUrl(url: string): boolean {
+	if (/\s/.test(url)) return false;
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol === "http:" || parsed.protocol === "https:") return /^https?:\/\//i.test(url);
+	if (parsed.protocol !== "file:" || parsed.host !== "") return false;
+	let path: string;
+	try {
+		path = decodeURIComponent(parsed.pathname);
+	} catch {
+		return false;
+	}
+	// After resolving, a `..` or a separator still hiding in an escape (%2f, %5c) means the browser could read the path otherwise.
+	return SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
+}
 
 /** Where to find a browser: the cloud image's Chromium, other Linux names, then Chrome on a Mac. */
 const BROWSERS = ["chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
@@ -102,12 +122,14 @@ export function screenshotExtension() {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
 			if (!isAllowedPageUrl(args.url)) return out("only http(s) URLs, or file:// pages under /tmp, ~/workspace or ~/cloud", true);
+			// A file:// page opens as the path that was checked, not as it was spelled.
+			const url = args.url.startsWith("file:") ? new URL(args.url).href : args.url;
 			const width = args.width ?? 1280;
 			const height = args.height ?? 800;
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
 			let errors = "";
 			try {
-				const ran = await api.env.exec(screenshotCommand(args.url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
+				const ran = await api.env.exec(screenshotCommand(url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
 				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
 				if (ran.value.exitCode !== 0) return out(`Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`, true);
 				const read = await api.env.readBinaryFile(`${dir}/shot.png`, context);

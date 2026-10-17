@@ -52,6 +52,26 @@ describe("the screenshot tool", () => {
 	it("opens local files only under the folders the machine allows", () => {
 		for (const url of ["http://localhost:5173/", "file:///tmp/uv/index.html", "file:///Users/soikat/workspace/usage-preview/index.html", "file:///Users/soikat/cloud/x/y.html"]) expect(isAllowedPageUrl(url)).toBe(true);
 		for (const url of ["file:///etc/passwd", "file:///Users/soikat/.ssh/id_rsa", "file:///tmp/../etc/passwd", "file:///tmp/%2e%2e/etc/passwd", "ftp://x/", "file:///tmpx/a.html"]) expect(isAllowedPageUrl(url)).toBe(false);
+		// Spellings the browser resolves out of the folder: backslashes, mixed escapes, escaped separators, a host.
+		for (const url of [
+			"file:///tmp/..\\..\\Users/soikat/.ssh/id_rsa",
+			"file:///tmp/.%2E/etc/passwd",
+			"file:///tmp/..%2f..%2fetc/passwd",
+			"file:///tmp/..%5c..%5cetc/passwd",
+			"file:///Users/soikat/workspace/a/%2e./%2e%2e/.ssh/id_rsa",
+			"file://server/tmp/a.html",
+			"file:///tmp/a b.html",
+			"not a url",
+		])
+			expect(isAllowedPageUrl(url), url).toBe(false);
+		// Resolving inside the folder is fine.
+		expect(isAllowedPageUrl("file:///tmp/a/../b.html")).toBe(true);
+	});
+
+	it("opens a file:// page as the path it checked", async () => {
+		const { env, commands } = machine(0);
+		await run({ url: "file:///tmp/a/../b%20c.html" }, env);
+		expect(commands[0]).toContain("'file:///tmp/b%20c.html'");
 	});
 
 	it("quotes the URL for the shell", () => {
