@@ -26,6 +26,8 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
+import { usageExtension } from "./usage/extension.ts";
+import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
@@ -523,6 +525,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
+	/** What every model call cost and when (src/usage/), for the Usage view. */
+	private readonly usage: UsageLedger;
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
@@ -583,6 +587,7 @@ export class AgentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
+		this.usage = new UsageLedger(ctx.storage);
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
@@ -715,6 +720,7 @@ export class AgentDO extends DurableObject<Env> {
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
+			const usageTap = usageExtension(() => this.usage, () => this.root.id);
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
@@ -722,6 +728,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
+					usageTap,
 					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
 					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 					instructions,
@@ -739,6 +746,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshotExtension(),
+				usageTap,
 				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
 				claudeCodeExtension(() => {
 					const link = this.link(DEFAULT_RUNNER);
@@ -789,6 +797,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(job.machine === "none" ? [] : [CodingTools]),
 					webTools,
+					usageTap,
 					instructions,
 					...(job.machine === "none" ? [] : [machine]),
 					...(approvals === undefined ? [] : [approvals]),
@@ -827,6 +836,11 @@ export class AgentDO extends DurableObject<Env> {
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
+			this.memory.onCall = (reply) => {
+				const call = callFrom(reply, "memory", Date.now());
+				if (call !== undefined) this.usage.record(call);
+			};
+			void this.backfillUsage().catch((error: unknown) => console.warn(`usage backfill: ${String(error)}`));
 			// The compactor runs several calls at once: tell the app at most every few seconds.
 			let spendTold: ReturnType<typeof setTimeout> | undefined;
 			this.memory.onSpend = () => {
@@ -977,6 +991,10 @@ export class AgentDO extends DurableObject<Env> {
 				const stats = this.memory.viewStats();
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
+			}
+			if (request.method === "GET" && url.pathname === "/usage") {
+				const days = Number(url.searchParams.get("days") ?? 30);
+				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
 			}
 			if (request.method === "GET" && url.pathname === "/git") {
 				// The repos in the agent's folders on the machine it would use now; neither machine is started for this. The
@@ -2426,6 +2444,26 @@ export class AgentDO extends DurableObject<Env> {
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
+	}
+
+	/**
+	 * Calls made before the ledger existed, read once from the main chat's transcript (each answer keeps its usage and
+	 * time). Side conversations and the compactor's calls from before can't be recovered. Safe to repeat: a call already
+	 * in the ledger is kept once.
+	 */
+	private async backfillUsage(): Promise<void> {
+		if (this.ctx.storage.kv.get<boolean>("usage-backfilled") === true) return;
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await this.root.entries({}, 200, cursor, context);
+			for (const entry of page.items) {
+				if (entry.kind !== "pi.assistant") continue;
+				const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0);
+				if (call !== undefined && call.at > 0) this.usage.record(call);
+			}
+			cursor = page.next;
+		} while (cursor !== undefined);
+		this.ctx.storage.kv.put("usage-backfilled", true);
 	}
 
 	/** The last answer's text in the main chat, for the notification when the run ends. */

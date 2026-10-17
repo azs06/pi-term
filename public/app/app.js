@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { renderUsage } from "./usage.js";
 import { addReaction, answerPath, dropReaction, emptyState, macRunner, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
@@ -199,8 +200,8 @@ document.addEventListener("touchstart", swipeStart, { passive: true });
 /* ---------- Views: the chat, or the agent's folders, its day, what it made or what it remembers in its place, picked in the sidebar ---------- */
 
 /** Each view's row in the sidebar's list, marked while it is on screen. */
-const views = { agent: $("nav-agent"), files: $("nav-files"), today: $("nav-today"), artifacts: $("nav-artifacts"), memory: $("nav-memory") };
-const VIEW_TITLES = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory" };
+const views = { agent: $("nav-agent"), files: $("nav-files"), today: $("nav-today"), artifacts: $("nav-artifacts"), memory: $("nav-memory"), usage: $("nav-usage") };
+const VIEW_TITLES = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory", usage: "Usage" };
 const viewTitle = $("view-title");
 const viewBack = $("view-back");
 
@@ -221,6 +222,7 @@ function showTab(name) {
 	today.panel.hidden = name !== "today";
 	artifactsUi.panel.hidden = name !== "artifacts";
 	memoryUi.panel.hidden = name !== "memory";
+	usageUi.panel.hidden = name !== "usage";
 	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
 	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
@@ -239,6 +241,7 @@ function showTab(name) {
 	if (name === "today") void refreshToday();
 	if (name === "artifacts") void loadArtifacts();
 	if (name === "memory") void loadMemory();
+	if (name === "usage") void loadUsage();
 }
 
 // Picking a view closes the drawer on a phone; a docked sidebar stays.
@@ -1651,6 +1654,38 @@ function render() {
 }
 
 setInterval(renderNotices, 5000);
+
+/* ---------- Usage: what the models cost, by model and by day ---------- */
+
+const usageUi = { panel: $("usage"), status: $("usage-status"), body: $("usage-body"), view: { days: 30, metric: "cost", day: undefined }, report: undefined };
+
+async function loadUsage() {
+	usageUi.status.textContent = usageUi.report ? "" : "Loading…";
+	try {
+		usageUi.report = await memoryApi(`/usage?days=${usageUi.view.days}`);
+		usageUi.status.textContent = "";
+		drawUsage();
+	} catch (error) {
+		usageUi.status.textContent = `Could not load usage: ${error.message ?? error}`;
+	}
+}
+
+function drawUsage() {
+	if (!usageUi.report) return;
+	// Today is picked first: it is the day most likely to be asked about.
+	usageUi.view.day ??= usageUi.report.days.at(-1);
+	renderUsage(usageUi.body, usageUi.report, usageUi.view, {
+		days: (n) => {
+			usageUi.view.days = n;
+			usageUi.view.day = undefined;
+			void loadUsage();
+		},
+		metric: (key) => {
+			usageUi.view.metric = key;
+			drawUsage();
+		},
+	});
+}
 
 /* ---------- Memory panel: what the agent remembers, with correct and forget ---------- */
 
