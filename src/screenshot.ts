@@ -149,20 +149,33 @@ export function screenshotExtension() {
 		async execute(args, api, context) {
 			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 			if (api.env === undefined) return out("No machine is available to read the image on.");
-			const mimeType = IMAGE_TYPES[args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase()];
-			if (mimeType === undefined) return out("only .png, .jpg, .jpeg, .gif or .webp files");
+			if (!IMAGE_EXTENSIONS.has(args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase())) return out("only .png, .jpg, .jpeg, .gif or .webp files");
 			if (!isAllowedImagePath(args.path)) return out("only images under /tmp, ~/workspace or ~/cloud (an absolute path, no ..)");
 			const read = await api.env.readBinaryFile(args.path, context);
 			if (!read.ok) return out(`Could not read ${args.path}: ${read.error.message}`);
 			if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${args.path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
+			// The type the bytes say, not the name: a provider refuses an image labelled wrongly, and the refusal would stay in the chat.
+			const mimeType = imageType(read.value);
+			if (mimeType === undefined) return out(`${args.path} is not a png, jpg, gif or webp image.`);
 			return { content: [{ type: "text" as const, text: `${args.path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 		},
 	});
 	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });
 }
 
-const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-export const isAllowedImagePath = (path: string): boolean => /^(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)/.test(path) && !path.split("/").includes("..");
+const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+/** Like a file:// page: keeps the tool to its folders, not a boundary (a symlink there can point anywhere). */
+export const isAllowedImagePath = (path: string): boolean => SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
+
+/** An image's type from its first bytes; undefined when they are none of png, jpeg, gif or webp. */
+export function imageType(bytes: Uint8Array): string | undefined {
+	const starts = (offset: number, ...expected: number[]) => expected.every((byte, i) => bytes[offset + i] === byte);
+	if (starts(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+	if (starts(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+	if (starts(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif";
+	if (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+	return undefined;
+}
 
 function base64(bytes: Uint8Array): string {
 	let binary = "";

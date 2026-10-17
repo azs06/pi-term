@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { inflateSync } from "node:zlib";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { MAX_SCREENSHOT_BYTES, isAllowedImagePath, isAllowedPageUrl, screenshotCommand, screenshotExtension } from "../../src/screenshot.ts";
+import { MAX_SCREENSHOT_BYTES, imageType, isAllowedImagePath, isAllowedPageUrl, screenshotCommand, screenshotExtension } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -85,13 +85,21 @@ describe("the view_image tool", () => {
 	it("shows an image from an allowed folder", async () => {
 		const result = await view({ path: "/tmp/shots/a.PNG" }, machine(0).env);
 		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
-		expect((await view({ path: "/Users/soikat/workspace/c.jpg" }, machine(0).env)).content[1].mimeType).toBe("image/jpeg");
+		// The bytes name the type, whatever the file is called.
+		expect((await view({ path: "/Users/soikat/workspace/c.jpg" }, machine(0).env)).content[1].mimeType).toBe("image/png");
+		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+		expect((await view({ path: "/tmp/c.png" }, machine(0, "", jpeg).env)).content[1].mimeType).toBe("image/jpeg");
+		expect(imageType(new Uint8Array([...Buffer.from("RIFF"), 1, 2, 3, 4, ...Buffer.from("WEBPVP8 ")]))).toBe("image/webp");
+		expect(imageType(Buffer.from("GIF89a"))).toBe("image/gif");
 	});
 
 	it("refuses other paths, other file types, big files and a missing machine", async () => {
 		expect(isAllowedImagePath("/tmp/../etc/x.png")).toBe(false);
 		expect((await view({ path: "/etc/x.png" }, machine(0).env)).isError).toBe(true);
 		expect((await view({ path: "/tmp/notes.txt" }, machine(0).env)).content[0].text).toContain("only .png");
+		expect((await view({ path: "/tmp/x.constructor" }, machine(0).env)).content[0].text).toContain("only .png");
+		expect((await view({ path: "/tmp/fake.png" }, machine(0, "", new TextEncoder().encode("not an image")).env)).content[0].text).toContain("is not a png");
+		expect(isAllowedImagePath("/tmp/a\\..\\b.png")).toBe(false);
 		expect((await view({ path: "/tmp/big.png" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env)).content[0].text).toContain("over 5 MB");
 		expect((await view({ path: "/tmp/a.png" })).content[0].text).toContain("No machine");
 	});
