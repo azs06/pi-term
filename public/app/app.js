@@ -524,7 +524,7 @@ function connect() {
 		scheduleRender();
 		// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a
 		// GitHub card: CI, a review, a merge).
-		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event"))) {
+		if (message.type === "events" && message.events?.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && GIT_TOOLS.has(e.toolName)) || (e.type === "tool_execution_end" && PROJECT_TOOLS.has(e.toolName)) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event"))) {
 			refreshGitSoon();
 		}
 		// A machine came online or went away: its repos appear or go.
@@ -2278,14 +2278,24 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 	}
 });
 
-/* ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar ---------- */
+/*
+ * ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar; and the projects the
+ * user added (a GitHub repo or a folder of files), one of which the chat can work in ----------
+ */
+
+// Imported here, next to its use, so this change stays apart from others to the import line above.
+import { projectRows } from "./state.js";
 
 /** Tools whose end may have changed a repo. */
 const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
+/** Tools whose end may have changed a project's notes or files. */
+const PROJECT_TOOLS = new Set(["project_notes", "project_files"]);
 const gitBar = document.getElementById("git");
 const gitEmpty = document.getElementById("git-empty");
 let gitTimer;
 let gitLoading = false;
+/** A refresh asked for while one was loading: it runs once that one is done. */
+let gitAgain = false;
 /** The online runners when the bar was last refreshed for them. */
 let gitMachines = "";
 /** Which repos' file lists are open, kept across refreshes. */
@@ -2297,65 +2307,55 @@ function refreshGitSoon() {
 }
 
 async function refreshGit() {
-	if (gitLoading || document.visibilityState !== "visible") return;
+	if (document.visibilityState !== "visible") return;
+	if (gitLoading) return void (gitAgain = true);
 	gitLoading = true;
 	try {
 		const headers = memoryToken ? { authorization: `Bearer ${memoryToken}` } : {};
-		const response = await fetch("/git", { headers });
-		if (response.ok) renderGit(await response.json());
+		const [git] = await Promise.all([
+			fetch("/git", { headers })
+				.then((response) => (response.ok ? response.json() : undefined))
+				.catch(() => undefined),
+			loadProjects(),
+		]);
+		// No /git (offline, or no machine answered) but the added projects loaded: those show with the repos last seen.
+		if (git) renderGit(git);
+		else if (projects.available) renderGit(lastGit ?? { repos: [], github: [] });
 		await refreshSideLists(headers);
 	} catch {
 		// Offline: the bar keeps its last state.
 	} finally {
 		gitLoading = false;
+		if (gitAgain) {
+			gitAgain = false;
+			refreshGitSoon();
+		}
 	}
 }
 
-/** The repos last listed, for the diff view's file list. */
+/** The repos last listed, for the diff view's file list and to draw the bar again without asking. */
 let lastGit;
+/** A redraw held back while a field in the bar has the focus (the user is typing there), done once it's left. */
+let gitRenderPending = false;
 
-function renderGit({ machine, repos = [], github = [] }) {
-	lastGit = { machine, repos };
+function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
+	lastGit = { machine, repos, github };
 	if (diffDialog.open) renderDiffFiles();
-	gitBar.hidden = !repos.length && !github.length;
+	renderProjectChip();
+	// Rebuilt now, a project's instructions being typed would lose the text cursor.
+	if (gitBar.contains(document.activeElement) && document.activeElement.matches("textarea, input")) return void (gitRenderPending = true);
+	gitRenderPending = false;
+	const added = projects.available === true;
+	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
+	const canAdd = added && (projects.github || projects.folders);
+	gitBar.hidden = !repos.length && !github.length && !(added && projects.list.length) && !canAdd;
 	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
-	const where = machine === "cloud" ? "cloud" : "Mac";
 	gitBar.replaceChildren(
 		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
-		...repos.map((repo) => {
-			const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
-			const count = repo.changes.length + (repo.more ? "+" : "");
-			const state = repo.changes.length ? ["git-dirty", `${count} changed`] : openCount(repo.prs) ? ["git-clean", openCount(repo.prs)] : ["git-clean", "clean"];
-			const details = projectRow(repo.path, repo.path.split("/").at(-1), where, state, `${repo.path} on ${machine}`);
-			const branch = Object.assign(document.createElement("p"), { className: "project-branch" });
-			branch.append(Object.assign(document.createElement("span"), { className: "git-branch", textContent: repo.branch ?? "detached" }));
-			if (sync) branch.append(` ${sync}`);
-			if (repo.changes.length) branch.append(` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}`);
-			details.append(branch);
-			if (repo.changes.length) {
-				// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
-				let files = gitTrees.get(repo.path);
-				if (!files) {
-					files = changedFilesTree((path) => {
-						closeDrawer();
-						goTo(diffHash(repo.path, path));
-					});
-					gitTrees.set(repo.path, files);
-				}
-				files.update(repo.changes);
-				details.append(files.mount);
-				if (repo.more) details.append(Object.assign(document.createElement("p"), { className: "git-more", textContent: "… more not shown" }));
-			}
-			if (repo.github) details.append(...pullRequestList(repo.github, repo.prs ?? []));
-			return details;
-		}),
-		// Repos with the agent's PRs that no machine here has a clone of.
-		...github.map((project) => {
-			const details = projectRow(`github:${project.repo}`, project.repo.split("/").at(-1), "GitHub", ["git-clean", openCount(project.prs) || "no open PRs"], project.repo);
-			details.append(...pullRequestList(project.repo, project.prs));
-			return details;
-		}),
+		// The added projects first, each with its clone and its PRs folded in; then the repos no project has.
+		...projectRows(added ? projects.list : [], repos, github).map((row) => (row.project ? addedProjectRow(row, machine) : row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject))),
+		...(canAdd ? [addProjectRow()] : []),
 	);
 	for (const [path, files] of gitTrees) {
 		if (repos.some((repo) => repo.path === path && repo.changes.length)) continue;
@@ -2364,10 +2364,64 @@ function renderGit({ machine, repos = [], github = [] }) {
 	}
 }
 
+gitBar.addEventListener("focusout", (event) => {
+	if (!gitRenderPending || gitBar.contains(event.relatedTarget)) return;
+	// A moment later: a tap on a button in the bar lands on it before its row is rebuilt.
+	setTimeout(() => gitRenderPending && renderGit(), 300);
+});
+
+/** A repo's state at the row's far edge: its changes, else its open PRs, else clean. */
+function repoState(repo) {
+	const count = repo.changes.length + (repo.more ? "+" : "");
+	return repo.changes.length ? ["git-dirty", `${count} changed`] : openCount(repo.prs) ? ["git-clean", openCount(repo.prs)] : ["git-clean", "clean"];
+}
+
+/** A clone on a machine: its row, opening on its branch, its changed files and the agent's PRs. */
+function repoRow(repo, machine) {
+	const where = machine === "cloud" ? "cloud" : "Mac";
+	const details = projectRow(repo.path, repo.path.split("/").at(-1), where, repoState(repo), `${repo.path} on ${machine}`);
+	repoDetails(repo, details);
+	return details;
+}
+
+/** A repo with the agent's PRs that no machine here has a clone of. */
+function githubRow(project) {
+	const details = projectRow(`github:${project.repo}`, project.repo.split("/").at(-1), "GitHub", ["git-clean", openCount(project.prs) || "no open PRs"], project.repo);
+	details.append(...pullRequestList(project.repo, project.prs));
+	return details;
+}
+
+/** A clone's branch, its changed files and the agent's PRs, under its row (its own, or an added project's). */
+function repoDetails(repo, details) {
+	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
+	const count = repo.changes.length + (repo.more ? "+" : "");
+	const branch = Object.assign(document.createElement("p"), { className: "project-branch" });
+	branch.append(Object.assign(document.createElement("span"), { className: "git-branch", textContent: repo.branch ?? "detached" }));
+	if (sync) branch.append(` ${sync}`);
+	if (repo.changes.length) branch.append(` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}`);
+	details.append(branch);
+	if (repo.changes.length) {
+		// The same tree each time, moved into the new row: rebuilt, it would lose its folders' state and flicker.
+		let files = gitTrees.get(repo.path);
+		if (!files) {
+			files = changedFilesTree((path) => {
+				closeDrawer();
+				goTo(diffHash(repo.path, path));
+			});
+			gitTrees.set(repo.path, files);
+		}
+		files.update(repo.changes);
+		details.append(files.mount);
+		if (repo.more) details.append(Object.assign(document.createElement("p"), { className: "git-more", textContent: "… more not shown" }));
+	}
+	if (repo.github) details.append(...pullRequestList(repo.github, repo.prs ?? []));
+}
+
 /** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
 function projectRow(key, name, where, [stateClass, stateText], title) {
 	const details = document.createElement("details");
 	details.className = "git-repo";
+	details.dataset.key = key;
 	details.open = gitOpen.has(key);
 	details.addEventListener("toggle", () => (details.open ? gitOpen.add(key) : gitOpen.delete(key)));
 	const summary = document.createElement("summary");
@@ -2433,6 +2487,524 @@ function pullRequestList(repo, prs) {
 	const more = Object.assign(document.createElement("a"), { className: "project-more", href: all, target: "_blank", rel: "noopener noreferrer", textContent: "All on GitHub" });
 	return [list, more];
 }
+
+/*
+ * Added projects (GET /projects): a GitHub repo or a folder of the user's files. Opening one puts the chat in it: each
+ * turn then carries its instructions and the agent's notes on it, and the chat stays on the cloud machine. A server
+ * from before projects answers 404 here, and the bar then shows only the agent's repos, as it always has.
+ */
+
+/** User-added projects (GET /projects); available is false when the server has no /projects (an older deploy). */
+let projects = { available: undefined, list: [], open: null, github: false, folders: false, limits: {} };
+/** id → { files, bytes } (or { error }) once a folder row is opened. */
+const projectFiles = new Map();
+/** id → trash list (or { error }), loaded when "Recently deleted" opens. */
+const projectTrash = new Map();
+/** id → instructions being edited (kept across refreshes). */
+const projectDrafts = new Map();
+/** id → "Uploading 2 of 5…", while its files go up. */
+const projectUploads = new Map();
+/** When available last came back false; asked again after 5 minutes. */
+let projectsCheckedAt = 0;
+const PROJECTS_RECHECK_MS = 5 * 60_000;
+
+async function loadProjects() {
+	if (projects.available === false && Date.now() - projectsCheckedAt < PROJECTS_RECHECK_MS) return;
+	try {
+		// api() reads a page that isn't JSON (the app's own 404) as {}: only a list of projects says the server has them.
+		const body = await api("/projects");
+		if (!Array.isArray(body.projects)) throw new Error("no projects here");
+		const { projects: list, ...rest } = body;
+		projects = { available: true, github: false, folders: false, limits: {}, ...rest, list, open: body.open ?? null };
+	} catch (error) {
+		// Offline (fetch's TypeError): the projects last listed stay. Anything else: this server has none.
+		if (projects.available && error instanceof TypeError) return;
+		projects = { ...projects, available: false, list: [], open: null };
+		projectsCheckedAt = Date.now();
+	}
+	// Open folder rows and their trash are listed afresh (the agent or the cloud machine may have changed them); closed
+	// ones are listed again when they next open.
+	const ids = new Set(projects.list.map((p) => p.id));
+	for (const id of projectFiles.keys()) if (!ids.has(id) || !gitOpen.has(`project:${id}`)) projectFiles.delete(id);
+	for (const id of projectTrash.keys()) if (!projectFiles.has(id) || !gitOpen.has(`trash:${id}`)) projectTrash.delete(id);
+	await Promise.all([...[...projectFiles.keys()].map(fetchProjectFiles), ...[...projectTrash.keys()].map(fetchProjectTrash)]);
+}
+
+/** Lists a folder's files (or its trash) once, for a row that opened without them, then draws the bar again. */
+const projectLoading = new Set();
+function loadOnce(map, load, id) {
+	const key = `${map === projectTrash ? "trash" : "files"}:${id}`;
+	if (map.has(id) || projectLoading.has(key)) return;
+	projectLoading.add(key);
+	load(id).finally(() => {
+		projectLoading.delete(key);
+		renderGit();
+	});
+}
+
+async function fetchProjectFiles(id) {
+	try {
+		projectFiles.set(id, await api(`/projects/${id}/files`));
+	} catch (error) {
+		projectFiles.set(id, { error: error.message });
+	}
+}
+
+async function fetchProjectTrash(id) {
+	try {
+		projectTrash.set(id, (await api(`/projects/${id}/trash`)).files ?? []);
+	} catch (error) {
+		projectTrash.set(id, { error: error.message });
+	}
+}
+
+const projectFileUrl = (id, path) => `/projects/${id}/file?path=${encodeURIComponent(path)}`;
+
+/** Where the cloud machine's copy stands, in words. */
+function machineWords(machine) {
+	if (machine?.state === "ready") return "on the cloud machine";
+	if (machine?.state === "syncing") return "syncing…";
+	if (machine?.state === "failed") return `sync failed: ${machine.error ?? "unknown error"}`;
+	return "not on the cloud machine yet";
+}
+
+function plural(n, word) {
+	return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** A size against a limit: "1 GB", not "1024.0 MB". */
+function limitLabel(bytes) {
+	return bytes >= 1024 ** 3 ? `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB` : sizeLabel(bytes);
+}
+
+/** An added project's row: its actions, where it lives, the user's instructions, the agent's notes, then its repo or files. */
+function addedProjectRow({ project, repo, ghProject }, machine) {
+	const { id } = project;
+	const key = `project:${id}`;
+	const state = project.open
+		? ["project-open", "open"]
+		: project.kind === "github"
+			? repo
+				? repoState(repo)
+				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
+			: ["git-clean", plural(project.files ?? 0, "file")];
+	const details = projectRow(key, project.name, project.kind === "github" ? "GitHub" : "Folder", state, project.repo ? `${project.repo} at ${project.path}` : project.path);
+	if (project.kind === "folder") {
+		// Its files are listed when it opens, and listed afresh with each refresh while it stays open.
+		details.addEventListener("toggle", () => details.open && loadOnce(projectFiles, fetchProjectFiles, id));
+		if (details.open) loadOnce(projectFiles, fetchProjectFiles, id);
+	}
+
+	const actions = tag("div", "project-actions");
+	actions.append(
+		project.open
+			? projectButton("Close", () => api(`/projects/${id}/close`, { method: "POST" }), "ghost")
+			: projectButton("Open", () => api(`/projects/${id}/open`, { method: "POST" }), "primary"),
+	);
+	if (project.kind === "folder") {
+		const upload = tag("button", "ghost", "Upload");
+		upload.type = "button";
+		upload.addEventListener("click", () => {
+			projectFilesInput.dataset.project = id;
+			projectFilesInput.click();
+		});
+		actions.append(upload);
+	}
+	actions.append(projectConfirmingButton("Remove", () => api(`/projects/${id}`, { method: "DELETE" }), "danger"));
+	details.append(actions);
+
+	const where = tag("p", "project-note project-where-line", projectUploads.get(id) ?? `${project.path} · ${machineWords(project.machine)}`);
+	where.dataset.where = id;
+	details.append(where);
+
+	// The user's instructions: sent with every turn while the project is open.
+	const field = tag("textarea", "project-instructions");
+	field.id = `project-instructions-${id}`;
+	field.rows = 3;
+	field.maxLength = projects.limits.instructions ?? 4000;
+	field.placeholder = "How the agent should work in this project";
+	field.value = projectDrafts.get(id) ?? project.instructions ?? "";
+	const label = Object.assign(tag("label", "project-label", "Instructions"), { htmlFor: field.id });
+	const save = projectButton(
+		"Save",
+		async () => {
+			await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: field.value }) });
+			projectDrafts.delete(id);
+		},
+		"ghost",
+	);
+	save.disabled = field.value === (project.instructions ?? "");
+	field.addEventListener("input", () => {
+		if (field.value === (project.instructions ?? "")) projectDrafts.delete(id);
+		else projectDrafts.set(id, field.value);
+		save.disabled = field.value === (project.instructions ?? "");
+	});
+	const saveRow = tag("div", "project-actions");
+	saveRow.append(save);
+	details.append(label, field, saveRow);
+
+	// The agent's notes on it (project_notes): read-only here.
+	details.append(tag("p", "project-label", "Agent's notes"));
+	if (project.notes) {
+		details.append(tag("pre", "project-notes", project.notes));
+		if (project.notesUpdatedAt) details.append(tag("p", "project-note", `updated ${ago(project.notesUpdatedAt)}`));
+	} else {
+		details.append(tag("p", "project-note", "The agent keeps notes here as it works."));
+	}
+
+	if (project.kind === "github") {
+		const context = project.context;
+		details.append(
+			tag(
+				"p",
+				"project-note",
+				!context
+					? "Context is fetched when the project opens."
+					: context.error
+						? `Context could not be read: ${context.error}`
+						: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt)})`,
+			),
+		);
+		if (repo) repoDetails(repo, details);
+		else if (ghProject) details.append(...pullRequestList(project.repo, ghProject.prs));
+	} else {
+		details.append(...folderFiles(project));
+	}
+	return details;
+}
+
+/** A folder's files, each to view, download or delete; how much of the folder's room they take; and its trash. */
+function folderFiles(project) {
+	const { id } = project;
+	const listed = projectFiles.get(id);
+	if (!listed) return [tag("p", "project-note", "Loading files…")];
+	if (listed.error) return [tag("p", "project-note", `Could not list the files: ${listed.error}`)];
+	const files = listed.files ?? [];
+	const by = { user: "you", agent: "agent", machine: "cloud machine" };
+	const list = tag("ul", "project-files");
+	list.setAttribute("aria-label", `Files in ${project.name}`);
+	for (const file of files) {
+		const item = tag("li", "project-file");
+		const name = projectButton(file.path, () => viewProjectFile(id, file.path).then(() => false), "project-file-name");
+		name.title = `View ${file.path}`;
+		const meta = tag("small", "", `${sizeLabel(file.size)} · by ${by[file.by] ?? file.by}`);
+		const text = tag("span", "project-file-text");
+		text.append(name, meta);
+		item.append(
+			text,
+			projectButton("Download", () => downloadProjectFile(id, file.path).then(() => false), "ghost"),
+			projectConfirmingButton("Delete", () => api(projectFileUrl(id, file.path), { method: "DELETE" }), "danger"),
+		);
+		list.append(item);
+	}
+	const out = [files.length ? list : tag("p", "project-note", "No files yet: upload some, or ask the agent to make them.")];
+	const room = projects.limits.folderBytes ? ` of ${limitLabel(projects.limits.folderBytes)}` : "";
+	out.push(tag("p", "project-note", `${plural(files.length, "file")} · ${sizeLabel(listed.bytes ?? 0)}${room}`));
+
+	// Replaced and deleted files, kept 30 days.
+	const trash = tag("details", "project-trash");
+	trash.open = gitOpen.has(`trash:${id}`);
+	trash.append(tag("summary", "", "Recently deleted"));
+	trash.addEventListener("toggle", () => {
+		if (!trash.open) return gitOpen.delete(`trash:${id}`);
+		gitOpen.add(`trash:${id}`);
+		loadOnce(projectTrash, fetchProjectTrash, id);
+	});
+	const deleted = projectTrash.get(id);
+	if (trash.open) loadOnce(projectTrash, fetchProjectTrash, id);
+	if (!deleted) trash.append(tag("p", "project-note", "Loading…"));
+	else if (deleted.error) trash.append(tag("p", "project-note", `Could not list them: ${deleted.error}`));
+	else if (!deleted.length) trash.append(tag("p", "project-note", "Nothing deleted in the last 30 days."));
+	else {
+		const gone = tag("ul", "project-files");
+		for (const file of deleted) {
+			const item = tag("li", "project-file");
+			const text = tag("span", "project-file-text");
+			text.append(tag("span", "project-file-path", file.path), tag("small", "", `${sizeLabel(file.size)} · ${file.reason === "replaced" ? "replaced" : "deleted"} ${ago(file.deletedAt)}`));
+			item.append(
+				text,
+				projectButton(
+					"Restore",
+					async () => {
+						await api(`/projects/${id}/trash/restore`, { method: "POST", body: JSON.stringify({ key: file.key }) });
+					},
+					"ghost",
+				),
+			);
+			gone.append(item);
+		}
+		trash.append(gone);
+	}
+	out.push(trash);
+	return out;
+}
+
+/** "Add project": the sheet with From GitHub and New folder. */
+function addProjectRow() {
+	const row = sideRow("button", "M10 4.5v11M4.5 10h11", "Add project");
+	row.type = "button";
+	row.classList.add("project-add");
+	row.addEventListener("click", () => {
+		// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
+		closeDrawer();
+		openProjectSheet();
+	});
+	return row;
+}
+
+/** A button in a project's row: it waits while it runs, a failure becomes a notice, then the bar is listed afresh. */
+function projectButton(label, run, className = "") {
+	const button = tag("button", className, label);
+	button.type = "button";
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		try {
+			// false: nothing changed (a first tap on Remove, a download), so no refresh.
+			if ((await run(button)) === false) return;
+		} catch (error) {
+			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+			render();
+		} finally {
+			button.disabled = false;
+		}
+		await refreshGit();
+	});
+	return button;
+}
+
+/** A project button that acts on a second tap within a few seconds, so a stray tap doesn't. */
+function projectConfirmingButton(label, run, className = "") {
+	let armed;
+	return projectButton(
+		label,
+		async (button) => {
+			if (!armed) {
+				button.textContent = `${label}?`;
+				armed = setTimeout(() => {
+					armed = undefined;
+					button.textContent = label;
+				}, 4000);
+				return false;
+			}
+			clearTimeout(armed);
+			armed = undefined;
+			await run();
+		},
+		className,
+	);
+}
+
+/** The top bar's chip: the open project's name; a tap shows its row in the sidebar. */
+const projectChip = { button: $("project-chip"), name: $("project-chip-name") };
+
+function renderProjectChip() {
+	const open = projects.available === true ? projects.list.find((p) => p.id === projects.open) : undefined;
+	projectChip.button.hidden = !open;
+	if (!open) return;
+	projectChip.name.textContent = open.name;
+	projectChip.button.title = `This chat works in ${open.name} (${open.path})`;
+}
+
+projectChip.button.addEventListener("click", () => {
+	const key = `project:${projects.open}`;
+	setSidebar(true);
+	gitOpen.add(key);
+	renderGit();
+	[...gitBar.querySelectorAll("details.git-repo")].find((row) => row.dataset.key === key)?.scrollIntoView({ block: "nearest" });
+});
+
+/* A folder's files: uploaded one at a time from the picker, downloaded and viewed as blobs (a plain link would carry no token before Access). */
+
+const projectFilesInput = $("project-files-input");
+
+projectFilesInput.addEventListener("change", async () => {
+	const files = [...projectFilesInput.files];
+	projectFilesInput.value = "";
+	const id = projectFilesInput.dataset.project;
+	if (!id || !files.length) return;
+	const limit = projects.limits.fileBytes ?? MAX_ATTACHMENT_BYTES;
+	gitOpen.add(`project:${id}`);
+	for (const [i, file] of files.entries()) {
+		const progress = `Uploading ${i + 1} of ${files.length}…`;
+		projectUploads.set(id, progress);
+		const where = [...gitBar.querySelectorAll(".project-where-line")].find((p) => p.dataset.where === id);
+		if (where) where.textContent = progress;
+		try {
+			if (file.size > limit) throw new Error(`${file.name} is over ${sizeLabel(limit)}`);
+			// v1: into the folder's top level, under the file's own name.
+			const response = await fetch(projectFileUrl(id, file.name), { method: "PUT", headers: authHeaders({ "content-type": "application/octet-stream" }), body: file });
+			const result = await response.json().catch(() => ({}));
+			if (!response.ok) throw new Error(result.error ?? `${file.name}: upload failed (${response.status})`);
+		} catch (error) {
+			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+			render();
+		}
+	}
+	projectUploads.delete(id);
+	await fetchProjectFiles(id);
+	await refreshGit();
+});
+
+async function projectFileBlob(id, path) {
+	const response = await fetch(projectFileUrl(id, path), { headers: authHeaders() });
+	if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `${path}: ${response.status}`);
+	return response.blob();
+}
+
+async function downloadProjectFile(id, path) {
+	const url = URL.createObjectURL(await projectFileBlob(id, path));
+	const link = Object.assign(document.createElement("a"), { href: url, download: path.split("/").at(-1) });
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. An SVG downloads
+ *  too: the agent or the machine may have written it, and on a blob URL of the app's own origin, opened as a page
+ *  ("Open image in new tab"), its scripts would run beside the token. */
+async function viewProjectFile(id, path) {
+	const name = path.split("/").at(-1);
+	const type = FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "";
+	if (!viewerKind(type) || type === "image/svg+xml") return downloadProjectFile(id, path);
+	const blob = await projectFileBlob(id, path);
+	const url = URL.createObjectURL(blob.slice(0, blob.size, type));
+	viewerUi.dialog.addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
+	openViewer(url, name, type);
+}
+
+/* Add project: a sheet, From GitHub (the repos the App can reach) or New folder (a name). */
+
+const projectSheet = {
+	dialog: $("project-sheet"),
+	title: $("project-sheet-title"),
+	back: $("project-sheet-back"),
+	close: $("project-sheet-close"),
+	pick: $("project-sheet-pick"),
+	pickGithub: $("project-pick-github"),
+	pickFolder: $("project-pick-folder"),
+	github: $("project-sheet-github"),
+	filter: $("project-repo-filter"),
+	note: $("project-repo-note"),
+	list: $("project-repo-list"),
+	form: $("project-folder-form"),
+	error: $("project-folder-error"),
+};
+/** The repos the App can reach, listed once per opening of the sheet: { repos, truncated } or { error }. */
+let sheetRepos;
+/** Bumped at each opening, so a list that comes back after the sheet was closed and opened again is dropped. */
+let sheetOpening = 0;
+
+function projectSheetPane(pane) {
+	projectSheet.pick.hidden = pane !== "pick";
+	projectSheet.github.hidden = pane !== "github";
+	projectSheet.form.hidden = pane !== "folder";
+	projectSheet.back.hidden = pane === "pick";
+	projectSheet.title.textContent = pane === "github" ? "From GitHub" : pane === "folder" ? "New folder" : "New project";
+}
+
+function openProjectSheet() {
+	sheetOpening += 1;
+	sheetRepos = undefined;
+	projectSheet.pickGithub.hidden = !projects.github;
+	projectSheet.pickFolder.hidden = !projects.folders;
+	projectSheet.form.reset();
+	projectSheet.error.hidden = true;
+	projectSheet.filter.value = "";
+	projectSheet.list.replaceChildren();
+	projectSheetPane("pick");
+	projectSheet.dialog.showModal();
+}
+
+async function loadSheetRepos() {
+	const opening = sheetOpening;
+	projectSheet.note.textContent = "Loading…";
+	projectSheet.list.replaceChildren();
+	let answer;
+	try {
+		answer = await api("/projects/github-repos");
+	} catch (error) {
+		answer = { error: error.message };
+	}
+	if (opening !== sheetOpening) return;
+	sheetRepos = answer;
+	renderSheetRepos();
+}
+
+function renderSheetRepos() {
+	if (!sheetRepos) return;
+	if (sheetRepos.error) {
+		projectSheet.note.textContent = sheetRepos.error;
+		return projectSheet.list.replaceChildren();
+	}
+	const repos = sheetRepos.repos ?? [];
+	projectSheet.note.textContent = `${plural(repos.length, "repo")} the App can reach${sheetRepos.truncated ? ", more not shown" : ""}`;
+	const query = projectSheet.filter.value.trim().toLowerCase();
+	const shown = query ? repos.filter((r) => r.repo.toLowerCase().includes(query) || (r.description ?? "").toLowerCase().includes(query)) : repos;
+	projectSheet.list.replaceChildren(...(shown.length ? shown.map(sheetRepoRow) : [tag("li", "today-empty", query ? "No repo matches." : "The pi-term App isn't on any repo yet.")]));
+}
+
+function sheetRepoRow(r) {
+	const item = tag("li", "");
+	const text = tag("span", "setting-text");
+	const about = [r.description, r.private && "private", r.archived && "archived", r.pushedAt && `pushed ${ago(Date.parse(r.pushedAt))}`].filter(Boolean).join(" · ");
+	text.append(tag("span", "", r.repo), ...(about ? [tag("small", "", about)] : []));
+	const button = tag("button", r.added ? "ghost" : "primary", r.added ? "Added" : "Add");
+	button.type = "button";
+	button.disabled = r.added;
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		button.textContent = "Adding…";
+		try {
+			const { project } = await api("/projects", { method: "POST", body: JSON.stringify({ kind: "github", repo: r.repo, open: true }) });
+			if (project?.id) gitOpen.add(`project:${project.id}`);
+			projectSheet.dialog.close();
+			await refreshGit();
+		} catch (error) {
+			projectSheet.note.textContent = error.message;
+			button.disabled = false;
+			button.textContent = "Add";
+		}
+	});
+	item.append(text, button);
+	return item;
+}
+
+projectSheet.pickGithub.addEventListener("click", () => {
+	projectSheetPane("github");
+	if (!sheetRepos) void loadSheetRepos();
+});
+projectSheet.pickFolder.addEventListener("click", () => {
+	projectSheetPane("folder");
+	projectSheet.form.elements.name.focus();
+});
+projectSheet.filter.addEventListener("input", renderSheetRepos);
+projectSheet.back.addEventListener("click", () => projectSheetPane("pick"));
+projectSheet.close.addEventListener("click", () => projectSheet.dialog.close());
+projectSheet.dialog.addEventListener("click", (event) => event.target === projectSheet.dialog && projectSheet.dialog.close());
+projectSheet.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const name = projectSheet.form.elements.name.value.trim();
+	projectSheet.error.hidden = true;
+	if (!name) {
+		projectSheet.error.hidden = false;
+		projectSheet.error.textContent = "Give the folder a name.";
+		return;
+	}
+	const submit = projectSheet.form.querySelector('button[type="submit"]');
+	submit.disabled = true;
+	try {
+		const { project } = await api("/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name, open: true }) });
+		if (project?.id) gitOpen.add(`project:${project.id}`);
+		projectSheet.dialog.close();
+		await refreshGit();
+	} catch (error) {
+		projectSheet.error.hidden = false;
+		projectSheet.error.textContent = error.message;
+	} finally {
+		submit.disabled = false;
+	}
+});
 
 /* Changed files as a tree (@pierre/trees): in the repos above, and down the diff view's left. */
 

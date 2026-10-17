@@ -241,6 +241,31 @@ export function parseMemoryView(view) {
 }
 
 /**
+ * The sidebar's Projects rows, each listed once: the user's added projects (GET /projects: the open one first, then in
+ * the server's order), then the clones the machines have (/git's repos) and the repos with the agent's PRs (/git's
+ * github) that no added project took in. An added GitHub project takes in the first clone of its repo and its PRs,
+ * matched by owner/name in any case; a folder never matches.
+ * @returns {{ key: string, project?: object, repo?: object, ghProject?: object }[]}
+ */
+export function projectRows(added, repos, github) {
+	const taken = new Set();
+	const rows = [...added.filter((p) => p.open), ...added.filter((p) => !p.open)].map((project) => {
+		const row = { key: `project:${project.id}`, project };
+		if (project.kind !== "github" || !project.repo) return row;
+		const name = project.repo.toLowerCase();
+		const repo = repos.find((r) => !taken.has(r) && r.github?.toLowerCase() === name);
+		const ghProject = github.find((g) => !taken.has(g) && g.repo?.toLowerCase() === name);
+		for (const found of [repo, ghProject]) if (found) taken.add(found);
+		return { ...row, ...(repo && { repo }), ...(ghProject && { ghProject }) };
+	});
+	return [
+		...rows,
+		...repos.filter((repo) => !taken.has(repo)).map((repo) => ({ key: repo.path, repo })),
+		...github.filter((ghProject) => !taken.has(ghProject)).map((ghProject) => ({ key: `github:${ghProject.repo}`, ghProject })),
+	];
+}
+
+/**
  * The transcript as display items: user turns, assistant blocks, and tool calls paired with their results.
  * @param {State} state
  */
