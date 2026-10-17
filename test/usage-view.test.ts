@@ -1,0 +1,42 @@
+import { expect, it } from "vitest";
+// @ts-expect-error plain JS module shared with the browser
+import { dayLabel, legend, niceMax, OTHER_COLOR, perMillion, SERIES_COLORS, stacks } from "../public/app/usage.js";
+
+const models = Array.from({ length: 9 }, (_, i) => ({ model: `p/m${i}`, cost: 9 - i, calls: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }));
+
+it("rounds a chart's top up to a tidy number", () => {
+	expect([niceMax(0), niceMax(0.0031), niceMax(1), niceMax(1.2), niceMax(2.3), niceMax(4.1), niceMax(7), niceMax(130)]).toEqual([1, 0.005, 1, 2, 2.5, 5, 10, 200]);
+});
+
+it("names a day", () => {
+	expect(dayLabel("2026-10-07")).toBe("Oct 7");
+});
+
+it("gives the dearest models their own colour and the rest one", () => {
+	const { shown, hasOther, colorOf } = legend(models);
+	expect(shown.map((s: { key: string }) => s.key)).toEqual(models.slice(0, SERIES_COLORS.length).map((m) => m.model));
+	expect(hasOther).toBe(true);
+	expect(colorOf.has("p/m8")).toBe(false);
+	expect(legend(models.slice(0, 3)).hasOther).toBe(false);
+});
+
+it("stacks each day's models in legend order, folding the rest into other", () => {
+	const report = {
+		models,
+		daily: [
+			{ day: "2026-10-16", byModel: { "p/m1": { cost: 2, tokens: 20 }, "p/m0": { cost: 1, tokens: 10 }, "p/m8": { cost: 0.5, tokens: 5 }, "p/m7": { cost: 0.25, tokens: 2 } } },
+			{ day: "2026-10-17", byModel: {} },
+		],
+	};
+	const [first, quiet] = stacks(report, "cost");
+	expect(first.segments.map((s: { model: string }) => s.model)).toEqual(["p/m0", "p/m1", "other"]);
+	expect(first.total).toBeCloseTo(3.75);
+	expect(first.segments.at(-1).color).toBe(OTHER_COLOR);
+	expect(stacks(report, "tokens")[0].total).toBe(37);
+	expect(quiet).toEqual({ day: "2026-10-17", total: 0, segments: [] });
+});
+
+it("prices a million tokens of everything a model used", () => {
+	expect(perMillion({ cost: 0.5, input: 100_000, output: 50_000, cacheRead: 350_000, cacheWrite: 0 })).toBeCloseTo(1);
+	expect(perMillion({ cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(0);
+});

@@ -407,20 +407,23 @@ body {
 body[data-tab="files"] .model,
 body[data-tab="today"] .model,
 body[data-tab="artifacts"] .model,
-body[data-tab="memory"] .model {
+body[data-tab="memory"] .model,
+body[data-tab="usage"] .model {
 	display: none;
 }
 body[data-tab="files"] .view-back,
 body[data-tab="today"] .view-back,
 body[data-tab="artifacts"] .view-back,
 body[data-tab="memory"] .view-back,
+body[data-tab="usage"] .view-back,
 body[data-tab="files"] .tree-refresh {
 	display: inline-grid;
 }
 body[data-tab="files"] .bar,
 body[data-tab="today"] .bar,
 body[data-tab="artifacts"] .bar,
-body[data-tab="memory"] .bar {
+body[data-tab="memory"] .bar,
+body[data-tab="usage"] .bar {
 	border-bottom: 1px solid var(--rule);
 }
 /* Beside the docked sidebar the picker sits at the chat's left edge (ChatGPT on a computer). */
@@ -488,7 +491,8 @@ body > .panels {
 body[data-tab="files"],
 body[data-tab="today"],
 body[data-tab="artifacts"],
-body[data-tab="memory"] {
+body[data-tab="memory"],
+body[data-tab="usage"] {
 	padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -3272,4 +3276,138 @@ label.setting {
 	height: 100%;
 	border: 0;
 	background: #fff;
+}
+
+/* Usage: the price of the models, by day and by model. The page is a column of cards like Today's. */
+.usage-controls {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 4px 12px;
+}
+.usage-stats {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+	gap: 10px;
+	margin: 4px 0 16px;
+	padding: 0;
+}
+.usage-stats li {
+	display: grid;
+	gap: 2px;
+	padding: 12px 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.usage-stat-value {
+	font: 600 20px/1.2 var(--body);
+}
+.usage-stat-label {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.usage-card {
+	padding: 12px 10px 10px;
+}
+.usage-chart {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+.usage-grid {
+	stroke: var(--rule);
+	stroke-width: 1;
+	opacity: 0.55;
+}
+.usage-axis {
+	fill: var(--muted);
+	font: 400 10px var(--mono);
+}
+.usage-hit {
+	fill: transparent;
+	cursor: pointer;
+}
+.usage-day:hover .usage-hit,
+.usage-day:focus-visible .usage-hit {
+	fill: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.usage-day {
+	outline: none;
+}
+.usage-bar {
+	rx: 1.5;
+}
+.usage-legend {
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	margin: 8px 4px 0;
+	padding: 0;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.usage-legend li,
+.usage-detail-list li,
+.usage-model-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.usage-swatch {
+	flex: none;
+	width: 10px;
+	height: 10px;
+	border-radius: 3px;
+}
+.usage-detail {
+	margin: 10px 4px 2px;
+	padding-top: 10px;
+	border-top: 1px solid var(--rule);
+}
+.usage-detail-head {
+	font: var(--type-label);
+	margin: 0 0 6px;
+}
+.usage-detail-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 4px;
+	font: var(--type-text);
+}
+.usage-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.usage-num {
+	flex: none;
+	font: var(--type-code);
+	color: var(--muted);
+}
+.page-list > li.usage-model {
+	display: grid;
+	gap: 6px;
+	padding: 12px 14px;
+}
+.usage-model .sheet-note {
+	margin: 0;
+}
+.usage-share {
+	height: 6px;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+	overflow: hidden;
+}
+.usage-share > span {
+	display: block;
+	height: 100%;
+	border-radius: 3px;
 }
