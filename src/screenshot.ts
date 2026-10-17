@@ -10,6 +10,14 @@ import { Type } from "typebox";
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 
+/**
+ * file:// pages are allowed only inside the folders a machine lets the agent use (the workspace, ~/cloud, /tmp), so
+ * the tool can't be turned into a way to read any file on the machine. `..` is refused rather than resolved.
+ */
+const SAFE_FILE = /^file:\/\/(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)[^\s]*$/;
+export const isAllowedPageUrl = (url: string): boolean =>
+	/^https?:\/\/[^\s]+$/.test(url) || (SAFE_FILE.test(url) && !/(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i.test(url));
+
 /** Where to find a browser: the cloud image's Chromium, other Linux names, then Chrome on a Mac. */
 const BROWSERS = ["chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
 
@@ -31,10 +39,12 @@ setTimeout(() => fail("timed out after 45 s"), 45_000).unref();
 const flags = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--remote-debugging-port=0", "--user-data-dir=" + dir + "/profile", "about:blank"];
 const portFile = dir + "/profile/DevToolsActivePort";
 rmSync(portFile, { force: true });
-const chrome = spawn(browser, flags, { stdio: "ignore" });
+const chrome = spawn(browser, flags, { stdio: ["ignore", "ignore", "pipe"] });
+let why = "";
+chrome.stderr.on("data", (chunk) => (why = (why + chunk).slice(-400)));
 chrome.on("error", (error) => fail("could not start the browser: " + error.message));
 for (let i = 0; i < 150 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-if (!existsSync(portFile)) fail("the browser did not open its DevTools port");
+if (!existsSync(portFile)) fail("the browser did not open its DevTools port" + (why.trim() ? ": " + why.trim() : ""));
 const [port, path] = readFileSync(portFile, "utf8").trim().split("\\n");
 const socket = new WebSocket("ws://127.0.0.1:" + port + path);
 await new Promise((resolve) => { socket.onopen = resolve; socket.onerror = () => fail("no DevTools connection"); });
@@ -86,12 +96,12 @@ export function screenshotExtension() {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
-			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, or any http(s) page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too.",
+			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local file:///tmp/…, ~/workspace or ~/cloud page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too.",
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
-			if (!/^https?:\/\/[^\s]+$/.test(args.url)) return out("only http(s) URLs", true);
+			if (!isAllowedPageUrl(args.url)) return out("only http(s) URLs, or file:// pages under /tmp, ~/workspace or ~/cloud", true);
 			const width = args.width ?? 1280;
 			const height = args.height ?? 800;
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
@@ -109,8 +119,28 @@ export function screenshotExtension() {
 			}
 		},
 	});
-	return defineExtension({ name: "screenshot", tools: [screenshot] });
+	const viewImage = defineTool({
+		name: "view_image",
+		description:
+			"Look at an image file on the machine (png, jpg, gif or webp, up to 5 MB), such as a screenshot or chart you saved. `read` refuses images; this shows the picture to you. Only under /tmp, ~/workspace or ~/cloud.",
+		parameters: Type.Object({ path: Type.String({ description: "Absolute path of the image, e.g. /tmp/shot.png" }) }),
+		async execute(args, api, context) {
+			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+			if (api.env === undefined) return out("No machine is available to read the image on.");
+			const mimeType = IMAGE_TYPES[args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase()];
+			if (mimeType === undefined) return out("only .png, .jpg, .jpeg, .gif or .webp files");
+			if (!isAllowedImagePath(args.path)) return out("only images under /tmp, ~/workspace or ~/cloud (an absolute path, no ..)");
+			const read = await api.env.readBinaryFile(args.path, context);
+			if (!read.ok) return out(`Could not read ${args.path}: ${read.error.message}`);
+			if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${args.path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
+			return { content: [{ type: "text" as const, text: `${args.path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
+		},
+	});
+	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });
 }
+
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+export const isAllowedImagePath = (path: string): boolean => /^(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)/.test(path) && !path.split("/").includes("..");
 
 function base64(bytes: Uint8Array): string {
 	let binary = "";
