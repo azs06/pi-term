@@ -8,9 +8,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { entryToMessages } from "../src/memory/log.ts";
 import type { PushMessage } from "../src/push/webpush.ts";
-import { allowedUrl, type ExtractResult, FETCH_BYTES, fetchAllowed, hostsOf, runExtract } from "../src/ticker/isolate.ts";
+import { allowedUrl, type ExtractResult, FETCH_BYTES, fetchAllowed, hostsOf, ownHosts, runExtract } from "../src/ticker/isolate.ts";
 import { freshEvents, HEADLINE_CHARS, LINE_CHARS, MAX_EVENTS, MAX_LINES, validateState } from "../src/ticker/state.ts";
-import { KEEP_ENDED_MS, MAX_ACTIVE, MAX_RUN_MS, retryAt, TICKER_KIND, type Ticker, Tickers } from "../src/ticker/tickers.ts";
+import { KEEP_ENDED_MS, LINE_TRIES, MAX_ACTIVE, MAX_RUN_MS, retryAt, TICKER_KIND, type Ticker, Tickers } from "../src/ticker/tickers.ts";
 
 const loader = (env as unknown as { LOADER: WorkerLoader }).LOADER;
 
@@ -107,6 +107,73 @@ describe("ticker hosts", () => {
 		await expect(fetchAllowed(fetcher, "https://a.example/big", hosts)).rejects.toThrow(/larger than 2 MB/);
 		await expect(fetchAllowed(fetcher, "https://a.example/gone", hosts)).rejects.toThrow(/HTTP 404/);
 	});
+
+	it("refuses local, private and link-local hosts however they are spelled, and pi-term's own host", () => {
+		const local = [
+			"http://localhost/x",
+			"http://LocalHost./x",
+			"http://api.localhost:8787/x",
+			"http://127.0.0.1/",
+			"http://127.1/",
+			"http://0x7f.0.0.1/",
+			"http://0x7f000001/",
+			"http://2130706433/",
+			"http://0177.0.0.1/",
+			"http://0.0.0.0/",
+			"http://0/",
+			"http://10.1.2.3/",
+			"http://172.16.0.1/",
+			"http://172.31.255.255/",
+			"http://192.168.1.1/",
+			"http://169.254.169.254/latest/meta-data",
+			"http://100.64.0.1/",
+			"http://100.127.255.255/",
+			"http://[::1]/",
+			"http://[::]/",
+			"http://[0:0:0:0:0:0:0:1]/",
+			"http://[::ffff:127.0.0.1]/",
+			"http://[::ffff:7f00:1]/",
+			"http://[::ffff:a9fe:a9fe]/",
+			"http://[64:ff9b::10.0.0.1]/",
+			"http://[2002:c0a8:101::1]/",
+			"http://[fc00::1]/",
+			"http://[fd12:3456::1]/",
+			"http://[fe80::1]/",
+			"http://[ff02::1]/",
+		];
+		for (const url of local) expect(() => hostsOf([url]), url).toThrow(/local or private address/);
+		// Public addresses stay allowed, explicit ports too.
+		expect(hostsOf(["https://site.api.espn.com:8443/x", "http://8.8.8.8/", "http://[2606:4700::1111]/", "http://100.128.0.1/", "http://172.32.0.1/", "http://localhost.example/"])).toEqual([
+			"site.api.espn.com",
+			"8.8.8.8",
+			"[2606:4700::1111]",
+			"100.128.0.1",
+			"172.32.0.1",
+			"localhost.example",
+		]);
+		const own = ownHosts("https://Pi-Term.example.workers.dev/");
+		expect(own).toEqual(["pi-term.example.workers.dev"]);
+		expect(ownHosts(undefined)).toEqual([]);
+		expect(() => hostsOf(["https://pi-term.example.workers.dev/api"], own)).toThrow(/pi-term itself/);
+		// A host declared before the check (stored), or reached later, is refused at fetch time too.
+		expect(() => allowedUrl("http://127.0.0.1/x", ["127.0.0.1"])).toThrow(/local or private/);
+		expect(() => allowedUrl("https://pi-term.example.workers.dev/x", ["pi-term.example.workers.dev"], own)).toThrow(/pi-term itself/);
+	});
+
+	it("refuses a redirect to a local address or to pi-term, even on a declared host", async () => {
+		const seen: string[] = [];
+		const fetcher = (async (url: string) => {
+			seen.push(url);
+			if (url.endsWith("/to-local")) return new Response(null, { status: 302, headers: { location: "http://0x7f.1/admin" } });
+			if (url.endsWith("/to-self")) return new Response(null, { status: 302, headers: { location: "https://pi-term.example.workers.dev/api" } });
+			return new Response("ok");
+		}) as unknown as typeof fetch;
+		const own = ownHosts("https://pi-term.example.workers.dev");
+		const hosts = ["a.example", "127.0.0.1", "pi-term.example.workers.dev"];
+		await expect(fetchAllowed(fetcher, "https://a.example/to-local", hosts, undefined, own)).rejects.toThrow(/local or private/);
+		await expect(fetchAllowed(fetcher, "https://a.example/to-self", hosts, undefined, own)).rejects.toThrow(/pi-term itself/);
+		expect(seen).toEqual(["https://a.example/to-local", "https://a.example/to-self"]);
+	});
 });
 
 describe("ticker extracts in a Dynamic Worker", () => {
@@ -139,32 +206,61 @@ return { status: "live", headline: s.home.name + " " + s.home.runs + "/" + s.hom
 		const http = await runExtract(loader, `return await fetchJson("https://api.example/x")`, ["api.example"], fetcher);
 		expect(http.ok === false && http.error).toMatch(/HTTP 500/);
 	});
+
+	it("gives every run a fresh isolate: an identical script shares no globals across polls or tickers", async () => {
+		const code = `globalThis.runs = (globalThis.runs ?? 0) + 1; return { status: "live", headline: "run " + globalThis.runs };`;
+		const runs = [
+			await runExtract(loader, code, ["api.example"], fetcher, { tickerId: "t1" }),
+			await runExtract(loader, code, ["api.example"], fetcher, { tickerId: "t1" }),
+			await runExtract(loader, code, ["api.example"], fetcher, { tickerId: "t2" }),
+		];
+		expect(runs.map((r) => r.ok && r.state.headline)).toEqual(["run 1", "run 1", "run 1"]);
+	});
 });
 
 describe("tickers", () => {
 	const live = (headline: string, events: { key: string; text: string; big?: boolean }[] = [], status: "live" | "done" = "live"): ExtractResult => ({ ok: true, state: { status, headline, ...(events.length ? { events } : {}) }, logs: [] });
 	const failed = (error = "HTTP 503"): ExtractResult => ({ ok: false, error, logs: [] });
 
-	function setup() {
+	function setup(options: { notify?: (message: PushMessage) => Promise<void> } = {}) {
 		let now = Date.UTC(2026, 9, 18, 12);
 		const next: (ExtractResult | Promise<ExtractResult>)[] = [];
 		const pushes: PushMessage[] = [];
 		const lines: string[] = [];
 		const alarms: number[] = [];
+		/** Every write's request id, failed ones too; `failWrites` makes the next ones throw. */
+		const writes: string[] = [];
+		const io = { failWrites: 0 };
 		let changes = 0;
-		const root = { submit: async (input: { entry: { data: { text: string } } }) => void lines.push(input.entry.data.text) } as unknown as Conversation;
+		const root = {
+			submit: async (input: { entry: { data: { text: string } }; requestId: string }) => {
+				writes.push(input.requestId);
+				if (io.failWrites > 0) {
+					io.failWrites--;
+					throw new Error("storage hiccup");
+				}
+				lines.push(input.entry.data.text);
+			},
+		} as unknown as Conversation;
 		const tickers = new Tickers({
 			kv: memoryKv(),
 			root: () => root,
 			extract: async () => await (next.shift() ?? failed("no result queued")),
 			alarmBy: async (at) => void alarms.push(at),
 			changed: () => void changes++,
-			notify: async (message) => void pushes.push(message),
+			notify: options.notify ?? (async (message) => void pushes.push(message)),
 			now: () => now,
 		});
 		const start = (extra: Partial<Parameters<Tickers["start"]>[0]> = {}) =>
 			tickers.start({ title: "BAN v IND", urls: ["https://api.example/score"], hosts: ["api.example"], extract: "return {}", ...extra });
-		return { tickers, next, pushes, lines, alarms, start, changes: () => changes, advance: (ms: number) => (now += ms), now: () => now };
+		return { tickers, next, pushes, lines, alarms, writes, io, start, changes: () => changes, advance: (ms: number) => (now += ms), now: () => now };
+	}
+
+	/** A result the test hands over when it likes, for a run still in flight. */
+	function deferred() {
+		let release!: (result: ExtractResult) => void;
+		const promise = new Promise<ExtractResult>((resolve) => (release = resolve));
+		return { promise, release };
 	}
 
 	it("starts only when the first run works, and puts its first poll in nextDue", async () => {
@@ -326,6 +422,167 @@ describe("tickers", () => {
 		expect(await t.tickers.stop(ticker!.id, true)).toBeDefined();
 		expect(t.tickers.list()).toEqual([]);
 		expect(t.lines).toEqual(["Renamed ticker stopped by the user, last: a"]);
+	});
+
+	it("an update whose script ran while a final poll landed keeps the ticker ended, and pushes nothing twice", async () => {
+		const t = setup();
+		t.next.push(live("BAN 200/6"));
+		const { ticker } = await t.start({ notify: true });
+		t.advance(60_000);
+		// The update's new script is slow; meanwhile a poll lands the result, with a wicket.
+		const slow = deferred();
+		t.next.push(slow.promise, live("BAN won", [{ key: "w9", text: "Last wicket", big: true }], "done"));
+		const updating = t.tickers.update(ticker!.id, { extract: "return 2", title: "Final match" });
+		await t.tickers.pollDue();
+		slow.release(live("BAN 201/6", [{ key: "w9", text: "Last wicket", big: true }]));
+		const { ticker: after } = await updating;
+		expect(after).toMatchObject({ title: "Final match", extract: "return 2", state: { headline: "BAN won" }, ended: { reason: "done" } });
+		expect(t.tickers.active()).toEqual([]);
+		expect(t.pushes.map((p) => p.body)).toEqual(["Last wicket", "BAN won"]);
+		expect(t.lines).toEqual(["BAN v IND ticker ended, final: BAN won"]);
+	});
+
+	it("an update whose script ran while a poll landed builds on that poll's seen events", async () => {
+		const t = setup();
+		t.next.push(live("BAN 10/0"));
+		const { ticker } = await t.start({ notify: true });
+		t.advance(60_000);
+		const slow = deferred();
+		t.next.push(slow.promise, live("BAN 10/1", [{ key: "w1", text: "Wicket 1", big: true }]));
+		const updating = t.tickers.update(ticker!.id, { extract: "return 2" });
+		await t.tickers.pollDue();
+		slow.release(live("BAN 11/1", [{ key: "w1", text: "Wicket 1", big: true }]));
+		const { ticker: after } = await updating;
+		expect(after).toMatchObject({ extract: "return 2", state: { headline: "BAN 11/1" } });
+		expect(after?.ended).toBeUndefined();
+		expect(t.pushes.map((p) => p.body)).toEqual(["Wicket 1"]);
+	});
+
+	it("an update refuses to land on a version another update changed meanwhile", async () => {
+		const t = setup();
+		t.next.push(live("a"));
+		const { ticker } = await t.start();
+		const slow = deferred();
+		t.next.push(slow.promise);
+		const updating = t.tickers.update(ticker!.id, { extract: "return 2" });
+		await t.tickers.update(ticker!.id, { title: "Renamed" });
+		slow.release(live("b"));
+		await expect(updating).rejects.toThrow(/changed meanwhile/);
+		expect(t.tickers.list()[0]).toMatchObject({ title: "Renamed", extract: "return {}" });
+	});
+
+	it("a stalled push does not hold up the poll or the next one", async () => {
+		const sent: PushMessage[] = [];
+		const t = setup({ notify: (message) => (sent.push(message), new Promise<void>(() => {})) });
+		t.next.push(live("BAN 10/0"));
+		await t.start({ notify: true });
+		t.advance(60_000);
+		t.next.push(live("BAN 10/1", [{ key: "w1", text: "Wicket 1", big: true }]));
+		await t.tickers.pollDue();
+		expect(sent.map((p) => p.body)).toEqual(["Wicket 1"]);
+		t.advance(60_000);
+		t.next.push(live("BAN 10/2", [{ key: "w2", text: "Wicket 2", big: true }, { key: "w1", text: "Wicket 1", big: true }]));
+		await t.tickers.pollDue();
+		expect(sent.map((p) => p.body)).toEqual(["Wicket 1", "Wicket 2"]);
+		expect(t.tickers.cards()[0].headline).toBe("BAN 10/2");
+	});
+
+	it("keeps an end's memory line that failed to write, and writes it on a later alarm with the same request id", async () => {
+		const t = setup();
+		t.next.push(live("BAN 200/6"));
+		await t.start();
+		t.advance(60_000);
+		t.io.failWrites = 1;
+		t.next.push(live("BAN won", [], "done"));
+		await t.tickers.pollDue();
+		expect(t.lines).toEqual([]);
+		// The alarm wakes for the retry, well before the card goes.
+		expect(t.tickers.nextDue()).toBe(t.now() + 60_000);
+		expect(t.alarms.at(-1)).toBe(t.now() + 60_000);
+		t.advance(60_000);
+		await t.tickers.pollDue();
+		expect(t.lines).toEqual(["BAN v IND ticker ended, final: BAN won"]);
+		expect(t.writes.length).toBe(2);
+		expect(t.writes[0]).toBe(t.writes[1]);
+		expect(t.tickers.nextDue()).toBe(t.now() - 60_000 + KEEP_ENDED_MS);
+
+		// A line that never writes is given up on after LINE_TRIES, and then nothing wakes for it.
+		const stuck = setup();
+		stuck.next.push(live("x"));
+		const { ticker } = await stuck.start();
+		stuck.io.failWrites = Number.POSITIVE_INFINITY;
+		await stuck.tickers.stop(ticker!.id, true);
+		for (let i = 1; i < LINE_TRIES; i++) {
+			stuck.advance(stuck.tickers.nextDue()! - stuck.now());
+			await stuck.tickers.pollDue();
+		}
+		expect(stuck.writes.length).toBe(LINE_TRIES);
+		expect(new Set(stuck.writes).size).toBe(1);
+		expect(stuck.tickers.nextDue()).toBeUndefined();
+	});
+
+	it("rechecks the five-ticker limit after the run, for a restart and for a start", async () => {
+		const t = setup();
+		for (let i = 0; i < MAX_ACTIVE - 1; i++) {
+			t.next.push(live(`${i}`));
+			await t.start();
+		}
+		t.next.push(live("over", [], "done"));
+		const { ticker: ended } = await t.start();
+		expect(t.tickers.active().length).toBe(MAX_ACTIVE - 1);
+		const restartRun = deferred();
+		const startRun = deferred();
+		t.next.push(restartRun.promise, startRun.promise);
+		const restarting = t.tickers.update(ended!.id, { extract: "return 2" });
+		const starting = t.start();
+		startRun.release(live("new"));
+		await starting;
+		restartRun.release(live("again"));
+		await expect(restarting).rejects.toThrow(/at most 5/);
+		expect(t.tickers.active().length).toBe(MAX_ACTIVE);
+
+		// The other way round: the restart lands first, and the start is refused.
+		const u = setup();
+		for (let i = 0; i < MAX_ACTIVE - 1; i++) {
+			u.next.push(live(`${i}`));
+			await u.start();
+		}
+		u.next.push(live("over", [], "done"));
+		const { ticker: done } = await u.start();
+		const first = deferred();
+		const second = deferred();
+		u.next.push(first.promise, second.promise);
+		const restart = u.tickers.update(done!.id, { extract: "return 2" });
+		const start = u.start();
+		first.release(live("again"));
+		await restart;
+		second.release(live("new"));
+		await expect(start).rejects.toThrow(/at most 5/);
+		expect(u.tickers.active().length).toBe(MAX_ACTIVE);
+	});
+
+	it("pushes the end when its until comes or twelve hours pass, with notify on", async () => {
+		const t = setup();
+		t.next.push(live("Count: 10%"));
+		await t.start({ until: t.now() + 30_000, notify: true });
+		t.advance(30_000);
+		await t.tickers.pollDue();
+		expect(t.pushes).toEqual([{ title: "BAN v IND: ended", body: "Ended (its end time came), last: Count: 10%", tag: expect.stringMatching(/-end$/), url: "/" }]);
+
+		const long = setup();
+		long.next.push(live("x"));
+		await long.start({ notify: true });
+		// Straight to the cap: time running out comes before a poll that is also due.
+		long.advance(MAX_RUN_MS);
+		await long.tickers.pollDue();
+		expect(long.pushes.map((p) => p.body)).toEqual(["Ended (12 hours passed), last: x"]);
+
+		const quiet = setup();
+		quiet.next.push(live("x"));
+		await quiet.start({ until: quiet.now() + 30_000 });
+		quiet.advance(30_000);
+		await quiet.tickers.pollDue();
+		expect(quiet.pushes).toEqual([]);
 	});
 });
 

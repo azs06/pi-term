@@ -90,15 +90,18 @@ export function scriptModule(code: string): string {
 	return moduleText(code, SCRIPT_LINE);
 }
 
-/** Run `code` in a new isolate; rejects when the isolate can't start (a syntax error) or `signal` aborts. */
-export async function runScript(loader: WorkerLoader, code: string, bridge: ToolBridge, signal?: AbortSignal): Promise<ScriptResult> {
+/**
+ * Run `code` in a new isolate; rejects when the isolate can't start (a syntax error) or `signal` aborts. With `fresh`
+ * (a loader id never used before), the run gets an isolate of its own instead of the one identical scripts share.
+ */
+export async function runScript(loader: WorkerLoader, code: string, bridge: ToolBridge, signal?: AbortSignal, fresh?: string): Promise<ScriptResult> {
 	signal?.throwIfAborted();
 	const source = scriptModule(code);
 	const settings = { compatibilityDate: COMPATIBILITY_DATE, limits: { cpuMs: CPU_MS } };
 	// Identical modules share an isolate: the id is the hash of everything that makes it up.
 	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([source, settings]))));
 	signal?.throwIfAborted(); // an abort while hashing would never fire its event again
-	const id = `codemode-${[...digest.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+	const id = fresh ?? `codemode-${[...digest.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 	const worker = loader.get(id, async () => ({ ...settings, mainModule: "script.js", modules: { "script.js": source }, env: {}, globalOutbound: null }));
 	const entrypoint = worker.getEntrypoint() as unknown as { run(bridge: ToolBridge): Promise<ScriptResult> };
 	const run = entrypoint.run(bridge);

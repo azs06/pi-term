@@ -39,7 +39,8 @@ const withLogs = (value: string, logs: readonly string[]) => (logs.length === 0 
 
 const stateText = (ticker: Ticker) => JSON.stringify(ticker.state ?? null, null, 2);
 
-export function tickerExtension(tickers: () => Tickers, timeZone: string, now: () => number = Date.now) {
+/** `own`: the Worker's own hosts (ownHosts in src/ticker/isolate.ts), which a ticker may not declare. */
+export function tickerExtension(tickers: () => Tickers, timeZone: string, own: readonly string[] = [], now: () => number = Date.now) {
 	const ticker = defineTool({
 		name: "ticker",
 		description: DESCRIPTION,
@@ -62,7 +63,7 @@ export function tickerExtension(tickers: () => Tickers, timeZone: string, now: (
 					if (until === undefined) return text(`Can't read "${args.until}" as a time; use "YYYY-MM-DD HH:MM" (${timeZone}).`, true);
 					if (until <= now()) return text(`${args.until} has passed.`, true);
 				}
-				const hosts = args.urls === undefined ? undefined : hostsOf(args.urls);
+				const hosts = args.urls === undefined ? undefined : hostsOf(args.urls, own);
 				const input = { title: args.title, urls: args.urls, hosts, extract: args.extract, intervalSec: args.interval_sec, until, notify: args.notify };
 				if (args.action === "start") {
 					if (args.title === undefined || args.urls === undefined || hosts === undefined || args.extract === undefined) return text("start needs title, urls and extract", true);

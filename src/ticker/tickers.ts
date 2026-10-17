@@ -83,7 +83,7 @@ export type TickerDeps = {
 	readonly kv: SyncKvStorage;
 	readonly root: () => Conversation;
 	/** One run of the ticker's script (src/ticker/isolate.ts); never throws. */
-	readonly extract: (ticker: Pick<Ticker, "extract" | "hosts">) => Promise<ExtractResult>;
+	readonly extract: (ticker: Pick<Ticker, "id" | "extract" | "hosts">) => Promise<ExtractResult>;
 	readonly alarmBy: (at: number) => Promise<void>;
 	/** The cards changed: tell the app. */
 	readonly changed: () => void;
@@ -92,6 +92,16 @@ export type TickerDeps = {
 };
 
 const KEY = "tickers";
+/** Memory lines not written yet (see Tickers.flushLines). */
+const LINES_KEY = "ticker-lines";
+/** Tries a memory line gets before it is given up on; between them it waits LINE_RETRY_MS, doubling, at most an hour. */
+export const LINE_TRIES = 8;
+const LINE_RETRY_MS = 60_000;
+/** How long one push may take; it runs beside the alarm, never in its way. */
+export const PUSH_MS = 15_000;
+
+/** A ticker's line for memory, kept until the chat has it: an end must not be lost to one failed write. */
+type PendingLine = { readonly requestId: string; readonly data: TickerEntryData; readonly tries: number; readonly nextAt: number };
 
 const oneLine = (text: string, max: number) => {
 	const flat = text.replace(/\s+/g, " ").trim();
@@ -137,7 +147,8 @@ export function timeUp(ticker: Ticker, now: number): PollOutcome | undefined {
 	if (reason === undefined) return undefined;
 	const last = ticker.state?.headline ?? "no result yet";
 	const why = reason === "until" ? "its end time came" : `${MAX_RUN_MS / 3_600_000} hours passed`;
-	return { ticker: { ...ticker, ended: { at: now, reason } }, pushes: [], memory: `${ticker.title} ticker ended (${why}), last: ${last}` };
+	const pushes: PushMessage[] = ticker.notify ? [{ title: `${ticker.title}: ended`, body: `Ended (${why}), last: ${last}`, tag: `ticker-${ticker.id}-end`, url: "/" }] : [];
+	return { ticker: { ...ticker, ended: { at: now, reason } }, pushes, memory: `${ticker.title} ticker ended (${why}), last: ${last}` };
 }
 
 export function card(ticker: Ticker): TickerCard {
@@ -200,7 +211,7 @@ export class Tickers {
 	}
 
 	nextDue(): number | undefined {
-		const times = this.list().map(dueAt);
+		const times = [...this.list().map(dueAt), ...this.lines().map((line) => line.nextAt)];
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
@@ -257,9 +268,10 @@ export class Tickers {
 		};
 		const first = await this.firstRun(draft);
 		if (!first.ok) return { error: first.error, logs: first.logs };
+		// Again after the run: another start or a restart may have taken the last place meanwhile.
 		if (this.active().length >= MAX_ACTIVE) throw new Error(`at most ${MAX_ACTIVE} tickers run at once: stop one first`);
 		this.save([...this.list(), first.outcome.ticker]);
-		await this.ended(first.outcome);
+		await this.settle([first.outcome]);
 		await this.deps.alarmBy(dueAt(first.outcome.ticker));
 		this.deps.changed();
 		return { ticker: first.outcome.ticker, logs: first.logs };
@@ -276,29 +288,44 @@ export class Tickers {
 		const restart = old.ended !== undefined;
 		if (restart && this.active().length >= MAX_ACTIVE) throw new Error(`at most ${MAX_ACTIVE} tickers run at once: stop one first`);
 		const now = this.now();
-		const { ended: _ended, ...rest } = old;
-		let ticker: Ticker = {
-			...rest,
-			...(input.title === undefined ? {} : { title: oneLine(input.title, TITLE_CHARS) }),
-			...(input.urls === undefined ? {} : { urls: [...input.urls], hosts: [...(input.hosts ?? [])] }),
-			...(input.extract === undefined ? {} : { extract: input.extract }),
-			...(input.intervalSec === undefined ? {} : { intervalSec: input.intervalSec }),
-			...(input.until === undefined ? {} : { until: input.until }),
-			...(input.notify === undefined ? {} : { notify: input.notify }),
-			...(restart ? { startedAt: now, until: input.until ?? (old.until !== undefined && old.until > now ? old.until : undefined) } : {}),
-			rev: old.rev + 1,
+		/** The update's own changes on `base`; `reopen` takes away its end and starts its time afresh. */
+		const edit = (base: Ticker, reopen: boolean): Ticker => {
+			const { ended: _ended, ...rest } = base;
+			return {
+				...(reopen ? rest : base),
+				...(input.title === undefined ? {} : { title: oneLine(input.title, TITLE_CHARS) }),
+				...(input.urls === undefined ? {} : { urls: [...input.urls], hosts: [...(input.hosts ?? [])] }),
+				...(input.extract === undefined ? {} : { extract: input.extract }),
+				...(input.intervalSec === undefined ? {} : { intervalSec: input.intervalSec }),
+				...(input.until === undefined ? {} : { until: input.until }),
+				...(input.notify === undefined ? {} : { notify: input.notify }),
+				...(reopen ? { startedAt: now, until: input.until ?? (base.until !== undefined && base.until > now ? base.until : undefined) } : {}),
+				rev: base.rev + 1,
+			};
 		};
+		let ticker = edit(old, restart);
 		let logs: string[] = [];
 		if (restart || input.extract !== undefined || input.urls !== undefined) {
 			const result = await this.deps.extract(ticker);
 			if (!result.ok) return { error: result.error, logs: result.logs };
 			logs = result.logs;
-			// A fixed script tells what is new since; one that starts again sees what is there as old.
-			const outcome = applyResult({ ...ticker, failures: 0, ...(restart ? { seen: freshEvents(result.state, ticker.seen).seen } : {}) }, result, now);
-			ticker = outcome.ticker;
-			if (this.get(id) === undefined) throw new Error(`ticker ${id} was stopped meanwhile`);
-			this.replace(ticker);
-			await this.ended(outcome);
+			// The ticker as it is now, not as it was before the run: a poll may have landed meanwhile (polls keep the rev).
+			const current = this.get(id);
+			if (current === undefined) throw new Error(`ticker ${id} was stopped meanwhile`);
+			if (current.rev !== old.rev) throw new Error(`ticker ${id} was changed meanwhile: list it and try again`);
+			if (current.ended !== undefined && !restart) {
+				// A poll ended it meanwhile: it stays ended, with that poll's state and seen events; only the changes apply.
+				ticker = edit(current, false);
+				this.replace(ticker);
+			} else {
+				if (restart && this.active().length >= MAX_ACTIVE) throw new Error(`at most ${MAX_ACTIVE} tickers run at once: stop one first`);
+				// A fixed script tells what is new since the last poll; one that starts again sees what is there as old.
+				const base = edit(current, restart);
+				const outcome = applyResult({ ...base, failures: 0, ...(restart ? { seen: freshEvents(result.state, base.seen).seen } : {}) }, result, this.now());
+				ticker = outcome.ticker;
+				this.replace(ticker);
+				await this.settle([outcome]);
+			}
 		} else {
 			ticker = { ...ticker, nextAt: Math.min(ticker.nextAt, now + ticker.intervalSec * 1000) };
 			this.replace(ticker);
@@ -313,8 +340,10 @@ export class Tickers {
 		const ticker = this.get(id);
 		if (ticker === undefined) return undefined;
 		this.save(this.list().filter((t) => t.id !== id));
+		const line = byUser && ticker.ended === undefined;
+		if (line) this.queueLine(ticker, `${ticker.title} ticker stopped by the user, last: ${ticker.state?.headline ?? "no result yet"}`);
 		this.deps.changed();
-		if (byUser && ticker.ended === undefined) await this.remember(ticker, `${ticker.title} ticker stopped by the user, last: ${ticker.state?.headline ?? "no result yet"}`);
+		if (line) await this.flushLines();
 		return ticker;
 	}
 
@@ -342,21 +371,71 @@ export class Tickers {
 			changed = true;
 		}
 		if (changed) this.deps.changed();
-		for (const outcome of landed) await this.ended(outcome);
+		// Lines that failed before are tried again here too.
+		await this.settle(landed);
 	}
 
-	/** Push what an outcome says to, and write its memory line. */
-	private async ended(outcome: PollOutcome): Promise<void> {
-		for (const message of outcome.pushes) await this.deps.notify(message).catch((error: unknown) => console.error(`ticker push: ${String(error)}`));
-		if (outcome.memory !== undefined) await this.remember(outcome.ticker, outcome.memory);
+	/**
+	 * What outcomes just saved say to do: their memory lines are queued at once (with the save, so an end is never
+	 * lost), their pushes go out without being waited for, then the queued lines are written.
+	 */
+	private async settle(outcomes: readonly PollOutcome[]): Promise<void> {
+		for (const outcome of outcomes) if (outcome.memory !== undefined) this.queueLine(outcome.ticker, outcome.memory);
+		for (const outcome of outcomes) for (const message of outcome.pushes) this.deliver(message);
+		await this.flushLines();
 	}
 
-	/** One passive line in the main chat (no run): memory picks it up, so later turns know how it went. */
-	private async remember(ticker: Ticker, text: string): Promise<void> {
-		const data: TickerEntryData = { tickerId: ticker.id, title: ticker.title, text, at: this.now() };
-		await this.deps
-			.root()
-			.submit({ type: "write", entry: { kind: TICKER_KIND, data }, requestId: `ticker:${ticker.id}:${ticker.startedAt}:${ticker.rev}:end` }, context)
-			.catch((error: unknown) => console.error(`ticker memory line: ${String(error)}`));
+	/** Send a push beside the caller, never in its way: a stalled endpoint must not hold up the alarm's other work. */
+	private deliver(message: PushMessage): void {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => reject(new Error(`took over ${PUSH_MS / 1000} s`)), PUSH_MS);
+		});
+		void Promise.race([this.deps.notify(message), late])
+			.catch((error: unknown) => console.error(`ticker push: ${String(error)}`))
+			.finally(() => clearTimeout(timer));
+	}
+
+	private lines(): PendingLine[] {
+		return this.deps.kv.get<PendingLine[]>(LINES_KEY) ?? [];
+	}
+
+	private saveLines(lines: readonly PendingLine[]): void {
+		if (lines.length === 0) this.deps.kv.delete(LINES_KEY);
+		else this.deps.kv.put(LINES_KEY, lines);
+	}
+
+	/** Keep a ticker's memory line until it is written; its request id stays the same, so a retry never writes it twice. */
+	private queueLine(ticker: Ticker, text: string): void {
+		const now = this.now();
+		const requestId = `ticker:${ticker.id}:${ticker.startedAt}:${ticker.rev}:end`;
+		const data: TickerEntryData = { tickerId: ticker.id, title: ticker.title, text, at: now };
+		this.saveLines([...this.lines().filter((line) => line.requestId !== requestId), { requestId, data, tries: 0, nextAt: now }]);
+	}
+
+	/**
+	 * Write the due memory lines: each a passive line in the main chat (no run), so later turns know how it went. One
+	 * that fails waits longer each time and has the alarm wake for it; after LINE_TRIES it is given up on.
+	 */
+	private async flushLines(): Promise<void> {
+		const now = this.now();
+		for (const line of this.lines().filter((each) => each.nextAt <= now)) {
+			try {
+				await this.deps.root().submit({ type: "write", entry: { kind: TICKER_KIND, data: line.data }, requestId: line.requestId }, context);
+				this.saveLines(this.lines().filter((each) => each.requestId !== line.requestId));
+			} catch (error) {
+				const tries = line.tries + 1;
+				const rest = this.lines().filter((each) => each.requestId !== line.requestId);
+				if (tries >= LINE_TRIES) {
+					console.error(`ticker memory line given up after ${tries} tries: ${String(error)}`);
+					this.saveLines(rest);
+					continue;
+				}
+				console.error(`ticker memory line (try ${tries} of ${LINE_TRIES}): ${String(error)}`);
+				const nextAt = this.now() + Math.min(LINE_RETRY_MS * 2 ** (tries - 1), 3_600_000);
+				this.saveLines([...rest, { ...line, tries, nextAt }]);
+				await this.deps.alarmBy(nextAt);
+			}
+		}
 	}
 }
