@@ -1,0 +1,151 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { expect, it } from "vitest";
+import { callFrom, UsageLedger } from "../src/usage/ledger.ts";
+
+function withStorage(fn: (storage: DurableObjectStorage) => void) {
+	return runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.newUniqueId()), (_instance, state) => fn(state.storage));
+}
+
+const NOW = Date.UTC(2026, 9, 17, 12, 0, 0);
+const HOUR = 3_600_000;
+const call = (hoursAgo: number, model: string, cost: number, extra: Partial<Parameters<UsageLedger["record"]>[0]> = {}) => ({
+	at: NOW - hoursAgo * HOUR,
+	source: "chat" as const,
+	model,
+	input: 1000,
+	output: 100,
+	cacheRead: 0,
+	cacheWrite: 0,
+	cost,
+	...extra,
+});
+
+it("reads a call from an assistant message, and skips one that cost nothing", () => {
+	const answered = { provider: "deepseek", model: "deepseek-flash", timestamp: 5, usage: { input: 10, output: 2, cacheRead: 7, cost: { total: 0.01 } } };
+	expect(callFrom(answered, "chat", 99)).toEqual({ at: 5, source: "chat", model: "deepseek/deepseek-flash", input: 10, output: 2, cacheRead: 7, cacheWrite: 0, cost: 0.01 });
+	expect(callFrom({ ...answered, responseId: "resp_1" }, "chat", 99)?.id).toBe("resp_1");
+	expect(callFrom({ ...answered, timestamp: undefined }, "side", 99)?.at).toBe(99);
+	expect(callFrom({ provider: "x", model: "y", usage: { input: 0, output: 0, cost: { total: 0 } } }, "chat", 1)).toBeUndefined();
+	expect(callFrom({ provider: "x", model: "y" }, "chat", 1)).toBeUndefined();
+});
+
+it("counts a call through the Mac's own login at $0, keeping its API price apart", () => {
+	const viaMac = (provider: string) => provider === "openai";
+	const answered = { provider: "openai", model: "gpt-6.1-sol", timestamp: 5, usage: { input: 10, output: 2, cost: { total: 0.25 } } };
+	expect(callFrom(answered, "chat", 99, viaMac)).toMatchObject({ cost: 0, listCost: 0.25 });
+	// The fallback that answered for it names its own provider, and is billed.
+	expect(callFrom({ ...answered, provider: "anthropic" }, "chat", 99, viaMac)).toMatchObject({ cost: 0.25 });
+	expect(callFrom({ ...answered, provider: "anthropic" }, "chat", 99, viaMac)?.listCost).toBeUndefined();
+});
+
+it("reports subscription calls apart, and divides per day by the days the ledger covers", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		ledger.record(call(0, "openai/gpt-6.1-sol", 0, { listCost: 0.4 }));
+		ledger.record(call(1, "deepseek/cheap", 0.05));
+		const report = ledger.report(30, "Asia/Dhaka", NOW);
+		expect(report.total).toMatchObject({ calls: 2, cost: 0.05, listCost: 0.4 });
+		expect(report.models.map((m) => [m.model, m.cost, m.listCost])).toEqual([
+			["deepseek/cheap", 0.05, 0],
+			["openai/gpt-6.1-sol", 0, 0.4],
+		]);
+		expect(report.daily.at(-1)?.byModel["openai/gpt-6.1-sol"]).toEqual({ cost: 0, tokens: 1100 });
+		// The ledger began today: one day counted out of the thirty shown.
+		expect(report.countedDays).toBe(1);
+		ledger.record(call(24 * 3, "deepseek/cheap", 0.05));
+		expect(ledger.report(30, "Asia/Dhaka", NOW).countedDays).toBe(4);
+		expect(ledger.report(2, "Asia/Dhaka", NOW).countedDays).toBe(2);
+	});
+});
+
+it("neither skips nor repeats a day across a DST change", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		// New York springs forward on 2026-03-08, a 23-hour day. 00:30 on the 9th (EDT) is 04:30 UTC.
+		const now = Date.parse("2026-03-09T04:30:00Z");
+		// 06:00 UTC on the 8th is 01:00 EST: on the short day, and more than 24 h before now.
+		ledger.record({ ...call(0, "a/m", 0.5), at: Date.parse("2026-03-08T06:00:00Z") });
+		// 05:30 UTC on the 7th is 00:30 EST that day, early on the first day of a 3-day view: counted.
+		ledger.record({ ...call(0, "a/m", 0.25), at: Date.parse("2026-03-07T05:30:00Z") });
+		const report = ledger.report(3, "America/New_York", now);
+		expect(report.days).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
+		expect(report.daily.map((d) => d.cost)).toEqual([0.25, 0.5, 0]);
+		// Autumn: 2026-11-01 is 25 hours long.
+		const fall = ledger.report(3, "America/New_York", Date.parse("2026-11-02T23:30:00Z"));
+		expect(fall.days).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
+	});
+});
+
+it("adds the API-price column to a ledger made before it", async () => {
+	await withStorage((storage) => {
+		storage.sql.exec(
+			"CREATE TABLE usage_calls (key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL)",
+		);
+		storage.sql.exec("INSERT INTO usage_calls VALUES ('k', ?, 'chat', 'a/m', 1, 1, 0, 0, 0.5)", NOW);
+		const ledger = new UsageLedger(storage);
+		expect(ledger.record(call(1, "openai/x", 0, { listCost: 0.1 }))).toBe(true);
+		expect(ledger.report(1, "UTC", NOW).total).toMatchObject({ calls: 2, cost: 0.5, listCost: 0.1 });
+	});
+});
+
+it("keeps a call once however often it is recorded", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		expect(ledger.record(call(1, "a/m", 0.5))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.5))).toBe(false);
+		// Same moment, different call.
+		expect(ledger.record(call(1, "a/m", 0.5, { output: 101 }))).toBe(true);
+		expect(ledger.count()).toBe(2);
+		// Identical figures at the same moment, but two responses: both count; the same response twice counts once.
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r1" }))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2" }))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2", at: NOW }))).toBe(false);
+		expect(ledger.count()).toBe(4);
+		// A reload keeps them.
+		expect(new UsageLedger(storage).count()).toBe(4);
+	});
+});
+
+it("reports per model, per day in the user's zone, and per source", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		// 12:00 UTC is 18:00 in Dhaka. 7 hours ago is 11:00 Dhaka the same day; 20 hours ago is the day before there.
+		ledger.record(call(0, "openai/big", 1));
+		ledger.record(call(7, "openai/big", 2));
+		ledger.record(call(20, "deepseek/cheap", 0.05, { source: "side" }));
+		ledger.record(call(30, "deepseek/cheap", 0.05, { source: "memory", input: 2000 }));
+		// Outside a 2-day window in Dhaka.
+		ledger.record(call(24 * 4, "old/model", 9));
+
+		const report = ledger.report(2, "Asia/Dhaka", NOW);
+		expect(report.days).toEqual(["2026-10-16", "2026-10-17"]);
+		expect(report.total).toMatchObject({ calls: 4, cost: 3.1 });
+		expect(report.models.map((m) => [m.model, m.calls, m.input, Math.round(m.cost * 100) / 100])).toEqual([
+			["openai/big", 2, 2000, 3],
+			["deepseek/cheap", 2, 3000, 0.1],
+		]);
+		expect(report.daily.map((d) => [d.day, d.calls, d.byModel])).toEqual([
+			["2026-10-16", 2, { "deepseek/cheap": { cost: 0.1, tokens: 3100 + 100 } }],
+			["2026-10-17", 2, { "openai/big": { cost: 3, tokens: 2200 } }],
+		]);
+		expect(report.sources.map((s) => [s.source, s.calls])).toEqual([["chat", 2], ["memory", 1], ["side", 1]]);
+		expect(report.since).toBe(NOW - 24 * 4 * HOUR);
+
+		// The same calls in UTC land on other days: 30 hours ago is the 16th, 20 hours ago the 16th too.
+		expect(ledger.report(2, "UTC", NOW).daily.map((d) => d.calls)).toEqual([2, 2]);
+		// Quiet days are in the list, with nothing on them.
+		const wide = ledger.report(7, "Asia/Dhaka", NOW);
+		expect(wide.days).toHaveLength(7);
+		expect(wide.daily.find((d) => d.day === "2026-10-13")).toMatchObject({ calls: 1, cost: 9 });
+		expect(wide.daily.find((d) => d.day === "2026-10-14")).toMatchObject({ calls: 0, cost: 0, byModel: {} });
+	});
+});
+
+it("reports an empty ledger", async () => {
+	await withStorage((storage) => {
+		const report = new UsageLedger(storage).report(30, "UTC", NOW);
+		expect(report).toMatchObject({ since: null, models: [], total: { calls: 0, cost: 0, listCost: 0 }, countedDays: 0 });
+		expect(report.days).toHaveLength(30);
+	});
+});

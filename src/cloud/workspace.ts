@@ -6,7 +6,8 @@ import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
  * The cloud machine's workspace kept between starts (tracker rank 20): `~/cloud` (the agent's clones, the npm, Go, and
  * uv caches, tools it installed) is packed into one tarball in R2 when the machine stops for idleness, and unpacked
  * when it next starts, before any tool runs. Without it every start was empty, and each task cloned and installed
- * everything again. Notes are not in it: they sync through their own repo.
+ * everything again. Notes are not in it: they sync through their own repo. Neither are folder projects
+ * (~/cloud/projects): their master copy is in R2 (src/projects/), and each is put back file by file when it is used.
  *
  * Git repositories in /tmp are kept too, in a mirror inside ~/cloud (`MIRROR`) that only these saves write, and are
  * put back in /tmp at the next start: the agent's commands still find them where they were, and nothing is ever copied
@@ -27,6 +28,8 @@ export const DELTA_PREFIX = "workspace/cloud-delta/";
 export const MAX_DELTA_BYTES = 200 * 1024 ** 2;
 /** Where /tmp's git repositories are kept inside ~/cloud, by path: /tmp/a/b → ~/cloud/.tmp-repos/a/b. */
 export const MIRROR = ".tmp-repos";
+/** Folder projects' copies on the machine (~/cloud/projects/<slug>): their master copy is kept in R2 (src/projects/), so they are not stored twice. */
+export const PROJECTS_FOLDER = "projects";
 
 /** pi-term's own files in ~/cloud all start so; none is ever part of what is compared or stored as work. */
 const TARBALL = ".pi-term-workspace.tgz";
@@ -47,10 +50,10 @@ const RESTORE_TIMEOUT_S = 6 * 60;
 
 export type WorkspaceMachine = Pick<RemoteExecutionEnv, "exec" | "fileInfo" | "uploadFile" | "absolutePath">;
 
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** Run from home: what counts as work under ~/cloud (caches, installed tools, node_modules, the mirror and pi-term's files aside). */
-const CLOUD_FILES = `find cloud -mindepth 1 \\( -path cloud/.cache -o -path cloud/.go -o -path cloud/.local -o -path cloud/${MIRROR} -o -name node_modules -o -name '.pi-term-*' \\) -prune -o ! -type d`;
+const CLOUD_FILES = `find cloud -mindepth 1 \\( -path cloud/.cache -o -path cloud/.go -o -path cloud/.local -o -path cloud/${MIRROR} -o -path cloud/${PROJECTS_FOLDER} -o -name node_modules -o -name '.pi-term-*' \\) -prune -o ! -type d`;
 /** Run from /: each git repository in /tmp (up to three folders deep), one per line, as tmp/<path>. */
 const TMP_REPOS = `(cd / && find tmp/ -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | sed 's,/\\.git$,,')`;
 /**
@@ -115,7 +118,8 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 		[
 			`cd ${quote(home)} || exit 2; ${PRELUDE}`,
 			`rm -f cloud/${TARBALL} && touch cloud/${MARKER}.new && files > cloud/${INVENTORY}.new &&`,
-			`tar --exclude=cloud/${TARBALL} --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
+			// Anchored: only ~/cloud/projects, not a clone's own cloud/projects folder (the inventory's `-path` is whole-path too).
+			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
 			// Exit 1 is a file that changed while being read (the tarball itself grows in ~/cloud): the archive is whole.
 			`[ $? -le 1 ]`,
 		].join(" "),

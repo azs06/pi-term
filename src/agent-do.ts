@@ -14,6 +14,7 @@ import {
 	createRegistry,
 	defineExtension,
 	defineTool,
+	type EntryId,
 	Harness,
 	hook,
 	LiveDoc,
@@ -26,6 +27,8 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
+import { usageExtension } from "./usage/extension.ts";
+import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
@@ -89,6 +92,28 @@ import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension } from "./reactions.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
+import { projectsExtension } from "./projects/extension.ts";
+import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
+import { fetchRepoContext } from "./projects/github.ts";
+import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
+import { projectsRoute, receiveProjectFile } from "./projects/routes.ts";
+import {
+	baseAfterSyncDown,
+	batches,
+	CLONE_TIMEOUT_S,
+	cloneScript,
+	doneLines,
+	DOWNLOAD_TIMEOUT_S,
+	downloadScript,
+	parseScan,
+	planSyncDown,
+	planWriteBack,
+	type Scan,
+	SCAN_TIMEOUT_S,
+	scanScript,
+	UPLOAD_TIMEOUT_S,
+	uploadScript,
+} from "./projects/sync.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -168,6 +193,10 @@ const RELAYED_PROVIDERS = [
 	{ providerId: "openai-codex", name: "OpenAI Codex (via your Mac)", models: Object.values(OPENAI_CODEX_MODELS) },
 	{ providerId: "zai", name: "Z.ai (via your Mac)", models: Object.values(ZAI_MODELS) },
 ];
+
+/** Whether a call by this provider ran on the Mac's own login, which pi-term isn't billed for (the Usage view). */
+const RELAYED_IDS: ReadonlySet<string> = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
+const viaMac = (provider: string) => RELAYED_IDS.has(provider);
 
 /** What a runner socket keeps across hibernation. The hello can arrive after requests that already need the link. */
 type RunnerAttachment = {
@@ -523,10 +552,18 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
+	/** What every model call cost and when (src/usage/), for the Usage view. */
+	private readonly usage: UsageLedger;
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
 	private readonly prs: PullRequests;
+	/** The projects the user added (src/projects/); the open one is the main chat's. */
+	private readonly projects: Projects;
+	/** A folder project's sync with the cloud machine in progress: they run one at a time (src/projects/sync.ts). */
+	private projectSyncing: Promise<unknown> | undefined;
+	/** GitHub projects being cloned onto the cloud machine now, by id. */
+	private readonly cloning = new Set<string>();
 	private readonly branches: Branches;
 	private push!: Push;
 	private browserTab: BrowserTab | undefined;
@@ -583,9 +620,11 @@ export class AgentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
+		this.usage = new UsageLedger(ctx.storage);
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
+		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
@@ -715,6 +754,7 @@ export class AgentDO extends DurableObject<Env> {
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac);
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
@@ -722,6 +762,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
+					usageTap,
 					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
 					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 					instructions,
@@ -739,6 +780,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshotExtension(),
+				usageTap,
 				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
 				claudeCodeExtension(() => {
 					const link = this.link(DEFAULT_RUNNER);
@@ -765,6 +807,14 @@ export class AgentDO extends DurableObject<Env> {
 				instructions,
 				skills,
 				machine,
+				// The open project, right after where tools run: its paths refine that text. Main chat only.
+				projectsExtension({
+					projects: () => this.projects,
+					bucket: env.FILES,
+					hasCloud: () => this.cloud !== undefined,
+					sync: () => this.syncOpenFolder(),
+					pushDown: (path) => this.pushDownFile(path),
+				}),
 				...(githubTools === undefined ? [] : [githubTools]),
 				helpersExtension({
 					harness: () => this.harness,
@@ -789,6 +839,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(job.machine === "none" ? [] : [CodingTools]),
 					webTools,
+					usageTap,
 					instructions,
 					...(job.machine === "none" ? [] : [machine]),
 					...(approvals === undefined ? [] : [approvals]),
@@ -827,6 +878,11 @@ export class AgentDO extends DurableObject<Env> {
 			this.root = await this.harness.root(context, { agent: { model } });
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
+			this.memory.onCall = (reply) => {
+				const call = callFrom(reply, "memory", Date.now(), viaMac);
+				if (call !== undefined) this.usage.record(call);
+			};
+			void this.reconcileUsage();
 			// The compactor runs several calls at once: tell the app at most every few seconds.
 			let spendTold: ReturnType<typeof setTimeout> | undefined;
 			this.memory.onSpend = () => {
@@ -884,6 +940,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
+		if (url.pathname.startsWith("/runner/project/")) return this.serveProjectToken(request, url.pathname.slice("/runner/project/".length), url);
 		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
 		if (url.pathname.startsWith("/runner/media/") && request.method === "GET") {
 			if (this.media === undefined) return new Response("notes media is not configured", { status: 404 });
@@ -978,6 +1035,10 @@ export class AgentDO extends DurableObject<Env> {
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
 			}
+			if (request.method === "GET" && url.pathname === "/usage") {
+				const days = Number(url.searchParams.get("days") ?? 30);
+				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
+			}
 			if (request.method === "GET" && url.pathname === "/git") {
 				// The repos in the agent's folders on the machine it would use now; neither machine is started for this. The
 				// agent's PRs go with the repo they belong to; those in a repo not on the machine are projects of their own.
@@ -1028,6 +1089,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
+			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
@@ -1371,7 +1433,7 @@ export class AgentDO extends DurableObject<Env> {
 		const macOnly = job?.machine === "mac";
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
 		// The chat's work is on the cloud machine: stay with it (helpers too). Jobs choose per run.
-		const task = job === undefined ? this.cloudTask() : undefined;
+		const task = job === undefined ? (this.cloudTask() ?? this.projectTask()) : undefined;
 		const useCloud = this.cloud !== undefined && !macOnly && (!macAlive || task !== undefined);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
@@ -1394,11 +1456,21 @@ export class AgentDO extends DurableObject<Env> {
 			await this.startCloud(signal);
 			const up = this.link(CLOUD_RUNNER)?.alive === true;
 			if (!up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, restarted: true } satisfies Pin);
-			if (macAlive && up) {
+			// stay_on_cloud stay=false is refused while a project is open, so the notice doesn't offer it then.
+			const project = this.projects.opened();
+			if (macAlive && project !== undefined) {
+				this.machineNotice(
+					up
+						? `The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`
+						: `The open project "${project.name}" keeps this chat on the cloud machine, which did not start. Tell the user; the user's computer is online, and once the user closes the project in the app, stay_on_cloud with stay=false moves later runs there.`,
+				);
+			} else if (macAlive && up) {
 				this.machineNotice(`The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
 			} else if (macAlive) {
 				this.machineNotice(`This task's work is on the cloud machine, which did not start. Tell the user; the user's computer is online, and stay_on_cloud with stay=false moves later runs there (without that work).`);
 			}
+			// The open project on the machine before the run's first command: a folder is put there now, a repo cloned meanwhile.
+			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
 		}
 		return runnerId;
 	}
@@ -1412,7 +1484,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return pin.runnerId;
 		const job = this.jobs.ofConversation(conversationId);
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (job === undefined && this.cloudTask() !== undefined));
+		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (job === undefined && (this.cloudTask() ?? this.projectTask()) !== undefined));
 		return useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 	}
 
@@ -1450,6 +1522,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** The agent's stay_on_cloud: keep (or stop keeping) the chat's later runs on the cloud machine. */
 	private stayOnCloud(conversationId: ConversationId, stay: boolean): { text: string; isError?: boolean } {
 		if (conversationId !== ROOT_CONVERSATION_ID) return { text: "Only the main chat chooses where its work stays; a helper or job follows it.", isError: true };
+		const project = this.projects.opened();
+		if (!stay && project !== undefined) return { text: `The project "${project.name}" is open, which keeps this chat on the cloud machine; the user closes it in the app.`, isError: true };
 		if (!stay) {
 			this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
 			return { text: "From the next run, tools use the user's computer when it is awake. Work only on the cloud machine (under ~/cloud, unpushed commits) will not be there." };
@@ -1462,7 +1536,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The machine the app's file views read: the cloud machine while the chat's work is there, else the Mac first. */
 	private browsedRunner(): string | undefined {
-		const order = this.cloudTask() !== undefined ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
+		const order = (this.cloudTask() ?? this.projectTask()) !== undefined ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
 		return order.find((id) => this.link(id)?.alive);
 	}
 
@@ -1512,6 +1586,8 @@ export class AgentDO extends DurableObject<Env> {
 				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, put back there) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
 				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.machineNotice(notice);
+			// The open project's folder or clone was on the machine that stopped.
+			await this.projectMachineUp();
 		})().finally(() => (this.restartingCloud = undefined));
 		return this.restartingCloud;
 	}
@@ -1990,6 +2066,361 @@ export class AgentDO extends DurableObject<Env> {
 		await this.restoreCloudWorkspace();
 	}
 
+	/**
+	 * Commands for a project on the cloud machine, run from ~/cloud: the runner refuses a folder outside its grants
+	 * (~/workspace and ~/cloud), and every project path is under ~/cloud.
+	 */
+	private projectShell(home: string): RemoteExecutionEnv {
+		return new RemoteExecutionEnv(CLOUD_RUNNER, `${home}/cloud`, () => this.link(CLOUD_RUNNER));
+	}
+
+	/** The cloud machine's home and credential stamp while it is connected. */
+	private cloudUp(): { home: string; stamp: number } | undefined {
+		const link = this.link(CLOUD_RUNNER);
+		const home = link?.alive ? link.hello?.home : undefined;
+		const stamp = this.tokens.stamp(CLOUD_RUNNER);
+		return home === undefined || stamp === undefined ? undefined : { home, stamp };
+	}
+
+	/**
+	 * An open project keeps the main chat on the cloud machine, as a cloud task does, whether ~/cloud is kept or not: a
+	 * folder comes from R2, and a repo is cloned afresh. Closing it leaves the cloud task `choose` recorded meanwhile.
+	 */
+	private projectTask(): CloudTask | undefined {
+		if (this.cloud === undefined || this.projects.openId() === undefined) return undefined;
+		return { since: Date.now(), usedAt: Date.now() };
+	}
+
+	/** The `/projects` routes (src/projects/routes.ts). */
+	private projectsRoute(request: Request, url: URL): Promise<Response> {
+		return projectsRoute(request, url, {
+			projects: this.projects,
+			bucket: this.env.FILES,
+			github: this.github,
+			machineStamp: () => this.cloudUp()?.stamp,
+			open: (id) => this.openProject(id),
+			close: () => this.closeProject(true),
+			remove: (id) => {
+				if (this.projects.openId() === id) this.closeProject(false);
+				return this.projects.remove(id);
+			},
+		});
+	}
+
+	/**
+	 * Open a project in the main chat, closing the one open before. What it needs (the repo's context, a clone, the
+	 * folder on the machine) starts in the background; the cloud machine is never started for it: the next run's first
+	 * tool call does that, as always.
+	 */
+	private openProject(id: string): Project | undefined {
+		const before = this.projects.openId();
+		if (before !== undefined && before !== id) this.closeProject(true);
+		const project = this.projects.open(id);
+		if (project !== undefined) void this.projectOpened(project).catch((error: unknown) => console.warn(`project ${project.name} not prepared: ${String(error)}`));
+		return project;
+	}
+
+	/** Close the open project; `writeBack`: copy a folder's changes from the cloud machine first (in the background). */
+	private closeProject(writeBack: boolean): void {
+		const project = this.projects.opened();
+		if (writeBack && project?.kind === "folder" && this.cloudUp() !== undefined) {
+			void this.projectWriteBack(project, "close").catch((error: unknown) => console.warn(`project ${project.name} not copied back: ${String(error)}`));
+		}
+		this.projects.close();
+	}
+
+	/** After an open: the repo's context, then the project on the cloud machine if it is running. */
+	private async projectOpened(project: Project): Promise<void> {
+		if (project.kind === "github" && this.github !== undefined) this.projects.setContext(project.id, await fetchRepoContext(this.github, project.repo!));
+		if (this.cloudUp() === undefined) return;
+		if (project.kind === "github") await this.ensureClone(project);
+		else await this.prepareFolder(project);
+	}
+
+	/** The cloud machine came up (or back) for the main chat: the open project on it. A failure is the agent's to hear. */
+	private async projectMachineUp(): Promise<void> {
+		const project = this.projects.opened();
+		if (project === undefined) return;
+		if (project.kind === "github") {
+			void this.ensureClone(project).catch((error: unknown) => console.warn(`${project.repo} not cloned: ${String(error)}`));
+			return;
+		}
+		await this.prepareFolder(project).catch((error: unknown) => {
+			this.machineNotice(`pi-term could not put the project's files in ${projectFolder(project)} (${error instanceof Error ? error.message : String(error)}): read them with project_files, or call project_files with action=sync to try again.`);
+		});
+	}
+
+	/** A main-chat run ended on the cloud machine: copy the open folder's changes back now. */
+	private async projectRunEnded(): Promise<void> {
+		if (this.ctx.storage.kv.get<Pin>(pinKey(ROOT_CONVERSATION_ID))?.runnerId !== CLOUD_RUNNER) return;
+		const project = this.projects.opened();
+		const up = this.cloudUp();
+		if (project?.kind !== "folder" || up === undefined || this.projects.syncBase(project.id)?.stamp !== up.stamp) return;
+		await this.projectWriteBack(project, "run-end");
+	}
+
+	/** project_files action=sync: copy the open folder's changes back, then refresh the machine's copy. */
+	private async syncOpenFolder(): Promise<string> {
+		const project = this.projects.opened();
+		if (project?.kind !== "folder") throw new Error("No folder project is open.");
+		if (this.cloudUp() === undefined) throw new Error("Nothing to sync: the cloud machine isn't running; files written with project_files are already saved.");
+		return this.prepareFolder(project);
+	}
+
+	/** Syncs of folder projects take turns: they share the machine and the bases. */
+	private projectTurn<T>(work: () => Promise<T>): Promise<T> {
+		const previous = this.projectSyncing;
+		const turn = (async () => {
+			await previous?.catch(() => undefined);
+			return work();
+		})();
+		this.projectSyncing = turn;
+		return turn.finally(() => {
+			if (this.projectSyncing === turn) this.projectSyncing = undefined;
+		});
+	}
+
+	/** Run a project script on the cloud machine: its output, or a thrown error. */
+	private async projectExec(home: string, script: string, timeout: number): Promise<{ out: string; exitCode: number }> {
+		let out = "";
+		const ran = await this.projectShell(home).exec(script, { timeout, onOutput: (text) => (out += text) }, context);
+		if (!ran.ok) throw new Error(ran.error.message);
+		return { out, exitCode: ran.value.exitCode };
+	}
+
+	/** A one-time URL for one file of a project sync (`/runner/project/<token>`, under the runners' Access bypass). */
+	private projectUrl(token: string, path: string): string {
+		return `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/project/${token}?path=${encodeURIComponent(path)}&agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
+	}
+
+	/** What R2 holds for a folder now, path → MD5. */
+	private async r2Side(id: string): Promise<Map<string, string>> {
+		this.projects.changed(id);
+		return new Map((await this.projects.files(id)).files.map((file) => [file.path, file.md5]));
+	}
+
+	private async scanFolder(project: Project, home: string): Promise<Scan> {
+		const scanned = await this.projectExec(home, scanScript(project.slug!), SCAN_TIMEOUT_S);
+		if (scanned.exitCode !== 0) throw new Error(`listing ${projectFolder(project)} exited with ${scanned.exitCode}`);
+		return parseScan(scanned.out);
+	}
+
+	/**
+	 * Put a folder project on the cloud machine: copy back what changed there since its base (when the base is this
+	 * machine's), then bring it up to date with R2. Before a run's first command, at an open, and on project_files sync.
+	 */
+	private prepareFolder(project: Project): Promise<string> {
+		return this.projectTurn(async () => {
+			const up = this.cloudUp();
+			if (up === undefined) throw new Error("the cloud machine isn't running");
+			if (this.env.FILES === undefined || this.env.PUBLIC_URL === undefined) throw new Error("file storage is not set up");
+			this.projects.setMachine(project.id, { stamp: up.stamp, state: "syncing" });
+			try {
+				const scan = await this.scanFolder(project, up.home);
+				const base = this.projects.syncBase(project.id);
+				// A base from an earlier machine, or no folder: nothing on this one is the agent's yet.
+				const back = base?.stamp === up.stamp && !scan.absent ? await this.writeBackNow(project, up, scan, base.files) : undefined;
+				const down = await this.syncDownNow(project, up, scan, back?.base ?? {}, back?.held ?? new Set(scan.big));
+				const failed = [...(back?.failed ?? []), ...down.failed];
+				this.skippedNotice(project, scan, failed);
+				this.projects.setMachine(project.id, failed.length === 0 ? { stamp: up.stamp, state: "ready" } : { stamp: up.stamp, state: "failed", error: `${failed.length} file${failed.length === 1 ? "" : "s"} not copied` });
+				return [back?.summary, down.summary].filter(Boolean).join(" ") || `${projectFolder(project)} is up to date.`;
+			} catch (error) {
+				this.projects.setMachine(project.id, { stamp: up.stamp, state: "failed", error: error instanceof Error ? error.message : String(error) });
+				throw error;
+			}
+		});
+	}
+
+	/**
+	 * Copy a folder project's changes on the cloud machine back to R2 (src/projects/sync.ts), when its base is this
+	 * machine's: at a run's end, a close, and before the machine stops.
+	 */
+	private projectWriteBack(project: Project, when: "run-end" | "close" | "stop"): Promise<string | undefined> {
+		return this.projectTurn(async () => {
+			const up = this.cloudUp();
+			const base = this.projects.syncBase(project.id);
+			if (up === undefined || base?.stamp !== up.stamp || this.env.FILES === undefined || this.env.PUBLIC_URL === undefined) return undefined;
+			try {
+				const scan = await this.scanFolder(project, up.home);
+				if (scan.absent) return undefined;
+				const back = await this.writeBackNow(project, up, scan, base.files);
+				this.skippedNotice(project, scan, back.failed);
+				this.projects.setMachine(project.id, back.failed.length === 0 ? { stamp: up.stamp, state: "ready" } : { stamp: up.stamp, state: "failed", error: `${back.failed.length} file${back.failed.length === 1 ? "" : "s"} not copied back` });
+				return back.summary;
+			} catch (error) {
+				console.warn(`${projectFolder(project)} not copied back (${when}): ${String(error)}`);
+				this.projects.setMachine(project.id, { stamp: up.stamp, state: "failed", error: error instanceof Error ? error.message : String(error) });
+				throw error;
+			}
+		});
+	}
+
+	/**
+	 * The write-back itself, in a turn: uploads through a write token per batch, deletes in R2, then the new base. The
+	 * app's uploads and deletes don't wait for it, so each upload's token names what R2 held when it was planned (a
+	 * change since is refused, and the next sync sees a conflict), and each delete checks again first.
+	 */
+	private async writeBackNow(project: Project, up: { home: string; stamp: number }, scan: Scan, base: Readonly<Record<string, string>>) {
+		const bucket = this.env.FILES!;
+		const held = new Set(scan.big);
+		const before = await this.r2Side(project.id);
+		const plan = planWriteBack(base, scan.files, before, held);
+		const next: Record<string, string> = { ...plan.base };
+		const failed: string[] = [];
+		for (const batch of batches(plan.uploads)) {
+			// A conflict's upload goes to its new name, so that is the path the token allows (and finds no file at).
+			const expect = Object.fromEntries(batch.map((upload) => [upload.target, upload.conflict ? null : (before.get(upload.path) ?? null)]));
+			// One token per batch: a whole write-back can take longer than a token lasts.
+			const token = this.projects.mintToken(project.id, "write", Object.keys(expect), expect);
+			try {
+				const ran = await this.projectExec(up.home, uploadScript(project.slug!, batch.map((upload) => ({ path: upload.path, url: this.projectUrl(token, upload.target) }))), UPLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
+				const done = doneLines(ran.out, "put");
+				batch.forEach((upload, n) => {
+					if (done.has(n)) return;
+					// Tried again at the next sync; until then the machine's copy is left as it is.
+					failed.push(upload.target);
+					held.add(upload.path);
+					if (base[upload.path] === undefined) delete next[upload.path];
+					else next[upload.path] = base[upload.path];
+				});
+			} finally {
+				this.projects.dropToken(token);
+			}
+		}
+		let deleted = 0;
+		for (const path of plan.deletes) {
+			const now = await currentMd5(bucket, project.id, path);
+			// The user put a new copy there since the plan: theirs stays, and the sync-down after this brings it.
+			if (now !== null && now !== base[path]) next[path] = base[path];
+			else if (now !== null && (await deleteFile(bucket, project.id, path))) deleted++;
+		}
+		this.projects.changed(project.id);
+		const listing = await this.projects.files(project.id);
+		const r2 = new Map(listing.files.map((file) => [file.path, file.md5]));
+		// What R2 holds now: the file may have changed on the machine between the scan and its upload. Only the machine's
+		// write counts; one the user made just after it is theirs, for the next sync to bring down.
+		const byMachine = new Set(listing.files.filter((file) => file.by === "machine").map((file) => file.path));
+		for (const upload of plan.uploads) if (!upload.conflict && !held.has(upload.path) && byMachine.has(upload.target)) next[upload.target] = r2.get(upload.target)!;
+		this.projects.setSyncBase(project.id, { stamp: up.stamp, files: next });
+		const conflicts = plan.uploads.filter((upload) => upload.conflict && !failed.includes(upload.target));
+		for (const conflict of conflicts) {
+			this.machineNotice(`${conflict.path} changed in the app while you edited it on the cloud machine: the user's version keeps the name; yours is saved as ${conflict.target}. Compare them and tell the user.`);
+			this.clients.broadcastNotice(`${project.name}: ${conflict.path} changed here and on the cloud machine. Yours keeps its name; the agent's is saved as ${conflict.target}.`);
+		}
+		const uploaded = plan.uploads.length - failed.length;
+		const summary = uploaded + deleted === 0 ? "" : `Copied back ${uploaded} file${uploaded === 1 ? "" : "s"}${deleted > 0 ? `, deleted ${deleted}` : ""}${conflicts.length > 0 ? ` (${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}: saved beside the user's version)` : ""}.`;
+		return { base: next, held, failed, r2, summary };
+	}
+
+	/** Bring the machine's copy up to date with R2 (in a turn): downloads through a read token per batch, then the new base. */
+	private async syncDownNow(project: Project, up: { home: string; stamp: number }, scan: Scan, base: Readonly<Record<string, string>>, held: ReadonlySet<string>) {
+		const r2 = await this.r2Side(project.id);
+		const plan = planSyncDown(base, scan.files, r2, held);
+		const got = new Set<string>();
+		const failed = new Set<string>();
+		const removed = new Set<string>();
+		const groups = plan.downloads.length > 0 ? batches(plan.downloads) : plan.deletes.length > 0 ? [[]] : [];
+		for (const [i, batch] of groups.entries()) {
+			const token = batch.length > 0 ? this.projects.mintToken(project.id, "read", batch) : undefined;
+			try {
+				const files = batch.map((path) => ({ path, url: this.projectUrl(token!, path) }));
+				const deletes = i === 0 ? plan.deletes : [];
+				const ran = await this.projectExec(up.home, downloadScript(project.slug!, files, deletes), DOWNLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
+				const done = doneLines(ran.out, "got");
+				batch.forEach((path, n) => (done.has(n) ? got : failed).add(path));
+				const rm = doneLines(ran.out, "rm");
+				deletes.forEach((path, n) => rm.has(n) && removed.add(path));
+			} finally {
+				if (token !== undefined) this.projects.dropToken(token);
+			}
+		}
+		// A deletion the machine didn't confirm keeps its base entry: the file is still the user's deleted one, not the agent's.
+		const unconfirmed = plan.deletes.filter((path) => !removed.has(path));
+		this.projects.setSyncBase(project.id, { stamp: up.stamp, files: baseAfterSyncDown(base, scan.files, r2, got, new Set([...failed, ...unconfirmed]), held) });
+		const summary = got.size + removed.size === 0 ? "" : `Put ${got.size} file${got.size === 1 ? "" : "s"} in ${projectFolder(project)}${removed.size > 0 ? `, removed ${removed.size}` : ""}.`;
+		return { failed: [...failed], summary };
+	}
+
+	/** Files a sync left on the machine (or couldn't copy), told to the agent when the list changes. */
+	private skippedNotice(project: Project, scan: Scan, failed: readonly string[]): void {
+		const parts = [
+			...(scan.big.length > 0 ? [`over 95 MB, so only on the cloud machine: ${scan.big.slice(0, 10).join(", ")}${scan.big.length > 10 ? ", …" : ""}`] : []),
+			...(scan.bad.length > 0 ? [`with names a folder project can't hold: ${scan.bad.slice(0, 10).join(", ")}${scan.bad.length > 10 ? ", …" : ""}`] : []),
+			...(failed.length > 0 ? [`not copied (over the folder's limits, or the copy failed; tried again at the next sync): ${failed.slice(0, 10).join(", ")}${failed.length > 10 ? ", …" : ""}`] : []),
+		];
+		const said = parts.join("; ");
+		const key = SKIPPED_PREFIX + project.id;
+		if (said === (this.ctx.storage.kv.get<string>(key) ?? "")) return;
+		this.ctx.storage.kv.put(key, said);
+		if (said !== "") this.machineNotice(`Files in ${projectFolder(project)} ${said}. Tell the user if they should be kept.`);
+	}
+
+	/** project_files wrote a file: put it on the cloud machine's copy too, when the machine has the folder. */
+	private async pushDownFile(path: string): Promise<void> {
+		const project = this.projects.opened();
+		const up = this.cloudUp();
+		if (project?.kind !== "folder" || up === undefined || this.projects.machine(project.id)?.stamp !== up.stamp) return;
+		await this.projectTurn(async () => {
+			const base = this.projects.syncBase(project.id);
+			if (base?.stamp !== up.stamp) return;
+			const token = this.projects.mintToken(project.id, "read", [path]);
+			try {
+				const ran = await this.projectExec(up.home, downloadScript(project.slug!, [{ path, url: this.projectUrl(token, path) }]), DOWNLOAD_TIMEOUT_S);
+				if (!doneLines(ran.out, "got").has(0)) throw new Error("the download failed");
+			} finally {
+				this.projects.dropToken(token);
+			}
+			const r2 = await this.r2Side(project.id);
+			const files = { ...base.files };
+			if (r2.has(path)) files[path] = r2.get(path)!;
+			this.projects.setSyncBase(project.id, { stamp: up.stamp, files });
+		});
+	}
+
+	/** Clone a GitHub project into ~/cloud/<owner>/<repo> on the cloud machine, unless this machine has it. */
+	private async ensureClone(project: Project): Promise<void> {
+		const up = this.cloudUp();
+		const known = this.projects.machine(project.id);
+		if (up === undefined || this.cloning.has(project.id) || (known?.stamp === up.stamp && known.state === "ready")) return;
+		this.cloning.add(project.id);
+		this.projects.setMachine(project.id, { stamp: up.stamp, state: "syncing" });
+		try {
+			const ran = await this.projectExec(up.home, cloneScript(project.repo!), CLONE_TIMEOUT_S);
+			if (ran.exitCode !== 0) throw new Error(ran.out.trim().split("\n").at(-1)?.slice(0, 300) || `git clone exited with ${ran.exitCode}`);
+			this.projects.setMachine(project.id, { stamp: up.stamp, state: "ready" });
+		} catch (error) {
+			const why = error instanceof Error ? error.message : String(error);
+			this.projects.setMachine(project.id, { stamp: up.stamp, state: "failed", error: why });
+			this.machineNotice(`pi-term could not clone ${project.repo} into ${projectFolder(project)} (${why}): clone it yourself, or tell the user if it says not installed.`);
+		} finally {
+			this.cloning.delete(project.id);
+		}
+	}
+
+	/** A folder project's file for the cloud machine syncing it: `GET|PUT /runner/project/<token>?path=…`, the token its credential. */
+	private async serveProjectToken(request: Request, token: string, url: URL): Promise<Response> {
+		const grant = this.projects.token(token);
+		const bucket = this.env.FILES;
+		if (grant === undefined || bucket === undefined) return new Response("unknown or expired", { status: 404 });
+		const path = projectPath(url.searchParams.get("path"));
+		if (path === undefined) return new Response("not a file path", { status: 400 });
+		if (grant.paths !== undefined && !grant.paths.includes(path)) return new Response("not a file this sync may touch", { status: 403 });
+		if (request.method === "GET" && grant.mode === "read") {
+			const object = await readFile(bucket, grant.projectId, path);
+			if (object === null) return new Response("gone", { status: 404 });
+			return new Response(object.body, { headers: { "content-type": "application/octet-stream", "content-length": String(object.size) } });
+		}
+		if (request.method === "PUT" && grant.mode === "write") {
+			// The user changed the file since the write-back was planned: theirs stays, and curl -f reports this one failed.
+			if (grant.expect !== undefined && Object.hasOwn(grant.expect, path) &&(await currentMd5(bucket, grant.projectId, path)) !== grant.expect[path]) {
+				return new Response("changed in the app since this sync began", { status: 409 });
+			}
+			return receiveProjectFile(request, this.projects, bucket, grant.projectId, path, "machine");
+		}
+		return new Response(`expected ${grant.mode === "read" ? "GET" : "PUT"}`, { status: 405 });
+	}
+
 	/** The user's own address: the one they last signed in to Access with, else EMAIL_OWNER. */
 	private ownerEmail(): string | undefined {
 		return ownerAddress(this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY), this.env.EMAIL_OWNER);
@@ -2021,7 +2452,7 @@ export class AgentDO extends DurableObject<Env> {
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return;
 		const kv = this.ctx.storage.kv;
-		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		const machine = this.cloudShell(home);
 		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
 		const deltas: string[] = [];
 		for (const key of kv.get<string[]>("cloud-deltas") ?? []) if ((await this.env.FILES?.head(key)) !== null) deltas.push(key);
@@ -2075,6 +2506,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
 	}
 
+	/**
+	 * The cloud machine for saving and restoring ~/cloud. Its commands start in ~/cloud, not home: the cloud machine grants
+	 * only ~/workspace and ~/cloud, so the runner refuses to run anything from home (each script cds home itself).
+	 */
+	private cloudShell(home: string): RemoteExecutionEnv {
+		return new RemoteExecutionEnv(CLOUD_RUNNER, `${home}/cloud`, () => this.link(CLOUD_RUNNER));
+	}
+
 	/** Deltas set aside by an earlier restore: each unpacked into ~/cloud/recovered/<n>/, then dropped once it is there. */
 	private async recoverCloudDeltas(machine: RemoteExecutionEnv, home: string): Promise<void> {
 		const kv = this.ctx.storage.kv;
@@ -2098,6 +2537,10 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Before an idle stop (the Box asks): pack ~/cloud into R2 so the next start has it. */
 	async saveCloudWorkspace(): Promise<{ saved: boolean; size?: number; error?: string }> {
+		// A folder project isn't in ~/cloud's save: what changed there since the run's end (a helper's work, a run cut
+		// off, a write-back that failed) goes back to R2 now.
+		const open = this.projects.opened();
+		if (open?.kind === "folder") await this.projectWriteBack(open, "stop").catch(() => undefined);
 		return this.saveCloud("stop");
 	}
 
@@ -2149,7 +2592,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// Its saved copy never came back on this machine: saving now would replace it with what little is here.
 		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
-		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		const machine = this.cloudShell(home);
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
 		if (deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
@@ -2182,7 +2625,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Recorded before the machine moves its marker on: a restart in between leaves a key with no object (dropped at the
 		// next start), never a stored delta nobody knows of.
 		this.ctx.storage.kv.put("cloud-deltas", [...deltas, key]);
-		const result = await saveDelta(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home, key);
+		const result = await saveDelta(this.cloudShell(home), this.shares!, home, key);
 		if (!result.saved) this.ctx.storage.kv.put("cloud-deltas", deltas);
 		if (result.tooBig) this.ctx.storage.kv.put("cloud-deltas-paused", true);
 		else if (!result.unchanged) console.warn(`~/cloud delta not saved: ${result.error}`);
@@ -2367,6 +2810,11 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.kv.put("attachments-pruned", Date.now());
 			void pruneAttachments(this.env.FILES).catch((error) => console.error(`attachments: ${String(error)}`));
 		}
+		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
+		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("projects-swept") ?? 0) > 86_400_000) {
+			this.ctx.storage.kv.put("projects-swept", Date.now());
+			void sweepProjects(this.env.FILES, this.ctx.storage.kv).catch((error) => console.error(`projects: ${String(error)}`));
+		}
 		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
@@ -2423,9 +2871,39 @@ export class AgentDO extends DurableObject<Env> {
 			void this.notifyFrom(events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
+			if (events.some((e) => e.type === "run_end")) void this.reconcileUsage();
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
+	}
+
+	/**
+	 * Calls the live hook never saw, read from the main chat's transcript: those made before the ledger existed, and
+	 * replies stopped mid-stream (pi-durable skips `afterResponse` for them, though the partial can carry paid usage).
+	 * Runs at start and after every run; a cursor remembers the last entry read, and a call already in the ledger is kept
+	 * once. Side conversations and the compactor's calls from before can't be recovered.
+	 */
+	private usageReconcile: Promise<void> = Promise.resolve();
+	private reconcileUsage(): Promise<void> {
+		this.usageReconcile = this.usageReconcile
+			.then(async () => {
+				const from = this.ctx.storage.kv.get<number>("usage-cursor") ?? 0;
+				let last = from;
+				let cursor: Parameters<Conversation["entries"]>[2];
+				do {
+					const page = await this.root.entries(from > 0 ? { minEntryId: from as EntryId } : {}, 200, cursor, context);
+					for (const entry of page.items) {
+						last = Math.max(last, entry.id);
+						if (entry.kind !== "pi.assistant") continue;
+						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0, viaMac);
+						if (call !== undefined && call.at > 0) this.usage.record(call);
+					}
+					cursor = page.next;
+				} while (cursor !== undefined);
+				if (last > from) this.ctx.storage.kv.put("usage-cursor", last);
+			})
+			.catch((error: unknown) => console.warn(`usage reconcile: ${String(error)}`));
+		return this.usageReconcile;
 	}
 
 	/** The last answer's text in the main chat, for the notification when the run ends. */
@@ -2451,6 +2929,7 @@ export class AgentDO extends DurableObject<Env> {
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
 			} else if (event.type === "run_end") {
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
+				void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer;
 				this.lastAnswer = "";
 				// Asked from Telegram: the answer goes back there, whoever else is watching.

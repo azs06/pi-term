@@ -336,8 +336,12 @@ export class Memory {
 	private addSpend(reply: AssistantMessage): void {
 		this.spend += reply.usage?.cost?.total ?? 0;
 		this.store.setMeta("compactor_spend", String(this.spend));
+		this.onCall(reply);
 		this.onSpend();
 	}
+
+	/** Called with each compactor reply that was paid for (the AgentDO files it in the usage ledger). */
+	onCall: (reply: AssistantMessage) => void = () => {};
 
 	/** Called after each compactor call is paid for (the AgentDO tells the app). */
 	onSpend: () => void = () => {};

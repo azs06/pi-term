@@ -119,7 +119,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/usage"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -128,8 +128,8 @@ export default {
 		const agent = (identity?: Identity) => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(forUser(request, identity));
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
-		// file upload carries a one-time token the AgentDO checks.
-		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/")) return agent();
+		// file upload, a saved ~/cloud, and a folder project's file (src/projects/) carry a one-time token the AgentDO checks.
+		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/") || url.pathname.startsWith("/runner/project/")) return agent();
 		// Notes videos (src/notes/media.ts): requests carry the runner's credential, downloads a one-time token.
 		if (url.pathname === "/runner/media" || url.pathname.startsWith("/runner/media/")) return agent();
 
@@ -208,7 +208,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/");
 		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
 
 		const identity = await authorizeClient(request, env);
@@ -218,7 +218,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return agent(identity);
 		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);

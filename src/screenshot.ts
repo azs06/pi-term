@@ -10,6 +10,34 @@ import { Type } from "typebox";
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Which pages the tool opens: http(s), and file:// pages inside the folders a machine lets the agent use (the
+ * workspace, ~/cloud, /tmp). The URL is parsed as the browser will parse it (`\` is a separator and `..`, `%2e%2e`
+ * resolve), and the resolved path is what's checked, so no spelling of a path climbs out of those folders. This keeps
+ * the tool to its purpose; it is not the boundary: a page there can still embed other file:// URLs, and what the
+ * browser can read is decided by the machine's sandbox, as for any command.
+ */
+const SAFE_FILE_PATH = /^(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)/;
+export function isAllowedPageUrl(url: string): boolean {
+	if (/\s/.test(url)) return false;
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol === "http:" || parsed.protocol === "https:") return /^https?:\/\//i.test(url);
+	if (parsed.protocol !== "file:" || parsed.host !== "") return false;
+	let path: string;
+	try {
+		path = decodeURIComponent(parsed.pathname);
+	} catch {
+		return false;
+	}
+	// After resolving, a `..` or a separator still hiding in an escape (%2f, %5c) means the browser could read the path otherwise.
+	return SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
+}
+
 /** Where to find a browser: the cloud image's Chromium, other Linux names, then Chrome on a Mac. */
 const BROWSERS = ["chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
 
@@ -31,10 +59,12 @@ setTimeout(() => fail("timed out after 45 s"), 45_000).unref();
 const flags = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--remote-debugging-port=0", "--user-data-dir=" + dir + "/profile", "about:blank"];
 const portFile = dir + "/profile/DevToolsActivePort";
 rmSync(portFile, { force: true });
-const chrome = spawn(browser, flags, { stdio: "ignore" });
+const chrome = spawn(browser, flags, { stdio: ["ignore", "ignore", "pipe"] });
+let why = "";
+chrome.stderr.on("data", (chunk) => (why = (why + chunk).slice(-400)));
 chrome.on("error", (error) => fail("could not start the browser: " + error.message));
 for (let i = 0; i < 150 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-if (!existsSync(portFile)) fail("the browser did not open its DevTools port");
+if (!existsSync(portFile)) fail("the browser did not open its DevTools port" + (why.trim() ? ": " + why.trim() : ""));
 const [port, path] = readFileSync(portFile, "utf8").trim().split("\\n");
 const socket = new WebSocket("ws://127.0.0.1:" + port + path);
 await new Promise((resolve) => { socket.onopen = resolve; socket.onerror = () => fail("no DevTools connection"); });
@@ -86,18 +116,20 @@ export function screenshotExtension() {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
-			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, or any http(s) page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too.",
+			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local file:///tmp/…, ~/workspace or ~/cloud page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too.",
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
-			if (!/^https?:\/\/[^\s]+$/.test(args.url)) return out("only http(s) URLs", true);
+			if (!isAllowedPageUrl(args.url)) return out("only http(s) URLs, or file:// pages under /tmp, ~/workspace or ~/cloud", true);
+			// A file:// page opens as the path that was checked, not as it was spelled.
+			const url = args.url.startsWith("file:") ? new URL(args.url).href : args.url;
 			const width = args.width ?? 1280;
 			const height = args.height ?? 800;
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
 			let errors = "";
 			try {
-				const ran = await api.env.exec(screenshotCommand(args.url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
+				const ran = await api.env.exec(screenshotCommand(url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
 				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
 				if (ran.value.exitCode !== 0) return out(`Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`, true);
 				const read = await api.env.readBinaryFile(`${dir}/shot.png`, context);
@@ -109,7 +141,40 @@ export function screenshotExtension() {
 			}
 		},
 	});
-	return defineExtension({ name: "screenshot", tools: [screenshot] });
+	const viewImage = defineTool({
+		name: "view_image",
+		description:
+			"Look at an image file on the machine (png, jpg, gif or webp, up to 5 MB), such as a screenshot or chart you saved. `read` refuses images; this shows the picture to you. Only under /tmp, ~/workspace or ~/cloud.",
+		parameters: Type.Object({ path: Type.String({ description: "Absolute path of the image, e.g. /tmp/shot.png" }) }),
+		async execute(args, api, context) {
+			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+			if (api.env === undefined) return out("No machine is available to read the image on.");
+			if (!IMAGE_EXTENSIONS.has(args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase())) return out("only .png, .jpg, .jpeg, .gif or .webp files");
+			if (!isAllowedImagePath(args.path)) return out("only images under /tmp, ~/workspace or ~/cloud (an absolute path, no ..)");
+			const read = await api.env.readBinaryFile(args.path, context);
+			if (!read.ok) return out(`Could not read ${args.path}: ${read.error.message}`);
+			if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${args.path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
+			// The type the bytes say, not the name: a provider refuses an image labelled wrongly, and the refusal would stay in the chat.
+			const mimeType = imageType(read.value);
+			if (mimeType === undefined) return out(`${args.path} is not a png, jpg, gif or webp image.`);
+			return { content: [{ type: "text" as const, text: `${args.path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
+		},
+	});
+	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });
+}
+
+const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+/** Like a file:// page: keeps the tool to its folders, not a boundary (a symlink there can point anywhere). */
+export const isAllowedImagePath = (path: string): boolean => SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
+
+/** An image's type from its first bytes; undefined when they are none of png, jpeg, gif or webp. */
+export function imageType(bytes: Uint8Array): string | undefined {
+	const starts = (offset: number, ...expected: number[]) => expected.every((byte, i) => bytes[offset + i] === byte);
+	if (starts(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+	if (starts(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+	if (starts(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif";
+	if (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+	return undefined;
 }
 
 function base64(bytes: Uint8Array): string {
