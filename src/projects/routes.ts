@@ -1,0 +1,200 @@
+import { contentTypeFor } from "../files/shares.ts";
+import type { GitHubApp } from "../github/app.ts";
+import { repoKey } from "../github/branches.ts";
+import { deleteFile, listTrash, putFile, readFile, restoreFile } from "./files.ts";
+import { fetchRepo, GitHubFailed, listInstallationRepos } from "./github.ts";
+import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView } from "./projects.ts";
+
+/**
+ * The app's `/projects` routes (README "Projects", HTTP API). The AgentDO owns what they need (`deps`): the storage,
+ * GitHub, and what opening and closing a project starts in the background.
+ */
+
+export type ProjectsRouteDeps = {
+	readonly projects: Projects;
+	readonly bucket?: R2Bucket;
+	readonly github?: GitHubApp;
+	/** The cloud machine's credential stamp while it is connected, else undefined. */
+	machineStamp(): number | undefined;
+	/** Open the project in the main chat (closing another): returns at once, its work goes on in the background. */
+	open(id: string): Project | undefined;
+	/** Close the open project, copying a folder's changes back from the cloud machine in the background. */
+	close(): void;
+	/** Remove the project, closing it first (without copying back: its files are kept 30 days). */
+	remove(id: string): boolean;
+};
+
+const fail = (error: string, status = 400) => Response.json({ error }, { status });
+
+async function jsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
+	const body = await request.json().catch(() => undefined);
+	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+}
+
+export async function projectsRoute(request: Request, url: URL, deps: ProjectsRouteDeps): Promise<Response> {
+	const { projects, bucket, github } = deps;
+	const [, , id, part, sub] = url.pathname.split("/");
+	const view = async (project: Project) =>
+		projectView(project, {
+			open: projects.openId() === project.id,
+			machine: projects.machine(project.id),
+			stamp: deps.machineStamp(),
+			...(project.kind === "folder" && bucket !== undefined && { listing: await projects.files(project.id) }),
+		});
+
+	if (id === undefined || id === "") {
+		if (request.method === "GET") {
+			const list = projects.list();
+			return Response.json({
+				projects: await Promise.all(list.map(view)),
+				open: projects.openId() ?? null,
+				github: github !== undefined,
+				folders: bucket !== undefined,
+				limits: { instructions: MAX_PROJECT_INSTRUCTIONS, fileBytes: projectLimits.fileBytes, folderBytes: projectLimits.folderBytes, folderFiles: projectLimits.folderFiles },
+			});
+		}
+		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
+		const body = await jsonBody(request);
+		if (body === undefined) return fail("Send a JSON object.");
+		if (projects.list().length >= MAX_PROJECTS) return fail(`At most ${MAX_PROJECTS} projects: remove one first.`, 409);
+		let project: Project;
+		if (body.kind === "github") {
+			if (github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
+			const repo = repoKey(body.repo);
+			if (repo === undefined) return fail("repo must be owner/name.");
+			const taken = (key: string) => projects.list().some((p) => p.repo !== undefined && repoKey(p.repo) === key);
+			const owner = (key: string) => key.split("/")[0] === "projects";
+			if (owner(repo)) return fail(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
+			if (taken(repo)) return fail(`${body.repo} is already a project.`, 409);
+			let found: { repo: string } | undefined;
+			try {
+				found = await fetchRepo(github, String(body.repo));
+			} catch (error) {
+				return fail(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
+			}
+			if (found === undefined) return fail(`The pi-term App can't reach ${body.repo}: add it at https://github.com/settings/installations`, 404);
+			// GitHub's own spelling, which may differ in case (or a renamed owner's).
+			const key = repoKey(found.repo) ?? repo;
+			if (owner(key)) return fail(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
+			if (key !== repo && taken(key)) return fail(`${found.repo} is already a project.`, 409);
+			project = projects.create({ kind: "github", repo: found.repo, name: found.repo.split("/")[1] });
+		} else if (body.kind === "folder") {
+			if (bucket === undefined) return fail("File storage is not set up on this deployment.", 503);
+			const name = projectName(body.name);
+			if (typeof name !== "string") return fail(name.error);
+			project = projects.create({ kind: "folder", name });
+		} else {
+			return fail('kind must be "github" or "folder".');
+		}
+		if (body.open === true) project = deps.open(project.id) ?? project;
+		return Response.json({ project: await view(project) }, { status: 201 });
+	}
+
+	if (id === "github-repos" && part === undefined) {
+		if (request.method !== "GET") return fail("Use GET here.", 405);
+		if (github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
+		try {
+			const { repos, truncated } = await listInstallationRepos(github);
+			const added = new Set(projects.list().flatMap((p) => (p.repo === undefined ? [] : [repoKey(p.repo)])));
+			return Response.json({ repos: repos.map((repo) => ({ ...repo, added: added.has(repoKey(repo.repo)) })), truncated });
+		} catch (error) {
+			return fail(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
+		}
+	}
+
+	const project = PROJECT_ID.test(id) ? projects.get(id) : undefined;
+	if (project === undefined) return fail("There is no such project.", 404);
+
+	if (part === undefined) {
+		if (request.method === "DELETE") {
+			deps.remove(project.id);
+			return Response.json({ removed: true });
+		}
+		if (request.method !== "PUT") return fail("Use PUT or DELETE here.", 405);
+		const body = await jsonBody(request);
+		if (body === undefined) return fail("Send a JSON object.");
+		const change: { name?: string; instructions?: string } = {};
+		if (body.name !== undefined) {
+			if (project.kind !== "folder") return fail("A GitHub project is named after its repo.");
+			const name = projectName(body.name);
+			if (typeof name !== "string") return fail(name.error);
+			change.name = name;
+		}
+		if (body.instructions !== undefined) {
+			if (typeof body.instructions !== "string") return fail("instructions must be text.");
+			if (body.instructions.length > MAX_PROJECT_INSTRUCTIONS) return fail(`Instructions are at most ${MAX_PROJECT_INSTRUCTIONS.toLocaleString("en-US")} characters.`);
+			change.instructions = body.instructions;
+		}
+		return Response.json({ project: await view(projects.update(project.id, change)!) });
+	}
+
+	if (part === "open" && sub === undefined) {
+		if (request.method !== "POST") return fail("Use POST here.", 405);
+		const opened = deps.open(project.id) ?? project;
+		return Response.json({ open: project.id, project: await view(opened) });
+	}
+	if (part === "close" && sub === undefined) {
+		if (request.method !== "POST") return fail("Use POST here.", 405);
+		if (projects.openId() === project.id) deps.close();
+		return Response.json({ open: null });
+	}
+
+	// A folder's files: the rest needs R2 and a folder.
+	if (part !== "files" && part !== "file" && part !== "trash") return fail("Not found.", 404);
+	if (project.kind !== "folder") return fail("A GitHub project has no files here: its code is in the repo.");
+	if (bucket === undefined) return fail("File storage is not set up on this deployment.", 503);
+
+	if (part === "files" && sub === undefined) {
+		if (request.method !== "GET") return fail("Use GET here.", 405);
+		const listing = await projects.files(project.id);
+		return Response.json({ files: listing.files, bytes: listing.bytes });
+	}
+	if (part === "trash" && sub === undefined) {
+		if (request.method !== "GET") return fail("Use GET here.", 405);
+		return Response.json({ files: await listTrash(bucket, project.id) });
+	}
+	if (part === "trash" && sub === "restore") {
+		if (request.method !== "POST") return fail("Use POST here.", 405);
+		const body = await jsonBody(request);
+		if (body === undefined) return fail("Send a JSON object.");
+		const restored = await restoreFile(bucket, project.id, body.key, await projects.files(project.id));
+		projects.changed(project.id);
+		return "error" in restored ? fail(restored.error, restored.status) : Response.json({ file: restored.file });
+	}
+	if (part !== "file" || sub !== undefined) return fail("Not found.", 404);
+
+	const path = projectPath(url.searchParams.get("path"));
+	if (path === undefined) return fail("That is not a file path in a folder (no leading /, no empty parts, \"..\", names starting with \".\", or node_modules and __pycache__ folders).");
+	if (request.method === "GET") {
+		const object = await readFile(bucket, project.id, path);
+		if (object === null) return fail(`There is no ${path} in ${project.name}.`, 404);
+		return new Response(object.body, {
+			headers: {
+				"content-type": contentTypeFor(path),
+				"content-length": String(object.size),
+				"content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1)!)}`,
+				"x-content-type-options": "nosniff",
+			},
+		});
+	}
+	if (request.method === "PUT") return receiveProjectFile(request, projects, bucket, project.id, path, "user");
+	if (request.method === "DELETE") {
+		const deleted = await deleteFile(bucket, project.id, path);
+		projects.changed(project.id);
+		return deleted ? Response.json({ deleted: true }) : fail(`There is no ${path} in ${project.name}.`, 404);
+	}
+	return fail("Use GET, PUT or DELETE here.", 405);
+}
+
+/** A file's body from the app or the cloud machine, streamed into R2 (as attachments are, src/attachments.ts). */
+export async function receiveProjectFile(request: Request, projects: Projects, bucket: R2Bucket, id: string, path: string, by: "user" | "machine"): Promise<Response> {
+	const header = request.headers.get("content-length");
+	const length = Number(header);
+	if (header === null || !Number.isSafeInteger(length) || length < 0) return fail("The upload needs its length (content-length).", 411);
+	if (length > projectLimits.fileBytes) return fail(`A file is at most ${Math.floor(projectLimits.fileBytes / 1024 / 1024)} MB.`, 413);
+	const stream = request.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+	const written = await putFile(bucket, id, path, { stream, length }, by, await projects.files(id));
+	projects.changed(id);
+	if ("error" in written) return fail(written.error, written.status);
+	return Response.json(by === "machine" ? { md5: written.file.md5 } : { file: written.file });
+}
