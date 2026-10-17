@@ -19,6 +19,8 @@ export type ClientToServer =
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string }
 	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
 	| { readonly type: "status" }
+	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
+	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string };
 
 export type RunnerStatus = {
@@ -56,7 +58,9 @@ export type ServerToClient =
 	/** Outward actions waiting for the user's approval (src/approvals/), sent on attach and whenever the list changes. */
 	| { readonly type: "approvals"; readonly pending: readonly unknown[] }
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
-	| { readonly type: "memory_spend"; readonly usd: number };
+	| { readonly type: "memory_spend"; readonly usd: number }
+	/** The live ticker cards (src/ticker/), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
+	| { readonly type: "tickers"; readonly tickers: readonly unknown[]; readonly now: number };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -136,6 +140,17 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "memory_spend", usd });
 	}
 
+	/** Set by the AgentDO: the live ticker cards, for a client that attaches. */
+	tickers: () => readonly unknown[] = () => [];
+
+	/** Set by the AgentDO: stops a ticker from the app. */
+	stopTicker: (id: string) => Promise<unknown> = async () => undefined;
+
+	broadcastTickers(): void {
+		const tickers = this.tickers();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "tickers", tickers, now: Date.now() });
+	}
+
 	broadcastNotice(message: string): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "notice", message });
 	}
@@ -170,6 +185,10 @@ export class ClientHub {
 			}
 			if (message.type === "react") {
 				await userReaction(conversation, message.entry, message.emoji, message.on, message.key, context);
+				return send(socket, { type: "ack", requestId });
+			}
+			if (message.type === "ticker_stop") {
+				await this.stopTicker(String(message.id));
 				return send(socket, { type: "ack", requestId });
 			}
 			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners(), choices: this.choices() });
@@ -217,6 +236,7 @@ export class ClientHub {
 			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 			send(socket, { type: "approvals", pending: this.pendingApprovals() });
 			send(socket, { type: "memory_spend", usd: this.memorySpend() });
+			send(socket, { type: "tickers", tickers: this.tickers(), now: Date.now() });
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");

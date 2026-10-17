@@ -123,6 +123,8 @@ export function reduce(state, message) {
 		next.choices = message.choices ?? state.choices;
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
+		next.tickers = state.tickers ?? [];
+		next.tickerSkew = state.tickerSkew ?? 0;
 		next.memorySpend = state.memorySpend ?? 0;
 		next.pendingReactions = state.pendingReactions ?? [];
 		Object.assign(state, next);
@@ -140,6 +142,12 @@ export function reduce(state, message) {
 	}
 	if (message.type === "approvals") {
 		state.approvals = message.pending ?? [];
+		return state;
+	}
+	// Live ticker cards (src/ticker/); the skew turns the server's times into this device's clock.
+	if (message.type === "tickers") {
+		state.tickers = message.tickers ?? [];
+		state.tickerSkew = typeof message.now === "number" ? Date.now() - message.now : 0;
 		return state;
 	}
 	if (message.type === "error") {
@@ -284,6 +292,7 @@ export function transcript(state) {
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
+		else if (entry.kind === "pt.ticker") items.push({ kind: "ticker", id: entry.id, title: entry.data?.title ?? "Ticker", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.reminder") items.push({ kind: "job", id: entry.id, title: "Reminder", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")

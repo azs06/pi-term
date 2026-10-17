@@ -4,6 +4,7 @@ import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
 import { REACTION_KIND, REACTIONS, type ReactionData } from "../reactions.ts";
 import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
+import { TICKER_KIND, type TickerEntryData } from "../ticker/tickers.ts";
 import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 
 /**
@@ -44,6 +45,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	if (entry.kind === REMINDER_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<ReminderData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(reminder the user asked for, delivered on its own) ${text.trim()}` }] : [];
+	}
+	if (entry.kind === TICKER_KIND) {
+		const { text } = (entry.data ?? {}) as Partial<TickerEntryData>;
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(live ticker, posted on its own; scores and names come from its web source) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === CAPTURE_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<CaptureData>;

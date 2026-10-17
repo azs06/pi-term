@@ -92,6 +92,9 @@ import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension } from "./reactions.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
+import { tickerExtension } from "./ticker/extension.ts";
+import { runExtract } from "./ticker/isolate.ts";
+import { Tickers } from "./ticker/tickers.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
@@ -457,6 +460,8 @@ export type AgentDeps = {
 	pushFetch?: typeof fetch;
 	/** How the agent's email is sent (default: the EMAIL binding); tests supply a fake. */
 	email?: EmailSender;
+	/** How live tickers' scripts reach their sources (src/ticker/isolate.ts); tests supply a fake web. */
+	tickerFetch?: typeof fetch;
 	/** The image models generate_image tries, in order (default: imageMakers(env)); tests supply fakes. */
 	images?: readonly ImageMaker[];
 };
@@ -570,6 +575,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** The user's Telegram bot; undefined until its secrets are set. */
 	private telegram: Telegram | undefined;
 	private reminders!: Reminders;
+	/** Live ticker cards above the chat, polled from the alarm (src/ticker/). */
+	private tickers!: Tickers;
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
@@ -644,7 +651,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, images = imageMakers(env) } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env) } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -823,6 +830,8 @@ export class AgentDO extends DurableObject<Env> {
 				}),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
+				// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
+				...(env.LOADER === undefined ? [] : [tickerExtension(() => this.tickers, timeZone)]),
 			];
 			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
@@ -906,6 +915,18 @@ export class AgentDO extends DurableObject<Env> {
 				onProposals: () => this.clients.broadcastApprovals(this.pendingWithProposals()),
 			});
 			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
+			const loader = env.LOADER;
+			this.tickers = new Tickers({
+				kv: ctx.storage.kv,
+				root: () => this.root,
+				extract: async ({ extract, hosts }) =>
+					loader === undefined ? { ok: false, error: "Dynamic Workers (the LOADER binding) are not set up", logs: [] } : runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init))),
+				alarmBy: (at) => this.alarmBy(at),
+				changed: () => this.clients.broadcastTickers(),
+				notify: (message) => this.notify(message),
+			});
+			this.clients.tickers = () => this.tickers.cards();
+			this.clients.stopTicker = (id) => this.tickers.stop(id, true);
 			this.captures = new Captures({
 				kv: ctx.storage.kv,
 				root: () => this.root,
@@ -2818,6 +2839,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
+		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2847,9 +2869,9 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** When the next scheduled job or reminder is due. */
+	/** When the next scheduled job, reminder or ticker poll is due. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
