@@ -831,7 +831,7 @@ export class AgentDO extends DurableObject<Env> {
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
 				remindersExtension(() => this.reminders, timeZone),
 				// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
-				...(env.LOADER === undefined ? [] : [tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL))]),
+				...(env.LOADER === undefined ? [] : [tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS))]),
 			];
 			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
@@ -922,7 +922,7 @@ export class AgentDO extends DurableObject<Env> {
 				extract: async ({ id, extract, hosts }) =>
 					loader === undefined
 						? { ok: false, error: "Dynamic Workers (the LOADER binding) are not set up", logs: [] }
-						: runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init)), { tickerId: id, own: ownHosts(env.PUBLIC_URL) }),
+						: runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init)), { tickerId: id, own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS) }),
 				alarmBy: (at) => this.alarmBy(at),
 				changed: () => this.clients.broadcastTickers(),
 				notify: (message) => this.notify(message),
