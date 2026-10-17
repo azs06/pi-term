@@ -157,7 +157,7 @@ Other files (a PDF, a spreadsheet, a zip; up to 95 MB; kept 30 days) go through 
 
 Two tools run in the Worker itself, so they work whether the Mac is awake or not, and never touch your files:
 
-- `web_search`: Cloudflare's [Web Search API](https://developers.cloudflare.com/web-search/) through AI Gateway (gateway `AI_GATEWAY`, default `default`; billed to AI Gateway credits). With a `BRAVE_API_KEY` secret it uses Brave Search instead.
+- `web_search`: Cloudflare's [Web Search API](https://developers.cloudflare.com/web-search/) through AI Gateway (gateway `AI_GATEWAY`, default `default`; billed to AI Gateway credits). With a `BRAVE_API_KEY` secret it uses Brave Search instead. When that search fails and `DEEPSEEK_API_KEY` is set, it falls back to DeepSeek's [Search API](https://api-docs.deepseek.com/guides/search/) ($0.75 per 1,000 searches that return results, 5 a second; queries over 128 characters are cut at a word); with no other search configured, DeepSeek is the search.
 - `web_fetch`: renders a page to Markdown with Browser Run, trying [Kitesurf](https://blog.cloudflare.com/kitesurf/) first and Chromium when Kitesurf can't (bot challenges, heavy pages); without a browser it falls back to a plain fetch. Long pages come in 40,000-character parts.
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
