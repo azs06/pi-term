@@ -35,6 +35,12 @@ describe("policy", () => {
 		expect(denial(p, "/etc/hosts", "read", "cfg")).toContain("outside the folders granted");
 	});
 
+	it("on the cloud machine, refuses home itself but allows ~/cloud (where the AgentDO's save and restore start)", () => {
+		const p = policy({ folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/cloud", access: "read-write" }], shell: "container" });
+		expect(denial(p, homedir(), "read", "cfg")).toContain("outside the folders this cloud machine has");
+		expect(denial(p, join(homedir(), "cloud"), "read", "cfg")).toBeUndefined();
+	});
+
 	it("keeps credentials protected even inside a grant as broad as the home folder", () => {
 		const p = policy({ folders: [{ path: "~", access: "read-write" }] });
 		expect(denial(p, join(homedir(), ".ssh/id_ed25519"), "read", "cfg")).toContain("protected");

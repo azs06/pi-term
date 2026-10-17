@@ -2021,7 +2021,7 @@ export class AgentDO extends DurableObject<Env> {
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return;
 		const kv = this.ctx.storage.kv;
-		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		const machine = this.cloudShell(home);
 		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
 		const deltas: string[] = [];
 		for (const key of kv.get<string[]>("cloud-deltas") ?? []) if ((await this.env.FILES?.head(key)) !== null) deltas.push(key);
@@ -2073,6 +2073,14 @@ export class AgentDO extends DurableObject<Env> {
 				: `The cloud machine started again with ~/cloud as saved at ${when}${since}. Nothing else from before is there (not /tmp, except its git repositories): check your clones (git status) before carrying on.`,
 		);
 		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
+	}
+
+	/**
+	 * The cloud machine for saving and restoring ~/cloud. Its commands start in ~/cloud, not home: the cloud machine grants
+	 * only ~/workspace and ~/cloud, so the runner refuses to run anything from home (each script cds home itself).
+	 */
+	private cloudShell(home: string): RemoteExecutionEnv {
+		return new RemoteExecutionEnv(CLOUD_RUNNER, `${home}/cloud`, () => this.link(CLOUD_RUNNER));
 	}
 
 	/** Deltas set aside by an earlier restore: each unpacked into ~/cloud/recovered/<n>/, then dropped once it is there. */
@@ -2149,7 +2157,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// Its saved copy never came back on this machine: saving now would replace it with what little is here.
 		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
-		const machine = new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER));
+		const machine = this.cloudShell(home);
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
 		if (deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
@@ -2182,7 +2190,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Recorded before the machine moves its marker on: a restart in between leaves a key with no object (dropped at the
 		// next start), never a stored delta nobody knows of.
 		this.ctx.storage.kv.put("cloud-deltas", [...deltas, key]);
-		const result = await saveDelta(new RemoteExecutionEnv(CLOUD_RUNNER, home, () => this.link(CLOUD_RUNNER)), this.shares!, home, key);
+		const result = await saveDelta(this.cloudShell(home), this.shares!, home, key);
 		if (!result.saved) this.ctx.storage.kv.put("cloud-deltas", deltas);
 		if (result.tooBig) this.ctx.storage.kv.put("cloud-deltas-paused", true);
 		else if (!result.unchanged) console.warn(`~/cloud delta not saved: ${result.error}`);
