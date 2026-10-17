@@ -842,7 +842,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
-				const call = callFrom(reply, "memory", Date.now());
+				const call = callFrom(reply, "memory", Date.now(), viaMac);
 				if (call !== undefined) this.usage.record(call);
 			};
 			void this.reconcileUsage();
