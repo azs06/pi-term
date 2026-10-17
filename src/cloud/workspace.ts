@@ -118,7 +118,8 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 		[
 			`cd ${quote(home)} || exit 2; ${PRELUDE}`,
 			`rm -f cloud/${TARBALL} && touch cloud/${MARKER}.new && files > cloud/${INVENTORY}.new &&`,
-			`tar --exclude=cloud/${TARBALL} --exclude=cloud/${PROJECTS_FOLDER} --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
+			// Anchored: only ~/cloud/projects, not a clone's own cloud/projects folder (the inventory's `-path` is whole-path too).
+			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
 			// Exit 1 is a file that changed while being read (the tarball itself grows in ~/cloud): the archive is whole.
 			`[ $? -le 1 ]`,
 		].join(" "),

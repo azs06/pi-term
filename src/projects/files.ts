@@ -70,6 +70,12 @@ export function readFile(bucket: R2Bucket, id: string, path: string, options?: R
 	return bucket.get(fileKey(id, path), options) as Promise<R2ObjectBody | null>;
 }
 
+/** The MD5 R2 holds at `path` now, or null when there is no file there. */
+export async function currentMd5(bucket: R2Bucket, id: string, path: string): Promise<string | null> {
+	const object = await bucket.head(fileKey(id, path));
+	return object === null ? null : md5Of(object);
+}
+
 const metadata = (path: string, by: Writer) => ({ httpMetadata: { contentType: contentTypeFor(path) }, customMetadata: { path, by, updatedAt: new Date().toISOString() } });
 
 /**

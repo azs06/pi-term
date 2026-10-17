@@ -106,8 +106,10 @@ describe("projects: storage and the app's API", () => {
 		const listed = (await (await api(stub, "/projects")).json()) as { projects: View[]; open: string | null };
 		expect(listed).toMatchObject({ projects: [], open: null });
 		const tombstone = await run(stub, (_instance, state) => state.storage.kv.get<{ name: string }>(`project-removed:${project.id}`));
-		expect(tombstone).toMatchObject({ name: "Scans" });
+		expect(tombstone).toMatchObject({ name: "Scans", slug: "scans" });
 		expect((await api(stub, `/projects/${project.id}`, { method: "DELETE" })).status).toBe(404);
+		// A running machine may still have ~/cloud/projects/scans: a new folder of the same name doesn't inherit it.
+		expect((await addFolder(stub, "Scans")).path).toBe("~/cloud/projects/scans-2");
 	});
 
 	it("adds a GitHub repo the App reaches, by GitHub's spelling, once", async () => {
@@ -357,7 +359,7 @@ async function cloudRunner(stub: DurableObjectStub, token: string, answer: (scri
 		};
 		// Project scripts first: their names hold ".pi-term-" too.
 		if (/^(cd 'projects\/|mkdir -p 'projects\/|\[ -d ')/.test(command)) {
-			const kind = command.includes("find . -mindepth 1") ? "scan" : command.includes("curl -fsS -T") ? "upload" : command.startsWith("mkdir -p 'projects/") ? "download" : "clone";
+			const kind = command.includes("find . -mindepth 1") ? "scan" : command.includes("curl -fsS -g -T") ? "upload" : command.startsWith("mkdir -p 'projects/") ? "download" : "clone";
 			all.push({ kind, frame });
 			return reply(0, await answer(command, frame.cwd));
 		}
@@ -398,7 +400,7 @@ describe("projects: a folder on the cloud machine", () => {
 				// The first scan: no folder yet. At the run's end: the user's file as given, and one the run made.
 				return scans++ === 0 ? "absent\n" : `${userMd5} 13 a.txt\n${madeMd5} 19 out/report.txt\n`;
 			}
-			if (script.includes("curl -fsS -T")) {
+			if (script.includes("curl -fsS -g -T")) {
 				// The machine sends each file to its one-time URL (here, the test does, through the DO).
 				const urls = [...script.matchAll(/'(https:\/\/[^']+\/runner\/project\/[^']+)'/g)].map((match) => match[1]);
 				uploads = await Promise.all(urls.map((url) => stub.fetch(url, { method: "PUT", body: "made on the machine" })));
@@ -437,5 +439,23 @@ describe("projects: a folder on the cloud machine", () => {
 		expect(await (await stub.fetch(`https://agent/runner/project/${token}?path=a.txt`)).text()).toBe("a");
 		expect((await stub.fetch(`https://agent/runner/project/${token}?path=b.txt`)).status).toBe(403);
 		expect((await stub.fetch(`https://agent/runner/project/${token}?path=a.txt`, { method: "PUT", body: "x" })).status).toBe(405); // a read token
+	});
+
+	it("refuses a write-back over a file the user changed since the sync was planned", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("projects-expect"));
+		const project = await addFolder(stub, "Taxes");
+		await upload(stub, project.id, "a.txt", "planned");
+		const token = "w".repeat(43);
+		const expected = { "a.txt": await md5("planned"), "new.txt": null };
+		await run(stub, (_instance, state) => state.storage.kv.put(`project-token:${token}`, { projectId: project.id, mode: "write", paths: ["a.txt", "new.txt"], expect: expected, expires: Date.now() + 60_000 }));
+		await upload(stub, project.id, "a.txt", "the user's newer copy");
+		await upload(stub, project.id, "new.txt", "the user's too");
+		expect((await stub.fetch(`https://agent/runner/project/${token}?path=a.txt`, { method: "PUT", body: "machine" })).status).toBe(409);
+		expect((await stub.fetch(`https://agent/runner/project/${token}?path=new.txt`, { method: "PUT", body: "machine" })).status).toBe(409);
+		expect(await (await api(stub, `/projects/${project.id}/file?path=a.txt`)).text()).toBe("the user's newer copy");
+		await api(stub, `/projects/${project.id}/file?path=new.txt`, { method: "DELETE" });
+		await upload(stub, project.id, "a.txt", "planned");
+		expect((await stub.fetch(`https://agent/runner/project/${token}?path=a.txt`, { method: "PUT", body: "machine" })).status).toBe(200);
+		expect((await stub.fetch(`https://agent/runner/project/${token}?path=new.txt`, { method: "PUT", body: "machine" })).status).toBe(200);
 	});
 });

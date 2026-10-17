@@ -14,11 +14,12 @@ describe("project paths and folder names", () => {
 		expect(projectPath("é/ü.txt")).toBe("é/ü.txt");
 	});
 
-	it("refuses what would escape the folder, a dotfile, or a name the machine would mangle", () => {
-		for (const bad of ["", "/a", "a/", "a//b", ".", "..", "../x", "a/../b", ".env", "a/.git/config", "a\\b", "a\nb", "a\u0000b", "1/2/3/4/5/6/7/8/9", "x".repeat(201), 42, undefined]) {
+	it("refuses what would escape the folder, a dotfile, or a name the machine would mangle or leave out", () => {
+		for (const bad of ["", "/a", "a/", "a//b", ".", "..", "../x", "a/../b", ".env", "a/.git/config", "a\\b", "a\nb", "a\u0000b", "1/2/3/4/5/6/7/8/9", "x".repeat(201), 42, undefined, "node_modules", "web/node_modules/patch.js", "__pycache__/m.pyc", "x.pi-term-part", "d.pi-term-part/a"]) {
 			expect(projectPath(bad), JSON.stringify(bad)).toBeUndefined();
 		}
 		expect(projectPath("1/2/3/4/5/6/7/8")).toBe("1/2/3/4/5/6/7/8");
+		expect(projectPath("my_node_modules/a.pi-term-part.txt")).toBe("my_node_modules/a.pi-term-part.txt");
 		expect(projectPath(`${"é".repeat(200)}/${"é".repeat(100)}`)).toBeUndefined(); // over 512 bytes
 	});
 
@@ -49,11 +50,11 @@ describe("folder sync with the cloud machine", () => {
 		expect(scanScript("taxes")).toMatch(/^cd 'projects\/taxes' 2>\/dev\/null \|\| \{ echo absent; exit 0; \};/);
 		expect(scanScript("taxes")).toContain("-name node_modules -o -name __pycache__");
 		const up = uploadScript("taxes", [{ path: "it's.txt", url: "https://pi/runner/project/t?path=x" }]);
-		expect(up).toContain(`curl -fsS -T './it'\\''s.txt' 'https://pi/runner/project/t?path=x' -o /dev/null && printf 'put %s\\n' 0 || printf 'failed %s\\n' 0;`);
+		expect(up).toContain(`curl -fsS -g -T './it'\\''s.txt' 'https://pi/runner/project/t?path=x' -o /dev/null && printf 'put %s\\n' 0 || printf 'failed %s\\n' 0;`);
 		const down = downloadScript("taxes", [{ path: "a/b.txt", url: "U" }], ["old.txt"]);
 		expect(down).toMatch(/^mkdir -p 'projects\/taxes' && cd 'projects\/taxes' \|\| exit 2;/);
-		expect(down).toContain("mkdir -p './a' && curl -fsS 'U' -o './a/b.txt.pi-term-part' && mv -f './a/b.txt.pi-term-part' './a/b.txt'");
-		expect(down).toContain("rm -f -- './old.txt';");
+		expect(down).toContain("mkdir -p './a' && curl -fsS -g 'U' -o './a/b.txt.pi-term-part' && mv -f './a/b.txt.pi-term-part' './a/b.txt'");
+		expect(down).toContain("rm -f -- './old.txt' && printf 'rm %s\\n' 0;");
 		expect(cloneScript("me/app")).toMatch(/^\[ -d 'me\/app\/\.git' \]/);
 		expect(cloneScript("me/app")).toContain("git clone --quiet 'https://github.com/me/app.git' \"$tmp\"");
 	});

@@ -153,7 +153,8 @@ export function planSyncDown(base: Base, machine: Side, r2: Side, held: Readonly
 
 /**
  * The base once a sync-down ran: R2's MD5 for each file the machine now has as R2 does, the old entry for a path held
- * or that failed, and nothing for a file deleted on the machine (or never given to it).
+ * or that failed (a download, or a deletion the machine didn't confirm), and nothing for a file deleted on the machine
+ * (or never given to it).
  */
 export function baseAfterSyncDown(base: Base, machine: Side, r2: Side, got: ReadonlySet<string>, failed: ReadonlySet<string>, held: ReadonlySet<string> = new Set()): Record<string, string> {
 	const next: Record<string, string> = {};
@@ -173,17 +174,21 @@ export function batches<T>(items: readonly T[], size = SYNC_BATCH): T[][] {
 	return out;
 }
 
-/** Upload each file to its URL; prints `put <n>` or `failed <n>` per file, numbered as given. */
+/**
+ * Upload each file to its URL; prints `put <n>` or `failed <n>` per file, numbered as given. `-g`: curl would otherwise
+ * read [ ] { } in the file's name as a glob.
+ */
 export function uploadScript(slug: string, files: readonly { path: string; url: string }[]): string {
 	return [
 		`cd ${quote(folder(slug))} || exit 2;`,
-		...files.map(({ path, url }, n) => `curl -fsS -T ${quote(`./${path}`)} ${quote(url)} -o /dev/null && printf 'put %s\\n' ${n} || printf 'failed %s\\n' ${n};`),
+		...files.map(({ path, url }, n) => `curl -fsS -g -T ${quote(`./${path}`)} ${quote(url)} -o /dev/null && printf 'put %s\\n' ${n} || printf 'failed %s\\n' ${n};`),
 	].join("\n");
 }
 
 /**
  * Download each file from its URL into place (through a `.pi-term-part` file, so a cut-off download never leaves half a
- * file), then delete `deletes`; prints `got <n>` or `failed <n>` per download, numbered as given.
+ * file), then delete `deletes`; prints `got <n>` or `failed <n>` per download, and `rm <n>` per file deleted (or not
+ * there), numbered as given.
  */
 export function downloadScript(slug: string, files: readonly { path: string; url: string }[], deletes: readonly string[] = []): string {
 	return [
@@ -191,14 +196,14 @@ export function downloadScript(slug: string, files: readonly { path: string; url
 		...files.map(({ path, url }, n) => {
 			const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
 			const part = quote(`./${path}.pi-term-part`);
-			return `mkdir -p ${quote(`./${dir}`)} && curl -fsS ${quote(url)} -o ${part} && mv -f ${part} ${quote(`./${path}`)} && printf 'got %s\\n' ${n} || printf 'failed %s\\n' ${n};`;
+			return `mkdir -p ${quote(`./${dir}`)} && curl -fsS -g ${quote(url)} -o ${part} && mv -f ${part} ${quote(`./${path}`)} && printf 'got %s\\n' ${n} || printf 'failed %s\\n' ${n};`;
 		}),
-		...deletes.map((path) => `rm -f -- ${quote(`./${path}`)};`),
+		...deletes.map((path, n) => `rm -f -- ${quote(`./${path}`)} && printf 'rm %s\\n' ${n};`),
 	].join("\n");
 }
 
-/** The numbers a script reported done (`put` or `got`). */
-export function doneLines(text: string, verb: "put" | "got"): Set<number> {
+/** The numbers a script reported done (`put`, `got`, or `rm`). */
+export function doneLines(text: string, verb: "put" | "got" | "rm"): Set<number> {
 	return new Set([...text.matchAll(new RegExp(`^${verb} (\\d+)$`, "gm"))].map((match) => Number(match[1])));
 }
 

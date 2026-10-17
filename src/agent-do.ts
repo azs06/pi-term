@@ -90,7 +90,7 @@ import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension } from "./reactions.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 import { projectsExtension } from "./projects/extension.ts";
-import { deleteFile, readFile, sweepProjects } from "./projects/files.ts";
+import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
 import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -1433,7 +1433,15 @@ export class AgentDO extends DurableObject<Env> {
 			await this.startCloud(signal);
 			const up = this.link(CLOUD_RUNNER)?.alive === true;
 			if (!up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, restarted: true } satisfies Pin);
-			if (macAlive && up) {
+			// stay_on_cloud stay=false is refused while a project is open, so the notice doesn't offer it then.
+			const project = this.projects.opened();
+			if (macAlive && project !== undefined) {
+				this.machineNotice(
+					up
+						? `The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`
+						: `The open project "${project.name}" keeps this chat on the cloud machine, which did not start. Tell the user; the user's computer is online, and once the user closes the project in the app, stay_on_cloud with stay=false moves later runs there.`,
+				);
+			} else if (macAlive && up) {
 				this.machineNotice(`The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
 			} else if (macAlive) {
 				this.machineNotice(`This task's work is on the cloud machine, which did not start. Tell the user; the user's computer is online, and stay_on_cloud with stay=false moves later runs there (without that work).`);
@@ -2225,37 +2233,52 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** The write-back itself, in a turn: uploads through one write token, deletes in R2, then the new base. */
+	/**
+	 * The write-back itself, in a turn: uploads through a write token per batch, deletes in R2, then the new base. The
+	 * app's uploads and deletes don't wait for it, so each upload's token names what R2 held when it was planned (a
+	 * change since is refused, and the next sync sees a conflict), and each delete checks again first.
+	 */
 	private async writeBackNow(project: Project, up: { home: string; stamp: number }, scan: Scan, base: Readonly<Record<string, string>>) {
 		const bucket = this.env.FILES!;
 		const held = new Set(scan.big);
-		const plan = planWriteBack(base, scan.files, await this.r2Side(project.id), held);
+		const before = await this.r2Side(project.id);
+		const plan = planWriteBack(base, scan.files, before, held);
 		const next: Record<string, string> = { ...plan.base };
 		const failed: string[] = [];
-		if (plan.uploads.length > 0) {
-			// A conflict's upload goes to its new name, so that is the path the token allows.
-			const token = this.projects.mintToken(project.id, "write", plan.uploads.map((upload) => upload.target));
+		for (const batch of batches(plan.uploads)) {
+			// A conflict's upload goes to its new name, so that is the path the token allows (and finds no file at).
+			const expect = Object.fromEntries(batch.map((upload) => [upload.target, upload.conflict ? null : (before.get(upload.path) ?? null)]));
+			// One token per batch: a whole write-back can take longer than a token lasts.
+			const token = this.projects.mintToken(project.id, "write", Object.keys(expect), expect);
 			try {
-				for (const batch of batches(plan.uploads)) {
-					const ran = await this.projectExec(up.home, uploadScript(project.slug!, batch.map((upload) => ({ path: upload.path, url: this.projectUrl(token, upload.target) }))), UPLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
-					const done = doneLines(ran.out, "put");
-					batch.forEach((upload, n) => {
-						if (done.has(n)) return;
-						// Tried again at the next sync; until then the machine's copy is left as it is.
-						failed.push(upload.target);
-						held.add(upload.path);
-						if (base[upload.path] === undefined) delete next[upload.path];
-						else next[upload.path] = base[upload.path];
-					});
-				}
+				const ran = await this.projectExec(up.home, uploadScript(project.slug!, batch.map((upload) => ({ path: upload.path, url: this.projectUrl(token, upload.target) }))), UPLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
+				const done = doneLines(ran.out, "put");
+				batch.forEach((upload, n) => {
+					if (done.has(n)) return;
+					// Tried again at the next sync; until then the machine's copy is left as it is.
+					failed.push(upload.target);
+					held.add(upload.path);
+					if (base[upload.path] === undefined) delete next[upload.path];
+					else next[upload.path] = base[upload.path];
+				});
 			} finally {
 				this.projects.dropToken(token);
 			}
 		}
-		for (const path of plan.deletes) await deleteFile(bucket, project.id, path);
-		const r2 = await this.r2Side(project.id);
-		// What R2 holds now: the file may have changed on the machine between the scan and its upload.
-		for (const upload of plan.uploads) if (!upload.conflict && !held.has(upload.path) && r2.has(upload.target)) next[upload.target] = r2.get(upload.target)!;
+		let deleted = 0;
+		for (const path of plan.deletes) {
+			const now = await currentMd5(bucket, project.id, path);
+			// The user put a new copy there since the plan: theirs stays, and the sync-down after this brings it.
+			if (now !== null && now !== base[path]) next[path] = base[path];
+			else if (now !== null && (await deleteFile(bucket, project.id, path))) deleted++;
+		}
+		this.projects.changed(project.id);
+		const listing = await this.projects.files(project.id);
+		const r2 = new Map(listing.files.map((file) => [file.path, file.md5]));
+		// What R2 holds now: the file may have changed on the machine between the scan and its upload. Only the machine's
+		// write counts; one the user made just after it is theirs, for the next sync to bring down.
+		const byMachine = new Set(listing.files.filter((file) => file.by === "machine").map((file) => file.path));
+		for (const upload of plan.uploads) if (!upload.conflict && !held.has(upload.path) && byMachine.has(upload.target)) next[upload.target] = r2.get(upload.target)!;
 		this.projects.setSyncBase(project.id, { stamp: up.stamp, files: next });
 		const conflicts = plan.uploads.filter((upload) => upload.conflict && !failed.includes(upload.target));
 		for (const conflict of conflicts) {
@@ -2263,32 +2286,36 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.broadcastNotice(`${project.name}: ${conflict.path} changed here and on the cloud machine. Yours keeps its name; the agent's is saved as ${conflict.target}.`);
 		}
 		const uploaded = plan.uploads.length - failed.length;
-		const summary = uploaded + plan.deletes.length === 0 ? "" : `Copied back ${uploaded} file${uploaded === 1 ? "" : "s"}${plan.deletes.length > 0 ? `, deleted ${plan.deletes.length}` : ""}${conflicts.length > 0 ? ` (${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}: saved beside the user's version)` : ""}.`;
+		const summary = uploaded + deleted === 0 ? "" : `Copied back ${uploaded} file${uploaded === 1 ? "" : "s"}${deleted > 0 ? `, deleted ${deleted}` : ""}${conflicts.length > 0 ? ` (${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}: saved beside the user's version)` : ""}.`;
 		return { base: next, held, failed, r2, summary };
 	}
 
-	/** Bring the machine's copy up to date with R2 (in a turn): downloads through one read token, then the new base. */
+	/** Bring the machine's copy up to date with R2 (in a turn): downloads through a read token per batch, then the new base. */
 	private async syncDownNow(project: Project, up: { home: string; stamp: number }, scan: Scan, base: Readonly<Record<string, string>>, held: ReadonlySet<string>) {
 		const r2 = await this.r2Side(project.id);
 		const plan = planSyncDown(base, scan.files, r2, held);
 		const got = new Set<string>();
 		const failed = new Set<string>();
-		if (plan.downloads.length > 0 || plan.deletes.length > 0) {
-			const token = this.projects.mintToken(project.id, "read", plan.downloads);
+		const removed = new Set<string>();
+		const groups = plan.downloads.length > 0 ? batches(plan.downloads) : plan.deletes.length > 0 ? [[]] : [];
+		for (const [i, batch] of groups.entries()) {
+			const token = batch.length > 0 ? this.projects.mintToken(project.id, "read", batch) : undefined;
 			try {
-				const groups = plan.downloads.length > 0 ? batches(plan.downloads) : [[]];
-				for (const [i, batch] of groups.entries()) {
-					const files = batch.map((path) => ({ path, url: this.projectUrl(token, path) }));
-					const ran = await this.projectExec(up.home, downloadScript(project.slug!, files, i === 0 ? plan.deletes : []), DOWNLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
-					const done = doneLines(ran.out, "got");
-					batch.forEach((path, n) => (done.has(n) ? got : failed).add(path));
-				}
+				const files = batch.map((path) => ({ path, url: this.projectUrl(token!, path) }));
+				const deletes = i === 0 ? plan.deletes : [];
+				const ran = await this.projectExec(up.home, downloadScript(project.slug!, files, deletes), DOWNLOAD_TIMEOUT_S).catch(() => ({ out: "", exitCode: 1 }));
+				const done = doneLines(ran.out, "got");
+				batch.forEach((path, n) => (done.has(n) ? got : failed).add(path));
+				const rm = doneLines(ran.out, "rm");
+				deletes.forEach((path, n) => rm.has(n) && removed.add(path));
 			} finally {
-				this.projects.dropToken(token);
+				if (token !== undefined) this.projects.dropToken(token);
 			}
 		}
-		this.projects.setSyncBase(project.id, { stamp: up.stamp, files: baseAfterSyncDown(base, scan.files, r2, got, failed, held) });
-		const summary = got.size + plan.deletes.length === 0 ? "" : `Put ${got.size} file${got.size === 1 ? "" : "s"} in ${projectFolder(project)}${plan.deletes.length > 0 ? `, removed ${plan.deletes.length}` : ""}.`;
+		// A deletion the machine didn't confirm keeps its base entry: the file is still the user's deleted one, not the agent's.
+		const unconfirmed = plan.deletes.filter((path) => !removed.has(path));
+		this.projects.setSyncBase(project.id, { stamp: up.stamp, files: baseAfterSyncDown(base, scan.files, r2, got, new Set([...failed, ...unconfirmed]), held) });
+		const summary = got.size + removed.size === 0 ? "" : `Put ${got.size} file${got.size === 1 ? "" : "s"} in ${projectFolder(project)}${removed.size > 0 ? `, removed ${removed.size}` : ""}.`;
 		return { failed: [...failed], summary };
 	}
 
@@ -2361,7 +2388,13 @@ export class AgentDO extends DurableObject<Env> {
 			if (object === null) return new Response("gone", { status: 404 });
 			return new Response(object.body, { headers: { "content-type": "application/octet-stream", "content-length": String(object.size) } });
 		}
-		if (request.method === "PUT" && grant.mode === "write") return receiveProjectFile(request, this.projects, bucket, grant.projectId, path, "machine");
+		if (request.method === "PUT" && grant.mode === "write") {
+			// The user changed the file since the write-back was planned: theirs stays, and curl -f reports this one failed.
+			if (grant.expect !== undefined && Object.hasOwn(grant.expect, path) &&(await currentMd5(bucket, grant.projectId, path)) !== grant.expect[path]) {
+				return new Response("changed in the app since this sync began", { status: 409 });
+			}
+			return receiveProjectFile(request, this.projects, bucket, grant.projectId, path, "machine");
+		}
 		return new Response(`expected ${grant.mode === "read" ? "GET" : "PUT"}`, { status: 405 });
 	}
 

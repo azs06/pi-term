@@ -164,7 +164,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 	if (part !== "file" || sub !== undefined) return fail("Not found.", 404);
 
 	const path = projectPath(url.searchParams.get("path"));
-	if (path === undefined) return fail("That is not a file path in a folder (no leading /, no empty parts, \"..\", or names starting with \".\").");
+	if (path === undefined) return fail("That is not a file path in a folder (no leading /, no empty parts, \"..\", names starting with \".\", or node_modules and __pycache__ folders).");
 	if (request.method === "GET") {
 		const object = await readFile(bucket, project.id, path);
 		if (object === null) return fail(`There is no ${path} in ${project.name}.`, 404);

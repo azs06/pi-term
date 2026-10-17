@@ -74,8 +74,11 @@ export const MAX_FOLDER_BYTES = 1024 ** 3;
 export const MAX_FOLDER_FILES = 1_000;
 /** A replaced or deleted file, and a removed project's files, are kept this long. */
 export const TRASH_KEPT_MS = 30 * 24 * 60 * 60_000;
-/** A one-time URL for the cloud machine's copy of a folder (`/runner/project/<token>`) stops working after this long. */
-export const PROJECT_TOKEN_TTL_MS = 10 * 60_000;
+/**
+ * A one-time URL for the cloud machine's copy of a folder (`/runner/project/<token>`) stops working after this long.
+ * Each batch of a sync has a token of its own, so this outlasts the longest batch (sync.ts UPLOAD_TIMEOUT_S, 10 minutes).
+ */
+export const PROJECT_TOKEN_TTL_MS = 15 * 60_000;
 
 /** The folder limits as enforced; tests lower them. */
 export const projectLimits = { fileBytes: MAX_PROJECT_FILE_BYTES, folderBytes: MAX_FOLDER_BYTES, folderFiles: MAX_FOLDER_FILES };
@@ -90,26 +93,43 @@ export const REMOVED_PREFIX = "project-removed:";
 /** Files a sync left out (too big, bad names, over the limits) as last told, so the agent hears again only when it changes. */
 export const SKIPPED_PREFIX = "project-skipped:";
 
-/** A one-time grant for the cloud machine: read the folder's files, or write the named paths. KV `project-token:<token>`. */
-export type ProjectToken = { readonly projectId: string; readonly mode: "read" | "write"; readonly paths?: readonly string[]; readonly expires: number };
+/**
+ * A one-time grant for the cloud machine: read the folder's files, or write the named paths. KV `project-token:<token>`.
+ * `expect` (write only): the MD5 R2 must still hold at each path, null for no file there. A write over anything else
+ * (the user changed the file while the sync ran) is refused, and the next sync takes it for a conflict.
+ */
+export type ProjectToken = {
+	readonly projectId: string;
+	readonly mode: "read" | "write";
+	readonly paths?: readonly string[];
+	readonly expect?: Readonly<Record<string, string | null>>;
+	readonly expires: number;
+};
 
-/** A removed project: its folder's files are deleted TRASH_KEPT_MS after `removedAt` (files.ts `sweepProjects`). */
-export type Removed = { readonly removedAt: number; readonly name: string };
+/**
+ * A removed project: its folder's files are deleted TRASH_KEPT_MS after `removedAt` (files.ts `sweepProjects`). Its
+ * `slug` stays taken until then: a running machine may still have ~/cloud/projects/<slug>, which a new folder must not
+ * inherit.
+ */
+export type Removed = { readonly removedAt: number; readonly name: string; readonly slug?: string };
 
 const SEGMENT = /^(?!\.)[^\u0000-\u001f\u007f\\/]{1,200}$/;
+/** Names the machine's scan leaves out (sync.ts scanScript): R2 holding one would have the next sync delete it. */
+const UNSYNCED = /^(?:node_modules|__pycache__|.*\.pi-term-part)$/;
 const encoder = new TextEncoder();
 
 /**
  * A file's path in a folder project, as the app, the agent, and the machine name it (the R2 key's suffix and the
  * machine path): up to 8 segments, none empty, `.`/`..`, or a dotfile (those stay on the machine), no control
- * characters or backslashes. Undefined when it isn't one.
+ * characters or backslashes, and none the machine's copy leaves out (node_modules, __pycache__, a half-downloaded
+ * `.pi-term-part`). Undefined when it isn't one.
  */
 export function projectPath(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const size = encoder.encode(raw).byteLength;
 	if (size < 1 || size > 512) return undefined;
 	const segments = raw.split("/");
-	if (segments.length > 8 || !segments.every((segment) => SEGMENT.test(segment))) return undefined;
+	if (segments.length > 8 || !segments.every((segment) => SEGMENT.test(segment) && !UNSYNCED.test(segment))) return undefined;
 	return raw;
 }
 
@@ -168,7 +188,8 @@ export class Projects {
 
 	/** Add a project (already checked: the repo, or the folder's name). */
 	create(fields: { kind: "github"; repo: string; name: string } | { kind: "folder"; name: string }): Project {
-		const taken = new Set(this.list().flatMap((p) => (p.slug === undefined ? [] : [p.slug])));
+		const removed = [...this.kv.list<Removed>({ prefix: REMOVED_PREFIX })].map(([, tombstone]) => tombstone);
+		const taken = new Set([...this.list(), ...removed].flatMap((p) => (p.slug === undefined ? [] : [p.slug])));
 		// A removed folder's files wait out their 30 days under its id, never under a new project's.
 		let id = randomId(12);
 		while (this.kv.get(PROJECT_PREFIX + id) !== undefined || this.kv.get(REMOVED_PREFIX + id) !== undefined) id = randomId(12);
@@ -206,7 +227,7 @@ export class Projects {
 		const project = this.get(id);
 		if (project === undefined) return false;
 		if (this.openId() === id) this.kv.delete(OPEN_KEY);
-		if (project.kind === "folder") this.kv.put(REMOVED_PREFIX + id, { removedAt: this.now(), name: project.name } satisfies Removed);
+		if (project.kind === "folder") this.kv.put(REMOVED_PREFIX + id, { removedAt: this.now(), name: project.name, slug: project.slug } satisfies Removed);
 		for (const prefix of [PROJECT_PREFIX, SYNC_PREFIX, MACHINE_PREFIX, SKIPPED_PREFIX]) this.kv.delete(prefix + id);
 		this.listings.delete(id);
 		return true;
@@ -270,10 +291,13 @@ export class Projects {
 		this.listings.delete(id);
 	}
 
-	/** A one-time grant for the cloud machine; deleted when its sync ends (else by the sweep). */
-	mintToken(projectId: string, mode: "read" | "write", paths?: readonly string[]): string {
+	/** A one-time grant for the cloud machine; deleted when its batch ends (else by the sweep). */
+	mintToken(projectId: string, mode: "read" | "write", paths?: readonly string[], expect?: Readonly<Record<string, string | null>>): string {
 		const token = randomId(32);
-		this.kv.put(TOKEN_PREFIX + token, { projectId, mode, ...(paths !== undefined && { paths }), expires: this.now() + PROJECT_TOKEN_TTL_MS } satisfies ProjectToken);
+		this.kv.put(
+			TOKEN_PREFIX + token,
+			{ projectId, mode, ...(paths !== undefined && { paths }), ...(expect !== undefined && { expect }), expires: this.now() + PROJECT_TOKEN_TTL_MS } satisfies ProjectToken,
+		);
 		return token;
 	}
 

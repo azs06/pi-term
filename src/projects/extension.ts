@@ -219,7 +219,7 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 				}
 			}
 			const path = projectPath(args.path);
-			if (path === undefined) return out(`Name a file in the folder with path, e.g. notes/plan.md (no leading /, no "..", no names starting with ".").`, true);
+			if (path === undefined) return out(`Name a file in the folder with path, e.g. notes/plan.md (no leading /, no "..", no names starting with ".", no node_modules or __pycache__ folders).`, true);
 			if (args.action === "read") {
 				const type = contentTypeFor(path);
 				const extension = path.includes(".") ? path.split(".").at(-1)!.toLowerCase() : "";
