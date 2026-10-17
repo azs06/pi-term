@@ -1,4 +1,4 @@
-import { localDay } from "../jobs/schedule.ts";
+import { localDay, zonedTime } from "../jobs/schedule.ts";
 
 /**
  * What every model call cost, one row each, in the AgentDO's SQLite beside pi-durable's tables. pi-durable keeps only a
@@ -19,8 +19,13 @@ export type UsageCall = {
 	readonly output: number;
 	readonly cacheRead: number;
 	readonly cacheWrite: number;
-	/** Dollars. */
+	/** Dollars billed to pi-term's own keys. */
 	readonly cost: number;
+	/**
+	 * What a call answered through the Mac's own pi login (a ChatGPT subscription, say) would have cost at the model's
+	 * API prices. pi prices those calls like API calls, but nothing is billed per call, so this stays out of `cost`.
+	 */
+	readonly listCost?: number;
 	/** The provider's id for this response, when it gave one: it tells two identical calls apart, and a live row from its transcript copy. */
 	readonly id?: string;
 };
@@ -34,10 +39,16 @@ export type Answered = {
 	readonly usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
 };
 
-/** A call from an assistant message; undefined for one that cost nothing (an aborted request has no usage). */
-export function callFrom(message: Answered, source: UsageSource, fallbackAt: number): UsageCall | undefined {
+/**
+ * A call from an assistant message; undefined for one that cost nothing (an aborted request has no usage). `viaMac`:
+ * the provider is one relayed through the Mac's own login, so its price goes to `listCost`, not `cost`. (A relayed
+ * request the Mac couldn't serve is answered by a fallback, whose message names the fallback's provider.)
+ */
+export function callFrom(message: Answered, source: UsageSource, fallbackAt: number, viaMac: (provider: string) => boolean = () => false): UsageCall | undefined {
 	const usage = message.usage;
 	if (usage === undefined || message.provider === undefined || message.model === undefined) return undefined;
+	const price = usage.cost?.total ?? 0;
+	const onMac = viaMac(message.provider);
 	const call: UsageCall = {
 		at: message.timestamp ?? fallbackAt,
 		source,
@@ -46,10 +57,11 @@ export function callFrom(message: Answered, source: UsageSource, fallbackAt: num
 		output: usage.output ?? 0,
 		cacheRead: usage.cacheRead ?? 0,
 		cacheWrite: usage.cacheWrite ?? 0,
-		cost: usage.cost?.total ?? 0,
+		cost: onMac ? 0 : price,
+		...(onMac ? { listCost: price } : {}),
 		...(message.responseId !== undefined && message.responseId !== "" ? { id: message.responseId } : {}),
 	};
-	return call.cost === 0 && call.input + call.output + call.cacheRead + call.cacheWrite === 0 ? undefined : call;
+	return price === 0 && call.input + call.output + call.cacheRead + call.cacheWrite === 0 ? undefined : call;
 }
 
 export type UsageTotals = {
@@ -59,6 +71,8 @@ export type UsageTotals = {
 	readonly cacheRead: number;
 	readonly cacheWrite: number;
 	readonly cost: number;
+	/** API-price value of the calls answered through the Mac's login; not in `cost`. */
+	readonly listCost: number;
 };
 
 export type UsageReport = {
@@ -73,18 +87,20 @@ export type UsageReport = {
 	readonly total: UsageTotals;
 	/** When the first call in the ledger was made: nothing before it is counted. */
 	readonly since: number | null;
+	/** How many of `days` the ledger covers (from the day of `since`): what "per day" divides by. */
+	readonly countedDays: number;
 };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS usage_calls (
 	key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL,
-	input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL
+	input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL,
+	list_cost REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS usage_calls_at ON usage_calls (at);
 `;
 
-const DAY_MS = 86_400_000;
-const zero = (): { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number } => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
+const zero = (): { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; listCost: number } => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, listCost: 0 });
 
 function add(into: ReturnType<typeof zero>, row: Row): void {
 	into.calls += 1;
@@ -93,13 +109,24 @@ function add(into: ReturnType<typeof zero>, row: Row): void {
 	into.cacheRead += row.cache_read;
 	into.cacheWrite += row.cache_write;
 	into.cost += row.cost;
+	into.listCost += row.list_cost;
 }
 
-type Row = { at: number; source: UsageSource; model: string; input: number; output: number; cache_read: number; cache_write: number; cost: number };
+type Row = { at: number; source: UsageSource; model: string; input: number; output: number; cache_read: number; cache_write: number; cost: number; list_cost: number };
+
+/** The calendar day `back` days before `day` (YYYY-MM-DD), by date, so a 23- or 25-hour day is neither skipped nor doubled. */
+function daysBefore(day: string, back: number): string {
+	const [year, month, date] = day.split("-").map(Number);
+	return new Date(Date.UTC(year, month - 1, date - back)).toISOString().slice(0, 10);
+}
 
 export class UsageLedger {
 	constructor(private readonly storage: DurableObjectStorage) {
 		storage.sql.exec(SCHEMA);
+		// A ledger made before list_cost existed.
+		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("list_cost")) {
+			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN list_cost REAL NOT NULL DEFAULT 0");
+		}
 	}
 
 	/** Keep one call. False when it was already there. Which conversation made it doesn't matter, only the call itself. */
@@ -107,7 +134,7 @@ export class UsageLedger {
 		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
 		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
 		const result = this.storage.sql.exec(
-			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			key,
 			Math.round(call.at),
 			call.source,
@@ -117,6 +144,7 @@ export class UsageLedger {
 			call.cacheRead,
 			call.cacheWrite,
 			call.cost,
+			call.listCost ?? 0,
 		);
 		return result.rowsWritten > 0;
 	}
@@ -128,14 +156,14 @@ export class UsageLedger {
 	/** The last `days` calendar days in `timeZone` up to and including today. */
 	report(days: number, timeZone: string, now: number): UsageReport {
 		const span = Math.min(Math.max(Math.floor(days), 1), 366);
-		const labels: string[] = [];
-		for (let back = span - 1; back >= 0; back--) {
-			const day = localDay(now - back * DAY_MS, timeZone);
-			if (labels[labels.length - 1] !== day) labels.push(day);
-		}
+		const today = localDay(now, timeZone);
+		const labels = Array.from({ length: span }, (_, i) => daysBefore(today, span - 1 - i));
 		const shown = new Set(labels);
-		// A day is at most 25 hours long, so one more day than the span reaches back to the first one's start.
-		const rows = this.storage.sql.exec<Row>("SELECT at, source, model, input, output, cache_read, cache_write, cost FROM usage_calls WHERE at >= ? ORDER BY at", now - (span + 1) * DAY_MS).toArray();
+		const [year, month, date] = labels[0].split("-").map(Number);
+		const start = zonedTime(year, month, date, 0, 0, timeZone);
+		const rows = this.storage.sql
+			.exec<Row>("SELECT at, source, model, input, output, cache_read, cache_write, cost, list_cost FROM usage_calls WHERE at >= ? ORDER BY at", start)
+			.toArray();
 		const byModel = new Map<string, ReturnType<typeof zero>>();
 		const bySource = new Map<UsageSource, ReturnType<typeof zero>>();
 		const byDay = new Map<string, { totals: ReturnType<typeof zero>; models: Record<string, { cost: number; tokens: number }> }>(labels.map((day) => [day, { totals: zero(), models: {} }]));
@@ -153,14 +181,18 @@ export class UsageLedger {
 			that.tokens += row.input + row.output + row.cache_read + row.cache_write;
 		}
 		const first = this.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM usage_calls").one().at;
+		const firstDay = first === null ? undefined : localDay(first, timeZone);
+		// Models sorted by what was billed, then by API-price value, so the Mac's subscription models aren't all last at $0.
+		const dearest = (a: UsageTotals, b: UsageTotals) => b.cost - a.cost || b.listCost - a.listCost;
 		return {
 			timeZone,
 			days: labels,
-			models: [...byModel].map(([model, totals]) => ({ model, ...totals })).sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model)),
+			models: [...byModel].map(([model, totals]) => ({ model, ...totals })).sort((a, b) => dearest(a, b) || a.model.localeCompare(b.model)),
 			daily: labels.map((day) => ({ day, ...byDay.get(day)!.totals, byModel: byDay.get(day)!.models })),
-			sources: [...bySource].map(([source, totals]) => ({ source, ...totals })).sort((a, b) => b.cost - a.cost || a.source.localeCompare(b.source)),
+			sources: [...bySource].map(([source, totals]) => ({ source, ...totals })).sort((a, b) => dearest(a, b) || a.source.localeCompare(b.source)),
 			total,
 			since: first,
+			countedDays: firstDay === undefined ? 0 : labels.filter((day) => day >= firstDay).length,
 		};
 	}
 }

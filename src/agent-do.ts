@@ -172,6 +172,10 @@ const RELAYED_PROVIDERS = [
 	{ providerId: "zai", name: "Z.ai (via your Mac)", models: Object.values(ZAI_MODELS) },
 ];
 
+/** Whether a call by this provider ran on the Mac's own login, which pi-term isn't billed for (the Usage view). */
+const RELAYED_IDS: ReadonlySet<string> = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
+const viaMac = (provider: string) => RELAYED_IDS.has(provider);
+
 /** What a runner socket keeps across hibernation. The hello can arrive after requests that already need the link. */
 type RunnerAttachment = {
 	readonly acceptedAt: number;
@@ -721,7 +725,7 @@ export class AgentDO extends DurableObject<Env> {
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
-			const usageTap = usageExtension(() => this.usage, () => this.root.id);
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac);
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
@@ -2466,7 +2470,7 @@ export class AgentDO extends DurableObject<Env> {
 					for (const entry of page.items) {
 						last = Math.max(last, entry.id);
 						if (entry.kind !== "pi.assistant") continue;
-						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0);
+						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0, viaMac);
 						if (call !== undefined && call.at > 0) this.usage.record(call);
 					}
 					cursor = page.next;

@@ -182,7 +182,8 @@ export function renderUsage(root, report, state, on) {
 	const stats = html("ul", "usage-stats");
 	for (const [label, value] of [
 		["Spent", money(total.cost)],
-		["Per day", money(total.cost / Math.max(1, report.days.length))],
+		// Over the days the ledger covers, not the whole period: a 90-day view of a 10-day-old ledger isn't 1/9th as dear.
+		["Per day", money(total.cost / Math.max(1, report.countedDays ?? report.days.length))],
 		["Calls", String(total.calls)],
 		["Tokens", tokens(tokensUsed)],
 	]) {
@@ -191,6 +192,9 @@ export function renderUsage(root, report, state, on) {
 		stats.append(li);
 	}
 	kids.push(stats);
+	if (total.listCost > 0) {
+		kids.push(html("p", "sheet-note", `Answers through your Mac's own login (your subscription) aren't billed per call, so they count $0 here. At API prices they'd have cost ${money(total.listCost)}.`));
+	}
 
 	if (total.calls > 0) {
 		const card = html("section", "settings-card usage-card");
@@ -222,13 +226,21 @@ export function renderUsage(root, report, state, on) {
 			const head = html("div", "usage-model-head");
 			const swatch = html("span", "usage-swatch");
 			swatch.style.background = colors.get(m.model) ?? OTHER_COLOR;
-			head.append(swatch, html("span", "usage-name", m.model), html("span", "usage-num", `${money(m.cost)} · ${total.cost > 0 ? Math.round((m.cost / total.cost) * 100) : 0}%`));
+			const onMac = m.cost === 0 && m.listCost > 0;
+			head.append(
+				swatch,
+				html("span", "usage-name", m.model),
+				html("span", "usage-num", onMac ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${money(m.cost)} · ${total.cost > 0 ? Math.round((m.cost / total.cost) * 100) : 0}%`),
+			);
 			const bar = html("div", "usage-share");
 			const fill = html("span");
 			fill.style.width = `${Math.max(1, (m.cost / topCost) * 100)}%`;
 			fill.style.background = colors.get(m.model) ?? OTHER_COLOR;
 			bar.append(fill);
-			const facts = html("p", "sheet-note", `${m.calls} ${m.calls === 1 ? "call" : "calls"} · ${tokens(m.input + m.cacheRead + m.cacheWrite)} in · ${tokens(m.output)} out · ${m.calls > 0 ? money(m.cost / m.calls) : "$0"} a call · ${money(perMillion(m))} per million tokens`);
+			const price = onMac
+				? `≈ ${money(m.listCost / m.calls)} a call at API prices`
+				: `${m.calls > 0 ? money(m.cost / m.calls) : "$0"} a call · ${money(perMillion(m))} per million tokens`;
+			const facts = html("p", "sheet-note", `${m.calls} ${m.calls === 1 ? "call" : "calls"} · ${tokens(m.input + m.cacheRead + m.cacheWrite)} in · ${tokens(m.output)} out · ${price}`);
 			li.append(head, bar, facts);
 			table.append(li);
 		}
@@ -249,7 +261,7 @@ export function renderUsage(root, report, state, on) {
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);
-		kids.push(html("p", "sheet-note", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record: this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs such as web searches aren't counted.`));
+		kids.push(html("p", "sheet-note", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record: this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
 	}
 	root.replaceChildren(...kids);
 }

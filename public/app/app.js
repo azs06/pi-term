@@ -1657,16 +1657,20 @@ setInterval(renderNotices, 5000);
 
 /* ---------- Usage: what the models cost, by model and by day ---------- */
 
-const usageUi = { panel: $("usage"), status: $("usage-status"), body: $("usage-body"), view: { days: 30, metric: "cost", day: undefined }, report: undefined };
+const usageUi = { panel: $("usage"), status: $("usage-status"), body: $("usage-body"), view: { days: 30, metric: "cost", day: undefined }, report: undefined, asked: 0 };
 
 async function loadUsage() {
+	// Only the latest request draws: switching periods quickly must not let an older answer land last.
+	const asked = ++usageUi.asked;
 	usageUi.status.textContent = usageUi.report ? "" : "Loading…";
 	try {
-		usageUi.report = await memoryApi(`/usage?days=${usageUi.view.days}`);
+		const report = await memoryApi(`/usage?days=${usageUi.view.days}`);
+		if (asked !== usageUi.asked) return;
+		usageUi.report = report;
 		usageUi.status.textContent = "";
 		drawUsage();
 	} catch (error) {
-		usageUi.status.textContent = `Could not load usage: ${error.message ?? error}`;
+		if (asked === usageUi.asked) usageUi.status.textContent = `Could not load usage: ${error.message ?? error}`;
 	}
 }
 

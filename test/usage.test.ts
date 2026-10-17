@@ -30,6 +30,65 @@ it("reads a call from an assistant message, and skips one that cost nothing", ()
 	expect(callFrom({ provider: "x", model: "y" }, "chat", 1)).toBeUndefined();
 });
 
+it("counts a call through the Mac's own login at $0, keeping its API price apart", () => {
+	const viaMac = (provider: string) => provider === "openai";
+	const answered = { provider: "openai", model: "gpt-6.1-sol", timestamp: 5, usage: { input: 10, output: 2, cost: { total: 0.25 } } };
+	expect(callFrom(answered, "chat", 99, viaMac)).toMatchObject({ cost: 0, listCost: 0.25 });
+	// The fallback that answered for it names its own provider, and is billed.
+	expect(callFrom({ ...answered, provider: "anthropic" }, "chat", 99, viaMac)).toMatchObject({ cost: 0.25 });
+	expect(callFrom({ ...answered, provider: "anthropic" }, "chat", 99, viaMac)?.listCost).toBeUndefined();
+});
+
+it("reports subscription calls apart, and divides per day by the days the ledger covers", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		ledger.record(call(0, "openai/gpt-6.1-sol", 0, { listCost: 0.4 }));
+		ledger.record(call(1, "deepseek/cheap", 0.05));
+		const report = ledger.report(30, "Asia/Dhaka", NOW);
+		expect(report.total).toMatchObject({ calls: 2, cost: 0.05, listCost: 0.4 });
+		expect(report.models.map((m) => [m.model, m.cost, m.listCost])).toEqual([
+			["deepseek/cheap", 0.05, 0],
+			["openai/gpt-6.1-sol", 0, 0.4],
+		]);
+		expect(report.daily.at(-1)?.byModel["openai/gpt-6.1-sol"]).toEqual({ cost: 0, tokens: 1100 });
+		// The ledger began today: one day counted out of the thirty shown.
+		expect(report.countedDays).toBe(1);
+		ledger.record(call(24 * 3, "deepseek/cheap", 0.05));
+		expect(ledger.report(30, "Asia/Dhaka", NOW).countedDays).toBe(4);
+		expect(ledger.report(2, "Asia/Dhaka", NOW).countedDays).toBe(2);
+	});
+});
+
+it("neither skips nor repeats a day across a DST change", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		// New York springs forward on 2026-03-08, a 23-hour day. 00:30 on the 9th (EDT) is 04:30 UTC.
+		const now = Date.parse("2026-03-09T04:30:00Z");
+		// 06:00 UTC on the 8th is 01:00 EST: on the short day, and more than 24 h before now.
+		ledger.record({ ...call(0, "a/m", 0.5), at: Date.parse("2026-03-08T06:00:00Z") });
+		// 05:30 UTC on the 7th is 00:30 EST that day, early on the first day of a 3-day view: counted.
+		ledger.record({ ...call(0, "a/m", 0.25), at: Date.parse("2026-03-07T05:30:00Z") });
+		const report = ledger.report(3, "America/New_York", now);
+		expect(report.days).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
+		expect(report.daily.map((d) => d.cost)).toEqual([0.25, 0.5, 0]);
+		// Autumn: 2026-11-01 is 25 hours long.
+		const fall = ledger.report(3, "America/New_York", Date.parse("2026-11-02T23:30:00Z"));
+		expect(fall.days).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
+	});
+});
+
+it("adds the API-price column to a ledger made before it", async () => {
+	await withStorage((storage) => {
+		storage.sql.exec(
+			"CREATE TABLE usage_calls (key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL)",
+		);
+		storage.sql.exec("INSERT INTO usage_calls VALUES ('k', ?, 'chat', 'a/m', 1, 1, 0, 0, 0.5)", NOW);
+		const ledger = new UsageLedger(storage);
+		expect(ledger.record(call(1, "openai/x", 0, { listCost: 0.1 }))).toBe(true);
+		expect(ledger.report(1, "UTC", NOW).total).toMatchObject({ calls: 2, cost: 0.5, listCost: 0.1 });
+	});
+});
+
 it("keeps a call once however often it is recorded", async () => {
 	await withStorage((storage) => {
 		const ledger = new UsageLedger(storage);
@@ -86,7 +145,7 @@ it("reports per model, per day in the user's zone, and per source", async () => 
 it("reports an empty ledger", async () => {
 	await withStorage((storage) => {
 		const report = new UsageLedger(storage).report(30, "UTC", NOW);
-		expect(report).toMatchObject({ since: null, models: [], total: { calls: 0, cost: 0 } });
+		expect(report).toMatchObject({ since: null, models: [], total: { calls: 0, cost: 0, listCost: 0 }, countedDays: 0 });
 		expect(report.days).toHaveLength(30);
 	});
 });
