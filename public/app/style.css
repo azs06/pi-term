@@ -521,16 +521,34 @@ body[data-tab="memory"] {
 .chip[data-state="offline"] {
 	color: var(--danger);
 }
-/* The project the chat works in: a pill with its name, a tap away from its row in the sidebar. */
+/* The project the chat works in: a pill with its name, a tap away from its row in the sidebar. It gives way to the
+   picker: it shrinks within its side of the bar, down to the folder alone on a phone. */
 .project-chip {
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
 	border-radius: 999px;
 	min-height: 0;
+	min-width: 0;
+	max-width: 100%;
+	flex-shrink: 1;
+	overflow: hidden;
 	padding: 4px 10px;
 }
+@media (max-width: 480px) {
+	.project-chip {
+		padding: 4px 8px;
+	}
+	.project-chip span {
+		display: none;
+	}
+	/* While the connection is lost its chip takes this side; the project is still a tap away in the sidebar. */
+	.bar-end:has(> #connection:not([hidden])) .project-chip {
+		display: none;
+	}
+}
 .project-chip span {
+	min-width: 0;
 	max-width: 10em;
 	overflow: hidden;
 	text-overflow: ellipsis;

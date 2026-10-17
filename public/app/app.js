@@ -2307,14 +2307,16 @@ function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
 	if (gitBar.contains(document.activeElement) && document.activeElement.matches("textarea, input")) return void (gitRenderPending = true);
 	gitRenderPending = false;
 	const added = projects.available === true;
-	gitBar.hidden = !repos.length && !github.length && !added;
+	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
+	const canAdd = added && (projects.github || projects.folders);
+	gitBar.hidden = !repos.length && !github.length && !(added && projects.list.length) && !canAdd;
 	gitEmpty.hidden = !gitBar.hidden;
 	if (gitBar.hidden) return gitBar.replaceChildren();
 	gitBar.replaceChildren(
 		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
 		// The added projects first, each with its clone and its PRs folded in; then the repos no project has.
 		...projectRows(added ? projects.list : [], repos, github).map((row) => (row.project ? addedProjectRow(row, machine) : row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject))),
-		...(added ? [addProjectRow()] : []),
+		...(canAdd ? [addProjectRow()] : []),
 	);
 	for (const [path, files] of gitTrees) {
 		if (repos.some((repo) => repo.path === path && repo.changes.length)) continue;
@@ -2819,11 +2821,13 @@ async function downloadProjectFile(id, path) {
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. */
+/** A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. An SVG downloads
+ *  too: the agent or the machine may have written it, and on a blob URL of the app's own origin, opened as a page
+ *  ("Open image in new tab"), its scripts would run beside the token. */
 async function viewProjectFile(id, path) {
 	const name = path.split("/").at(-1);
 	const type = FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "";
-	if (!viewerKind(type)) return downloadProjectFile(id, path);
+	if (!viewerKind(type) || type === "image/svg+xml") return downloadProjectFile(id, path);
 	const blob = await projectFileBlob(id, path);
 	const url = URL.createObjectURL(blob.slice(0, blob.size, type));
 	viewerUi.dialog.addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
