@@ -32,6 +32,8 @@ export XDG_CACHE_HOME="$HOME/cloud/.cache" XDG_DATA_HOME="$tools/share" XDG_BIN_
 export npm_config_cache="$XDG_CACHE_HOME/npm" npm_config_prefix="$tools"
 export GOPATH="$HOME/cloud/.go" GOBIN="$tools/bin"
 export PATH="$tools/bin:/usr/local/go/bin:$PATH"
+# Home isn't writable by "agent": agent-browser keeps its daemon socket in /tmp instead.
+export AGENT_BROWSER_SOCKET_DIR=/tmp/agent-browser
 
 umask 002
 exec node /opt/pi-term/runner/main.ts
