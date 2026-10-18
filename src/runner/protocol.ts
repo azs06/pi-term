@@ -69,7 +69,16 @@ export type RunnerHello = {
 	readonly workspace?: string;
 	/** The user's git identity on this machine, so notes commits are theirs on every machine. */
 	readonly git?: GitIdentity;
+	/** The operating system, telling WSL from plain Linux. Older runners don't say. */
+	readonly os?: RunnerOs;
+	/** What confines the runner's shell and file helper. Older runners don't say. */
+	readonly sandbox?: RunnerSandbox;
 };
+
+export type RunnerOs = "darwin" | "linux" | "wsl" | "other";
+export const RUNNER_OSES: readonly RunnerOs[] = ["darwin", "linux", "wsl", "other"];
+export type RunnerSandbox = "seatbelt" | "bwrap" | "container" | "none";
+export const RUNNER_SANDBOXES: readonly RunnerSandbox[] = ["seatbelt", "bwrap", "container", "none"];
 
 export type GitIdentity = { readonly name: string; readonly email: string };
 
@@ -134,6 +143,8 @@ export type NotesReport = {
 	readonly pushed: boolean;
 	/** Notes left with conflict markers by a merge. */
 	readonly conflicts: readonly string[];
+	/** Conflicted prompt files whose other side was kept, with where this machine's side went; these have no markers. */
+	readonly copies?: readonly { readonly path: string; readonly copy: string }[];
 	/** Files left out of the repo, with why: package caches, files too large, videos not yet stored in R2. */
 	readonly skipped?: readonly string[];
 	readonly error?: string;

@@ -24,7 +24,7 @@ const ScheduleParameters = Type.Object({
 	watch_url: Type.Optional(Type.String({ description: "propose: run only when this web page's text changed since the last run" })),
 	watch_github: Type.Optional(Type.String({ description: "propose: run only when this api.github.com GET path's answer changed, e.g. /repos/owner/name/pulls?state=open" })),
 	machine: Type.Optional(
-		Type.Union([Type.Literal("none"), Type.Literal("any"), Type.Literal("mac")], {
+		Type.String({
 			description:
 				'propose: "none" (default: web and GitHub tools only), "any" (files and shell on the Mac, or the cloud machine while the Mac sleeps), "mac" (only the Mac; waits for it)',
 		}),
@@ -46,7 +46,7 @@ type ScheduleArgs = {
 	days?: number[];
 	watch_url?: string;
 	watch_github?: string;
-	machine?: "none" | "any" | "mac";
+	machine?: string;
 };
 
 function text(value: string, isError = false) {

@@ -8,7 +8,7 @@ import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/r
 import { AccessControl } from "./access.ts";
 import { downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
-import { commitMessage, NotesSync } from "./notes.ts";
+import { commitMessage, conflictCopy, NotesSync } from "./notes.ts";
 
 let root: string;
 let remote: string;
@@ -98,7 +98,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
-	}, () => {}, media);
+	}, () => {}, media, name);
 	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
@@ -177,6 +177,46 @@ it("leaves conflict markers and reports the note when both machines edit the sam
 
 	await cloud.sync();
 	expect(cloud.read("todo.md")).toContain("<<<<<<<");
+});
+
+it("keeps the other side of a conflicted USER.md or skill, with this machine's beside it, never markers", async () => {
+	const mac = machine("mac");
+	mac.write("pi-term/USER.md", "be brief\n");
+	mac.write("pi-term/skills/deploy/SKILL.md", "deploy with wrangler\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+
+	cloud.write("pi-term/USER.md", "be very brief\n");
+	cloud.write("pi-term/skills/deploy/SKILL.md", "deploy with npm run deploy\n");
+	await cloud.sync();
+	mac.write("pi-term/USER.md", "be terse\n");
+	mac.write("pi-term/skills/deploy/SKILL.md", "deploy by merging\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({
+		ok: true,
+		pushed: true,
+		conflicts: [],
+		copies: [
+			{ path: "pi-term/USER.md", copy: "pi-term/USER (conflict from mac).md" },
+			{ path: "pi-term/skills/deploy/SKILL.md", copy: "pi-term/skills/deploy/SKILL (conflict from mac).md" },
+		],
+	});
+	expect(mac.read("pi-term/USER.md")).toBe("be very brief\n");
+	expect(mac.read("pi-term/USER (conflict from mac).md")).toBe("be terse\n");
+	expect(mac.read("pi-term/skills/deploy/SKILL.md")).toBe("deploy with npm run deploy\n");
+	expect(mac.read("pi-term/skills/deploy/SKILL (conflict from mac).md")).toBe("deploy by merging\n");
+	expect(show("pi-term/USER.md")).toBe("be very brief\n");
+
+	await cloud.sync();
+	expect(cloud.read("pi-term/USER (conflict from mac).md")).toBe("be terse\n");
+	expect(cloud.read("pi-term/USER.md")).not.toContain("<<<<<<<");
+});
+
+it("names conflict copies so the skills loader passes them by", () => {
+	expect(conflictCopy("pi-term/USER.md", "studio")).toBe("pi-term/USER (conflict from studio).md");
+	expect(conflictCopy("pi-term/skills/x/SKILL.md", "a/b")).toBe("pi-term/skills/x/SKILL (conflict from a-b).md");
+	expect(conflictCopy("pi-term/skills/x/run", "mac")).toBe("pi-term/skills/x/run (conflict from mac)");
 });
 
 it("ignores hooks, even ones placed in its own git dir", async () => {

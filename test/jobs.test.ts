@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
-import { openRunnerSocket, waitForRunner } from "./helpers.ts";
+import { fakeRunner, mintRunnerToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 /** The main chat's model, and the jobs' model: a separate provider, so each test knows which one was asked. */
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
@@ -322,6 +322,28 @@ describe("scheduled jobs", () => {
 		await waitForRunner(stub, "test-mac");
 		expect((await settle(stub, id, since)).last).toMatchObject({ outcome: "reported", text: "Mac is fine." });
 		expect(starts).toHaveLength(0);
+	});
+
+	it("runs a job for another machine only there, and says so once that machine is removed", async () => {
+		const stub = agent("jobs-work");
+		await mintRunnerToken(stub, "work");
+		const bad = async (machine: string) => (await call(stub, "/jobs", { method: "POST", body: JSON.stringify({ title: "x", prompt: "x", schedule: { every: 60 }, machine }) })).body.error as string;
+		expect(await bad("nope")).toContain("paired machine");
+		expect(await bad("cloud")).toContain("paired machine");
+
+		const { id } = await createJob(stub, { title: "On work", prompt: "Check work.", schedule: { every: 60 }, machine: "work" });
+		await until(() => job(stub, id), (j) => typeof j.waitingSince === "number");
+		expect((await job(stub, id)).summary).toContain('waiting for the machine "work"');
+		cheap.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "uptime" })], { stopReason: "toolUse" }), report(true, "Work is fine.")]);
+		const since = Date.now();
+		const work = await fakeRunner(stub, { runnerId: "work" });
+		expect((await settle(stub, id, since)).last).toMatchObject({ outcome: "reported", text: "Work is fine." });
+		expect(work.calls.map((c) => c.args[0])).toEqual(["uptime"]);
+		expect(work.calls[0].cwd).toBe("/Users/work");
+		expect(starts).toHaveLength(0);
+
+		await stub.fetch("https://agent/runner-tokens?runner=work", { method: "DELETE" });
+		expect((await job(stub, id)).summary).toContain('the machine "work" was removed; change the job\'s machine');
 	});
 
 	it("refuses drafts it can't run", async () => {

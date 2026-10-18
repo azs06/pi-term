@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { openRunnerSocket } from "./helpers.ts";
+import { mintRunnerToken, openRunnerSocket } from "./helpers.ts";
 import { FORGOTTEN } from "../src/memory/erase.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
@@ -275,6 +275,18 @@ it("forgets over a hundred entries at once, a repeat inside tool arguments, and 
 	for (let k = 0; k < 100 && !frames.some((f) => f.includes("reset-sessions")); k++) await new Promise((r) => setTimeout(r, 20));
 	expect(frames.some((f) => f.includes("reset-sessions"))).toBe(true);
 	runner.close();
+});
+
+it("tells every paired machine to drop its model session caches, connected or not", async () => {
+	const stub = agent("forget-machines");
+	await mintRunnerToken(real(stub), "work");
+	await mintRunnerToken(real(stub), "studio");
+	main.setResponses([fauxAssistantMessage("noted")]);
+	await ask(stub, SECRET);
+	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
+	await applied(stub, 1);
+	const reset = await runInDurableObject(real(stub), (_instance, state) => state.storage.kv.get<string[]>("forget-reset-runners"));
+	expect([...(reset ?? [])].sort()).toEqual(["cloud", "mac", "studio", "work"]);
 });
 
 it("does not sweep in other messages that share only pi-term's tool-result labels", async () => {

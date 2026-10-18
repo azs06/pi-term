@@ -342,7 +342,7 @@ export function modelLabel(state, value) {
 	return state.choices.find((choice) => choice.value === value)?.label ?? value.slice(value.indexOf("/") + 1);
 }
 
-/** The Mac's runner, if it is connected (never another machine standing in for it). */
+/** The Mac's runner if it is paired, connected or not (check `.online`); never another machine standing in for it. */
 export function macRunner(state) {
 	return state.runners.find((runner) => runner.runnerId === "mac");
 }

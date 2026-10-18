@@ -117,7 +117,9 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(items[1]).toMatchObject({ name: "bash", args: { command: "echo from-mac" }, status: "done", isError: false });
 	expect(items[1].result).toContain("from-mac");
 	expect(items[2].text).toContain("The Mac said hi.");
-	expect(fromSnapshot.runners).toEqual([{ runnerId: "mac", hostname: "test-mac", online: true, models: [] }]);
+	expect(fromSnapshot.runners).toEqual([
+		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, lastSeenAt: expect.any(Number) },
+	]);
 });
 
 it("answers a status request with current runner status", async () => {

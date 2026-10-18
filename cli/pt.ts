@@ -4,8 +4,9 @@
  *
  *   pt                     attach: print the conversation, stream new activity, type to send
  *   pt send <message>      send one message, stream the run, exit when it finishes
- *   pt status              connected runners and the current model
- *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac)
+ *   pt status              paired runners and the current model
+ *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac);
+ *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
@@ -309,19 +310,39 @@ async function main(): Promise<void> {
 	if (command === "status") {
 		const runners = await api<any[]>("/runners");
 		for (const runner of runners) {
-			console.log(`${runner.runnerId}  ${runner.hostname}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models`);
+			// A server that lists paired machines also names them and says which is primary; an older one lists only connected ones.
+			const name = runner.name && runner.name !== runner.runnerId ? ` (${runner.name})` : "";
+			const state = runner.state ? `  ${runner.state}${runner.primary ? ", primary" : ""}${runner.restricted ? ", restricted" : ""}` : "";
+			const host = runner.hostname ? `  ${runner.hostname}` : "";
+			console.log(`${runner.runnerId}${name}${state}${host}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models`);
 		}
 		if (runners.length === 0) console.log("no runners connected");
 		return;
 	}
 	if (command === "runner-token") {
-		const runnerId = args[0] ?? "mac";
-		const { token } = await api<{ token: string }>("/runner-tokens", { method: "POST", body: JSON.stringify({ runnerId }) });
+		const flags = new Set(args.filter((arg) => arg.startsWith("--")));
+		const unknown = [...flags].filter((flag) => flag !== "--replace" && flag !== "--restricted");
+		if (unknown.length > 0) throw new Error(`unknown option ${unknown.join(", ")} (usage: pt runner-token <id> [--replace] [--restricted])`);
+		const runnerId = args.find((arg) => !arg.startsWith("--")) ?? "mac";
+		// The cloud machine's credential is minted by the agent each time it starts; a minted one would impersonate it.
+		if (runnerId === "cloud") throw new Error(`"cloud" is the cloud machine's own id; pick another name for this machine`);
+		const body = { runnerId, ...(flags.has("--replace") && { replace: true }), ...(flags.has("--restricted") && { preset: "restricted" }) };
+		const { token, caps } = await api<{ token: string; caps?: Record<string, boolean> }>("/runner-tokens", { method: "POST", body: JSON.stringify(body) }).catch((error: Error) => {
+			if (/: 409 /.test(error.message) && !flags.has("--replace")) {
+				throw new Error(`${error.message}\n"${runnerId}" is connected; pass --replace to re-pair it (the machine holding the old credential is disconnected)`);
+			}
+			throw error;
+		});
+		const restricted = caps !== undefined && !Object.values(caps).some(Boolean);
+		// A server older than presets ignores `preset` and mints a credential with every power; trust only the caps it reports.
+		if (flags.has("--restricted") && !restricted) {
+			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted machines); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
+		}
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 		const path = join(stateDir, "runner-token");
 		writeFileSync(path, `${token}\n`, { mode: 0o600 });
 		chmodSync(path, 0o600);
-		console.log(`minted a credential for runner "${runnerId}" and saved it to ${path}`);
+		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
 		console.log("restart the runner to use it: launchctl kickstart -k gui/$(id -u)/com.pi-term.runner");
 		return;
 	}

@@ -97,6 +97,23 @@ it("keeps a push's approval open for a few minutes only", async () => {
 	});
 });
 
+it("keeps a push's approval to the machine it ran on", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-window-machines"));
+	await runInDurableObject(stub, async (_instance, state) => {
+		const now = 1000;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {}, toolRunning: async () => true });
+		state.storage.kv.put("push-approved-until:mac", now + PUSH_WINDOW_MS);
+		expect(await approvals.pushRecentlyApproved("mac")).toBe(true);
+		expect(await approvals.pushRecentlyApproved("work")).toBe(false);
+		expect(await approvals.pushRecentlyApproved()).toBe(false); // the bare key is a window with no machine
+		state.storage.kv.put("push-running:9", { at: now, conversationId: "1", runnerId: "mac" });
+		expect(await approvals.pushRecentlyApproved("work")).toBe(false);
+		// A running push recorded before machines were told apart counts for any.
+		state.storage.kv.put("push-running:10", { at: now, conversationId: "1" });
+		expect(await approvals.pushRecentlyApproved("work")).toBe(true);
+	});
+});
+
 describe("pushes through pi-term's proxies", () => {
 	/** The runner's forwarder, and what `pushProbe` prints on a machine with it for these push URLs. */
 	const BASE = "http://127.0.0.1:4321/0a1b2c/";
@@ -475,6 +492,10 @@ describe("waiting for the user", () => {
 		expect(text()).not.toContain("approval");
 		// Just after: past the approval check (no binding in tests, so 503 from the next one).
 		expect(await lend("approve", "write")).toMatchObject({ status: 503 });
+		// The push ran on the Mac: another machine of the user's gets no write token from it.
+		const stub = env.AGENT.get(env.AGENT.idFromName("approve"));
+		const work = await mintRunnerToken(stub, "work");
+		expect(await (stub as unknown as Lender).artifactsRemote("work", work, "dumps", "write")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 	});
 
 	it("stops asking for plain pushes once the user answers Always, until it is revoked", async () => {
@@ -495,6 +516,10 @@ describe("waiting for the user", () => {
 		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 		expect(text()).not.toContain("approval");
 		expect(text()).not.toContain("denied");
+		// The window it opened is the Mac's, where the push ran: another machine gets no write token from it.
+		expect(await lend("always", "write")).toMatchObject({ status: 503 });
+		const work = await mintRunnerToken(stub, "work");
+		expect(await (stub as unknown as Lender).artifactsRemote("work", work, "dumps", "write")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 
 		expect((await stub.fetch("https://agent/approval-grants?kind=push", { method: "DELETE" })).status).toBe(200);
 		expect(await grants()).toEqual([]);

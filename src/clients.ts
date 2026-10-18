@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
 import { type Photo, validPhotos } from "./photos.ts";
+import type { RunnerOs } from "./runner/protocol.ts";
 import { userReaction } from "./reactions.ts";
 
 /**
@@ -26,6 +27,17 @@ export type RunnerStatus = {
 	readonly hostname: string;
 	readonly online: boolean;
 	readonly models: readonly string[];
+	/** The name the user gave the machine, if any. */
+	readonly name?: string;
+	/** The machine tools and the workspace default to. */
+	readonly primary?: boolean;
+	/** "asleep": paired and heard from before, not now; "never": paired but never connected. */
+	readonly state?: "online" | "asleep" | "never";
+	readonly os?: RunnerOs;
+	/** When the machine last said hello or went away (ms). */
+	readonly lastSeenAt?: number;
+	/** The machine lacks some powers (workspace, relay, GitHub, instructions, Claude Code): only tools run there. */
+	readonly restricted?: boolean;
 };
 
 /** A model offered in the app's picker. */

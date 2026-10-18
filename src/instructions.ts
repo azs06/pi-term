@@ -11,14 +11,19 @@ export type Instructions = { readonly text: string; readonly mtime: number; read
 
 const KEY = "instructions";
 
-/** Store a runner's report if it is newer than what is kept. Returns whether it changed what the agent sees. */
-export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: InstructionsFrame): boolean {
+/**
+ * Store a runner's report if it is newer than what is kept. Returns whether it changed what the agent sees. A time in
+ * the future (a machine's clock running ahead) counts as `now`, the time it arrived: otherwise that copy would win over
+ * every later edit until the clock caught up.
+ */
+export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: InstructionsFrame, now = Date.now()): boolean {
 	if (typeof frame.text !== "string" || typeof frame.mtime !== "number" || !Number.isFinite(frame.mtime)) return false;
 	// The runner cuts the file at MAX_INSTRUCTIONS_CHARS and adds a short note saying so.
 	const text = frame.text.slice(0, MAX_INSTRUCTIONS_CHARS + 200);
+	const mtime = Math.min(frame.mtime, now);
 	const kept = kv.get<Instructions>(KEY);
-	if (kept !== undefined && frame.mtime < kept.mtime) return false;
-	kv.put(KEY, { text, mtime: frame.mtime, runnerId } satisfies Instructions);
+	if (kept !== undefined && mtime < Math.min(kept.mtime, now)) return false;
+	kv.put(KEY, { text, mtime, runnerId } satisfies Instructions);
 	return kept?.text !== text;
 }
 

@@ -32,7 +32,9 @@ export const approvalTiming = { waitMs: APPROVAL_TIMEOUT_MS };
 export const PUSH_WINDOW_MS = 5 * 60_000;
 /** An approved push command still running keeps the window open, up to this long (a run that never ended, say). */
 export const PUSH_RUNNING_MAX_MS = 60 * 60_000;
+/** Per machine (`push-approved-until:<runnerId>`): an approval on one machine must not let another write. */
 const PUSH_APPROVED_KEY = "push-approved-until";
+const pushApprovedKey = (runnerId: string | undefined) => (runnerId === undefined ? PUSH_APPROVED_KEY : `${PUSH_APPROVED_KEY}:${runnerId}`);
 const PUSH_RUNNING_PREFIX = "push-running:";
 /** The probe's first line: the runner's rewrite of GitHub URLs to its forwarder (runner/git-proxy.ts `gitConfigEnv`). */
 const FORWARDER_LINE = /^forwarder url\.(http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+\/)\.insteadOf$/;
@@ -215,7 +217,7 @@ export type ApprovalDeps = {
 type Asked = { readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
-type RunningPush = { readonly at: number; readonly conversationId: string };
+type RunningPush = { readonly at: number; readonly conversationId: string; readonly runnerId?: string };
 
 export class Approvals {
 	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
@@ -269,11 +271,12 @@ export class Approvals {
 	/**
 	 * Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). A
 	 * running push counts only while its call still runs (and for at most `PUSH_RUNNING_MAX_MS`); one cancelled or cut
-	 * short is forgotten here.
+	 * short is forgotten here. Only `runnerId`'s pushes count: the machine asking for the write.
 	 */
-	async pushRecentlyApproved(): Promise<boolean> {
-		if ((this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
+	async pushRecentlyApproved(runnerId?: string): Promise<boolean> {
+		if ((this.deps.kv.get<number>(pushApprovedKey(runnerId)) ?? 0) > this.now()) return true;
 		for (const [key, running] of this.deps.kv.list<RunningPush>({ prefix: PUSH_RUNNING_PREFIX })) {
+			if (running.runnerId !== undefined && running.runnerId !== runnerId) continue;
 			const taskId = key.slice(PUSH_RUNNING_PREFIX.length);
 			const live = this.now() - running.at < PUSH_RUNNING_MAX_MS && (await (this.deps.toolRunning?.(running.conversationId, taskId) ?? Promise.resolve(true)));
 			if (live) return true;
@@ -283,17 +286,18 @@ export class Approvals {
 	}
 
 	/** An approved call ran: if it really pushes (not a mention, not a dry run), its window opens, and stays open while it runs. */
-	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string): void {
+	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string, runnerId: string | undefined): void {
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		if (call.name !== "bash" || typeof command !== "string" || !gitPushes(command).some((push) => !push.dryRun)) return;
-		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId } satisfies RunningPush);
-		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId, ...(runnerId !== undefined && { runnerId }) } satisfies RunningPush);
+		this.deps.kv.put(pushApprovedKey(runnerId), this.now() + PUSH_WINDOW_MS);
 	}
 
 	private pushEnded(taskId: string): void {
-		if (this.deps.kv.get(PUSH_RUNNING_PREFIX + taskId) === undefined) return;
+		const running = this.deps.kv.get<RunningPush>(PUSH_RUNNING_PREFIX + taskId);
+		if (running === undefined) return;
 		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
-		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		this.deps.kv.put(pushApprovedKey(running.runnerId), this.now() + PUSH_WINDOW_MS);
 	}
 
 	ciRepositories(): CiRepository[] {
@@ -467,16 +471,17 @@ export class Approvals {
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
+		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(outward.kind)) {
-			// The Artifacts write window opens for its few minutes only: a command kept running can't hold it open.
-			this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+			// The Artifacts write window opens for its few minutes only, on this call's machine: a command kept running
+			// can't hold it open.
+			this.deps.kv.put(pushApprovedKey(runnerId), this.now() + PUSH_WINDOW_MS);
 			return undefined;
 		}
-		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		const asked = { ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}), ...(pushTo ? { pushTo } : {}), digest: await callDigest(call) };
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
 		if (answer === "approved") {
-			this.pushStarted(call, String(api.taskId), conversationId);
+			this.pushStarted(call, String(api.taskId), conversationId, runnerId);
 			return undefined;
 		}
 		const parked = this.deps.parks?.(conversationId) === true;

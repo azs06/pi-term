@@ -55,10 +55,10 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
-import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { CAPS_PRESETS, type CapsPreset, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
@@ -177,8 +177,15 @@ function validTimeZone(name: string | undefined): string {
 /** What one Brave search costs ($5 per 1,000 requests), counted against scheduled jobs' daily cap. */
 const BRAVE_SEARCH_USD = 0.005;
 
-/** The runner tool calls go to until conversations can pick their own. */
+/**
+ * The id a runner that names none connects as (runners from before ids were chosen), and the primary machine while the
+ * user has not chosen one and that runner is paired (primaryRunner).
+ */
 export const DEFAULT_RUNNER = "mac";
+/** The machine the user chose as primary: tools, the workspace and the git identity default to it. */
+const PRIMARY_KEY = "primary-runner";
+/** When a runner last said hello or went away: written then only, never per heartbeat. */
+const seenKey = (runnerId: string) => `runner-seen:${runnerId}`;
 
 const runnerTag = (runnerId: string) => `runner:${runnerId}`;
 
@@ -231,7 +238,20 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
 		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
+		...(RUNNER_OSES.includes(hello.os as never) && { os: hello.os }),
+		...(RUNNER_SANDBOXES.includes(hello.sandbox as never) && { sandbox: hello.sandbox }),
 	};
+}
+
+/** The one machine a job runs on, when it names one ("mac" or another id) rather than "none" or "any". */
+function jobMachine(machine: string | undefined): string | undefined {
+	return machine === undefined || machine === "none" || machine === "any" ? undefined : machine;
+}
+
+/** The capabilities a preset names; undefined when none is given, null when it is not a preset. */
+function presetCaps(preset: unknown): RunnerCaps | undefined | null {
+	if (preset === undefined) return undefined;
+	return typeof preset === "string" && Object.hasOwn(CAPS_PRESETS, preset) ? CAPS_PRESETS[preset as CapsPreset] : null;
 }
 
 /** A git name may hold any letters (it becomes the commit author, nothing else); an email, the usual characters. */
@@ -658,6 +678,8 @@ export class AgentDO extends DurableObject<Env> {
 					relayProvider({
 						...relayed,
 						link: (model) => {
+							// A machine the user didn't allow to relay never sees the chat's requests.
+							if (!this.tokens.caps(DEFAULT_RUNNER).relay) return undefined;
 							const link = this.link(DEFAULT_RUNNER);
 							const advertised = link?.alive ? link.hello?.models : undefined;
 							return advertised?.includes(`${model.provider}/${model.id}`) ? link : undefined;
@@ -714,13 +736,14 @@ export class AgentDO extends DurableObject<Env> {
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? webAccess(env));
-			// Where the Mac's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
+			// Where the primary's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
 			const workspace = () => {
-				const mac = ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`);
-				return mac === undefined ? `~/${WORKSPACE_FOLDER}` : shownPath(workspacePath(mac), mac.home);
+				const first = this.workspaceMachines()[0]?.runnerId;
+				const primary = first === undefined ? undefined : ctx.storage.kv.get<RunnerHello>(`runner-hello:${first}`);
+				return primary === undefined ? `~/${WORKSPACE_FOLDER}` : shownPath(workspacePath(primary), primary.home);
 			};
 			const instructions = instructionsExtension(ctx.storage.kv, workspace);
-			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER], workspace);
+			const skills = skillsExtension(ctx.storage.kv, () => this.workspaceMachines().map((t) => t.runnerId), [CLOUD_RUNNER], workspace);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
@@ -783,6 +806,7 @@ export class AgentDO extends DurableObject<Env> {
 				usageTap,
 				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
 				claudeCodeExtension(() => {
+					if (!this.tokens.caps(DEFAULT_RUNNER).claudeCode) return undefined;
 					const link = this.link(DEFAULT_RUNNER);
 					if (!link?.alive || link.hello === undefined) return undefined;
 					return {
@@ -897,7 +921,8 @@ export class AgentDO extends DurableObject<Env> {
 				harness: () => this.harness,
 				root: () => this.root,
 				agentFor: jobAgent,
-				macOnline: () => this.link(DEFAULT_RUNNER)?.alive ?? false,
+				online: (runnerId) => this.link(runnerId)?.alive ?? false,
+				paired: (runnerId) => !RESERVED_RUNNER_IDS.has(runnerId) && this.tokens.stamp(runnerId) !== undefined,
 				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github },
 				timeZone,
 				dailyCapUsd: Number.isFinite(dailyCapUsd) && dailyCapUsd >= 0 ? dailyCapUsd : 0.25,
@@ -910,11 +935,13 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				root: () => this.root,
 				timeZone,
-				mac: () => {
-					const hello = this.link(DEFAULT_RUNNER)?.alive ? this.link(DEFAULT_RUNNER)?.hello : undefined;
-					return hello === undefined
-						? undefined
-						: { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home, workspace: workspacePath(hello) };
+				machine: () => {
+					// The primary when it is awake, else any awake machine that syncs the workspace; never the cloud machine.
+					for (const { runnerId } of this.workspaceMachines()) {
+						const hello = this.link(runnerId)?.alive ? this.link(runnerId)?.hello : undefined;
+						if (hello !== undefined) return { env: new RemoteExecutionEnv(runnerId, hello.home, () => this.link(runnerId)), home: hello.home, workspace: workspacePath(hello) };
+					}
+					return undefined;
 				},
 			});
 			await this.memory.startFreshIfNew();
@@ -959,11 +986,12 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
 			if (request.method === "GET" && url.pathname === "/runners") {
-				const runners = this.runnerStatuses().map((status) => {
-					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(status.runnerId)));
+				const runners = this.runnerStatuses().map(({ runnerId, online, name, primary, state, lastSeenAt, restricted }) => {
+					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(runnerId)));
 					const hello = (socket?.deserializeAttachment() as RunnerAttachment | null)?.hello;
 					const heartbeat = socket ? this.ctx.getWebSocketAutoResponseTimestamp(socket) : null;
-					return { ...hello, online: status.online, lastHeartbeat: heartbeat?.toISOString() ?? null };
+					// A machine not connected now has no hello here: its last one is the app's to show (runner status).
+					return { runnerId, ...hello, name, primary, state, lastSeenAt, restricted, online, lastHeartbeat: heartbeat?.toISOString() ?? null };
 				});
 				return Response.json(runners);
 			}
@@ -1171,6 +1199,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
+		if (!this.tokens.caps(runnerId).github) return { error: "this machine is not allowed to use GitHub through pi-term (it is restricted)", status: 403 };
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
 			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories(), branchRules: this.branches.rules() };
@@ -1182,9 +1211,11 @@ export class AgentDO extends DurableObject<Env> {
 	/** A runner's git request to one of the agent's Artifacts repos (src/artifacts/git-proxy.ts): its remote and a token. */
 	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
-		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
+		if (!this.tokens.caps(runnerId).github) return { error: "this machine is not allowed to use artifact repos (it is restricted)", status: 403 };
+		// A write needs a push the user approved just now, on this machine: the command check alone misses a push inside a
+		// script, and an approval on one machine must not let another write.
 		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
-		if (scope === "write" && !(await this.approvals.pushRecentlyApproved())) {
+		if (scope === "write" && !(await this.approvals.pushRecentlyApproved(runnerId))) {
 			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
 		}
 		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
@@ -1193,13 +1224,13 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */
 	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
-		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined || !this.tokens.caps(runnerId).github) throw new Error("unauthorized runner");
 		return this.approvals.requestCiRepository(repo, review);
 	}
 
 	/** GitHub took a push through the Worker: those branches are the agent's, for the webhook's filter. */
 	async githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void> {
-		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
+		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined || !this.tokens.caps(runnerId).github) throw new Error("unauthorized runner");
 		if (repoKey(repo) === undefined) return;
 		this.branches.pushed(repo, branches.filter((branch) => typeof branch === "string" && branch !== "" && branch.length <= 255));
 	}
@@ -1231,26 +1262,124 @@ export class AgentDO extends DurableObject<Env> {
 		await this.root.submit({ type: "write", entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` }, context);
 	}
 
-	/** Mint (`POST {runnerId}`), list (`GET`), or revoke (`DELETE ?runner=`) runner credentials. */
+	/**
+	 * Mint (`POST {runnerId, name?, preset?, replace?}`), list (`GET`), change (`PATCH {runnerId, name?, preset?,
+	 * primary?}`), or revoke (`DELETE ?runner=`) runner credentials. Minting for a machine that is connected now cuts it
+	 * off, so it needs `replace` (in the body, or `?replace=1`): a typo or a copied command must not evict a live machine.
+	 */
 	private async runnerTokens(request: Request, url: URL): Promise<Response> {
 		if (request.method === "GET") return Response.json(this.tokens.list());
 		if (request.method === "POST") {
-			const { runnerId } = (await request.json()) as { runnerId?: string };
+			const body = (await request.json().catch(() => ({}))) as { runnerId?: unknown; name?: unknown; preset?: unknown; replace?: unknown };
+			const { runnerId } = body;
 			if (typeof runnerId !== "string" || !validRunnerId(runnerId)) {
 				return Response.json({ error: "runnerId must be lowercase letters, digits, and dashes" }, { status: 400 });
 			}
-			const token = await this.tokens.mint(runnerId);
+			if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is reserved for pi-term's own machine; choose another id` }, { status: 400 });
+			const caps = presetCaps(body.preset);
+			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
+			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
+			const replace = body.replace === true || url.searchParams.get("replace") === "1";
+			if (!replace && this.link(runnerId)?.alive) {
+				return Response.json(
+					{ error: `runner "${runnerId}" is connected now, and a new credential would cut it off; to re-pair it anyway, ask again with replace (its old credential stops working)` },
+					{ status: 409 },
+				);
+			}
+			// A new machine is personal unless asked otherwise; a re-paired one keeps what it had.
+			const paired = this.tokens.stamp(runnerId) !== undefined;
+			const token = await this.tokens.mint(runnerId, { name: body.name, caps: caps ?? (paired ? undefined : CAPS_PRESETS.personal) });
 			// Whoever holds the old credential (perhaps stolen) must not keep the connection it already has.
 			this.disconnectRunner(runnerId, "credential replaced");
-			return Response.json({ runnerId, token });
+			return Response.json({ ...this.tokens.list().find((t) => t.runnerId === runnerId), token });
+		}
+		if (request.method === "PATCH") {
+			const body = (await request.json().catch(() => ({}))) as { runnerId?: unknown; name?: unknown; preset?: unknown; primary?: unknown };
+			const runnerId = typeof body.runnerId === "string" ? body.runnerId : (url.searchParams.get("runner") ?? "");
+			if (!mintableRunnerId(runnerId) || this.tokens.stamp(runnerId) === undefined) return Response.json({ error: `no paired machine "${runnerId}"` }, { status: 404 });
+			const caps = presetCaps(body.preset);
+			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
+			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
+			if (body.primary !== undefined && typeof body.primary !== "boolean") return Response.json({ error: "primary must be true or false" }, { status: 400 });
+			const before = this.tokens.caps(runnerId);
+			// The primary supplies the workspace path and the git identity: only a machine with every power may be it.
+			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a restricted machine cannot be primary" }, { status: 400 });
+			if (typeof body.name === "string") this.tokens.rename(runnerId, body.name);
+			if (caps !== undefined) this.tokens.setCaps(runnerId, caps);
+			if (caps !== undefined && !isPersonal(caps) && this.ctx.storage.kv.get<string>(PRIMARY_KEY) === runnerId) this.ctx.storage.kv.delete(PRIMARY_KEY);
+			// A machine that stops syncing the workspace drops the notes token it holds: an expired one is never used again.
+			// (One already issued stays valid at the repo until it expires, at most an hour: Artifacts tokens can't be revoked.)
+			const link = this.link(runnerId);
+			if (before.workspace && caps?.workspace === false && link?.alive) {
+				const author = this.gitIdentity() ?? { name: "", email: "" };
+				link.socket.send(JSON.stringify({ type: "notes", remote: "", token: "", expiresAt: new Date(0).toISOString(), author, sync: false } satisfies NotesFrame));
+			}
+			if (body.primary === true) this.ctx.storage.kv.put(PRIMARY_KEY, runnerId);
+			else if (body.primary === false && this.ctx.storage.kv.get<string>(PRIMARY_KEY) === runnerId) this.ctx.storage.kv.delete(PRIMARY_KEY);
+			this.clients.broadcastRunners();
+			return Response.json({ ...this.tokens.list().find((t) => t.runnerId === runnerId), primary: this.primaryRunner() === runnerId });
 		}
 		if (request.method === "DELETE") {
 			const runnerId = url.searchParams.get("runner") ?? "";
 			const revoked = this.tokens.revoke(runnerId);
 			this.disconnectRunner(runnerId, "credential revoked");
+			if (revoked && !RESERVED_RUNNER_IDS.has(runnerId)) this.forgetRunner(runnerId);
 			return Response.json({ runnerId, revoked });
 		}
 		return Response.json({ error: "method not allowed" }, { status: 405 });
+	}
+
+	/**
+	 * What a removed machine leaves behind: its last hello, skills and sync report must not reach the prompt or the app,
+	 * and it is no longer primary. Its jobs wait at each due time, saying why, until the user points them elsewhere.
+	 */
+	private forgetRunner(runnerId: string): void {
+		const kv = this.ctx.storage.kv;
+		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, seenKey(runnerId)]) kv.delete(key);
+		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
+		const reset = kv.get<string[]>("forget-reset-runners");
+		if (reset?.includes(runnerId)) kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
+		this.clients.broadcastRunners();
+	}
+
+	/** The user's machines (every paired runner but pi-term's own), the primary first, then in the order they were paired. */
+	private machines(): RunnerTokenInfo[] {
+		const primary = this.primaryRunner();
+		return this.tokens
+			.list()
+			.filter((t) => !RESERVED_RUNNER_IDS.has(t.runnerId))
+			.sort((a, b) => Number(b.runnerId === primary) - Number(a.runnerId === primary) || a.pairedAt - b.pairedAt);
+	}
+
+	/** The machines that sync the workspace, the primary first: where captures go, and whose skills and git identity count. */
+	private workspaceMachines(): RunnerTokenInfo[] {
+		return this.machines().filter((t) => t.caps.workspace);
+	}
+
+	/**
+	 * The primary machine: the one the user chose, else "mac" while it is paired (every install before machines could be
+	 * chosen), else the first machine paired. Only a machine with every power counts: a restricted one is never primary.
+	 * Undefined with no such machine of the user's paired.
+	 */
+	private primaryRunner(): string | undefined {
+		const personal = this.tokens.list().filter((t) => !RESERVED_RUNNER_IDS.has(t.runnerId) && isPersonal(t.caps));
+		const chosen = this.ctx.storage.kv.get<string>(PRIMARY_KEY);
+		if (chosen !== undefined && personal.some((t) => t.runnerId === chosen)) return chosen;
+		if (personal.some((t) => t.runnerId === DEFAULT_RUNNER)) return DEFAULT_RUNNER;
+		return personal.sort((a, b) => a.pairedAt - b.pairedAt)[0]?.runnerId;
+	}
+
+	/**
+	 * The user's git identity, for workspace commits and the cloud machine: the primary's, else the first machine's that
+	 * syncs the workspace and reports one; never the cloud machine's. The stored copy covers a moment no machine has said
+	 * hello since an upgrade.
+	 */
+	private gitIdentity(): GitIdentity | undefined {
+		for (const { runnerId } of this.workspaceMachines()) {
+			const git = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`)?.git;
+			if (git !== undefined) return git;
+		}
+		return this.ctx.storage.kv.get<GitIdentity>("git-identity");
 	}
 
 	/** Close every connection of a runner whose credential changed; code 4003 tells the runner not to retry. */
@@ -1320,17 +1449,36 @@ export class AgentDO extends DurableObject<Env> {
 		return link?.socket === socket ? link : undefined;
 	}
 
-	/** One status per runner, from its current socket. */
+	/**
+	 * One status per paired machine, connected or not (the primary first), then the cloud machine while it is connected.
+	 * A machine not connected now is described by its last hello.
+	 */
 	private runnerStatuses(): RunnerStatus[] {
-		const runnerIds = new Set(
-			this.ctx.getWebSockets().flatMap((socket) => this.ctx.getTags(socket).filter((t) => t.startsWith("runner:")).map((t) => t.slice(7))),
-		);
-		return [...runnerIds].flatMap((runnerId) => {
+		const kv = this.ctx.storage.kv;
+		const primary = this.primaryRunner();
+		const machines = this.machines().map(({ runnerId, name, caps }): RunnerStatus => {
 			const link = this.link(runnerId);
-			const hello = link?.hello;
-			if (link === undefined || hello === undefined) return [];
-			return [{ runnerId, hostname: hello.hostname, online: link.alive, models: hello.models ?? [] }];
+			const live = link?.hello;
+			const hello = live ?? kv.get<RunnerHello>(`runner-hello:${runnerId}`);
+			const online = link?.alive === true && live !== undefined;
+			const lastSeenAt = kv.get<number>(seenKey(runnerId));
+			return {
+				runnerId,
+				hostname: hello?.hostname ?? name ?? runnerId,
+				online,
+				models: live?.models ?? [],
+				...(name !== undefined && { name }),
+				primary: runnerId === primary,
+				state: online ? "online" : hello !== undefined || lastSeenAt !== undefined ? "asleep" : "never",
+				...(hello?.os !== undefined && { os: hello.os }),
+				...(lastSeenAt !== undefined && { lastSeenAt }),
+				restricted: !isPersonal(caps),
+			};
 		});
+		const cloud = this.link(CLOUD_RUNNER);
+		const cloudHello = cloud?.hello;
+		if (cloud === undefined || cloudHello === undefined) return machines;
+		return [...machines, { runnerId: CLOUD_RUNNER, hostname: cloudHello.hostname, online: cloud.alive, models: cloudHello.models ?? [], state: cloud.alive ? "online" : "asleep" }];
 	}
 
 	async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -1353,11 +1501,12 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const hello = sanitizeHello(frame);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
-			if (runnerId === DEFAULT_RUNNER && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
+			this.ctx.storage.kv.put(seenKey(runnerId), Date.now());
+			if (runnerId === this.primaryRunner() && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			link.handle(hello);
 			// Before waking anyone waiting for this runner: its first call then queues behind the sync this starts.
-			await this.sendNotes(socket, true);
+			await this.sendNotes(runnerId, socket, true);
 			// After a forget, the runner's provider caches may hold forgotten prompts.
 			const reset = this.ctx.storage.kv.get<string[]>("forget-reset-runners") ?? [];
 			if (reset.includes(runnerId)) {
@@ -1366,15 +1515,16 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			this.clients.broadcastRunners();
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
-			if (runnerId === DEFAULT_RUNNER) {
-				await this.jobs.macConnected();
-				void this.captures.flush();
+			if (runnerId !== CLOUD_RUNNER) {
+				await this.jobs.runnerConnected(runnerId);
+				if (this.tokens.caps(runnerId).workspace) void this.captures.flush();
 			}
 			return;
 		}
-		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
+		if (frame.type === "notes-request") return void (await this.sendNotes(runnerId, socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
-		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
+		// Only a machine allowed to change the standing instructions; a revoked one has no capabilities left.
+		if (frame.type === "instructions") return void (this.tokens.caps(runnerId).instructions && storeInstructions(this.ctx.storage.kv, runnerId, frame));
 		if (frame.type === "skills") return storeSkills(this.ctx.storage.kv, runnerId, frame);
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
@@ -1391,6 +1541,10 @@ export class AgentDO extends DurableObject<Env> {
 
 	private dropSocket(socket: WebSocket, reason: string): void {
 		if (this.clients.isClient(socket)) return this.clients.closed(socket);
+		// When a machine went away, for the app's "last seen"; a replaced or revoked connection is not the machine leaving.
+		const runnerId = this.ctx.getTags(socket).find((t) => t.startsWith("runner:"))?.slice("runner:".length);
+		const attachment = socket.deserializeAttachment() as RunnerAttachment | null;
+		if (runnerId !== undefined && attachment?.replaced !== true && this.tokens.stamp(runnerId) !== undefined) this.ctx.storage.kv.put(seenKey(runnerId), Date.now());
 		for (const [runnerId, link] of this.links) {
 			if (link.socket === socket) {
 				link.close(reason);
@@ -1429,13 +1583,13 @@ export class AgentDO extends DurableObject<Env> {
 
 	private async choose(conversationId: ConversationId, run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
 		const job = this.jobs.ofConversation(conversationId);
-		// A job that runs only on the Mac never falls back to the cloud machine; its tools report the Mac offline instead.
-		const macOnly = job?.machine === "mac";
+		// A job that runs only on one machine never falls back to the cloud machine; its tools report it offline instead.
+		const only = jobMachine(job?.machine);
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
 		// The chat's work is on the cloud machine: stay with it (helpers too). Jobs choose per run.
 		const task = job === undefined ? (this.cloudTask() ?? this.projectTask()) : undefined;
-		const useCloud = this.cloud !== undefined && !macOnly && (!macAlive || task !== undefined);
-		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+		const useCloud = this.cloud !== undefined && only === undefined && (!macAlive || task !== undefined);
+		const runnerId = useCloud ? CLOUD_RUNNER : (only ?? DEFAULT_RUNNER);
 		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
 		// Only the main chat starts or ends its task; a helper follows it.
 		if (conversationId === ROOT_CONVERSATION_ID) {
@@ -1483,9 +1637,10 @@ export class AgentDO extends DurableObject<Env> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return pin.runnerId;
 		const job = this.jobs.ofConversation(conversationId);
+		const only = jobMachine(job?.machine);
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (job === undefined && (this.cloudTask() ?? this.projectTask()) !== undefined));
-		return useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+		const useCloud = this.cloud !== undefined && only === undefined && (!macAlive || (job === undefined && (this.cloudTask() ?? this.projectTask()) !== undefined));
+		return useCloud ? CLOUD_RUNNER : (only ?? DEFAULT_RUNNER);
 	}
 
 	/**
@@ -1673,7 +1828,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 		}
 		kv.delete("forget-pending");
-		kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+		// Every machine that may have relayed a forgotten prompt, connected or not.
+		kv.put("forget-reset-runners", [...new Set([DEFAULT_RUNNER, ...this.tokens.list().map((t) => t.runnerId), CLOUD_RUNNER])]);
 		cleanupSessionResources();
 		// Clients reconnect after the restart; they hear the outcome then.
 		const outcome = store.auditLog().slice(-pending.length);
@@ -2053,11 +2209,11 @@ export class AgentDO extends DurableObject<Env> {
 		const hello = this.waitForHello(CLOUD_RUNNER, cloudTiming.startMs, signal);
 		try {
 			// A fresh credential per start; the old one (and any connection still using it) is cut off.
-			const token = await this.tokens.mint(CLOUD_RUNNER);
+			const token = await this.tokens.mintReserved(CLOUD_RUNNER);
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
 			const home = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
-			await cloud.start({ token, home, author: this.ctx.storage.kv.get<GitIdentity>("git-identity") });
+			await cloud.start({ token, home, author: this.gitIdentity() });
 		} catch (error) {
 			console.error(`cloud machine did not start: ${String(error)}`);
 			return;
@@ -2651,6 +2807,8 @@ export class AgentDO extends DurableObject<Env> {
 		const runnerId = url.searchParams.get("runner") ?? DEFAULT_RUNNER;
 		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 		if ((await this.tokens.verify(runnerId, token)) === undefined) return new Response("unauthorized runner", { status: 401 });
+		// Notes media is the workspace's: a machine that doesn't sync it has no business with it.
+		if (!this.tokens.caps(runnerId).workspace) return new Response("this machine does not sync the workspace", { status: 403 });
 		if (this.media === undefined) return Response.json({ error: "notes media is not configured (no R2 bucket)" });
 		let body: MediaRequest;
 		try {
@@ -2698,14 +2856,16 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Give a runner fresh notes credentials, asking it to sync now (and, with `flush`, to answer once all is pushed) or
-	 * not. Nothing is sent without a notes repo or before the user's git identity is known (the Mac reports it), since
-	 * notes commits must be the user's. Returns why nothing was sent, if it was not.
+	 * not. Nothing is sent without a notes repo, to a machine not allowed to sync the workspace, or before the user's git
+	 * identity is known (a machine of theirs reports it), since notes commits must be the user's. Returns why nothing was
+	 * sent, if it was not.
 	 */
-	private async sendNotes(socket: WebSocket, sync: boolean, flush?: number): Promise<string | undefined> {
-		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
+	private async sendNotes(runnerId: string, socket: WebSocket, sync: boolean, flush?: number): Promise<string | undefined> {
+		const author = this.gitIdentity();
 		if (this.notes === undefined) return "no workspace repo";
+		if (!this.tokens.caps(runnerId).workspace) return "this machine does not sync the workspace";
 		if (author === undefined) {
-			console.warn("workspace sync waits for the Mac to report the user's git identity");
+			console.warn("workspace sync waits for one of the user's machines to report the user's git identity");
 			return "the user's git identity is not known yet";
 		}
 		try {
@@ -2733,7 +2893,7 @@ export class AgentDO extends DurableObject<Env> {
 			timer = setTimeout(() => resolve({ ok: false, error: "the cloud machine did not answer" }), cloudTiming.flushMs);
 		});
 		try {
-			const unsent = await this.sendNotes(link.socket as WebSocket, true, id);
+			const unsent = await this.sendNotes(CLOUD_RUNNER, link.socket as WebSocket, true, id);
 			return unsent === undefined ? await answer : { ok: false, error: unsent };
 		} finally {
 			clearTimeout(timer);
@@ -2750,8 +2910,13 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A runner pushed: the other connected machines pull. A conflict is passed on to the agent and the user. */
 	private async notesReported(runnerId: string, report: NotesReport): Promise<void> {
+		// A machine that doesn't sync the workspace has no credentials to push with; its reports mean nothing.
+		if (!this.tokens.caps(runnerId).workspace) return;
 		if (!report.ok) console.warn(`workspace sync failed on ${runnerId}: ${report.error}`);
-		else console.log(`workspace sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}`);
+		else {
+			const copied = report.copies?.length ? `, kept the other side of ${report.copies.map((c) => c.path).join(", ")}` : "";
+			console.log(`workspace sync on ${runnerId}: ${report.pushed ? "pushed" : "up to date"}${report.conflicts.length ? `, conflicts in ${report.conflicts.join(", ")}` : ""}${copied}`);
+		}
 		const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
 		const tell = (notice: string) => {
 			this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
@@ -2759,6 +2924,13 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		if (report.conflicts.length > 0) {
 			tell(`Workspace sync on ${where} found conflicting edits in ${report.conflicts.join(", ")}; both versions are in the file between conflict markers. Tell the user.`);
+		}
+		// Instructions and skills are settled without markers (an old runner never sends copies).
+		if (report.copies?.length) {
+			const { copies } = report;
+			tell(
+				`Workspace sync on ${where} found conflicting edits in ${copies.map((c) => c.path).join(", ")}; the other machine's version was kept, and this one's is saved as ${copies.map((c) => c.copy).join(", ")}. Compare them and tell the user.`,
+			);
 		}
 		// Files left out of the repo: told once, and again only when the list changes.
 		if (report.ok) {
@@ -2770,9 +2942,9 @@ export class AgentDO extends DurableObject<Env> {
 			}
 		}
 		if (!report.pushed) return;
-		for (const other of [DEFAULT_RUNNER, CLOUD_RUNNER]) {
+		for (const other of new Set([...this.tokens.list().map((t) => t.runnerId), CLOUD_RUNNER])) {
 			const link = other === runnerId ? undefined : this.link(other);
-			if (link?.alive) await this.sendNotes(link.socket as WebSocket, true);
+			if (link?.alive) await this.sendNotes(other, link.socket as WebSocket, true);
 		}
 	}
 

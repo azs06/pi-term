@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { NotesFrame, RunnerHello } from "../src/runner/protocol.ts";
-import { openRunnerSocket, waitForRunner } from "./helpers.ts";
+import { mintReservedToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 let issued = 0;
@@ -42,7 +42,8 @@ const hello = (runnerId: string, extra: Partial<RunnerHello> = {}): RunnerHello 
 
 /** A fake runner that keeps every notes frame it is sent and answers calls with success. */
 async function runner(stub: DurableObjectStub, h: RunnerHello) {
-	const socket = await openRunnerSocket(stub, h.runnerId);
+	// pi-term mints the cloud machine's credential itself; the user can't.
+	const socket = await openRunnerSocket(stub, h.runnerId, h.runnerId === "cloud" ? await mintReservedToken(stub) : undefined);
 	const notes: NotesFrame[] = [];
 	socket.addEventListener("message", (event) => {
 		const frame = JSON.parse(event.data as string);
@@ -92,7 +93,13 @@ it("tells the agent about a conflict in its next tool result", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("notes-conflict"));
 	const mac = await runner(stub, hello("mac", { git }));
 	await mac.until(1);
-	mac.send({ type: "notes-report", ok: true, pushed: true, conflicts: ["todo.md"] });
+	mac.send({
+		type: "notes-report",
+		ok: true,
+		pushed: true,
+		conflicts: ["todo.md"],
+		copies: [{ path: "pi-term/USER.md", copy: "pi-term/USER (conflict from mac).md" }],
+	});
 	await new Promise((resolve) => setTimeout(resolve, 50));
 
 	let seen = "";
@@ -107,7 +114,9 @@ it("tells the agent about a conflict in its next tool result", async () => {
 		submissionId: number;
 	};
 	await stub.fetch(`https://agent/wait?submission=${submitted.submissionId}`);
-	expect(seen).toContain("conflicting edits in todo.md");
+	expect(seen).toContain("conflicting edits in todo.md; both versions are in the file between conflict markers");
+	// USER.md was settled without markers: the notice names the copy instead.
+	expect(seen).toContain("conflicting edits in pi-term/USER.md; the other machine's version was kept, and this one's is saved as pi-term/USER (conflict from mac).md");
 });
 
 type Flusher = { flushCloudNotes(): Promise<{ ok: boolean; error?: string }> };

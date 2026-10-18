@@ -1375,7 +1375,7 @@ function renderTranscript() {
 	els.empty.hidden = items.length > 0 || state.busy;
 }
 
-/** The machines tools can run on: the Mac always (the server lists only those connected, so a missing one is asleep), then the others. */
+/** The machines tools can run on: the Mac always (the server lists every paired machine, asleep ones with online false; a missing Mac is unpaired), then the others. */
 const DEVICE_ICONS = {
 	mac: "M4.5 5h11a1 1 0 0 1 1 1v7h-13V6a1 1 0 0 1 1-1ZM2 13h16l-1 2H3Z",
 	cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z",
