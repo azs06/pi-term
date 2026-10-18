@@ -47,9 +47,15 @@ export class RedditLimiter {
 		private readonly intervalMs = REDDIT_INTERVAL_MS,
 	) {}
 
-	/** Runs `call` when the interval since the last Reddit request has passed; one at a time. */
-	run<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	/**
+	 * Runs `call` when the interval since the last Reddit request has passed; one at a time. `already` is asked once the
+	 * call reaches the front of the queue: an answer there (a feed an earlier call just fetched) is returned without
+	 * waiting or using a slot.
+	 */
+	run<T>(call: () => Promise<T>, signal?: AbortSignal, already?: () => T | undefined): Promise<T> {
 		const next = this.tail.then(async () => {
+			const done = already?.();
+			if (done !== undefined) return done;
 			const wait = (this.kv.get<number>(LAST) ?? 0) + this.intervalMs - this.clock.now();
 			if (wait > 0) await this.clock.sleep(wait, signal);
 			this.kv.put(LAST, this.clock.now());
@@ -59,8 +65,8 @@ export class RedditLimiter {
 		return next;
 	}
 
-	/** Pushes the next request out by `ms` from now: Reddit said to wait (a 429's `x-ratelimit-reset`). */
-	holdFor(ms: number): void {
-		this.kv.put(LAST, this.clock.now() + ms - this.intervalMs);
+	/** Records a request made now outside `run` (the retry after a 429), so the next one waits a full interval from it. */
+	markRequest(): void {
+		this.kv.put(LAST, this.clock.now());
 	}
 }

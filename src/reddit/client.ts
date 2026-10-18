@@ -31,9 +31,16 @@ export class RedditClient {
 	/** The feed at `path` (starting with `/`), from the cache when it is under ten minutes old. */
 	async feed(path: string, signal?: AbortSignal): Promise<Feed> {
 		const key = `${CACHE}${path}`;
-		const hit = this.kv.get<{ at: number; entries: RedditEntry[] }>(key);
-		if (hit !== undefined && this.clock.now() - hit.at < CACHE_MS) return { entries: hit.entries, fetchedAt: hit.at, cached: true };
-		const xml = await this.limiter.run(() => this.download(`https://www.reddit.com${path}`, signal), signal);
+		const cached = (): Feed | undefined => {
+			const hit = this.kv.get<{ at: number; entries: RedditEntry[] }>(key);
+			return hit !== undefined && this.clock.now() - hit.at < CACHE_MS ? { entries: hit.entries, fetchedAt: hit.at, cached: true } : undefined;
+		};
+		const hit = cached();
+		if (hit !== undefined) return hit;
+		// A call queued behind one for the same feed finds it cached when its turn comes, and downloads nothing.
+		const got = await this.limiter.run<string | Feed>(() => this.download(`https://www.reddit.com${path}`, signal), signal, cached);
+		if (typeof got !== "string") return got;
+		const xml = got;
 		const entries = parseAtom(xml).map((entry) => (entry.body.length > MAX_BODY_CHARS ? { ...entry, body: `${entry.body.slice(0, MAX_BODY_CHARS)}…` } : entry));
 		const at = this.clock.now();
 		this.prune(at);
@@ -52,7 +59,7 @@ export class RedditClient {
 			const reset = Number(response.headers.get("x-ratelimit-reset"));
 			const seconds = Math.min(Math.max(Number.isFinite(reset) && reset > 0 ? Math.ceil(reset) : MAX_RETRY_WAIT_S, 1), MAX_RETRY_WAIT_S);
 			await this.clock.sleep((seconds + 1) * 1000, signal);
-			this.limiter.holdFor(0);
+			this.limiter.markRequest();
 			response = await get();
 			if (response.status === 429) throw new RedditError("Reddit is throttling this server's IP (HTTP 429 twice). Try again in a few minutes; do not retry now.");
 		}

@@ -127,6 +127,27 @@ describe("client", () => {
 		expect(sleeps).toEqual([18_000]);
 	});
 
+	it("keeps a full interval after the retry that follows a 429", async () => {
+		const { clock } = fakeClock();
+		const times: number[] = [];
+		const answers = [new Response("", { status: 429, headers: { "x-ratelimit-reset": "17" } }), atom(FEED(POST)), atom(FEED(POST))];
+		const fetcher = (async () => (times.push(clock.now()), answers.shift()!)) as unknown as typeof fetch;
+		const client = new RedditClient(memoryKv(), fetcher, clock);
+		await client.feed("/r/a/new/.rss");
+		await client.feed("/r/b/new/.rss");
+		expect(times).toHaveLength(3);
+		expect(times[2]! - times[1]!).toBeGreaterThanOrEqual(60_000);
+	});
+
+	it("downloads a feed once when identical calls arrive together", async () => {
+		const { clock } = fakeClock();
+		let calls = 0;
+		const client = new RedditClient(memoryKv(), (async () => (calls++, atom(FEED(POST)))) as unknown as typeof fetch, clock);
+		const [a, b] = await Promise.all([client.feed("/r/rust/new/.rss"), client.feed("/r/rust/new/.rss")]);
+		expect(calls).toBe(1);
+		expect([a.cached, b.cached].sort()).toEqual([false, true]);
+	});
+
 	it("gives up after a second 429, on a throttle page, and on 403 without retrying", async () => {
 		const attempts = { n: 0 };
 		const make = (answer: () => Response) => new RedditClient(memoryKv(), (async () => (attempts.n++, answer())) as unknown as typeof fetch, fakeClock().clock);
