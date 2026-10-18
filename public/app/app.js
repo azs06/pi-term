@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
-import { pinned as pinnedTickers, view as tickerView } from "./ticker.js";
+import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
 import { addReaction, answerPath, dropReaction, emptyState, macRunner, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
@@ -1592,9 +1592,11 @@ function approvalCard(approval) {
 	return card;
 }
 
-/* Live tickers pinned under the bar (src/ticker/): compact by default, a tap opens one, × stops it. */
+/* Live tickers pinned under the bar (src/ticker/): a scoreboard card each; the chevron folds one to its headline, × stops it. */
 let tickersSignature = "";
-const openTickers = new Set();
+/** Cards the user folded, and cards listing every event; kept here because a new update rebuilds the card. */
+const foldedTickers = new Set();
+const allEventsTickers = new Set();
 
 /** The server's clock, as this device reads it: the cards' times are the server's. */
 const serverNow = () => Date.now() - (state.tickerSkew ?? 0);
@@ -1604,54 +1606,112 @@ function renderTickers() {
 	const signature = JSON.stringify(cards);
 	if (signature === tickersSignature) return;
 	tickersSignature = signature;
-	for (const id of openTickers) if (!cards.some((card) => card.id === id)) openTickers.delete(id);
+	for (const set of [foldedTickers, allEventsTickers]) for (const id of set) if (!cards.some((card) => card.id === id)) set.delete(id);
 	els.tickers.hidden = cards.length === 0;
 	els.tickers.replaceChildren(...cards.map(tickerCard));
 }
+
+const CHEVRON = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5.5 8l4.5 4.5L14.5 8" /></svg>`;
+const CROSS = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg>`;
 
 function tickerCard(card) {
 	const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
 	const shown = tickerView(card, serverNow());
 	const article = el("article", "ticker");
 	article.dataset.tone = shown.badge.tone;
-	const toggle = el("button", "ticker-toggle");
-	toggle.type = "button";
-	const meta = el("span", "ticker-meta");
-	if (shown.badge.live) meta.append(Object.assign(el("span", "ticker-dot"), { ariaHidden: "true" }));
+
+	// Header: state, title, how fresh, fold, stop.
+	const head = el("div", "ticker-head");
+	const badgeEl = el("span", "ticker-badge");
+	if (shown.badge.live) badgeEl.append(Object.assign(el("span", "ticker-dot"), { ariaHidden: "true" }));
+	badgeEl.append(shown.badge.text);
 	const ago = el("span", "ticker-ago", shown.updated);
 	ago.dataset.at = String(card.updatedAt ?? "");
-	meta.append(el("span", "ticker-title", shown.title), el("span", "ticker-badge", shown.badge.text), ago);
-	toggle.append(meta, el("span", "ticker-headline", shown.headline));
-	const body = el("div", "ticker-body");
-	if (shown.lines.length > 0) {
-		const lines = el("ul", "ticker-lines");
-		lines.append(...shown.lines.map((line) => el("li", "", line)));
-		body.append(lines);
-	}
-	if (shown.events.length > 0) {
-		const events = el("ol", "ticker-events");
-		events.append(...shown.events.map((event) => el("li", event.big ? "ticker-big" : "", event.text)));
-		body.append(events);
-	}
-	if (shown.note) body.append(el("p", "ticker-note", shown.note));
-	if (shown.error) body.append(el("p", "ticker-error", shown.error));
-	const fold = (open) => {
-		body.hidden = !open;
-		toggle.setAttribute("aria-expanded", String(open));
-		article.classList.toggle("ticker-open", open);
-		if (open) openTickers.add(card.id);
-		else openTickers.delete(card.id);
-	};
-	fold(shown.more && openTickers.has(card.id));
-	if (shown.more) toggle.addEventListener("click", () => fold(body.hidden));
-	else toggle.setAttribute("aria-disabled", "true");
-	// Stopping a running ticker takes a second tap within a few seconds; an ended card just goes.
+	const fold = el("button", "ticker-fold");
+	fold.type = "button";
+	fold.innerHTML = CHEVRON;
 	const close = el("button", "ticker-close");
 	close.type = "button";
 	const label = card.ended ? "Dismiss" : "Stop this ticker";
 	close.setAttribute("aria-label", label);
 	close.title = label;
-	close.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg>`;
+	close.innerHTML = CROSS;
+	head.append(badgeEl, ago, fold, close);
+	const title = el("h3", "ticker-title", shown.title);
+
+	// The scoreboard: one row per side, else the headline; a folded card keeps only the headline.
+	const board = el("div", "ticker-board");
+	if (shown.teams.length > 0) {
+		const rows = el("ul", "ticker-teams");
+		for (const team of shown.teams) {
+			const row = el("li", "ticker-team");
+			if (team.active) row.dataset.active = "";
+			if (team.winner) row.dataset.winner = "";
+			const who = el("span", "ticker-who");
+			who.append(el("span", "ticker-name", team.name));
+			if (team.detail) who.append(el("span", "ticker-detail", team.detail));
+			// "73/2" is a score, "yet to bat" a sentence: the sentence doesn't get the big numerals.
+			row.append(who, el("span", /\d/.test(team.score ?? "") ? "ticker-score" : "ticker-score ticker-score-text", team.score ?? "–"));
+			rows.append(row);
+		}
+		board.append(rows);
+	} else {
+		board.append(el("p", "ticker-headline", shown.headline));
+	}
+	const summary = el("p", "ticker-summary", shown.headline);
+	const more = el("div", "ticker-more");
+	if (shown.lines.length > 0) {
+		const lines = el("ul", "ticker-lines");
+		lines.append(...shown.lines.map((line) => el("li", "", line)));
+		more.append(lines);
+	}
+	if (shown.note) more.append(el("p", "ticker-note", shown.note));
+	if (shown.events.length > 0) {
+		const section = el("div", "ticker-latest");
+		section.append(el("p", "ticker-eyebrow", "Latest"));
+		const events = el("ol", "ticker-events");
+		const list = () => {
+			const every = allEventsTickers.has(card.id);
+			events.replaceChildren(...shown.events.slice(0, every ? undefined : EVENTS_SHOWN).map((event) => el("li", event.big ? "ticker-big" : "", event.text)));
+		};
+		list();
+		section.append(events);
+		if (shown.events.length > EVENTS_SHOWN) {
+			const all = el("button", "ticker-all");
+			all.type = "button";
+			const text = () => {
+				all.textContent = allEventsTickers.has(card.id) ? "Show less" : `Show all ${shown.events.length}`;
+				all.setAttribute("aria-expanded", String(allEventsTickers.has(card.id)));
+			};
+			text();
+			all.addEventListener("click", () => {
+				if (allEventsTickers.has(card.id)) allEventsTickers.delete(card.id);
+				else allEventsTickers.add(card.id);
+				list();
+				text();
+			});
+			section.append(all);
+		}
+		more.append(section);
+	}
+	if (shown.error) more.append(el("p", "ticker-error", shown.error));
+
+	const folded = (yes) => {
+		article.classList.toggle("ticker-folded", yes);
+		board.hidden = yes && shown.teams.length > 0;
+		summary.hidden = !(yes && shown.teams.length > 0);
+		more.hidden = yes || !shown.more;
+		fold.setAttribute("aria-expanded", String(!yes));
+		fold.setAttribute("aria-label", yes ? "Show the whole card" : "Fold to one line");
+		fold.title = yes ? "Show the whole card" : "Fold to one line";
+		if (yes) foldedTickers.add(card.id);
+		else foldedTickers.delete(card.id);
+	};
+	folded(shown.more && foldedTickers.has(card.id));
+	if (shown.more) fold.addEventListener("click", () => folded(!article.classList.contains("ticker-folded")));
+	else fold.hidden = true;
+
+	// Stopping a running ticker takes a second tap within a few seconds; an ended card just goes.
 	let armed;
 	close.addEventListener("click", () => {
 		if (!card.ended && armed === undefined) {
@@ -1669,9 +1729,7 @@ function tickerCard(card) {
 		close.disabled = true;
 		send({ type: "ticker_stop", id: card.id, requestId: crypto.randomUUID() });
 	});
-	const row = el("div", "ticker-row");
-	row.append(toggle, close);
-	article.append(row, body);
+	article.append(head, title, board, summary, more);
 	return article;
 }
 

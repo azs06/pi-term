@@ -9,11 +9,16 @@ export type TickerStatus = (typeof STATUSES)[number];
 /** A moment worth its own line (a wicket, a goal); `key` names it across polls, so it is told once. */
 export type TickerEvent = { readonly key: string; readonly text: string; readonly big?: boolean };
 
+/** One side of a scoreboard: "PAK", "73/2", "14.0 ov"; `active` is the side batting or with the ball, `winner` the one that won. */
+export type TickerTeam = { readonly name: string; readonly score?: string; readonly detail?: string; readonly active?: boolean; readonly winner?: boolean };
+
 export type TickerState = {
 	readonly status: TickerStatus;
 	/** One line: "BAN 182/4 (31.2) v IND". */
 	readonly headline: string;
 	readonly lines?: readonly string[];
+	/** The scoreboard the card draws large (up to four sides); `headline` is still the one-line summary for notifications. */
+	readonly teams?: readonly TickerTeam[];
 	/** Latest first. */
 	readonly events?: readonly TickerEvent[];
 	readonly note?: string;
@@ -22,6 +27,10 @@ export type TickerState = {
 export const HEADLINE_CHARS = 120;
 export const MAX_LINES = 4;
 export const LINE_CHARS = 80;
+export const MAX_TEAMS = 4;
+export const TEAM_NAME_CHARS = 30;
+export const TEAM_SCORE_CHARS = 24;
+export const TEAM_DETAIL_CHARS = 40;
 export const MAX_EVENTS = 20;
 export const EVENT_KEY_CHARS = 64;
 export const EVENT_CHARS = 160;
@@ -40,7 +49,7 @@ function line(value: unknown, max: number): string | undefined {
  * starts the ticker, so it says what was expected). Extra lines and events are dropped; too-long text is cut.
  */
 export function validateState(value: unknown): TickerState {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("the script must return an object { status, headline, lines?, events?, note? }");
+	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("the script must return an object { status, headline, teams?, lines?, events?, note? }");
 	const raw = value as Record<string, unknown>;
 	if (!(STATUSES as readonly unknown[]).includes(raw.status)) throw new Error(`status must be one of ${STATUSES.map((s) => `"${s}"`).join(", ")}, not ${JSON.stringify(raw.status) ?? "undefined"}`);
 	const headline = line(raw.headline, HEADLINE_CHARS);
@@ -48,6 +57,17 @@ export function validateState(value: unknown): TickerState {
 	if (raw.lines !== undefined && !Array.isArray(raw.lines)) throw new Error("lines must be an array of strings");
 	if (raw.events !== undefined && !Array.isArray(raw.events)) throw new Error("events must be an array of { key, text, big? }");
 	const lines = ((raw.lines as unknown[] | undefined) ?? []).flatMap((each) => line(each, LINE_CHARS) ?? []).slice(0, MAX_LINES);
+	if (raw.teams !== undefined && !Array.isArray(raw.teams)) throw new Error("teams must be an array of { name, score?, detail?, active?, winner? }");
+	const teams: TickerTeam[] = [];
+	for (const each of (raw.teams as unknown[] | undefined) ?? []) {
+		if (teams.length >= MAX_TEAMS) break;
+		const team = (typeof each === "object" && each !== null ? each : {}) as Record<string, unknown>;
+		const name = line(team.name, TEAM_NAME_CHARS);
+		if (name === undefined) throw new Error("each team needs a name");
+		const score = line(typeof team.score === "number" ? String(team.score) : team.score, TEAM_SCORE_CHARS);
+		const detail = line(team.detail, TEAM_DETAIL_CHARS);
+		teams.push({ name, ...(score !== undefined ? { score } : {}), ...(detail !== undefined ? { detail } : {}), ...(team.active === true ? { active: true } : {}), ...(team.winner === true ? { winner: true } : {}) });
+	}
 	const seen = new Set<string>();
 	const events: TickerEvent[] = [];
 	for (const each of (raw.events as unknown[] | undefined) ?? []) {
@@ -65,6 +85,7 @@ export function validateState(value: unknown): TickerState {
 		status: raw.status as TickerStatus,
 		headline,
 		...(lines.length > 0 ? { lines } : {}),
+		...(teams.length > 0 ? { teams } : {}),
 		...(events.length > 0 ? { events } : {}),
 		...(note !== undefined ? { note } : {}),
 	};

@@ -35,7 +35,7 @@ export const MAX_URLS = 5;
 export const EXTRACT_CHARS = 20_000;
 const ERROR_CHARS = 300;
 /** Events a card shows when opened. */
-export const CARD_EVENTS = 5;
+export const CARD_EVENTS = 8;
 
 export type EndReason = "done" | "until" | "expired" | "failed";
 
@@ -69,6 +69,7 @@ export type TickerCard = {
 	readonly status?: TickerState["status"];
 	readonly headline?: string;
 	readonly lines?: readonly string[];
+	readonly teams?: TickerState["teams"];
 	readonly events?: readonly TickerEvent[];
 	readonly note?: string;
 	readonly updatedAt?: number;
@@ -156,7 +157,7 @@ export function card(ticker: Ticker): TickerCard {
 	return {
 		id: ticker.id,
 		title: ticker.title,
-		...(state === undefined ? {} : { status: state.status, headline: state.headline, lines: state.lines, events: state.events?.slice(0, CARD_EVENTS), note: state.note }),
+		...(state === undefined ? {} : { status: state.status, headline: state.headline, lines: state.lines, teams: state.teams, events: state.events?.slice(0, CARD_EVENTS), note: state.note }),
 		updatedAt: ticker.updatedAt,
 		startedAt: ticker.startedAt,
 		intervalSec: ticker.intervalSec,

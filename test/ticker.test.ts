@@ -25,6 +25,17 @@ function memoryKv() {
 }
 
 describe("ticker state", () => {
+	it("keeps a scoreboard: up to four named sides, cut to size, numbers as text", () => {
+		const teams = [{ name: "PAK", score: 73, detail: "14.0 ov", active: true }, { name: "x".repeat(99), winner: true, junk: 1 }, { name: "C" }, { name: "D" }, { name: "E" }];
+		const state = validateState({ status: "live", headline: "x", teams });
+		expect(state.teams).toHaveLength(4);
+		expect(state.teams![0]).toEqual({ name: "PAK", score: "73", detail: "14.0 ov", active: true });
+		expect(state.teams![1]).toEqual({ name: "x".repeat(29) + "…", winner: true });
+		expect(validateState({ status: "live", headline: "x" }).teams).toBeUndefined();
+		expect(() => validateState({ status: "live", headline: "x", teams: "PAK" })).toThrow(/teams/);
+		expect(() => validateState({ status: "live", headline: "x", teams: [{ score: "1" }] })).toThrow(/name/);
+	});
+
 	it("accepts a card's state, trimming and cutting what is too long", () => {
 		const state = validateState({
 			status: "live",

@@ -35,9 +35,14 @@ export function pinned(cards, now) {
 	return (cards ?? []).filter((card) => !card.ended || now - card.ended.at < KEEP_ENDED_MS);
 }
 
+/** Events a card lists before "Show all". */
+export const EVENTS_SHOWN = 3;
+/** Events a card lists at most (the server sends this many). */
+export const EVENTS_MAX = 8;
+
 /**
- * Everything a card shows: the compact line (title, badge, headline, "updated …") and, opened, its lines, latest
- * events and note, and the error while it fails.
+ * Everything a card shows: the header (title, badge, "updated …"), the scoreboard (teams, else the headline) with its
+ * extra lines and note, the latest events, and the error while it fails. A card can fold down to its headline.
  */
 export function view(card, now) {
 	return {
@@ -45,11 +50,12 @@ export function view(card, now) {
 		badge: badge(card),
 		headline: card.headline ?? "Waiting for the first update",
 		updated: card.updatedAt === undefined ? "" : `updated ${ago(now - card.updatedAt)}`,
+		teams: card.teams ?? [],
 		lines: card.lines ?? [],
-		events: (card.events ?? []).slice(0, 5),
+		events: (card.events ?? []).slice(0, EVENTS_MAX),
 		note: card.note ?? "",
 		error: card.failures > 0 && card.error ? card.error : "",
-		/** Something to show when opened. */
-		more: Boolean(card.lines?.length || card.events?.length || card.note || (card.failures > 0 && card.error)),
+		/** Something below the headline to fold away. */
+		more: Boolean(card.teams?.length || card.lines?.length || card.events?.length || card.note || (card.failures > 0 && card.error)),
 	};
 }
