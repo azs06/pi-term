@@ -66,7 +66,7 @@ Both speak the same WebSocket protocol (`/client`, `src/clients.ts`) and share o
 ## Runner
 
 ```bash
-./runner/install.sh       # launchd agent: starts at login, restarts on crash; logs in ~/Library/Logs/pi-term-runner.log
+./runner/install.sh       # launchd agent: starts at login, restarts on crash; logs in ~/Library/Logs/pi-term-runner.log (Linux: below)
 ./runner/uninstall.sh
 npm run runner            # or run it in the foreground (exits if the launchd one is already running)
 ```
@@ -124,6 +124,23 @@ Delegating whole tasks to Claude Code is the supported way to use a subscription
 - Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login (with `"keychain": true` it can, as can anything else saved there); GitHub goes through the pi-term App instead (any branch but protected ones).
 
 The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. On a Mac set up before the synced folder was renamed, `install.sh` also moves `~/notes` to `~/workspace` (with the runner stopped) and points `access.jsonc`'s grants and deny paths at it, keeping the old file as `access.jsonc.bak`; it stops if both folders exist. A runner whose synced folder changes, or is missing, restores the repo's files into it rather than committing them as deleted. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
+
+### Linux
+
+The runner also runs on your own Linux machine, as a systemd user unit. It needs Node 24, [bubblewrap](https://github.com/containers/bubblewrap) (`sudo apt install bubblewrap` or `sudo dnf install bubblewrap`), and unprivileged user namespaces; for commands to reach the internet, also [passt](https://passt.top) (`sudo apt install passt` or `sudo dnf install passt`).
+
+```bash
+npm run pt -- runner-token laptop   # on this machine: mints the credential into ~/.config/pi-term/runner-token
+./runner/install.sh laptop          # ~/.config/systemd/user/pi-term-runner.service, enabled and started
+journalctl --user -u pi-term-runner -f
+./runner/uninstall.sh
+```
+
+- **Name each machine.** There is no default id off macOS: a second machine connecting as `mac` would evict the Mac's runner, so the runner exits unless `PI_TERM_RUNNER` is set (the unit sets it from `install.sh`'s argument). `pt runner-token` saves to the `runner-token` of the machine it runs on, replacing that machine's own, so run it here (copy `~/.config/pi-term/access-service-token.json` over so `pt` gets past Access).
+- `install.sh` turns on lingering (`loginctl enable-linger`), so the runner keeps going after you log out and starts at boot; if that fails, it says so and the runner stops at logout. The unit pins `node`, `PATH` and the repo path, and restarts after a crash (`Restart=on-failure`, 10 s) but not after a clean exit (another runner holds the lock). Re-run it after switching Node versions.
+- **The sandbox is bubblewrap** (`bwrap`), with the same `access.jsonc` and the same rules as the Mac: the system folders (`/usr`, `/bin`, `/lib`, the parts of `/etc` that DNS, TLS, users and locale need, `/opt`) are read-only, and so are Node and the runner's code for the file helper; read grants and `toolPaths` are mounted read-only, read-write grants writable; deny paths and the always-denied ones (as on the Mac, plus `~/.local/share/keyrings`, `~/.password-store`, the runtime folder `/run/user/<uid>`, the system bus, container daemon sockets and `/tmp/.X11-unix`) are masked over them, even under a grant of `/`; a missing always-denied path in the home folder that a grant or tool path covers, and any missing deny path inside a read-write grant (except under the temp folders and `/run`), is created empty (mode 700, or 600 for a file) so it is masked and stays so once the user's tools fill it, and the runner reloads when a deny path appears; `/tmp` is the runner's own folder (`~/.config/pi-term/sandbox/tmp`), shared by the agent's commands and file tools but not the host's, unless `/tmp` itself is granted. Commands get their own PID, IPC and UTS namespaces, a scrubbed environment, and die with the runner.
+- **Each command has its own network.** It runs in a network namespace of its own, never the host's, so it cannot reach services on the host's `localhost` (a database on 127.0.0.1:5432) or the desktop's abstract sockets (X11, a D-Bus session), while its own `localhost` works (a dev server it starts). Services listening on all interfaces (0.0.0.0, a Docker-published port) stay reachable through the host's other addresses, as from any machine on the LAN; bind private services to 127.0.0.1. The internet comes through [pasta](https://passt.top) (from passt): outbound connections only, nothing forwarded in, and of the host's loopback only the runner's git proxy; DNS goes through pasta to the host's resolver (systemd-resolved's 127.0.0.53 too), with the host's search domains. Without passt, commands still run, with no network at all; the runner logs `no network for commands: install passt`. On Ubuntu 24.04 with AppArmor's user-namespace restriction, pasta needs a profile allowing one (`install.sh` and the runner's log print it). `"keychain"` does nothing here. File tools run their helper under the same filesystem sandbox, but in the host's network namespace, for the uploads and downloads the Worker asks for; it runs only the runner's own code, never the agent's commands.
+- **Never unconfined.** The runner checks bubblewrap at start and logs why it fails; until it works, shell and file tools fail with that reason. `install.sh` runs a similar check and prints the fix. On Ubuntu 23.10 and later, AppArmor blocks user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`): `install.sh` prints how to load Ubuntu's `bwrap-userns-restrict` profile, which allows bwrap's namespace and confines what runs in it (without it, the fallback it prints lifts the restriction for every program).
 
 ## Cloud machine
 

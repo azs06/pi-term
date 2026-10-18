@@ -61,6 +61,11 @@ export class GitProxy {
 		this.server?.close();
 	}
 
+	/** The port it listens on, on 127.0.0.1. */
+	get localPort(): number {
+		return this.port;
+	}
+
 	/** The URL that stands for https://github.com/ in the agent's git. */
 	get base(): string {
 		return `http://127.0.0.1:${this.port}/${this.secret}/`;
