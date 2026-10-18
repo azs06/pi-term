@@ -15,7 +15,7 @@
 	--text: var(--frost);
 	--muted: var(--frost-dim);
 	--rule: var(--line);
-	--live: var(--signal);
+	--live: #4ade80;
 	--danger: var(--coral);
 	/* Added lines in a diff: a green that reads on the navy. */
 	--added: #7fcf9a;
@@ -98,7 +98,7 @@
 	--text: #e4ebf6;
 	--muted: #93a6c2;
 	--rule: #2b3e5e;
-	--live: #5b9dff;
+	--live: #4ade80;
 	--danger: #f08a7a;
 	--added: #7fcf9a;
 	--on-live: #06101f;
