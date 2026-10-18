@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
+import { pinned as pinnedTickers, view as tickerView } from "./ticker.js";
 import { addReaction, answerPath, dropReaction, emptyState, macRunner, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
@@ -40,6 +41,7 @@ const els = {
 	notifyNote: $("notify-note"),
 	alerts: $("setting-alerts"),
 	approvals: $("approvals"),
+	tickers: $("tickers"),
 };
 
 let state = emptyState();
@@ -91,7 +93,7 @@ function setSidebar(open, { remember = true } = {}) {
 	sidebar.backdrop.classList.toggle("shown", drawer);
 	// An open drawer is modal: what it covers takes neither focus nor a screen reader's cursor. The notices stay live,
 	// so news is still announced.
-	for (const el of document.querySelectorAll("body > .bar, body > .panels, #approvals, #composer")) el.inert = drawer;
+	for (const el of document.querySelectorAll("body > .bar, body > .panels, #tickers, #approvals, #composer")) el.inert = drawer;
 	// Focus inside a sidebar about to go inert would fall to the page's top: it goes back to the toggle instead (once
 	// the header is live again, above).
 	if (!open && sidebar.el.contains(document.activeElement)) sidebar.toggle.focus();
@@ -1158,7 +1160,7 @@ function renderItem(item) {
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
 	} else if (item.kind === "divider") {
 		li.textContent = item.text;
-	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github") {
+	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "ticker") {
 		// A job report, a note or a GitHub event folds to one line, its label and the first line of its text; a tap
 		// shows the rest.
 		li.innerHTML = `<details class="card"><summary><span class="item-label"></span><span class="card-peek"></span></summary><div class="body"></div></details>`;
@@ -1167,7 +1169,7 @@ function renderItem(item) {
 		li.querySelector(".item-label").textContent = `${title}${when ? ` · ${when}` : ""}`;
 		li.querySelector(".card-peek").textContent = peek(item.text);
 		const body = li.querySelector(".body");
-		// Names and quoted words come from GitHub, and a note is the user's own words, so both show as plain text.
+		// Names and quoted words come from GitHub or a ticker's web source, and a note is the user's own words: plain text.
 		if (item.kind === "job") body.innerHTML = markdown(item.text);
 		else body.textContent = item.text;
 		if (item.kind === "github" && item.url.startsWith("https://github.com/")) {
@@ -1590,6 +1592,99 @@ function approvalCard(approval) {
 	return card;
 }
 
+/* Live tickers pinned under the bar (src/ticker/): compact by default, a tap opens one, × stops it. */
+let tickersSignature = "";
+const openTickers = new Set();
+
+/** The server's clock, as this device reads it: the cards' times are the server's. */
+const serverNow = () => Date.now() - (state.tickerSkew ?? 0);
+
+function renderTickers() {
+	const cards = pinnedTickers(state.tickers, serverNow());
+	const signature = JSON.stringify(cards);
+	if (signature === tickersSignature) return;
+	tickersSignature = signature;
+	for (const id of openTickers) if (!cards.some((card) => card.id === id)) openTickers.delete(id);
+	els.tickers.hidden = cards.length === 0;
+	els.tickers.replaceChildren(...cards.map(tickerCard));
+}
+
+function tickerCard(card) {
+	const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
+	const shown = tickerView(card, serverNow());
+	const article = el("article", "ticker");
+	article.dataset.tone = shown.badge.tone;
+	const toggle = el("button", "ticker-toggle");
+	toggle.type = "button";
+	const meta = el("span", "ticker-meta");
+	if (shown.badge.live) meta.append(Object.assign(el("span", "ticker-dot"), { ariaHidden: "true" }));
+	const ago = el("span", "ticker-ago", shown.updated);
+	ago.dataset.at = String(card.updatedAt ?? "");
+	meta.append(el("span", "ticker-title", shown.title), el("span", "ticker-badge", shown.badge.text), ago);
+	toggle.append(meta, el("span", "ticker-headline", shown.headline));
+	const body = el("div", "ticker-body");
+	if (shown.lines.length > 0) {
+		const lines = el("ul", "ticker-lines");
+		lines.append(...shown.lines.map((line) => el("li", "", line)));
+		body.append(lines);
+	}
+	if (shown.events.length > 0) {
+		const events = el("ol", "ticker-events");
+		events.append(...shown.events.map((event) => el("li", event.big ? "ticker-big" : "", event.text)));
+		body.append(events);
+	}
+	if (shown.note) body.append(el("p", "ticker-note", shown.note));
+	if (shown.error) body.append(el("p", "ticker-error", shown.error));
+	const fold = (open) => {
+		body.hidden = !open;
+		toggle.setAttribute("aria-expanded", String(open));
+		article.classList.toggle("ticker-open", open);
+		if (open) openTickers.add(card.id);
+		else openTickers.delete(card.id);
+	};
+	fold(shown.more && openTickers.has(card.id));
+	if (shown.more) toggle.addEventListener("click", () => fold(body.hidden));
+	else toggle.setAttribute("aria-disabled", "true");
+	// Stopping a running ticker takes a second tap within a few seconds; an ended card just goes.
+	const close = el("button", "ticker-close");
+	close.type = "button";
+	const label = card.ended ? "Dismiss" : "Stop this ticker";
+	close.setAttribute("aria-label", label);
+	close.title = label;
+	close.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg>`;
+	let armed;
+	close.addEventListener("click", () => {
+		if (!card.ended && armed === undefined) {
+			close.classList.add("ticker-armed");
+			close.replaceChildren(document.createTextNode("Stop?"));
+			close.setAttribute("aria-label", "Tap again to stop");
+			armed = setTimeout(() => {
+				armed = undefined;
+				tickersSignature = "";
+				renderTickers();
+			}, 4000);
+			return;
+		}
+		clearTimeout(armed);
+		close.disabled = true;
+		send({ type: "ticker_stop", id: card.id, requestId: crypto.randomUUID() });
+	});
+	const row = el("div", "ticker-row");
+	row.append(toggle, close);
+	article.append(row, body);
+	return article;
+}
+
+/** "updated 12s ago" moves on between updates; an ended card's time ends its pin. */
+setInterval(() => {
+	if (!state.tickers?.length) return;
+	if (pinnedTickers(state.tickers, serverNow()).length !== els.tickers.childElementCount) return renderTickers();
+	for (const span of els.tickers.querySelectorAll(".ticker-ago")) {
+		const at = Number(span.dataset.at);
+		if (at) span.textContent = tickerView({ title: "", updatedAt: at }, serverNow()).updated;
+	}
+}, 5000);
+
 function renderNotices() {
 	const fresh = state.notices.filter((n) => Date.now() - n.at < 30000).slice(-3);
 	els.notices.replaceChildren(
@@ -1650,6 +1745,7 @@ function render() {
 	renderMeter();
 	renderNotices();
 	renderApprovals();
+	renderTickers();
 	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 

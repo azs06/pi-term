@@ -1219,6 +1219,166 @@ button.project-add:hover {
 	white-space: normal;
 }
 
+/* Live tickers (src/ticker/), pinned under the bar: one line each, a tap opens one. */
+.tickers {
+	display: grid;
+	gap: 6px;
+	padding: 2px var(--gutter) 6px;
+	/* Five open cards on a phone scroll here instead of pushing the chat away. */
+	max-height: 40dvh;
+	overflow-y: auto;
+	max-width: calc(760px + 2 * var(--gutter));
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+	flex: none;
+}
+.ticker {
+	border-radius: var(--radius-lg);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 10px rgb(0 0 0 / 0.08);
+	background: var(--surface);
+	min-width: 0;
+}
+.ticker-row {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+}
+.ticker-toggle {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 1px;
+	padding: 6px 4px 6px 12px;
+	border: 0;
+	background: none;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	border-radius: var(--radius-lg);
+}
+.ticker-toggle[aria-disabled="true"] {
+	cursor: default;
+}
+.ticker-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.ticker-title {
+	font-weight: 500;
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+.ticker-badge,
+.ticker-ago {
+	flex: none;
+}
+.ticker-badge::before,
+.ticker-ago:not(:empty)::before {
+	content: "·";
+	margin-right: 6px;
+	color: var(--muted);
+}
+.ticker[data-tone="live"] .ticker-badge {
+	color: var(--live);
+	font-weight: 500;
+}
+.ticker[data-tone="danger"] .ticker-badge {
+	color: var(--danger);
+}
+.ticker[data-tone="final"] .ticker-badge {
+	color: var(--text);
+	font-weight: 500;
+}
+.ticker-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: ticker-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ticker-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.ticker-dot {
+		animation: none;
+	}
+}
+.ticker-headline {
+	font: var(--type-label);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ticker-open .ticker-headline {
+	white-space: normal;
+}
+.ticker-close {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	min-width: 40px;
+	height: 40px;
+	margin-right: 2px;
+	padding: 0 8px;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font: var(--type-control);
+	border-radius: var(--radius);
+}
+.ticker-close.ticker-armed {
+	color: var(--danger);
+}
+.ticker-body {
+	display: grid;
+	gap: 6px;
+	padding: 0 12px 10px;
+	font: var(--type-text);
+	font-variant-numeric: tabular-nums;
+}
+.ticker-lines,
+.ticker-events {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: 2px;
+	overflow-wrap: anywhere;
+}
+.ticker-events {
+	border-top: 1px solid var(--rule);
+	padding-top: 6px;
+	color: var(--muted);
+}
+.ticker-events .ticker-big {
+	color: var(--text);
+	font-weight: 600;
+}
+.ticker-note {
+	margin: 0;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.ticker-error {
+	margin: 0;
+	font: var(--type-hint);
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+
 .notices {
 	padding: 0 var(--gutter);
 }
