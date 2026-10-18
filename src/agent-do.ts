@@ -73,6 +73,7 @@ import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
+import { redditExtension } from "./reddit/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
@@ -452,6 +453,8 @@ export type AgentDeps = {
 	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
 	browserConnector?: BrowserConnector;
 	mcpFetch?: typeof fetch;
+	/** Reddit feed requests (src/reddit/); tests replace it so nothing reaches Reddit. */
+	redditFetch?: typeof fetch;
 	/** The key connector credentials are encrypted with (default: the CONNECTORS_KEY secret); tests supply one. */
 	connectorsKey?: string;
 	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
@@ -651,7 +654,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env) } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, redditFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env) } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -721,6 +724,8 @@ export class AgentDO extends DurableObject<Env> {
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? webAccess(env));
+			// Reddit, read-only, through its anonymous feeds (src/reddit/): paced and cached in this object's storage.
+			const redditTools = redditExtension({ kv: ctx.storage.kv, fetcher: redditFetch });
 			// Where the Mac's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
 			const workspace = () => {
 				const mac = ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`);
@@ -769,6 +774,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
+					redditTools,
 					usageTap,
 					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
 					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
@@ -784,6 +790,7 @@ export class AgentDO extends DurableObject<Env> {
 				CodingTools,
 				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
 				webTools,
+				redditTools,
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshotExtension(),
@@ -848,6 +855,7 @@ export class AgentDO extends DurableObject<Env> {
 				extensions: [
 					...(job.machine === "none" ? [] : [CodingTools]),
 					webTools,
+					redditTools,
 					usageTap,
 					instructions,
 					...(job.machine === "none" ? [] : [machine]),
