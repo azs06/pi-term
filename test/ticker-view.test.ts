@@ -22,9 +22,15 @@ it("names a card's state: live, retrying, final, stopped", () => {
 it("shows the compact line, and opened, the lines, the latest events and the error", () => {
 	const shown = view({ ...card, lines: ["BAN 182/4", "IND yet to bat"], events: Array.from({ length: 8 }, (_, i) => ({ key: `${i}`, text: `e${i}` })) }, 13_000);
 	expect(shown).toMatchObject({ title: "BAN v IND", headline: "BAN 182/4 (31.2) v IND", updated: "updated 12s ago", lines: ["BAN 182/4", "IND yet to bat"], error: "", more: true });
-	expect(shown.events.map((e: { text: string }) => e.text)).toEqual(["e0", "e1", "e2", "e3", "e4"]);
+	expect(shown.events.map((e: { text: string }) => e.text)).toEqual(["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7"]);
+	expect(shown.teams).toEqual([]);
 	expect(view({ ...card, headline: undefined, updatedAt: undefined }, 0)).toMatchObject({ headline: "Waiting for the first update", updated: "", more: false });
 	expect(view({ ...card, failures: 5, error: "HTTP 503", ended: { at: 1, reason: "failed" } }, 2_000)).toMatchObject({ error: "HTTP 503", more: true });
+});
+
+it("carries the scoreboard, and counts it as something to fold", () => {
+	const teams = [{ name: "PAK", score: "73/2", detail: "14.0 ov", active: true }, { name: "SL", score: "yet to bat" }];
+	expect(view({ ...card, teams }, 2_000)).toMatchObject({ teams, more: true });
 });
 
 it("pins an ended card for as long as the server keeps it", () => {
