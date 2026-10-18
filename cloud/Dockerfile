@@ -38,6 +38,12 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends chromium fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-lohit-beng-bengali \
 	&& rm -rf /var/lib/apt/lists/*
 
+# agent-browser, the browser CLI the agent's skill uses (vercel-labs/agent-browser): its npm package carries the native
+# binary for each platform, so nothing is downloaded; it drives the Chromium above (AGENT_BROWSER_EXECUTABLE_PATH below).
+ARG AGENT_BROWSER_VERSION=0.39.1
+RUN npm install -g "agent-browser@${AGENT_BROWSER_VERSION}" && npm cache clean --force && agent-browser --version
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+
 # uv, for Python projects and tools.
 COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /uvx /usr/local/bin/
 
