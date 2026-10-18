@@ -119,7 +119,7 @@ describe("notifications from the agent", () => {
 		expect((await call(stub, "/push")).body.devices).toBe(0);
 	});
 
-	it("pushes GitHub cards, and answers only while no app is connected", async () => {
+	it("pushes GitHub cards, and answers only while no app is viewing", async () => {
 		const stub = agent("push-events");
 		const me = await browser();
 		await call(stub, "/push/subscribe", { subscription: me.subscription });
@@ -135,7 +135,7 @@ describe("notifications from the agent", () => {
 		await until(() => pushed.length === 2);
 		expect(JSON.parse(await decrypt(pushed[1].body, me))).toMatchObject({ title: "pi-term answered", body: "Paris.", tag: "answer" });
 
-		// With the app open, the answer is on screen already.
+		// With the app on screen (a socket from before devices counts as viewing), the answer is there already.
 		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
 		await run(stub, (_instance, state) => {
 			const [, server] = Object.values(new WebSocketPair());

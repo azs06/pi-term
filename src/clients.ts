@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
 import { type Photo, validPhotos } from "./photos.ts";
+import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
 import { userReaction } from "./reactions.ts";
 
 /**
@@ -10,6 +11,9 @@ import { userReaction } from "./reactions.ts";
  *
  * Streams live in memory, so they are lost when the object hibernates. Nothing changes while it sleeps, though, and
  * whatever wakes it calls `reattach()`, which gives every open socket a fresh snapshot (clients replace their state).
+ *
+ * A client names its device (`?device=<id>&kind=web|pwa|pt`), and says whether it is on screen (`presence`); a device
+ * is viewing while one of its sockets is visible and was heard from lately. Notifications skip devices that are viewing.
  */
 
 export type ClientToServer =
@@ -21,6 +25,8 @@ export type ClientToServer =
 	| { readonly type: "status" }
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
+	/** Whether the client is on screen: sent on connect and whenever that changes (tab hidden, window blurred, page left). */
+	| { readonly type: "presence"; readonly visible: boolean }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string };
 
 export type RunnerStatus = {
@@ -66,6 +72,28 @@ export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
 export const CLIENT_SUBPROTOCOL = "pi-term";
 
+/** The close code for a socket whose device the user removed in Settings; the client may connect again, and is then new. */
+export const DEVICE_REMOVED_CLOSE = 4010;
+
+/**
+ * How recently a visible socket must have been heard from to count as viewing. The app asks for runner status every 30s
+ * while on screen, and `pt` attach pings every 30s (answered without waking the object), so this allows two misses.
+ */
+export const VIEWING_MS = 90_000;
+
+export const deviceTag = (id: string) => `device:${id}`;
+
+/** Kept on each client socket, so it survives hibernation. A socket without a device is an old client. */
+type ClientAttachment = {
+	readonly deviceId?: string;
+	readonly kind?: DeviceKind;
+	readonly autoLabel?: string;
+	readonly visible: boolean;
+	readonly heardAt: number;
+	/** Set as a removed device's socket is closed, so its close doesn't write the record back. */
+	readonly removed?: true;
+};
+
 /** Snapshots above this are trimmed from the oldest entries; WebSocket frames have a size limit. */
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
 
@@ -106,7 +134,20 @@ export class ClientHub {
 
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
-		this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
+		const params = new URL(request.url).searchParams;
+		const id = deviceId(params.get("device"));
+		if (id === undefined) {
+			this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
+			server.serializeAttachment({ visible: true, heardAt: Date.now() } satisfies ClientAttachment);
+		} else {
+			const kind = deviceKind(params.get("kind"));
+			// pt names its host; a browser is known by its user agent.
+			const autoLabel = cleanLabel(params.get("label"), 80) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
+			this.ctx.acceptWebSocket(server, [CLIENT_TAG, deviceTag(id)]);
+			// Visible until it says otherwise: the app reports presence as soon as it connects.
+			server.serializeAttachment({ deviceId: id, kind, autoLabel, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
+			this.onDevice(id, kind, autoLabel);
+		}
 		void this.attach(server);
 		// Browsers fail the handshake unless the server picks one of the subprotocols they offered.
 		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
@@ -123,6 +164,66 @@ export class ClientHub {
 
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
+	}
+
+	/** Set by the AgentDO: a device connected or reported presence (its record's last-seen time). */
+	onDevice: (id: string, kind: DeviceKind, autoLabel: string) => void = () => {};
+
+	/**
+	 * The devices viewing now: a visible socket heard from within VIEWING_MS (a message, or a ping the runtime answered).
+	 * `undefined` in the set stands for an old client without a device id; a socket with no attachment at all, from
+	 * before devices, counts as viewing, since there is nothing to judge it by.
+	 */
+	viewing(now = Date.now()): Set<string | undefined> {
+		const out = new Set<string | undefined>();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			const attachment = socket.deserializeAttachment() as ClientAttachment | null;
+			if (attachment === null) {
+				out.add(undefined);
+				continue;
+			}
+			const pinged = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0;
+			if (attachment.visible && now - Math.max(attachment.heardAt, pinged) < VIEWING_MS) out.add(attachment.deviceId);
+		}
+		return out;
+	}
+
+	/** Whether any device (or old client) is viewing: an answer on screen there needs no notification. */
+	anyViewing(): boolean {
+		return this.viewing().size > 0;
+	}
+
+	/** The devices with a socket open, and when each was last heard from. */
+	online(): Map<string, number> {
+		const out = new Map<string, number>();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			const attachment = socket.deserializeAttachment() as ClientAttachment | null;
+			if (attachment?.deviceId === undefined) continue;
+			const heard = Math.max(attachment.heardAt, this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0);
+			out.set(attachment.deviceId, Math.max(out.get(attachment.deviceId) ?? 0, heard));
+		}
+		return out;
+	}
+
+	/** Close a removed device's sockets. Its client may reconnect; that registers it again, as a new device. */
+	disconnectDevice(id: string): void {
+		for (const socket of this.ctx.getWebSockets(deviceTag(id))) {
+			try {
+				const attachment = socket.deserializeAttachment() as ClientAttachment | null;
+				if (attachment !== null) socket.serializeAttachment({ ...attachment, removed: true } satisfies ClientAttachment);
+				socket.close(DEVICE_REMOVED_CLOSE, "device removed");
+			} catch {
+				// Already closing.
+			}
+		}
+	}
+
+	/** Note that the socket was heard from, and what a presence message says; any message shows the client is there. */
+	private heard(socket: WebSocket, visible?: boolean): void {
+		const attachment = socket.deserializeAttachment() as ClientAttachment | null;
+		if (attachment === null) return;
+		socket.serializeAttachment({ ...attachment, heardAt: Date.now(), ...(visible !== undefined && { visible }) } satisfies ClientAttachment);
+		if (visible !== undefined && attachment.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
 	}
 
 	broadcastApprovals(pending: readonly unknown[]): void {
@@ -166,8 +267,11 @@ export class ClientHub {
 		try {
 			message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
 		} catch {
+			this.heard(socket);
 			return send(socket, { type: "error", message: "malformed message" });
 		}
+		if (message?.type === "presence") return this.heard(socket, message.visible === true);
+		this.heard(socket);
 		const requestId = "requestId" in message ? message.requestId : undefined;
 		try {
 			const conversation = this.conversation();
@@ -222,6 +326,9 @@ export class ClientHub {
 	onSubmitted: () => Promise<void> = async () => {};
 
 	closed(socket: WebSocket): void {
+		// Its close is when it was last seen: a session open for hours sends no presence, and only presence touches the record.
+		const attachment = socket.deserializeAttachment() as ClientAttachment | null;
+		if (attachment?.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
 		const stream = this.streams.get(socket);
 		this.streams.delete(socket);
 		void stream?.stop();

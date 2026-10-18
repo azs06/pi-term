@@ -31,7 +31,7 @@ import { usageExtension } from "./usage/extension.ts";
 import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
-import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
+import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -86,6 +86,7 @@ import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpR
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, GrantRefused, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
+import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -571,6 +572,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly cloning = new Set<string>();
 	private readonly branches: Branches;
 	private push!: Push;
+	/** The browsers, phones and `pt` installs the user talks to the agent from (Settings → Devices). */
+	private readonly devices: Devices;
 	private browserTab: BrowserTab | undefined;
 	/** The user's Telegram bot; undefined until its secrets are set. */
 	private telegram: Telegram | undefined;
@@ -634,6 +637,8 @@ export class AgentDO extends DurableObject<Env> {
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
+		this.devices = new Devices(ctx.storage.kv);
+		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.prepareInput = async (text, photos) =>
@@ -1110,6 +1115,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
+			if (url.pathname === "/devices" || url.pathname.startsWith("/devices/")) return await this.devicesRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
@@ -2003,21 +2009,68 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Notifications for the app: `GET /push` gives the key to subscribe with; `POST /push/subscribe` takes a browser's
-	 * subscription (`{ subscription, label? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test` sends one.
+	 * subscription (`{ subscription, label?, deviceId? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test`
+	 * sends one to every device not in use, `POST /push/test?device=<id>` to that device alone (in use or not: the user
+	 * asked for it, likely from that device).
 	 */
 	private async pushRoute(request: Request, url: URL): Promise<Response> {
 		const action = url.pathname.slice("/push".length);
 		try {
 			if (request.method === "GET" && action === "") return Response.json(await this.push.status());
 			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
-			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label));
+			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string; deviceId?: unknown };
+			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label, deviceId(body.deviceId)));
 			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
-			if (action === "/test") return Response.json(await this.push.notify({ title: "pi-term", body: "Notifications work on this device.", tag: "test" }));
+			if (action === "/test") {
+				const message = { title: "pi-term", body: "Notifications work on this device.", tag: "test" };
+				if (!url.searchParams.has("device")) return Response.json(await this.push.notify(message, { skip: this.skipViewing() }));
+				const only = deviceId(url.searchParams.get("device"));
+				if (only === undefined) return Response.json({ error: "not a device id" }, { status: 400 });
+				return Response.json(await this.push.notify(message, { skip: (id) => id !== only }));
+			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 		}
+	}
+
+	/** Leaves out the devices viewing now; computed once, so every push of one notification agrees. */
+	private skipViewing(): (deviceId: string | undefined) => boolean {
+		const viewing = this.clients.viewing();
+		return (id) => id !== undefined && viewing.has(id);
+	}
+
+	/**
+	 * The devices the user talks to the agent from (Settings → Devices): `GET /devices` lists them, most recently seen
+	 * first; `PATCH /devices/<id>` `{ name }` names one (empty: back to its automatic label); `DELETE /devices/<id>`
+	 * forgets one: its notifications stop and its sockets close. It is not signed out: if it connects again, it is back.
+	 */
+	private async devicesRoute(request: Request, url: URL): Promise<Response> {
+		if (url.pathname === "/devices") {
+			if (request.method !== "GET") return Response.json({ error: "not found" }, { status: 404 });
+			const viewing = this.clients.viewing();
+			const online = this.clients.online();
+			const alerts = this.push.subscribedDevices();
+			const devices = this.devices
+				.list()
+				.map((d) => ({ id: d.id, kind: d.kind, name: d.name ?? null, autoLabel: d.autoLabel, lastSeenAt: Math.max(d.lastSeenAt, online.get(d.id) ?? 0), viewing: viewing.has(d.id), online: online.has(d.id), alerts: alerts.has(d.id) }))
+				.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+			return Response.json({ devices });
+		}
+		const id = deviceId(url.pathname.slice("/devices/".length));
+		if (id === undefined || this.devices.get(id) === undefined) return Response.json({ error: "no such device" }, { status: 404 });
+		if (request.method === "PATCH") {
+			const body = (await request.json().catch(() => ({}))) as { name?: unknown };
+			const record = this.devices.rename(id, body.name);
+			return Response.json({ id, name: record?.name ?? null });
+		}
+		if (request.method === "DELETE") {
+			this.push.unsubscribeDevice(id);
+			this.clients.disconnectDevice(id);
+			this.devices.remove(id);
+			return Response.json({ deleted: true });
+		}
+		return Response.json({ error: "not found" }, { status: 404 });
 	}
 
 	/**
@@ -2934,8 +2987,8 @@ export class AgentDO extends DurableObject<Env> {
 	private lastAnswer = "";
 
 	/**
-	 * Push what the user would want on their phone: a scheduled job's report and a GitHub card always; an answer only
-	 * when it finishes while no app or CLI is connected (whoever is watching already sees it).
+	 * Push what the user would want on their phone: a scheduled job's report and a GitHub card to every device not in
+	 * use; an answer only when it finishes while no device is viewing (whoever is watching already sees it).
 	 */
 	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
 		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
@@ -2960,7 +3013,8 @@ export class AgentDO extends DurableObject<Env> {
 				const fromTelegram = this.ctx.storage.kv.get<boolean>(TELEGRAM_REPLY_KEY) === true;
 				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
 				if (answer && fromTelegram) replies.push(answer);
-				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) pushes.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+				// Not while any device is viewing: the answer is on screen there, and the user is at that one.
+				if (answer && !this.clients.anyViewing()) pushes.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
 			}
 		}
 		for (const message of messages) await this.notify(message);
@@ -2968,9 +3022,9 @@ export class AgentDO extends DurableObject<Env> {
 		for (const reply of replies) await this.telegram?.send(reply);
 	}
 
-	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
+	/** Tell the user on every channel: push to their devices but those in use, and their Telegram chat when set up. */
 	private async notify(message: PushMessage): Promise<void> {
-		await Promise.all([this.push.notify(message), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
+		await Promise.all([this.push.notify(message, { skip: this.skipViewing() }), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
 	}
 
 	/**

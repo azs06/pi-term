@@ -71,6 +71,21 @@ function writeToken(token) {
 
 let memoryToken = readToken();
 
+/* This browser's device id (src/push/devices.ts): made once and kept, so the agent knows which of the user's devices
+   is on screen and whose alerts are whose. Private mode gets one per load, which the agent soon forgets. */
+const DEVICE_KEY = "pi-term-device";
+const deviceId = (() => {
+	const fresh = crypto.randomUUID();
+	try {
+		const kept = localStorage.getItem(DEVICE_KEY);
+		if (kept && /^[A-Za-z0-9_-]{8,64}$/.test(kept)) return kept;
+		localStorage.setItem(DEVICE_KEY, fresh);
+	} catch {}
+	return fresh;
+})();
+/** Added to the Home Screen (or installed), as against a tab in a browser. */
+const deviceKind = matchMedia("(display-mode: standalone)").matches || navigator.standalone ? "pwa" : "web";
+
 /* ---------- Sidebar: the views and pages, the machines and the repos, docked on a wide screen and a drawer on a phone ---------- */
 
 const SIDEBAR_KEY = "pi-term.sidebar";
@@ -504,17 +519,22 @@ els.tokenForm.addEventListener("submit", (event) => {
 });
 
 function connect() {
-	const url = `${location.origin.replace(/^http/, "ws")}/client`;
+	const query = new URLSearchParams({ device: deviceId, kind: deviceKind });
+	const url = `${location.origin.replace(/^http/, "ws")}/client?${query}`;
 	const protocols = memoryToken ? ["pi-term", `bearer.${memoryToken}`] : ["pi-term"];
 	socket = new WebSocket(url, protocols);
 	socket.addEventListener("open", () => {
 		connected = true;
 		backoff = 500;
+		sentPresence = undefined;
+		sendPresence();
 		for (const message of outbox.values()) socket.send(JSON.stringify(message));
 		render();
 		refreshGitSoon();
 	});
 	socket.addEventListener("message", (event) => {
+		// The answer to a keepalive, sent by the platform without waking the agent.
+		if (event.data === "pong") return;
 		const message = JSON.parse(event.data);
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
 		if (message.type === "error" && message.requestId) {
@@ -536,9 +556,17 @@ function connect() {
 			gitMachines = online;
 		}
 	});
-	socket.addEventListener("close", () => {
+	socket.addEventListener("close", (event) => {
 		const wasConnected = connected;
 		connected = false;
+		// Removed from Settings on another device: stay off until the user is back on this one (it comes on screen, or
+		// they tap, type or send), or an open tab would put itself back on the list at once. Coming back connects again,
+		// which lists it again (it was never signed out).
+		if (event.code === DEVICE_REMOVED) {
+			removed = true;
+			render();
+			return;
+		}
 		render();
 		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
 		const retry = !wasConnected && backoff >= 4000 ? start : connect;
@@ -547,8 +575,48 @@ function connect() {
 	});
 }
 
+/** The close code for a socket of a device removed in Settings (DEVICE_REMOVED_CLOSE in src/clients.ts). */
+const DEVICE_REMOVED = 4010;
+/** Closed as removed from another device; connects again once the page is in use. */
+let removed = false;
+/** The visibility last sent, so focus and visibilitychange firing together send it once. */
+let sentPresence;
+
+/** Whether the user can see this page now: on screen and the focused window. An unfocused window may sit behind
+    others (browsers report most such windows as visible), so it doesn't hold back a push to the phone. */
+function onScreen() {
+	return document.visibilityState === "visible" && document.hasFocus();
+}
+
+/** Tells the agent whether this device is being looked at, which decides where pushes go (src/push/devices.ts). */
+function sendPresence(visible = onScreen()) {
+	if (!connected || visible === sentPresence) return;
+	sentPresence = visible;
+	socket.send(JSON.stringify({ type: "presence", visible }));
+}
+
+function backInUse() {
+	if (removed && onScreen()) {
+		removed = false;
+		connect();
+	} else sendPresence();
+}
+document.addEventListener("visibilitychange", backInUse);
+addEventListener("focus", backInUse);
+// A focused window removed from elsewhere gets no focus event when the user comes back to it; a tap or a key does.
+addEventListener("pointerdown", backInUse, { passive: true });
+addEventListener("keydown", backInUse);
+addEventListener("blur", () => sendPresence());
+// A page going away (closed, or frozen in the background on a phone) may get no visibilitychange first.
+addEventListener("pagehide", () => sendPresence(false));
+
 function send(message) {
 	if (message.requestId) outbox.set(message.requestId, message);
+	// Sent from a removed page: connect again, which sends the outbox once open.
+	if (removed) {
+		removed = false;
+		connect();
+	}
 	if (connected) socket.send(JSON.stringify(message));
 	render();
 }
@@ -1388,7 +1456,7 @@ function renderDevices() {
 	const others = state.runners.filter((runner) => runner.runnerId !== "mac");
 	const rows = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
 	els.devices.replaceChildren(
-		sideHeading("Devices"),
+		sideHeading("Machines"),
 		...rows.map(({ runner, id, name }) => {
 			const deviceState = !connected ? "unknown" : runner?.online ? "online" : "offline";
 			const row = sideRow("div", DEVICE_ICONS[id] ?? DEVICE_ICONS.mac, name, ["device-state", !connected ? "…" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep"]);
@@ -1404,7 +1472,8 @@ function renderStatus() {
 	const mac = macRunner(state);
 	const macState = !connected ? "unknown" : mac?.online ? "online" : "offline";
 	els.connection.hidden = connected;
-	els.connectionLabel.textContent = outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting";
+	els.connectionLabel.textContent = removed ? "Removed" : outbox.size ? `Connecting · ${outbox.size} unsent` : "Connecting";
+	els.connection.title = removed ? "Removed from your devices in Settings on another device; connects again when you use this one" : "";
 	renderDevices();
 	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
 	if (macState !== document.body.dataset.mac && !files.panel.hidden) void loadTree();
@@ -2030,6 +2099,7 @@ function openSettings() {
 	void loadConnectors();
 	void loadGrants();
 	void loadBranchRules();
+	void loadDevices();
 }
 settingsUi.open.addEventListener("click", () => {
 	closeDrawer();
@@ -2091,6 +2161,157 @@ grantsUi.revoke.addEventListener("click", async () => {
 	grantsUi.revoke.disabled = false;
 	await loadGrants();
 });
+
+/* ---------- Settings → Devices: the browsers, phones and pt the user talks to the agent from (src/push/devices.ts) ---------- */
+
+const DEVICE_KINDS = {
+	web: { label: "Browser", icon: "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM2.5 8h15" },
+	pwa: { label: "App on the Home Screen", icon: "M6.5 2.5h7a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1ZM9 15h2" },
+	pt: { label: "pt in a terminal", icon: "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6 8l2.5 2L6 12M10 12.5h4" },
+};
+const devicesUi = { list: $("devices-list") };
+const deviceSheet = {
+	dialog: $("device-sheet"),
+	title: $("device-sheet-title"),
+	back: $("device-sheet-back"),
+	close: $("device-sheet-close"),
+	actions: $("device-sheet-actions"),
+	about: $("device-sheet-about"),
+	rename: $("device-rename"),
+	test: $("device-test"),
+	testNote: $("device-test-note"),
+	remove: $("device-remove"),
+	form: $("device-rename-form"),
+	renameNote: $("device-rename-note"),
+	renameError: $("device-rename-error"),
+	confirm: $("device-remove-confirm"),
+	removeNote: $("device-remove-note"),
+	removeError: $("device-remove-error"),
+	cancel: $("device-remove-cancel"),
+	yes: $("device-remove-yes"),
+};
+/** The device the sheet is open on. */
+let shownDevice;
+
+const deviceName = (device) => device.name || device.autoLabel || DEVICE_KINDS[device.kind]?.label || "Device";
+
+function lastSeen(device) {
+	if (device.viewing) return "Active now";
+	if (device.online) return "Open";
+	return Date.now() - device.lastSeenAt < 60_000 ? "Seen just now" : `Seen ${ago(device.lastSeenAt)}`;
+}
+
+async function loadDevices() {
+	let devices;
+	try {
+		({ devices = [] } = await api("/devices"));
+	} catch {
+		return devicesUi.list.replaceChildren(tag("p", "sheet-note", "Couldn't load your devices."));
+	}
+	devicesUi.list.replaceChildren(...(devices.length ? devices.map(deviceRow) : [tag("p", "sheet-note", "No devices yet.")]));
+}
+
+function deviceRow(device) {
+	const button = tag("button", "setting setting-link device-row");
+	button.type = "button";
+	const text = tag("span", "setting-text");
+	const about = [device.id === deviceId && "This device", lastSeen(device), device.alerts && "Alerts on"].filter(Boolean).join(" · ");
+	text.append(tag("span", "device-name", deviceName(device)), tag("small", "", about));
+	button.innerHTML = `<svg class="icon device-kind" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${(DEVICE_KINDS[device.kind] ?? DEVICE_KINDS.web).icon}" /></svg>`;
+	button.append(text);
+	button.insertAdjacentHTML("beforeend", `<svg class="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>`);
+	button.dataset.viewing = String(Boolean(device.viewing));
+	button.addEventListener("click", () => openDeviceSheet(device));
+	return button;
+}
+
+function deviceSheetPane(pane) {
+	deviceSheet.actions.hidden = pane !== "actions";
+	deviceSheet.form.hidden = pane !== "rename";
+	deviceSheet.confirm.hidden = pane !== "remove";
+	deviceSheet.back.hidden = pane === "actions";
+	deviceSheet.title.textContent = pane === "rename" ? "Rename" : pane === "remove" ? "Remove device?" : deviceName(shownDevice);
+}
+
+function openDeviceSheet(device) {
+	shownDevice = device;
+	const kind = DEVICE_KINDS[device.kind]?.label ?? "Device";
+	deviceSheet.about.textContent = [device.id === deviceId ? "This device" : kind, device.name && device.autoLabel, lastSeen(device)].filter(Boolean).join(" · ");
+	// A test goes through the push service, so only to a device that turned its alerts on.
+	deviceSheet.test.disabled = !device.alerts;
+	deviceSheet.testNote.textContent = device.alerts ? "Sent even while it's in use" : "Alerts are off on this device";
+	deviceSheet.form.reset();
+	deviceSheet.form.elements.name.value = device.name ?? "";
+	deviceSheet.form.elements.name.placeholder = device.autoLabel ?? "";
+	deviceSheet.renameNote.textContent = device.autoLabel ? `Leave it empty for ${device.autoLabel}.` : "";
+	deviceSheet.renameError.hidden = true;
+	deviceSheet.removeError.hidden = true;
+	// This device would list itself again at once, as it is in use; its alerts switch turns its alerts off.
+	deviceSheet.remove.hidden = device.id === deviceId;
+	deviceSheet.removeNote.textContent = `${deviceName(device)} comes off this list and stops getting alerts${device.online ? ", and its open pages disconnect" : ""}. It isn't signed out: using pi-term there again puts it back on the list.`;
+	deviceSheetPane("actions");
+	if (!deviceSheet.dialog.open) deviceSheet.dialog.showModal();
+}
+
+const devicePath = () => `/devices/${encodeURIComponent(shownDevice.id)}`;
+
+deviceSheet.rename.addEventListener("click", () => {
+	deviceSheetPane("rename");
+	deviceSheet.form.elements.name.focus();
+});
+deviceSheet.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const submit = deviceSheet.form.querySelector('button[type="submit"]');
+	submit.disabled = true;
+	deviceSheet.renameError.hidden = true;
+	try {
+		await api(devicePath(), { method: "PATCH", body: JSON.stringify({ name: deviceSheet.form.elements.name.value.trim() }) });
+		deviceSheet.dialog.close();
+		await loadDevices();
+	} catch (error) {
+		deviceSheet.renameError.hidden = false;
+		deviceSheet.renameError.textContent = error.message;
+	} finally {
+		submit.disabled = false;
+	}
+});
+deviceSheet.test.addEventListener("click", async () => {
+	deviceSheet.test.disabled = true;
+	try {
+		await api(`/push/test?device=${encodeURIComponent(shownDevice.id)}`, { method: "POST" });
+		toast("info", `Test notification sent to ${deviceName(shownDevice)}.`);
+	} catch (error) {
+		toast("error", `Could not send a test: ${error.message ?? error}`);
+	} finally {
+		deviceSheet.test.disabled = !shownDevice.alerts;
+	}
+});
+deviceSheet.remove.addEventListener("click", () => {
+	deviceSheetPane("remove");
+	deviceSheet.cancel.focus();
+});
+deviceSheet.cancel.addEventListener("click", () => deviceSheetPane("actions"));
+deviceSheet.yes.addEventListener("click", async () => {
+	const device = shownDevice;
+	deviceSheet.yes.disabled = true;
+	deviceSheet.removeError.hidden = true;
+	try {
+		await api(devicePath(), { method: "DELETE" });
+		deviceSheet.dialog.close();
+		toast("info", `${deviceName(device)} removed.`);
+	} catch (error) {
+		deviceSheet.removeError.hidden = false;
+		deviceSheet.removeError.textContent = `Could not remove it: ${error.message ?? error}`;
+	} finally {
+		deviceSheet.yes.disabled = false;
+	}
+	await loadDevices();
+});
+deviceSheet.back.addEventListener("click", () => deviceSheetPane("actions"));
+// Settings closing (Back, or the URL) takes the sheet with it.
+settingsUi.dialog.addEventListener("close", () => deviceSheet.dialog.close());
+deviceSheet.close.addEventListener("click", () => deviceSheet.dialog.close());
+deviceSheet.dialog.addEventListener("click", (event) => event.target === deviceSheet.dialog && deviceSheet.dialog.close());
 
 /* ---------- Settings → Approvals → Protected branches: what the agent may not push, per repo (src/github/branches.ts) ---------- */
 
@@ -3631,7 +3852,7 @@ async function setupPush() {
 	els.alerts.hidden = false;
 	const subscription = await pushRegistration.pushManager.getSubscription();
 	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
-	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() }).catch(() => {});
+	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId }).catch(() => {});
 	renderAlerts(Boolean(subscription));
 }
 
@@ -3700,7 +3921,7 @@ els.notify.addEventListener("click", async () => {
 		if (!response.ok) throw new Error(`/push: ${response.status}`);
 		const { publicKey } = await response.json();
 		const subscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
-		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
+		await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId });
 		toast("info", "Notifications on: you'll get one when your agent has news.");
 		renderAlerts(true);
 	} catch (error) {

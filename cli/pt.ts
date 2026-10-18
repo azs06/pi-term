@@ -17,7 +17,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
@@ -58,6 +58,26 @@ function authHeaders(): Record<string, string> {
 }
 
 const headers = authHeaders();
+
+/** This install's device id (Settings → Devices in the app lists it), made once and kept beside the other credentials. */
+function deviceId(): string {
+	const path = join(stateDir, "device-id");
+	try {
+		const saved = readFileSync(path, "utf8").trim();
+		if (/^[A-Za-z0-9_-]{8,64}$/.test(saved)) return saved;
+	} catch {
+		// None yet.
+	}
+	const id = crypto.randomUUID().replaceAll("-", "");
+	try {
+		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+		writeFileSync(path, `${id}\n`, { mode: 0o600 });
+		chmodSync(path, 0o600);
+	} catch {
+		// A read-only config (a container with only the token mounted): this run goes by a one-off id.
+	}
+	return id;
+}
 
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 	const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, redirect: "manual" });
@@ -180,10 +200,13 @@ class LivePrinter {
 type Session = { socket: WebSocket; state: any; ready: Promise<void> };
 
 function open(onMessage: (message: any, session: Session) => void): Session {
-	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client`, { headers } as never);
+	const query = new URLSearchParams({ device: deviceId(), kind: "pt", label: `pt on ${hostname()}` });
+	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client?${query}`, { headers } as never);
 	const session: Session = { socket, state: emptyState(), ready: undefined as never };
 	session.ready = new Promise((resolve, reject) => {
 		socket.addEventListener("message", (event) => {
+			// The answer to a keepalive ping, from the runtime rather than the agent.
+			if (event.data === "pong") return;
 			const message = JSON.parse(String(event.data));
 			// Event batches are applied by the handler, one event at a time, so it can print each one's effect.
 			if (message.type !== "events") session.state = reduce(session.state, message);
@@ -260,6 +283,9 @@ async function attach(): Promise<void> {
 		process.exit(0);
 	});
 	await session.ready;
+	// Attached counts as watching (no notification for an answer printed here) while the server hears from us; a ping
+	// is answered without waking the agent.
+	setInterval(() => session.socket.readyState === WebSocket.OPEN && session.socket.send("ping"), 30_000).unref();
 	rl.prompt();
 	session.socket.addEventListener("close", () => {
 		printer.line(red("disconnected"));
@@ -296,6 +322,8 @@ async function sendOnce(text: string): Promise<void> {
 		}
 	});
 	await session.ready;
+	// A one-shot send is not someone watching: the user's other devices still get what they would without it.
+	sendMessage(session, { type: "presence", visible: false });
 	sendMessage(session, { type: "submit", text, requestId });
 }
 

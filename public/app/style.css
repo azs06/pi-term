@@ -3203,6 +3203,34 @@ a.side-row > * {
 	flex: none;
 	color: var(--muted);
 }
+.setting-link:disabled:hover {
+	background: transparent;
+}
+.setting-danger {
+	color: var(--danger);
+}
+/* Settings → Devices: the kind of device, its name on one line (a user agent's label can run long), and when it was seen. */
+.device-row .device-kind {
+	color: var(--text);
+}
+.device-row[data-viewing="true"] .device-kind {
+	color: var(--live);
+}
+.device-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.device-list + .sheet-note {
+	padding-top: 8px;
+}
+.device-confirm {
+	justify-content: flex-end;
+}
+.device-sheet .settings-card + .settings-card,
+.device-sheet .sheet-note + .settings-card {
+	margin-top: 4px;
+}
 /* Theme: System, Light and Dark side by side, the chosen one tinted. */
 .theme-setting {
 	flex-direction: column;
