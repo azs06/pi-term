@@ -4,7 +4,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
-import { UsageDoc } from "@earendil-works/pi-durable";
+import { LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
 import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.ts";
@@ -389,6 +390,105 @@ describe("a thread's run ends, raced", () => {
 		const after = await row(stub, thread.id);
 		expect(after.handledTo).toBeGreaterThan(0);
 		expect(after).toMatchObject({ title: "Held" });
+	});
+});
+
+describe("a thread's run ends, across restarts and old builds", () => {
+	it("adds handled_to to a table made before it existed, and checkpoints runs' ends with it", { timeout: 60_000 }, async () => {
+		let stub = agent("threads-old-schema");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		await inside(stub, (_instance, state) => state.storage.sql.exec("ALTER TABLE pt_conversations DROP COLUMN handled_to"));
+		await abortAllDurableObjects();
+		stub = agent("threads-old-schema");
+		faux.setResponses([fauxAssistantMessage("Answered on the old table.")]);
+		titler.setResponses([fauxAssistantMessage("Old table")]);
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "Still there?" });
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body.status).toBe("done");
+		await settle(stub);
+		const after = await row(stub, thread.id);
+		expect(after.indexedTo).toBeGreaterThan(0);
+		expect(after.handledTo).toBe(after.indexedTo);
+	});
+
+	it("marks a run's end handled only once its answer is pushed", async () => {
+		const stub = agent("threads-push-first");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Pushed answer.")]);
+		titler.setResponses([fauxAssistantMessage("Push first")]);
+		// The push hangs until `instance.openPush()`.
+		await inside(stub, (instance) => {
+			instance.pushed = [];
+			const held = new Promise<void>((resolve) => {
+				instance.openPush = resolve;
+			});
+			instance.pushAnswer = async (conversationId: number, text: string) => {
+				await held;
+				instance.pushed.push([conversationId, text]);
+			};
+		});
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "Push it" });
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body.status).toBe("done");
+		await new Promise((resolve) => setTimeout(resolve, 200)); // not settle: the run's end waits on the push
+		const before = await row(stub, thread.id);
+		expect(before.indexedTo).toBeGreaterThan(0);
+		expect(before.handledTo).toBe(0);
+		await inside(stub, (instance) => instance.openPush());
+		await settle(stub);
+		expect(await inside(stub, (instance) => instance.pushed)).toEqual([[thread.id, "Pushed answer."]]);
+		const after = await row(stub, thread.id);
+		expect(after.handledTo).toBe(after.indexedTo);
+	});
+
+	it("resumes after a restart a compaction that hadn't picked its cut, keeping what fits a small window", { timeout: 60_000 }, async () => {
+		let stub = agent("threads-resumed-compaction");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "small" } });
+		const prompts: string[] = [];
+		const answer = (text: string) => (context: unknown) => {
+			prompts.push(JSON.stringify(context));
+			return fauxAssistantMessage(text);
+		};
+		faux.setResponses([answer("Hello."), answer("Noted."), answer("## Goal\nRead a long note.")]);
+		titler.setResponses([fauxAssistantMessage("Long note")]);
+		// The compaction stops in its first phase (once it chose its cut, before it commits it): the instance stops there.
+		let reached = false;
+		const extension = CodingTools as { hooks?: unknown };
+		extension.hooks = [
+			{
+				task: "pi.compaction",
+				handlers: {
+					beforeCompact: () => {
+						reached = true;
+						return new Promise(() => {});
+					},
+				},
+			},
+		];
+		try {
+			for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
+				const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
+				await call(stub, `/wait?submission=${body.submissionId}`);
+				if (text === "hi") await settle(stub);
+			}
+			for (let i = 0; i < 100 && !reached; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(reached).toBe(true);
+		} finally {
+			delete extension.hooks;
+		}
+		expect(prompts).toHaveLength(2);
+		await abortAllDurableObjects();
+		stub = agent("threads-resumed-compaction");
+		await call(stub, "/conversations");
+		await settle(stub);
+		// The summary was asked for: the cut kept what fits the small window, not pi-durable's 20k, the whole chat.
+		expect(prompts).toHaveLength(3);
+		expect(prompts[2]).toContain("context summarization assistant");
+		const kinds = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			return (await conversation.context(BACKGROUND_CONTEXT)).entries.map((e: { kind: string }) => e.kind);
+		});
+		expect(kinds[0]).toBe("pi.compaction");
+		expect(await inside(stub, async (instance) => (await instance.harness.snapshot(LiveDoc, thread.id, BACKGROUND_CONTEXT))?.compactions ?? [])).toEqual([]);
+		expect(await inside(stub, (instance) => instance.threads.keepRecentTokens())).toBe(20_000);
 	});
 });
 

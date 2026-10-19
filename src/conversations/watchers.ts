@@ -54,7 +54,7 @@ export type ThreadWatchersDeps = {
 	/** Every batch of a thread's events (push notifications of entries). */
 	readonly onEvents: (conversationId: ConversationId, events: readonly AgentEvent[]) => void;
 	/** A run's end was handled: its last answer, for a push. */
-	readonly onAnswer: (conversationId: ConversationId, text: string) => void;
+	readonly onAnswer: (conversationId: ConversationId, text: string) => Promise<void>;
 	/** Read the thread's transcript for calls the usage hook missed. */
 	readonly reconcile: (conversation: Conversation) => Promise<void>;
 	/** The title call's spend, for the usage ledger. */
@@ -125,6 +125,7 @@ export class ThreadWatchers {
 		const busy = new Set<number>([...inspection.tasks.map((task) => task.record.conversationId as unknown as number), ...inspection.submissions.map((s) => s.conversationId as unknown as number)]);
 		const ids = this.deps.conversations.liveIds();
 		for (const id of ids) if (busy.has(id)) await this.watch(id);
+		for (const id of ids) if (busy.has(id)) await this.keepForResumed(id);
 		for (const id of ids) {
 			if (busy.has(id)) continue;
 			const conversation = await this.deps.harness().conversation(id as ConversationId, context);
@@ -218,8 +219,9 @@ export class ThreadWatchers {
 		await this.deps.conversations.indexText(conversation, upTo).catch((error: unknown) => console.warn(`thread ${id} not indexed: ${String(error)}`));
 		if (this.deps.conversations.live(id) === undefined) return; // deleted while it was indexed
 		const answer = this.deps.conversations.lastText(id, "assistant", row.handledTo, upTo);
-		if (answer !== undefined) this.deps.onAnswer(conversation.id, answer);
 		const work: Promise<unknown>[] = [];
+		// Delivered before the run counts as handled, so a restart before the push sends it then.
+		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer));
 		// The first run's end (handled again, after a restart cut it short: named again).
 		if (row.titleAuto && row.handledTo === 0) {
 			const first = this.deps.conversations.firstText(id, "user");
@@ -274,9 +276,7 @@ export class ThreadWatchers {
 		const last = page.items.findIndex((entry) => entry.kind === "pi.assistant");
 		const message = page.items[last]?.model?.[0] as AssistantMessage | undefined;
 		if (message === undefined || page.items.slice(0, last).some((entry) => entry.kind === "pi.compaction")) return false;
-		const agent = await conversation.agent(context);
-		const model = agent.model === undefined ? undefined : this.deps.models()?.getModel(agent.model.provider, agent.model.modelId);
-		const window = model?.contextWindow ?? 0;
+		const window = await this.windowOf(conversation);
 		if (message.stopReason === "error" && isContextOverflow(message, window > 0 ? window : undefined)) {
 			await this.compact(conversation, window, () => this.deps.notice(conversation.id, "This chat was condensed to fit the model. Send your message again."));
 			return true;
@@ -286,6 +286,39 @@ export class ThreadWatchers {
 		if (!(window > 0 && used > compactionThreshold(window))) return false;
 		await this.compact(conversation, window);
 		return true;
+	}
+
+	/** The context window of the thread's model; 0 when the registry doesn't know it. */
+	private async windowOf(conversation: Conversation): Promise<number> {
+		const agent = await conversation.agent(context);
+		const model = agent.model === undefined ? undefined : this.deps.models()?.getModel(agent.model.provider, agent.model.modelId);
+		return model?.contextWindow ?? 0;
+	}
+
+	/**
+	 * A compaction the instance before started is resumed by the harness, which reads `keepRecentTokens` when it picks
+	 * the cut: ask again for what fits this thread's window until it settles, as `compact` did when it started it.
+	 */
+	private async keepForResumed(id: number): Promise<void> {
+		const harness = this.deps.harness();
+		const compactions = (await harness.snapshot(LiveDoc, id as ConversationId, context))?.compactions ?? [];
+		if (!compactions.length) return;
+		const conversation = await harness.conversation(id as ConversationId, context);
+		if (conversation === undefined) return;
+		const window = await this.windowOf(conversation);
+		if (!(window > 0)) return;
+		this.compacting.add(id);
+		const keeps = compactions.map(() => ({ tokens: Math.floor(KEEP_SHARE * window) }));
+		for (const keep of keeps) this.keeping.add(keep);
+		// Waited for once startup is over (`release`): a wait resumes the harness's tasks, the main chat's with them.
+		this.track(
+			this.gate
+				.then(() => Promise.allSettled(compactions.map((compaction) => harness.waitForTask(compaction.taskId, context))))
+				.finally(() => {
+					for (const keep of keeps) this.keeping.delete(keep);
+					this.compacting.delete(id);
+				}),
+		);
 	}
 
 	/**

@@ -995,7 +995,7 @@ export class AgentDO extends DurableObject<Env> {
 				models: () => this.registry,
 				titleModel: () => jobModel,
 				onEvents: (conversationId, events) => void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`)),
-				onAnswer: (conversationId, text) => void this.pushAnswer(conversationId, text).catch((error) => console.error(`push: ${String(error)}`)),
+				onAnswer: (conversationId, text) => this.pushAnswer(conversationId, text),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
 					const call = callFrom(reply, "thread", Date.now(), viaMac);

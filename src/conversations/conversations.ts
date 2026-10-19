@@ -156,6 +156,10 @@ export class Conversations {
 	constructor(private readonly deps: ConversationsDeps) {
 		this.now = deps.now ?? Date.now;
 		deps.storage.sql.exec(SCHEMA);
+		// A table made before handled_to existed (an early build of this branch).
+		if (!deps.storage.sql.exec("SELECT * FROM pt_conversations LIMIT 0").columnNames.includes("handled_to")) {
+			deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
+		}
 	}
 
 	/** Set by the AgentDO: the list changed (a chat was made, renamed, deleted, answered, or started or stopped working). */
