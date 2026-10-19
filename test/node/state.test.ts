@@ -51,3 +51,27 @@ it("still takes frames about everything, whatever it shows", () => {
 	expect(state.notices.map((n: { text: string }) => n.text)).toEqual(["hello"]);
 	expect(state.runners).toHaveLength(1);
 });
+
+it("follows the conversation the server says it opened, and keeps the chat list", () => {
+	const state = reduce(emptyState(), snapshot(1, "main"));
+	state.pendingReactions = [{ key: "k", entry: 1, emoji: "👍", on: true }];
+	const list = [{ id: 7, kind: "thread", title: "Trip", updatedAt: 1, pinned: false, busy: false }];
+	reduce(state, { type: "conversations", list });
+	expect(state.conversations).toEqual(list);
+
+	// `opened` comes before the new conversation's snapshot, which must not be dropped as another conversation's.
+	reduce(state, { type: "opened", conversationId: 7, kind: "thread", title: "Trip" });
+	expect(state.focusId).toBe(7);
+	expect(state.focus).toEqual({ kind: "thread", title: "Trip" });
+	expect(state.pendingReactions).toEqual([]);
+	reduce(state, snapshot(7, "thread"));
+	expect(state.agent.model.modelId).toBe("thread");
+	expect(state.conversations).toEqual(list);
+	reduce(state, { type: "conversations", list: [{ ...list[0], title: "Trip to Rome" }] });
+	expect(state.focus.title).toBe("Trip to Rome");
+
+	reduce(state, { type: "opened", conversationId: MAIN_CONVERSATION, kind: "main", title: "" });
+	reduce(state, snapshot(1, "main again"));
+	expect(state.agent.model.modelId).toBe("main again");
+	expect(state.focus.kind).toBe("main");
+});

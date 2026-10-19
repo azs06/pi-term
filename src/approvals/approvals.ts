@@ -239,9 +239,14 @@ export class Approvals {
 		return approval.parkedAt !== undefined && approval.decision === undefined && this.now() - approval.parkedAt > PARKED_MS;
 	}
 
+	/** A parked approval whose conversation can't go on any more (a deleted thread): its card goes; an answer denies it. */
+	private orphaned(approval: Approval): boolean {
+		return approval.parkedAt !== undefined && approval.decision === undefined && this.deps.parks !== undefined && !this.deps.parks(approval.conversationId);
+	}
+
 	pending(): Approval[] {
 		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
-			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a))
+			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a) && !this.orphaned(a))
 			.sort((a, b) => a.at - b.at);
 	}
 
@@ -336,7 +341,8 @@ export class Approvals {
 	decide(id: string, approve: boolean, always = false): boolean {
 		if (!this.answer(id, approve)) return false;
 		const found = this.deps.kv.get<Approval>(PREFIX + id)!;
-		if (approve && always && found.kind !== undefined) {
+		// What was recorded, not what was asked: an approval that can't go on any more is denied, and grants nothing.
+		if (found.decision === "approved" && always && found.kind !== undefined) {
 			this.deps.kv.put(GRANT_PREFIX + found.kind, { kind: found.kind, at: this.now() } satisfies Grant);
 			// Pushes still being waited on go now; a parked one (nobody waiting) keeps its card, so one answer starts one task.
 			for (const other of this.pending()) if (other.kind === found.kind && other.parkedAt === undefined) this.answer(other.id, true);
@@ -453,10 +459,10 @@ export class Approvals {
 		}
 	}
 
-	/** Drop decided records older than a day, repository approvals nobody answered, and stale parked ones. */
+	/** Drop decided records older than a day, repository approvals nobody answered, and stale or orphaned parked ones. */
 	prune(): void {
 		for (const [key, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a) || this.stale(a)) this.deps.kv.delete(key);
+			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a) || this.stale(a) || this.orphaned(a)) this.deps.kv.delete(key);
 		}
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}

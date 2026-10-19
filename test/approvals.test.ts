@@ -307,6 +307,22 @@ describe("answers that outlast the wait", () => {
 		});
 	});
 
+	it("grants nothing on Always for a parked push whose chat can't go on, and drops its card", async () => {
+		await setup("parked-orphan-grant", async (approvals, kv, clock, resumed) => {
+			// Parked in a thread, which is deleted since (it no longer parks).
+			kv.put("approval:p1", { id: "p1", what: "Push code", detail: "git push", conversationId: "5", at: clock.now, kind: "push", parkedAt: clock.now } satisfies Approval);
+			expect(approvals.pending()).toEqual([]);
+			expect(approvals.decide("p1", true, true)).toBe(true);
+			expect(kv.get<Approval>("approval:p1")?.decision).toBe("denied");
+			expect(approvals.grants()).toEqual([]);
+			expect(resumed).toEqual([]);
+			// One nobody answered is dropped with the rest.
+			kv.put("approval:p2", { id: "p2", what: "Push code", detail: "git push", conversationId: "5", at: clock.now, kind: "push", parkedAt: clock.now } satisfies Approval);
+			approvals.prune();
+			expect(kv.get("approval:p2")).toBeUndefined();
+		});
+	});
+
 	it("keeps an answer that lands just as the wait runs out", async () => {
 		await setup("approval-race", async (approvals, kv, clock) => {
 			const asking = approvals.ask("1", "1", "Push code", "git push", BACKGROUND_CONTEXT);
@@ -566,6 +582,36 @@ describe("approvals of other conversations", () => {
 		});
 		expect(await userTexts(stub, side)).toEqual([expect.stringContaining("The user approved \\\"Push code\\\"")]);
 		expect(await userTexts(stub, 1)).toEqual([]);
+	});
+
+	it("parks a thread's approval: approved late, the thread goes on, and the card says which chat asked; a deleted thread's is denied", async () => {
+		main.setResponses([fauxAssistantMessage("Pushed from the thread.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("approval-thread"));
+		const made = async () => ((await (await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) })).json()) as { id: number }).id;
+		const thread = await made();
+		await stub.fetch(`https://agent/conversations/${thread}`, { method: "PATCH", body: JSON.stringify({ title: "Release work" }) });
+		const parked = (id: string, conversationId: number) =>
+			inside(stub, (_instance, state) => state.storage.kv.put(`approval:${id}`, { ...late(String(conversationId)), id, decision: undefined, at: Date.now(), parkedAt: Date.now() } satisfies Approval));
+		await parked("t1", thread);
+		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toMatchObject([{ id: "t1", conversationTitle: "Release work" }]);
+		const decided = await stub.fetch("https://agent/approvals/t1", { method: "POST", body: JSON.stringify({ approve: true }) });
+		expect(decided.status).toBe(200);
+		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("The user approved \\\"Push code\\\"")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t1")?.decision)).toBe("approved");
+		// The resumed run has a watcher again (the thread's stopped when its run ended): its answer is indexed for search.
+		const search = async () => ((await (await stub.fetch("https://agent/conversations?q=thread")).json()) as { results: { conversationId: number }[] }).results;
+		for (let i = 0; i < 100 && (await search()).length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(await search()).toEqual([expect.objectContaining({ conversationId: thread })]);
+
+		const gone = await made();
+		await parked("t2", gone);
+		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
+		// Its card goes with the chat.
+		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toEqual([]);
+		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2")?.decision)).toBe("denied");
+		expect(await userTexts(stub, gone)).toEqual([]);
 	});
 
 	it("starts nothing for a conversation that is gone", async () => {

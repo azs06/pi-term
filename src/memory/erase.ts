@@ -11,7 +11,8 @@ import { splitUnbuilt } from "./view.ts";
  * pi-durable's can see the old content or interleave with the rewrite. Rows are parsed and rewritten value by value,
  * never edited as text, so identifiers, numbers, and structure are left alone, and every table checks `json_valid`.
  *
- * It covers the conversation's storage. Files are separate: notes (including the standing instructions), shared R2
+ * It covers the main chat, its helpers and its jobs (docs/threads.md §16): the user's threads, and the helpers they
+ * started, are never searched or rewritten; deleting a thread is how its content goes. It covers their storage. Files are separate: notes (including the standing instructions), shared R2
  * files, and anything a tool wrote on a machine. Text already sent to a model provider cannot be recalled.
  */
 
@@ -169,6 +170,32 @@ export type ForgetPlan = {
 	readonly last: number;
 };
 
+/**
+ * The conversations a forget leaves alone: the user's threads (`pt_conversations`, deleted ones too, whose rows wait for
+ * the purge) and every conversation under them (inline helpers, owned by one of their tasks, and so on down).
+ */
+export function threadConversations(storage: DurableObjectStorage): Set<number> {
+	const indexed = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pt_conversations'").toArray().length > 0;
+	if (!indexed) return new Set();
+	const rows = storage.sql.exec<{ id: number }>(
+		`WITH RECURSIVE tree(id) AS (
+			SELECT id FROM pt_conversations
+			UNION SELECT c.id FROM conversations c JOIN tasks t ON c.owner_task_id = t.id JOIN tree ON t.conversation_id = tree.id
+			UNION SELECT c.id FROM conversations c JOIN tree ON c.owner_conversation_id = tree.id
+		) SELECT id FROM tree`,
+	);
+	return new Set(rows.toArray().map((row) => row.id));
+}
+
+/** The conversation each row of a JSON-copy table belongs to (none: not any one conversation's, so in scope). */
+const COPY_OWNER: Record<(typeof COPIES)[number]["table"], string> = {
+	submissions: "conversation_id",
+	tasks: "conversation_id",
+	conversations: "id",
+	document_revisions: `(SELECT CASE d.scope_kind WHEN 'conversation' THEN d.owner_id WHEN 'task' THEN (SELECT t.conversation_id FROM tasks t WHERE t.id = d.owner_id) END
+		FROM documents d WHERE d.id = document_revisions.document_id)`,
+};
+
 function entryRecord(storage: DurableObjectStorage, id: number): Record<string, unknown> | undefined {
 	const row = storage.sql.exec<{ record: string }>("SELECT record FROM entries WHERE id = ?", id).next();
 	return row.done ? undefined : (JSON.parse(row.value.record) as Record<string, unknown>);
@@ -184,9 +211,10 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	for (const id of entries) contentStrings(entryRecord(storage, id), strings);
 	const selected = new Set(entries);
 	const repeating = new Set<number>();
+	const threads = threadConversations(storage);
 	for (const text of strings) {
-		for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", needle(text))) {
-			if (selected.has(row.id) || repeating.has(row.id)) continue;
+		for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", needle(text))) {
+			if (selected.has(row.id) || repeating.has(row.id) || threads.has(row.conversation_id)) continue;
 			if (quotes(JSON.parse(row.record), [text])) repeating.add(row.id);
 			if (repeating.size > MAX_CASCADE) throw new Error(`that text is repeated in more than ${MAX_CASCADE} other messages; forget a narrower stretch, or those first`);
 		}
@@ -194,7 +222,8 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	// A reaction to a forgotten message goes with it: it quotes the message's start, cut and respaced, so the search for
 	// its text would miss it.
 	const gone = new Set([...selected, ...repeating]);
-	for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", `"${REACTION_KIND}"`)) {
+	for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", `"${REACTION_KIND}"`)) {
+		if (threads.has(row.conversation_id)) continue;
 		const record = JSON.parse(row.record) as { kind?: string; data?: { entry?: unknown } };
 		if (record.kind === REACTION_KIND && gone.has(record.data?.entry as number) && !gone.has(row.id)) repeating.add(row.id);
 	}
@@ -202,15 +231,15 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	// search for the whole text would miss. Each of its lines starts with the message's id. The call that found it goes
 	// too: its words were looking for what is forgotten. (Entries one at a time: a query takes at most 100 bound values.)
 	const forgottenIds = new Set([...selected, ...repeating].flatMap((id) => store.messagesOfEntries([id])));
-	for (const row of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE instr(record, ?) > 0", '"toolName":"recall"')) {
-		if (selected.has(row.id) || repeating.has(row.id)) continue;
+	for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", '"toolName":"recall"')) {
+		if (selected.has(row.id) || repeating.has(row.id) || threads.has(row.conversation_id)) continue;
 		const message = (JSON.parse(row.record) as { model?: { toolName?: string; toolCallId?: string; content?: { type?: string; text?: string }[] }[] }).model?.[0];
 		if (message?.toolName !== "recall") continue;
 		const text = (message.content ?? []).map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("\n");
 		if (![...text.matchAll(/^(\d+)\+1\|/gm)].some((match) => forgottenIds.has(Number(match[1])))) continue;
 		repeating.add(row.id);
 		if (message.toolCallId === undefined) continue;
-		for (const call of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE id < ? AND instr(record, ?) > 0", row.id, JSON.stringify(message.toolCallId))) {
+		for (const call of storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE id < ? AND conversation_id = ? AND instr(record, ?) > 0", row.id, row.conversation_id, JSON.stringify(message.toolCallId))) {
 			const content = (JSON.parse(call.record) as { model?: { content?: { type?: string; id?: string }[] }[] }).model?.[0]?.content;
 			if (Array.isArray(content) && content.some((block) => block.type === "toolCall" && block.id === message.toolCallId) && !selected.has(call.id)) repeating.add(call.id);
 		}
@@ -230,13 +259,14 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 
 /**
  * Carry out a plan, in one transaction: rewrite the entries (all their content forgotten), erase the strings from every
- * other JSON copy, blank the log messages, drop the summaries over them (and any that quote the strings) so the
+ * other JSON copy outside the user's threads, blank the log messages, drop the summaries over them (and any that quote the strings) so the
  * compactor rebuilds them, open the view over what was dropped, and forget the views shown to past runs. Returns how
  * many rows of pi-durable's tables changed.
  */
 export function applyForget(storage: DurableObjectStorage, store: MemoryStore, plan: ForgetPlan): number {
 	let rows = 0;
 	storage.transactionSync(() => {
+		const threads = threadConversations(storage);
 		for (const id of [...plan.entries, ...plan.repeating]) {
 			const record = entryRecord(storage, id);
 			if (record === undefined) continue;
@@ -246,7 +276,8 @@ export function applyForget(storage: DurableObjectStorage, store: MemoryStore, p
 		for (const { table, column } of COPIES) {
 			const changed = new Map<number, string>();
 			for (const text of plan.strings) {
-				for (const row of storage.sql.exec<{ rowid: number; value: string }>(`SELECT rowid, ${column} AS value FROM ${table} WHERE instr(${column}, ?) > 0`, needle(text))) {
+				for (const row of storage.sql.exec<{ rowid: number; value: string; owner: number | null }>(`SELECT rowid, ${column} AS value, ${COPY_OWNER[table]} AS owner FROM ${table} WHERE instr(${column}, ?) > 0`, needle(text))) {
+					if (row.owner !== null && threads.has(row.owner)) continue;
 					const current = changed.get(row.rowid) ?? row.value;
 					const scrubbed = JSON.stringify(scrub(JSON.parse(current), plan.strings));
 					if (scrubbed !== current) changed.set(row.rowid, scrubbed);

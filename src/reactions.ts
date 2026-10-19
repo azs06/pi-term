@@ -46,15 +46,25 @@ function textOf(entry: EntryRecord): string {
 	return Array.isArray(content) ? (content as Block[]).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
 }
 
-/** The user reacting to one of the agent's replies (`entry`), or taking it back: a passive entry, no run. */
-export async function userReaction(conversation: Conversation, entry: number, emoji: string, on: boolean, key: string | undefined, context: Context): Promise<void> {
+/** The line a model reads for a reaction of the user's: memory's in the main chat, the entry's own in a thread. */
+export function reactionLine(data: Pick<ReactionData, "emoji" | "on" | "excerpt">): string {
+	const what = data.on === false ? `took back their ${data.emoji} reaction to` : `reacted ${data.emoji} to`;
+	return `(${what} your reply "${data.excerpt ?? ""}"; a reaction, not a request)`;
+}
+
+/**
+ * The user reacting to one of the agent's replies (`entry`), or taking it back: a passive entry, no run. `forModel`:
+ * the entry carries its own line for the model (a thread, which has no memory to log it; docs/threads.md §3.3).
+ */
+export async function userReaction(conversation: Conversation, entry: number, emoji: string, on: boolean, key: string | undefined, context: Context, forModel = false): Promise<void> {
 	if (!REACTIONS.includes(emoji)) throw new Error("not one of the reactions");
 	if (!Number.isInteger(entry)) throw new Error("no such message");
 	const target = (await conversation.context(context)).entries.find((e) => (e.id as unknown as number) === entry);
 	if (target?.kind !== "pi.assistant" || !textOf(target).trim()) throw new Error("only the agent's replies take reactions");
 	const data: ReactionData = { entry, emoji, on: on !== false, at: Date.now(), excerpt: excerpt(textOf(target)), ...(key ? { key: key.slice(0, 64) } : {}) };
+	const model = forModel ? { model: [{ role: "user" as const, content: reactionLine(data), timestamp: data.at }] } : {};
 	// The app resends on reconnect with the same key; the request id makes that one reaction.
-	await conversation.submit({ type: "write", entry: { kind: REACTION_KIND, data }, ...(data.key ? { requestId: `react:${data.key}` } : {}) }, context);
+	await conversation.submit({ type: "write", entry: { kind: REACTION_KIND, data, ...model }, ...(data.key ? { requestId: `react:${data.key}` } : {}) }, context);
 }
 
 const ReactParameters = Type.Object({
@@ -100,4 +110,32 @@ export function reactionsExtension(deps: { root: () => Conversation; memory: () 
 		tools: [react],
 		sections: [section("reactions", ({ conversationId }) => (isRoot(conversationId) ? REACT_PROMPT : undefined))],
 	});
+}
+
+const THREAD_REACT_PROMPT = `You can react to the user's message with an emoji (the react tool), as people do in a chat. React when it says something a reply would only pad: thanks, good news, a done task, something funny. A reaction can go with a reply or stand in for one; don't react to every message. The user can react to your replies too; their reactions show as their own short lines, and are feedback to take into account, not requests.`;
+
+/**
+ * Reactions in a thread (docs/threads.md §3.3): the agent's `react` tool on the user's latest message, without memory
+ * (which only the main chat has). The user's reactions there carry their own line for the model (`userReaction`).
+ */
+export function threadReactionsExtension(deps: { conversation: (id: ConversationId, context: Context) => Promise<Conversation | undefined> }) {
+	const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+	const react = defineTool({
+		name: "react",
+		description: "React to the user's latest message with an emoji (shown on their message), or take your reaction back.",
+		parameters: Type.Object({
+			emoji: Type.String({ description: `One of: ${REACTIONS.join(" ")}` }),
+			remove: Type.Optional(Type.Boolean({ description: "Take back a reaction you gave before" })),
+		}),
+		replay: "safe",
+		async execute(args, api, context) {
+			if (!REACTIONS.includes(args.emoji)) return fail(`Not one of the reactions: use one of ${REACTIONS.join(" ")}`);
+			const conversation = await deps.conversation(api.conversationId, context);
+			const entry = conversation && ((await conversation.context(context)).entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined);
+			if (entry === undefined) return fail("There is no message of the user's to react to.");
+			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };
+			return { content: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
+		},
+	});
+	return defineExtension({ name: "thread-reactions", tools: [react], sections: [section("reactions", () => THREAD_REACT_PROMPT)] });
 }

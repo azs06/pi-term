@@ -31,7 +31,7 @@ import { usageExtension } from "./usage/extension.ts";
 import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
-import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
+import { ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -90,7 +90,9 @@ import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
-import { reactionsExtension } from "./reactions.ts";
+import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
+import { type ConversationKind, Conversations } from "./conversations/conversations.ts";
+import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
@@ -126,6 +128,16 @@ const context = BACKGROUND_CONTEXT;
  */
 const TELEGRAM_REPLY_KEY = "telegram-reply";
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
+
+/** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
+class BadRequest extends Error {
+	constructor(
+		message: string,
+		readonly status = 400,
+	) {
+		super(message);
+	}
+}
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
@@ -564,6 +576,12 @@ export class AgentDO extends DurableObject<Env> {
 	private memory!: Memory;
 	/** What every model call cost and when (src/usage/), for the Usage view. */
 	private readonly usage: UsageLedger;
+	/** The user's other chats, threads (docs/threads.md), by the index that makes a conversation one. */
+	private readonly conversations: Conversations;
+	/** What a new chat's conversation gets (`threadAgent`), once the extensions are built. */
+	private threadAgent: ((kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange) | undefined;
+	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
+	private threads!: ThreadWatchers;
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
@@ -633,13 +651,30 @@ export class AgentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
+		this.conversations = new Conversations({
+			storage: ctx.storage,
+			harness: () => this.harness,
+			root: () => this.root,
+			models: () => this.registry,
+			agentFor: (kind, model, thinkingLevel) => {
+				if (this.threadAgent === undefined) throw new Error("not started yet");
+				return this.threadAgent(kind, model, thinkingLevel);
+			},
+		});
+		this.conversations.changed = () => this.clients.broadcastConversations();
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
-		this.clients.onSubmitted = () => this.keepAlive();
+		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
+		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
+		this.clients.open = (target) => this.openConversation(target);
+		this.clients.describe = (id) => {
+			const row = id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(id as unknown as number);
+			return row === undefined ? { kind: "main", title: "" } : { kind: "thread", title: row.title };
+		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.prepareInput = async (text, photos, conversation) =>
 			photoInput(text, photos, {
@@ -765,7 +800,8 @@ export class AgentDO extends DurableObject<Env> {
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
-			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac);
+			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.conversations.has(conversationId));
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
@@ -783,14 +819,21 @@ export class AgentDO extends DurableObject<Env> {
 					...(githubTools === undefined ? [] : [githubTools]),
 				],
 			});
+			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
+			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
+			const screenshot = screenshotExtension();
+			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension(images, env.FILES, env.PUBLIC_URL) : undefined;
+			const files = filesExtension(() => this.shares);
+			// Creating and deleting repos only with approvals on: without them they would run unasked.
+			const artifacts = env.ARTIFACTS === undefined ? undefined : artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined });
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
-				...(env.FILES && env.PUBLIC_URL ? [attachmentsExtension(env.FILES, env.PUBLIC_URL)] : []),
+				...(attachments === undefined ? [] : [attachments]),
 				webTools,
 				...(connectors === undefined ? [] : [connectors]),
 				...(browserTools === undefined ? [] : [browserTools]),
-				screenshotExtension(),
+				screenshot,
 				usageTap,
 				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
 				claudeCodeExtension(() => {
@@ -805,12 +848,11 @@ export class AgentDO extends DurableObject<Env> {
 						},
 					};
 				}),
-				...(images.length > 0 && env.FILES && env.PUBLIC_URL ? [imagesExtension(images, env.FILES, env.PUBLIC_URL)] : []),
+				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
-				filesExtension(() => this.shares),
+				files,
 				...(emailTools === undefined ? [] : [emailTools]),
-				// Creating and deleting repos only with approvals on: without them they would run unasked.
-				...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined })]),
+				...(artifacts === undefined ? [] : [artifacts]),
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				reactionsExtension({ root: () => this.root, memory: () => this.memory }),
@@ -844,7 +886,33 @@ export class AgentDO extends DurableObject<Env> {
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward }));
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
-			for (const extension of [...mainChat, jobRun]) registry.install(extension);
+			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
+			for (const extension of [...mainChat, jobRun, threadReactions]) registry.install(extension);
+			// A thread (docs/threads.md §3.3): the main chat's tools for work and the web, without memory, projects,
+			// scheduling, reminders, tickers, helpers, Claude Code, apps, sharing tools, or codemode (built over the main
+			// chat's tool list). Prompt order as in the main chat.
+			this.threadAgent = (_kind, model, thinkingLevel) => ({
+				model,
+				...(thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevel as ThinkingLevel }),
+				extensions: [
+					CodingTools,
+					...(attachments === undefined ? [] : [attachments]),
+					webTools,
+					...(connectors === undefined ? [] : [connectors]),
+					...(browserTools === undefined ? [] : [browserTools]),
+					screenshot,
+					usageTap,
+					...(imageTools === undefined ? [] : [imageTools]),
+					files,
+					...(artifacts === undefined ? [] : [artifacts]),
+					...(approvals === undefined ? [] : [approvals]),
+					threadReactions,
+					instructions,
+					skills,
+					machine,
+					...(githubTools === undefined ? [] : [githubTools]),
+				],
+			});
 			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.
 			const jobAgent = (job: { machine: string }): AgentChange => ({
 				model: jobModel,
@@ -861,14 +929,17 @@ export class AgentDO extends DurableObject<Env> {
 					jobRun,
 				],
 			});
+			// Made after the harness: until then, pi-durable's default.
+			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
 					models,
 					registry,
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
-						// don't choose their own extensions (the main chat) get everything but a job run's.
-						settings: { compaction: { enabled: false }, extensions: mainChat },
+						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
+						// hand, keeping what fits their model's window (read at each compaction).
+						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, extensions: mainChat },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -918,6 +989,20 @@ export class AgentDO extends DurableObject<Env> {
 				alarmBy: (at) => this.alarmBy(at),
 				onProposals: () => this.clients.broadcastApprovals(this.pendingWithProposals()),
 			});
+			this.threads = new ThreadWatchers({
+				harness: () => this.harness,
+				conversations: this.conversations,
+				models: () => this.registry,
+				titleModel: () => jobModel,
+				onEvents: (conversationId, events) => void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`)),
+				onAnswer: (conversationId, text) => this.pushAnswer(conversationId, text),
+				reconcile: (conversation) => this.reconcileUsage(conversation),
+				recordCall: (reply, conversationId) => {
+					const call = callFrom(reply, "thread", Date.now(), viaMac);
+					if (call !== undefined) this.usage.record({ ...call, conversationId });
+				},
+				notice: (conversationId, message) => this.clients.broadcastNotice(message, conversationId),
+			});
 			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
 			const loader = env.LOADER;
 			this.tickers = new Tickers({
@@ -944,9 +1029,15 @@ export class AgentDO extends DurableObject<Env> {
 						: { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home, workspace: workspacePath(hello) };
 				},
 			});
+			// Threads that were working when the instance before stopped, or whose run ended before it handled the end:
+			// followed before anything resumes the harness's tasks, so no run ends unseen. The ends they hold are handled
+			// once the main chat's watcher is attached too (a compaction resumes every task, the main chat's with them).
+			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
-			void this.watchForMemory();
+			void this.watchForMemory()
+				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
+				.finally(() => this.threads.release());
 			if ((ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? []).length > 0) this.restartWhenIdle();
 			// Work left unfinished by an evicted or crashed instance continues here; the alarm keeps us alive for it.
 			if (await this.hasPendingWork()) {
@@ -994,9 +1085,19 @@ export class AgentDO extends DurableObject<Env> {
 				});
 				return Response.json(runners);
 			}
+			// /submit, /configure and /context act on the main chat, or the thread `?conversation=<id>` names.
+			const target = async () => {
+				const named = url.searchParams.get("conversation");
+				try {
+					return await this.conversationFor(named === null || named === "" || named === "main" ? undefined : Number(named));
+				} catch (error) {
+					throw new BadRequest(error instanceof Error ? error.message : String(error), 404);
+				}
+			};
 			if (request.method === "POST" && url.pathname === "/submit") {
 				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
-				const submission = await this.root.submit(
+				const into = await target();
+				const submission = await into.submit(
 					{
 						type: "input",
 						content: body.text,
@@ -1005,19 +1106,23 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					context,
 				);
-				await this.keepAlive();
-				await this.confirmProposals(body.text, body.requestId);
-				return Response.json({ submissionId: submission.id });
+				await this.submitted(into.id);
+				// Proposals come from the main chat's tools, so only its messages confirm them.
+				if (into.id === ROOT_CONVERSATION_ID) await this.confirmProposals(body.text, body.requestId);
+				return Response.json({ submissionId: submission.id, conversationId: into.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
 				const body = (await request.json()) as { model?: ModelRef; thinkingLevel?: string };
-				await this.root.configure(
+				const conversation = await target();
+				await conversation.configure(
 					{ model: body.model, thinkingLevel: body.thinkingLevel as never },
 					context,
 				);
-				const agent = await this.root.agent(context);
+				const agent = await conversation.agent(context);
+				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
+			if (url.pathname === "/conversations" || url.pathname.startsWith("/conversations/")) return await this.conversationsRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/wait") {
 				const id = url.searchParams.get("submission");
 				const submission = id ? await this.harness.submission(id as never, context) : undefined;
@@ -1025,7 +1130,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(await submission.wait(context));
 			}
 			if (request.method === "GET" && url.pathname === "/context") {
-				return Response.json((await this.root.context(context)).messages);
+				return Response.json((await (await target()).context(context)).messages);
 			}
 			if (request.method === "POST" && url.pathname === "/memory/rebuild") {
 				await this.memory.rebuild();
@@ -1188,7 +1293,53 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
+			if (error instanceof BadRequest) return Response.json({ error: error.message }, { status: error.status });
 			return Response.json({ error: String(error) }, { status: 500 });
+		}
+	}
+
+	/**
+	 * The user's threads (docs/threads.md §4.3): `GET /conversations` lists them (`?q=` searches their words instead);
+	 * `POST /conversations {kind, model?, thinkingLevel?}` starts one; `PATCH /conversations/<id> {title?, pinned?}`
+	 * renames or pins one; `DELETE /conversations/<id>` deletes one.
+	 */
+	private async conversationsRoute(request: Request, url: URL): Promise<Response> {
+		const rest = url.pathname.slice("/conversations".length);
+		const fail = (error: unknown, status = 400) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
+		try {
+			if (rest === "" || rest === "/") {
+				if (request.method === "GET") {
+					const limit = Number(url.searchParams.get("limit") ?? 50);
+					const q = url.searchParams.get("q");
+					if (q !== null && q.trim() !== "") return Response.json({ results: this.conversations.search(q, limit) });
+					return Response.json(await this.conversations.list({ limit, cursor: url.searchParams.get("cursor") ?? undefined }));
+				}
+				if (request.method === "POST") {
+					const body = (await request.json().catch(() => ({}))) as { kind?: unknown; model?: ModelRef; thinkingLevel?: unknown };
+					const kind = body.kind ?? "thread";
+					if (kind !== "thread" && kind !== "temp") return fail("kind must be thread");
+					if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") return fail("unknown thinking level");
+					return Response.json(await this.conversations.create(kind, { model: body.model, thinkingLevel: body.thinkingLevel as string | undefined }), { status: 201 });
+				}
+				return fail("not found", 404);
+			}
+			const id = Number(rest.slice(1));
+			if (!Number.isSafeInteger(id) || id <= 0 || this.conversations.live(id) === undefined) return fail("unknown conversation", 404);
+			if (request.method === "PATCH") {
+				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown };
+				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
+				if (body.pinned !== undefined) this.conversations.pin(id, body.pinned === true);
+				return Response.json((await this.conversations.list({ limit: 200 })).conversations.find((c) => c.id === id) ?? { id });
+			}
+			if (request.method === "DELETE") {
+				await this.conversations.remove(id);
+				// Its parked approvals can't go on any more: their cards go.
+				this.clients.broadcastApprovals(this.pendingWithProposals());
+				return Response.json({ deleted: true });
+			}
+			return fail("not found", 404);
+		} catch (error) {
+			return fail(error);
 		}
 	}
 
@@ -1573,30 +1724,56 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A conversation a client may watch or write to, by id (src/clients.ts). Threads (docs/threads.md) will check their
-	 * index here and refuse deleted ones; until then the main chat, or a conversation the harness has.
+	 * A conversation a client may watch or write to, by id (src/clients.ts): the main chat, or a thread the user still
+	 * has (docs/threads.md). Never a helper's or a job's, nor a deleted thread.
 	 */
-	private async conversationFor(id: ConversationId): Promise<Conversation> {
-		if (id === ROOT_CONVERSATION_ID) return this.root;
-		const conversation = await this.harness.conversation(id, context);
-		if (conversation === undefined) throw new Error(`unknown conversation ${id}`);
-		return conversation;
+	private async conversationFor(id: ConversationId | number | "main" | undefined): Promise<Conversation> {
+		return this.conversations.resolve(id as number | "main" | undefined);
+	}
+
+	/** `open` from a client: the main chat, a thread by id, or a new thread (on the model asked for, else the main chat's). */
+	private async openConversation(target: OpenTarget): Promise<Opened> {
+		if (typeof target === "object") {
+			const made = await this.conversations.create(target.new, { model: target.model, thinkingLevel: target.thinkingLevel });
+			return { conversation: await this.conversationFor(made.id), kind: "thread", title: made.title };
+		}
+		const conversation = await this.conversationFor(target);
+		const row = conversation.id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(conversation.id as unknown as number);
+		return { conversation, kind: row === undefined ? "main" : "thread", title: row?.title ?? "" };
 	}
 
 	/**
-	 * Where the app shows a conversation, for a notification about it: a thread's own page (docs/threads.md, once there
-	 * are threads), else the app (the main chat, and a helper's or job's work, which the app shows no page for).
+	 * A message was admitted to a conversation: keep the object alive for its run, and follow a thread's. A thread
+	 * deleted while the message was on its way (its delete found no run to stop) has its run stopped here instead.
 	 */
-	private conversationUrl(_conversationId: ConversationId): string {
-		return "/";
+	private async submitted(conversationId: ConversationId): Promise<void> {
+		const id = conversationId as unknown as number;
+		if (conversationId !== ROOT_CONVERSATION_ID && this.conversations.has(id) && this.conversations.live(id) === undefined) {
+			const conversation = await this.harness.conversation(conversationId, context);
+			await conversation?.abort(context);
+			throw new Error(`chat ${id} was deleted`);
+		}
+		await this.keepAlive();
+		if (conversationId === ROOT_CONVERSATION_ID || !this.conversations.isThread(conversationId)) return;
+		this.conversations.touch(conversationId as unknown as number);
+		await this.threads.watch(conversationId as unknown as number);
+	}
+
+	/**
+	 * Where the app shows a conversation, for a notification about it: a thread's own page, else the app (the main chat,
+	 * and a helper's or job's work, which the app shows no page for).
+	 */
+	private conversationUrl(conversationId: ConversationId): string {
+		return conversationId !== ROOT_CONVERSATION_ID && this.conversations.isThread(conversationId) ? `/#c/${conversationId}` : "/";
 	}
 
 	/**
 	 * Whether an unanswered approval in this conversation stays answerable, and approving it later goes on there: the
-	 * main chat (threads will join it). A helper's or job's run is over by then, so theirs are denied.
+	 * main chat and the user's threads. A helper's or job's run is over by then, so theirs are denied, and so are those
+	 * of a thread deleted since.
 	 */
 	private parks(conversationId: ConversationId): boolean {
-		return conversationId === ROOT_CONVERSATION_ID;
+		return conversationId === ROOT_CONVERSATION_ID || this.conversations.isThread(conversationId);
 	}
 
 	/**
@@ -1626,7 +1803,8 @@ export class AgentDO extends DurableObject<Env> {
 		const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
 		if (asked === undefined) throw new Error("the chat that asked for it is gone");
 		await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
-		await this.keepAlive();
+		// A thread's watcher stopped when its last run ended; this run needs one for its push, index and compaction.
+		await this.submitted(asked.id);
 	}
 
 	/**
@@ -1987,7 +2165,13 @@ export class AgentDO extends DurableObject<Env> {
 	private pendingWithProposals(pending: readonly unknown[] = this.approvals.pending()): unknown[] {
 		// One line and two buttons: the agent's message already says what the job does.
 		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `Schedule "${p.draft.title}", ${describeSchedule(p.draft.schedule)}?`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
-		return [...pending, ...cards];
+		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing.
+		const titled = pending.map((approval) => {
+			const asked = (approval as Partial<Approval>).conversationId;
+			const row = asked === undefined || asked === String(ROOT_CONVERSATION_ID) ? undefined : this.conversations.live(Number(asked));
+			return row === undefined ? approval : { ...(approval as object), conversationTitle: row.title || "Untitled chat" };
+		});
+		return [...titled, ...cards];
 	}
 
 	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */
@@ -2950,29 +3134,32 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Calls the live hook never saw, read from the main chat's transcript: those made before the ledger existed, and
-	 * replies stopped mid-stream (pi-durable skips `afterResponse` for them, though the partial can carry paid usage).
-	 * Runs at start and after every run; a cursor remembers the last entry read, and a call already in the ledger is kept
-	 * once. Side conversations and the compactor's calls from before can't be recovered.
+	 * Calls the live hook never saw, read from a chat's transcript (the main chat's, or a thread's): those made before
+	 * the ledger existed, and replies stopped mid-stream (pi-durable skips `afterResponse` for them, though the partial
+	 * can carry paid usage). Runs at start and after every run; a cursor per chat remembers the last entry read, and a
+	 * call already in the ledger is kept once. Side conversations and the compactor's calls from before can't be recovered.
 	 */
 	private usageReconcile: Promise<void> = Promise.resolve();
-	private reconcileUsage(): Promise<void> {
+	private reconcileUsage(conversation: Conversation = this.root): Promise<void> {
+		const main = conversation.id === ROOT_CONVERSATION_ID;
+		const id = conversation.id as unknown as number;
 		this.usageReconcile = this.usageReconcile
 			.then(async () => {
-				const from = this.ctx.storage.kv.get<number>("usage-cursor") ?? 0;
+				const from = main ? (this.ctx.storage.kv.get<number>("usage-cursor") ?? 0) : this.conversations.reconciledTo(id);
 				let last = from;
 				let cursor: Parameters<Conversation["entries"]>[2];
 				do {
-					const page = await this.root.entries(from > 0 ? { minEntryId: from as EntryId } : {}, 200, cursor, context);
+					const page = await conversation.entries(from > 0 ? { minEntryId: from as EntryId } : {}, 200, cursor, context);
 					for (const entry of page.items) {
 						last = Math.max(last, entry.id);
 						if (entry.kind !== "pi.assistant") continue;
-						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0, viaMac);
-						if (call !== undefined && call.at > 0) this.usage.record({ ...call, conversationId: this.root.id });
+						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], main ? "chat" : "thread", 0, viaMac);
+						if (call !== undefined && call.at > 0) this.usage.record({ ...call, conversationId: conversation.id });
 					}
 					cursor = page.next;
 				} while (cursor !== undefined);
-				if (last > from) this.ctx.storage.kv.put("usage-cursor", last);
+				if (last > from && main) this.ctx.storage.kv.put("usage-cursor", last);
+				else if (last > from) this.conversations.setReconciledTo(id, last);
 			})
 			.catch((error: unknown) => console.warn(`usage reconcile: ${String(error)}`));
 		return this.usageReconcile;
@@ -3014,12 +3201,19 @@ export class AgentDO extends DurableObject<Env> {
 				const fromTelegram = main && (reply === true || reply?.conversationId === conversationId);
 				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
 				if (answer && fromTelegram) replies.push(answer);
-				if (answer && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
+				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
+				if (answer && main && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
 		}
 		for (const message of messages) await this.notify(message);
 		for (const message of pushes) await this.push.notify(message);
 		for (const reply of replies) await this.telegram?.send(reply);
+	}
+
+	/** A thread's run ended with this answer: pushed unless an app shows the thread already, or it was deleted. */
+	private async pushAnswer(conversationId: ConversationId, answer: string): Promise<void> {
+		if (this.conversations.live(conversationId as unknown as number) === undefined || this.clients.focused(conversationId)) return;
+		await this.push.notify({ title: "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
 	}
 
 	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
