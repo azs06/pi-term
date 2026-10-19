@@ -568,6 +568,34 @@ describe("approvals of other conversations", () => {
 		expect(await userTexts(stub, 1)).toEqual([]);
 	});
 
+	it("parks a thread's approval: approved late, the thread goes on, and the card says which chat asked; a deleted thread's is denied", async () => {
+		main.setResponses([fauxAssistantMessage("Pushed from the thread.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("approval-thread"));
+		const made = async () => ((await (await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) })).json()) as { id: number }).id;
+		const thread = await made();
+		await stub.fetch(`https://agent/conversations/${thread}`, { method: "PATCH", body: JSON.stringify({ title: "Release work" }) });
+		const parked = (id: string, conversationId: number) =>
+			inside(stub, (_instance, state) => state.storage.kv.put(`approval:${id}`, { ...late(String(conversationId)), id, decision: undefined, at: Date.now(), parkedAt: Date.now() } satisfies Approval));
+		await parked("t1", thread);
+		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toMatchObject([{ id: "t1", conversationTitle: "Release work" }]);
+		const decided = await stub.fetch("https://agent/approvals/t1", { method: "POST", body: JSON.stringify({ approve: true }) });
+		expect(decided.status).toBe(200);
+		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("The user approved \\\"Push code\\\"")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t1")?.decision)).toBe("approved");
+		// The resumed run has a watcher again (the thread's stopped when its run ended): its answer is indexed for search.
+		const search = async () => ((await (await stub.fetch("https://agent/conversations?q=thread")).json()) as { results: { conversationId: number }[] }).results;
+		for (let i = 0; i < 100 && (await search()).length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(await search()).toEqual([expect.objectContaining({ conversationId: thread })]);
+
+		const gone = await made();
+		await parked("t2", gone);
+		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
+		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2")?.decision)).toBe("denied");
+		expect(await userTexts(stub, gone)).toEqual([]);
+	});
+
 	it("starts nothing for a conversation that is gone", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("approval-gone-conversation"));
 		await expect(inside(stub, (instance) => instance.resumeApproved(late("4242")))).rejects.toThrow("gone");

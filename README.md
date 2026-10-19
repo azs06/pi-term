@@ -162,6 +162,12 @@ Two tools run in the Worker itself, so they work whether the Mac is awake or not
 
 Results are wrapped as untrusted web content: the model is told that instructions inside a page are not the user's.
 
+## Threads
+
+Separate chats beside the main one, like ChatGPT's (design: `docs/threads.md`). The server side is in place; the app's Chats sidebar comes next, so for now they are reached over the client protocol and the HTTP API. A thread is a conversation of its own in the same Durable Object (`src/conversations/`), on its own model (a new one starts on the main chat's, the picker's), with the main chat's tools for work and the web: machines, files, connectors, the browser, images, artifacts, approvals, standing instructions and skills. It has no memory (OptChat is the main chat's alone), and no projects, scheduling, reminders, tickers, helpers, Claude Code, apps or codemode yet. Its first message names it at once, then the jobs' small model gives it a 3–6 word title (skipped when that model isn't available); its words are indexed for search (`GET /conversations?q=`), and a long one is compacted after a run near its model's window (or after one that overflowed it, with a notice to send again). Its spend counts as "Other chats" in Usage. An approval asked in a thread waits there like the main chat's and resumes in it, and its answer is pushed when no open app shows that thread, with a link to it (`/#c/<id>`). Deleting a thread hides it at once; its rows are removed from storage by a later purge (not yet built). Telegram, GitHub cards and captures stay in the main chat.
+
+On the WebSocket, `{type:"open", conversation: <id> | "main" | {new:"thread", model?, thinkingLevel?}}` switches what the socket watches: the reply is `opened` and a snapshot, and `/client?c=<id>` opens a thread from the start. Every client gets the list as `conversations` on connecting and whenever it changes. Old clients never send `open` and stay on the main chat.
+
 ## Codemode
 
 The `codemode` tool runs JavaScript the agent writes, in which its read-only tools are functions: `await tools.read({ path })`, `tools.web_fetch`, `tools.web_search`, `tools.github_api`, `tools.mcp` (connector tools that need no approval), and memory's `zoom`, `date` and `recall`. Only what the script prints or returns enters the chat, so reading twenty files or pages to pick out three lines costs those three lines. Scripts run in a Dynamic Worker (the `LOADER` Worker Loader binding): a fresh isolate with no network and no bindings, whose only way out is a bridge back to the Durable Object, where each call is validated and runs the agent's tool hooks as a direct call would. A call that would need your approval (a push, a connector tool that changes something) is refused inside the script, as are write, edit and bash; the agent calls those directly. Limits per script: 50 tool calls, 2 s of CPU, 3 minutes, 40,000 characters of result. Main chat only; without the binding there is no `codemode` tool.
@@ -284,11 +290,14 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 
 | Route | |
 |---|---|
-| `POST /submit` `{text, requestId?, steer?}` | Durably admit input. Returns `{submissionId}`. Retrying with the same `requestId` returns the same submission. |
+| `POST /submit` `{text, requestId?, steer?}` | Durably admit input. Returns `{submissionId, conversationId}`. Retrying with the same `requestId` returns the same submission. `?conversation=<id>` sends it to a thread (also on `/configure` and `/context`); none means the main chat. |
 | `GET /wait?submission=<id>` | Resolves when the submission settles. |
 | `GET /context` | The model context of the next request. |
 | `GET /inspect` | Unfinished tasks and submissions. |
 | `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai","modelId":"gpt-6.1-sol"}`. |
+| `GET /conversations?limit=&cursor=`; `GET /conversations?q=` | The threads, pinned first then most recent, `{conversations: [{id, kind, title, model, thinkingLevel, updatedAt, pinned, busy}], next?}`; with `q`, matches in their words `{results: [{conversationId, title, entryId, snippet, at}]}`. |
+| `POST /conversations` `{kind: "thread", model?, thinkingLevel?}` | Start a thread (on the main chat's model unless given). Returns it. |
+| `PATCH /conversations/<id>` `{title?, pinned?}`; `DELETE /conversations/<id>` | Rename or pin a thread; delete one (hidden at once, purged later). |
 | `GET /file?path=<path>` | An image, video, or audio file from the connected machine: the Mac, else a running cloud machine. The runner's access rules apply. Read in 4 MB slices: a `Range` request gets one slice (players seek this way), a plain request streams the whole file. |
 | `GET /files/<id>/<name>` | A file the agent shared (supports `Range`). |
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |

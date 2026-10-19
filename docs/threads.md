@@ -144,6 +144,8 @@ const threadAgent = (kind: "thread" | "temp", model: ModelRef, thinkingLevel?: s
 
 `usageTap` changes (§3.5) so it can tell thread calls from side calls.
 
+**As built (PR 2):** `threadReactions` (extension name `thread-reactions`) gives a thread the agent's `react` tool on the user's latest message, with no memory lookup. The user's reactions reach a thread's model through the entry itself: in a thread, `userReaction` writes the `pt.reaction` entry with a `model` line (the same words memory logs in the main chat), since a hook has no access to entries to render them. The main chat's reactions are unchanged.
+
 ### 3.4 Correctness fixes, needed whether or not threads ship (PR 1)
 
 - `resumeApproved` (agent-do.ts:1575-1594) submits to `harness.conversation(approval.conversationId)` instead of `this.root`. If that conversation is deleted or temporary, it falls back to denying.
@@ -266,6 +268,11 @@ Threads do not get OptChat. Instead, the thread watcher calls `harness.conversat
 **Overflow path:** if a thread run ends unanswered with a context-overflow error, the watcher compacts and then posts a `notice` saying "This chat was condensed. Send again." Threshold compaction (`enabled`) cannot catch this case, because it is off for the whole harness.
 
 **Cost:** the summary call uses the thread's own model and is recorded as source `thread`. A follow-up option is to summarize with `JOB_MODEL` instead, through `beforeCompact` returning `{summary}`.
+
+**As built (PR 2):**
+- For a window no larger than the 48k reserve, the trigger is 70% of the window alone (otherwise `window - 48k` would be negative and every run would compact).
+- The summary call's spend is in the thread's `pi.usage` (per-thread totals) but **not** in the usage ledger: the compaction task has no `afterResponse` hook. Recording it needs the `beforeCompact` route above.
+- The title model is the jobs' model (`AgentDeps.jobModel`: Claude Haiku with `ANTHROPIC_API_KEY`, else DeepSeek Flash), as jobs pick it; the model title is skipped when the registry can't serve it.
 
 Root is unaffected: its setting stays `enabled: false`.
 

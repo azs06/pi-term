@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
+import type { ConversationSummary } from "./conversations/conversations.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
 
@@ -15,6 +16,10 @@ import { userReaction } from "./reactions.ts";
  * without one (every socket so far: old clients never ask for another) watches the main chat. Messages that act on a
  * conversation may name one (`conversationId`); otherwise they act on the socket's focus. Frames that belong to one
  * conversation (snapshot, events, ack) say which, so a client that switched can drop frames still in flight.
+ *
+ * A client changes its focus with `open` (a thread by id, the main chat, or a new thread), or picks it when it
+ * connects (`/client?c=<id>`); either way it hears `opened`, then the snapshot. The user's chats, as the sidebar lists
+ * them, go to every client as `conversations` whenever the list changes (docs/threads.md §4).
  */
 
 export type ClientToServer =
@@ -26,7 +31,15 @@ export type ClientToServer =
 	| { readonly type: "status" }
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
-	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number };
+	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number }
+	/** Watch another conversation: a thread by id, the main chat, or a new thread (on `model`, else the main chat's). */
+	| { readonly type: "open"; readonly conversation: OpenTarget; readonly requestId?: string };
+
+/** What `open` asks for. */
+export type OpenTarget = number | "main" | { readonly new: "thread"; readonly model?: ModelRef; readonly thinkingLevel?: string };
+
+/** The conversation a socket now watches, as `open` found it. */
+export type Opened = { readonly conversation: Conversation; readonly kind: "main" | "thread"; readonly title: string };
 
 export type RunnerStatus = {
 	readonly runnerId: string;
@@ -66,7 +79,11 @@ export type ServerToClient =
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
 	| { readonly type: "memory_spend"; readonly usd: number }
 	/** The live ticker cards (src/ticker/), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
-	| { readonly type: "tickers"; readonly tickers: readonly unknown[]; readonly now: number };
+	| { readonly type: "tickers"; readonly tickers: readonly unknown[]; readonly now: number }
+	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
+	| { readonly type: "opened"; readonly conversationId: number; readonly kind: "main" | "thread"; readonly title: string; readonly requestId?: string }
+	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
+	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -109,6 +126,10 @@ function fitSnapshot(snapshot: AgentEvent & { type: "snapshot" }): { snapshot: A
 
 export class ClientHub {
 	private readonly streams = new Map<WebSocket, AgentEventStream>();
+	/** Sockets not yet sent what isn't any one conversation's (approvals, tickers, the chat list, notices). */
+	private readonly owesGlobals = new Set<WebSocket>();
+	/** Each socket's `open` in progress: a message that names no conversation waits for it, so it goes to the new focus. */
+	private readonly opening = new Map<WebSocket, Promise<void>>();
 
 	constructor(
 		private readonly ctx: DurableObjectState,
@@ -122,7 +143,11 @@ export class ClientHub {
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
-		void this.attach(server);
+		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
+		const asked = Number(new URL(request.url).searchParams.get("c") ?? "");
+		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
+		if (focus !== undefined) server.serializeAttachment({ focus: focus as ConversationId } satisfies ClientAttachment);
+		void this.attach(server, { announce: focus !== undefined });
 		// Browsers fail the handshake unless the server picks one of the subprotocols they offered.
 		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
 		const headers = offered.includes(CLIENT_SUBPROTOCOL) ? { "sec-websocket-protocol": CLIENT_SUBPROTOCOL } : undefined;
@@ -171,9 +196,38 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "tickers", tickers, now: Date.now() });
 	}
 
-	broadcastNotice(message: string): void {
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "notice", message });
+	/** A notice to every client, or only to those watching `conversationId`. */
+	broadcastNotice(message: string, conversationId?: ConversationId): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (conversationId === undefined || focusOf(socket) === conversationId) send(socket, { type: "notice", message });
 	}
+
+	/** Set by the AgentDO: the user's threads as the sidebar lists them. */
+	conversations: () => Promise<readonly ConversationSummary[]> = async () => [];
+
+	/** Set by the AgentDO: the conversation `open` asks for, made first for a new thread; throws for one it may not open. */
+	open: (target: OpenTarget) => Promise<Opened> = async (target) => {
+		if (target !== "main" && target !== (ROOT_CONVERSATION_ID as unknown as number)) throw new Error("unknown conversation");
+		return { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
+	};
+
+	/** Set by the AgentDO: what `opened` says about a conversation a socket watches. */
+	describe: (id: ConversationId) => Pick<Opened, "kind" | "title"> = () => ({ kind: "main", title: "" });
+
+	/** Tell every client the list changed. Coalesced: several changes in one turn send one list. */
+	broadcastConversations(): void {
+		if (this.listing) return;
+		this.listing = true;
+		queueMicrotask(() => {
+			this.listing = false;
+			if (this.ctx.getWebSockets(CLIENT_TAG).length === 0) return;
+			void this.conversations()
+				.then((list) => {
+					for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "conversations", list });
+				})
+				.catch((error: unknown) => console.warn(`conversations not sent: ${String(error)}`));
+		});
+	}
+	private listing = false;
 
 	broadcastRunners(): void {
 		const runners = this.runners();
@@ -189,9 +243,19 @@ export class ClientHub {
 			return send(socket, { type: "error", message: "malformed message" });
 		}
 		const requestId = "requestId" in message ? message.requestId : undefined;
+		const pending = this.opening.get(socket);
+		if (message.type === "open") {
+			// One after another, so the last `open` sent is the focus the socket ends on.
+			const switched = (pending ?? Promise.resolve()).catch(() => {}).then(() => this.switchTo(socket, message.conversation, requestId));
+			this.opening.set(socket, switched);
+			return switched.finally(() => {
+				if (this.opening.get(socket) === switched) this.opening.delete(socket);
+			});
+		}
 		try {
-			// The conversation the message names, else the one this socket watches.
+			// The conversation the message names, else the one this socket watches (once an `open` sent before it is done).
 			const named = "conversationId" in message ? message.conversationId : undefined;
+			if (named === undefined && pending !== undefined) await pending.catch(() => {});
 			if (named !== undefined && !(Number.isSafeInteger(named) && named > 0)) throw new Error("unknown conversation");
 			const target = named === undefined ? focusOf(socket) : (named as ConversationId);
 			const conversation = () => this.resolve(target);
@@ -202,13 +266,14 @@ export class ClientHub {
 				const into = await conversation();
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
-				await this.onSubmitted();
+				await this.onSubmitted(into.id);
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
 				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
 				return send(socket, { type: "ack", conversationId, requestId, submissionId: submission.id as unknown as number });
 			}
 			if (message.type === "react") {
-				await userReaction(await conversation(), message.entry, message.emoji, message.on, message.key, context);
+				// Outside the main chat no memory logs a reaction for the model, so the entry carries its own line.
+				await userReaction(await conversation(), message.entry, message.emoji, message.on, message.key, context, target !== ROOT_CONVERSATION_ID);
 				return send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "ticker_stop") {
@@ -245,17 +310,51 @@ export class ClientHub {
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
 	takeNotices: () => string[] = () => [];
 
-	/** Set by the AgentDO: keeps the object alive while the run it just admitted is working. */
-	onSubmitted: () => Promise<void> = async () => {};
+	/** Set by the AgentDO: a message was admitted to this conversation; keeps the object alive while its run works. */
+	onSubmitted: (conversationId: ConversationId) => Promise<void> = async () => {};
 
 	closed(socket: WebSocket): void {
+		this.unwatch(socket);
+		this.owesGlobals.delete(socket);
+		this.opening.delete(socket);
+	}
+
+	private unwatch(socket: WebSocket): void {
 		const stream = this.streams.get(socket);
 		this.streams.delete(socket);
 		void stream?.stop();
 	}
 
-	/** Stream the socket's focus to it, from a snapshot; a focus it may no longer watch falls back to the main chat. */
-	private async attach(socket: WebSocket): Promise<void> {
+	/**
+	 * `open`: stop streaming the socket's focus, find (or make) the conversation asked for, keep it as the focus, and
+	 * stream it from `opened` and a snapshot. One it may not open is an error, and the socket shows the main chat.
+	 */
+	private async switchTo(socket: WebSocket, target: OpenTarget, requestId: string | undefined): Promise<void> {
+		let opened: Opened;
+		try {
+			const valid = target === "main" || (typeof target === "number" && Number.isSafeInteger(target) && target > 0) || (typeof target === "object" && target !== null && target.new === "thread");
+			if (!valid) throw new Error("unknown conversation");
+			opened = await this.open(target);
+		} catch (error) {
+			send(socket, { type: "error", requestId, message: `can't open that chat (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
+			opened = { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
+		}
+		this.unwatch(socket);
+		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
+		socket.serializeAttachment(main ? null : ({ focus: opened.conversation.id } satisfies ClientAttachment));
+		await this.attach(socket, { announce: true, requestId, globals: false });
+	}
+
+	/**
+	 * Stream the socket's focus to it, from a snapshot; a focus it may no longer watch falls back to the main chat.
+	 * `announce`: say which conversation it is first (`opened`), for a client that asked for one; a fallback always does.
+	 * `globals`: also send what isn't any one conversation's (approvals, tickers, the chat list), as on connecting.
+	 */
+	private async attach(socket: WebSocket, options: { announce?: boolean; requestId?: string; globals?: boolean } = {}): Promise<void> {
+		const { requestId, globals = true } = options;
+		let announce = options.announce === true;
+		// Owed until an attach gets through: one that turns out stale leaves them to the `open` that overtook it.
+		if (globals) this.owesGlobals.add(socket);
 		try {
 			let conversation: Conversation;
 			try {
@@ -265,16 +364,28 @@ export class ClientHub {
 				send(socket, { type: "error", message: `that chat is gone (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
 				socket.serializeAttachment(null);
 				conversation = await this.resolve(ROOT_CONVERSATION_ID);
+				announce = true;
 			}
 			const conversationId = conversation.id as unknown as number;
 			const stream = await watchEvents(this.harness(), conversation.id, context);
+			// An `open` that came in meanwhile has its own stream now; this one is stale.
+			if (this.streams.has(socket) || focusOf(socket) !== conversation.id) {
+				void stream.stop();
+				return;
+			}
 			this.streams.set(socket, stream);
+			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
 			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices() });
-			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
-			send(socket, { type: "approvals", pending: this.pendingApprovals() });
-			send(socket, { type: "memory_spend", usd: this.memorySpend() });
-			send(socket, { type: "tickers", tickers: this.tickers(), now: Date.now() });
+			if (this.owesGlobals.delete(socket)) {
+				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
+				send(socket, { type: "approvals", pending: this.pendingApprovals() });
+				send(socket, { type: "memory_spend", usd: this.memorySpend() });
+				send(socket, { type: "tickers", tickers: this.tickers(), now: Date.now() });
+				void this.conversations()
+					.then((list) => send(socket, { type: "conversations", list }))
+					.catch((error: unknown) => console.warn(`conversations not sent: ${String(error)}`));
+			}
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");

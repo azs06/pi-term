@@ -20,6 +20,8 @@
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   focusId: number,
+ *   focus: { kind: "main" | "thread", title: string },
+ *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean }[],
  * }} State
  */
 
@@ -28,7 +30,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [] };
 }
 
 /**
@@ -141,8 +143,25 @@ export function reduce(state, message) {
 		next.memorySpend = state.memorySpend ?? 0;
 		next.pendingReactions = state.pendingReactions ?? [];
 		next.focusId = state.focusId ?? MAIN_CONVERSATION;
+		next.focus = state.focus ?? next.focus;
+		next.conversations = state.conversations ?? [];
 		Object.assign(state, next);
 		dropArrived(state);
+		return state;
+	}
+	// The server now streams another conversation (after `open`, `/client?c=`, or a fallback to the main chat): its
+	// snapshot follows, and only its frames are kept from here on. Reactions not yet confirmed were for the one before.
+	if (message.type === "opened") {
+		if (message.conversationId !== state.focusId) state.pendingReactions = [];
+		state.focusId = message.conversationId ?? MAIN_CONVERSATION;
+		state.focus = { kind: message.kind ?? "main", title: message.title ?? "" };
+		return state;
+	}
+	// The user's threads, as the sidebar lists them.
+	if (message.type === "conversations") {
+		state.conversations = message.list ?? [];
+		const shown = state.conversations.find((c) => c.id === state.focusId);
+		if (shown) state.focus = { kind: "thread", title: shown.title };
 		return state;
 	}
 	if (message.type === "runners") {

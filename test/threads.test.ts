@@ -1,0 +1,216 @@
+import { abortAllDurableObjects, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { UsageDoc } from "@earendil-works/pi-durable";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
+import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.ts";
+
+// Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 4_000 }], tokensPerSecond: 200 });
+/** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
+const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
+
+beforeEach(() => {
+	faux.setResponses([]);
+	titler.setResponses([]);
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(titler.provider);
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "titler", modelId: "haiku" } };
+	});
+});
+
+const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+
+async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
+	const response = await stub.fetch(`https://agent${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+/** Wait for every run to end, and for what the threads' runs' ends started (titles, compactions). */
+const settle = (stub: DurableObjectStub) =>
+	inside(stub, async (instance) => {
+		for (let i = 0; i < 3; i++) {
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			await instance.threads.settled();
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		}
+	});
+
+const row = (stub: DurableObjectStub, id: number) => inside(stub, (instance) => instance.conversations.row(id));
+
+describe("the conversation index", () => {
+	it("creates, lists, renames, pins and deletes threads; a deleted one is gone from the list and can't be opened", async () => {
+		const stub = agent("threads-crud");
+		const first = await call(stub, "/conversations", "POST", { kind: "thread" });
+		expect(first.status).toBe(201);
+		// A new thread starts on the main chat's model, the one the picker shows.
+		expect(first.body).toMatchObject({ kind: "thread", title: "", model: { provider: "faux", modelId: "chat" }, pinned: false, busy: false });
+		const second = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" });
+		expect(second.body).toMatchObject({ model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" });
+		expect((await call(stub, "/conversations", "POST", { kind: "temp" })).status).toBe(400);
+		expect((await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "nope", modelId: "x" } })).body.error).toContain("not available");
+
+		// Newest first; a pinned one above them.
+		expect((await call(stub, "/conversations")).body.conversations.map((c: { id: number }) => c.id)).toEqual([second.body.id, first.body.id]);
+		await call(stub, `/conversations/${first.body.id}`, "PATCH", { pinned: true, title: "  Trip   plans " });
+		const listed = (await call(stub, "/conversations")).body.conversations;
+		expect(listed.map((c: { id: number }) => c.id)).toEqual([first.body.id, second.body.id]);
+		expect(listed[0]).toMatchObject({ title: "Trip plans", pinned: true });
+		expect(await row(stub, first.body.id)).toMatchObject({ titleAuto: false });
+		expect((await call(stub, `/conversations/${first.body.id}`, "PATCH", { title: " " })).status).toBe(400);
+
+		// A thread's own model, set by name; the main chat keeps its.
+		const configured = await call(stub, `/configure?conversation=${first.body.id}`, "POST", { model: { provider: "faux", modelId: "other" } });
+		expect(configured.body.model).toEqual({ provider: "faux", modelId: "other" });
+		expect((await call(stub, "/configure", "POST", {})).body.model).toEqual({ provider: "faux", modelId: "chat" });
+
+		expect((await call(stub, `/conversations/${second.body.id}`, "DELETE")).body).toEqual({ deleted: true });
+		expect((await call(stub, "/conversations")).body.conversations.map((c: { id: number }) => c.id)).toEqual([first.body.id]);
+		expect((await call(stub, `/conversations/${second.body.id}`, "PATCH", { title: "x" })).status).toBe(404);
+		expect((await call(stub, `/conversations/${second.body.id}`, "DELETE")).status).toBe(404);
+		expect((await call(stub, `/submit?conversation=${second.body.id}`, "POST", { text: "hi" })).status).toBe(404);
+		// Queued for the purge (docs/threads.md §7); its rows stay until then.
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toEqual([second.body.id]);
+		expect(await row(stub, second.body.id)).toMatchObject({ deletedAt: expect.any(Number) });
+		expect(await inside(stub, (instance) => [instance.parks(second.body.id), instance.parks(first.body.id), instance.parks(1)])).toEqual([false, true, true]);
+		expect(await inside(stub, (instance) => [instance.conversationUrl(second.body.id), instance.conversationUrl(first.body.id), instance.conversationUrl(1)])).toEqual(["/", `/#c/${first.body.id}`, "/"]);
+	});
+
+	it("lets clients and routes reach the main chat and the user's threads only, never a helper's or job's conversation", async () => {
+		const stub = agent("threads-narrow");
+		const side = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
+			return conversation.id as number;
+		});
+		expect((await call(stub, `/submit?conversation=${side}`, "POST", { text: "hi" })).status).toBe(404);
+		expect((await call(stub, `/context?conversation=${side}`)).status).toBe(404);
+		expect((await call(stub, "/context?conversation=main")).status).toBe(200);
+		await expect(inside(stub, (instance) => instance.conversationFor(side))).rejects.toThrow("unknown conversation");
+		expect(await inside(stub, async (instance) => (await instance.conversationFor(1)).id)).toBe(1);
+	});
+});
+
+describe("a thread's runs", () => {
+	it("answers in the thread, names it, indexes its words for search, and counts its spend as the thread's, leaving memory alone", async () => {
+		const stub = agent("threads-run");
+		const optchatRows = () =>
+			inside(stub, (_instance, state) => {
+				const tables = state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'optchat_%'").toArray();
+				return Object.fromEntries(tables.map(({ name }) => [name, state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${name}`).one().n]));
+			});
+		const before = await optchatRows();
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+
+		faux.setResponses([fauxAssistantMessage("Paris is the capital of France.")]);
+		titler.setResponses([fauxAssistantMessage('Title: "France\'s capital city."')]);
+		const submitted = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "What is the capital of France?" });
+		expect(submitted.body.conversationId).toBe(thread.id);
+		expect((await call(stub, `/wait?submission=${submitted.body.submissionId}`)).body.status).toBe("done");
+		await settle(stub);
+
+		expect(JSON.stringify((await call(stub, `/context?conversation=${thread.id}`)).body)).toContain("Paris is the capital");
+		expect((await call(stub, "/context")).body).toEqual([]);
+		const after = await row(stub, thread.id);
+		expect(after).toMatchObject({ title: "France's capital city", titleAuto: true });
+		expect(after.updatedAt).toBeGreaterThanOrEqual(after.createdAt);
+		expect(after.indexedTo).toBeGreaterThan(0);
+		expect(await inside(stub, (instance) => instance.threads.watching(thread.id))).toBe(false);
+
+		const corpus = await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT role, text FROM pt_thread_text WHERE conversation_id = ? ORDER BY entry_id", thread.id).toArray());
+		expect(corpus).toEqual([
+			{ role: "user", text: "What is the capital of France?" },
+			{ role: "assistant", text: "Paris is the capital of France." },
+		]);
+		const found = (await call(stub, "/conversations?q=PARIS")).body.results;
+		expect(found).toEqual([expect.objectContaining({ conversationId: thread.id, title: "France's capital city", snippet: "Paris is the capital of France." })]);
+		expect((await call(stub, "/conversations?q=berlin")).body.results).toEqual([]);
+
+		// The thread's answer and its title are the thread's spend; nothing went to the main chat or memory.
+		const usage = await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT source, model, conversation_id FROM usage_calls WHERE source != 'memory' ORDER BY model").toArray());
+		expect(usage).toEqual([
+			{ source: "thread", model: "faux/chat", conversation_id: thread.id },
+			{ source: "thread", model: "titler/haiku", conversation_id: thread.id },
+		]);
+		expect(await optchatRows()).toEqual(before);
+
+		// The user's own title is never replaced by a made one.
+		await call(stub, `/conversations/${thread.id}`, "PATCH", { title: "Mine" });
+		faux.setResponses([fauxAssistantMessage("Lyon is second.")]);
+		const next = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "And the second city?" });
+		await call(stub, `/wait?submission=${next.body.submissionId}`);
+		await settle(stub);
+		expect(await row(stub, thread.id)).toMatchObject({ title: "Mine" });
+		expect((await call(stub, "/conversations?q=lyon")).body.results).toHaveLength(1);
+	});
+
+	it("keeps following a thread's run across a restart, and titles it from the first message when no model can", { timeout: 60_000 }, async () => {
+		let stub = agent("threads-restart");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		const asked = "Tell me about France and its capital city at great length, with all the history you know";
+		faux.setResponses([fauxAssistantMessage("Paris has a long history. ".repeat(40)), fauxAssistantMessage("Paris, after the restart.")]);
+		titler.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "no credit" })]);
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: asked, requestId: "r1" });
+		await new Promise((resolve) => setTimeout(resolve, 300)); // mid-stream
+		await abortAllDurableObjects();
+		stub = agent("threads-restart");
+
+		// The alarm runs the interrupted request again; only the restored watcher sees the run end (no client is watching).
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body.status).toBe("done");
+		await settle(stub);
+		expect(await row(stub, thread.id)).toMatchObject({ title: `${asked.slice(0, 59).trimEnd()}…` });
+		const corpus = await inside(stub, (_instance, state) => state.storage.sql.exec<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ?", thread.id).toArray());
+		expect(corpus.map((r) => r.text)).toContain("Paris, after the restart.");
+	});
+
+	it("compacts a thread whose last request came near its model's window", async () => {
+		const stub = agent("threads-compact");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "small" } });
+		const prompts: string[] = [];
+		const answer = (text: string) => (context: unknown) => {
+			prompts.push(JSON.stringify(context));
+			return fauxAssistantMessage(text);
+		};
+		faux.setResponses([answer("Hello."), answer("Noted."), answer("## Goal\nRead a long note.")]);
+		titler.setResponses([fauxAssistantMessage("Long note"), fauxAssistantMessage("Long note")]);
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(5_000)}`]) {
+			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
+			await call(stub, `/wait?submission=${body.submissionId}`);
+			await settle(stub);
+		}
+		// The third request was the summary, with the conversation's own model.
+		expect(prompts).toHaveLength(3);
+		expect(prompts[2]).toContain("context summarization assistant");
+		const kinds = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			return (await conversation.context(BACKGROUND_CONTEXT)).entries.map((e: { kind: string }) => e.kind);
+		});
+		expect(kinds[0]).toBe("pi.compaction");
+		// The answers are the thread's spend in the ledger; the summary's is in the thread's own totals (pi.usage) only,
+		// since pi-durable's compaction has no response hook (docs/threads.md §6).
+		expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT source FROM usage_calls WHERE model = 'faux/small'").toArray().map((r) => r.source))).toEqual(["thread", "thread"]);
+		const totals = await inside(stub, (instance) => instance.harness.snapshot(UsageDoc, thread.id, BACKGROUND_CONTEXT));
+		expect(Object.keys(totals.models)).toEqual(["faux/small"]);
+	});
+});
+
+describe("thread helpers", () => {
+	it("compacts below the window less a reserve, or below a share of it for a small window", () => {
+		expect(compactionThreshold(200_000)).toBe(140_000);
+		expect(compactionThreshold(128_000)).toBe(80_000);
+		expect(compactionThreshold(32_000)).toBe(22_400);
+	});
+
+	it("cleans a model's title", () => {
+		expect(cleanTitle('Title: "Paris trip plans."\nmore')).toBe("Paris trip plans");
+		expect(cleanTitle("**Fixing the build**")).toBe("Fixing the build");
+	});
+});

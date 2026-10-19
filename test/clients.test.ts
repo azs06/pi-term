@@ -227,12 +227,18 @@ it("submits photos with a message, and refuses ones that aren't photos", async (
 /** Run inside the AgentDO, with its private parts (harness, client hub) reachable. */
 const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
 
-/** A side conversation of the AgentDO's (the way helpers and jobs make theirs), standing in for a thread. */
+/** A side conversation of the AgentDO's (the way helpers and jobs make theirs): not one of the user's chats. */
 const sideConversation = (stub: DurableObjectStub) =>
 	inside(stub, async (instance) => {
 		const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
 		return conversation.id as number;
 	});
+
+/** A thread of the user's (docs/threads.md), made as the app makes one. */
+const newThread = async (stub: DurableObjectStub) => {
+	const response = await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) });
+	return ((await response.json()) as { id: number }).id;
+};
 
 /** The user messages in a conversation's transcript, as text. */
 const userTexts = (stub: DurableObjectStub, conversationId: number) =>
@@ -262,7 +268,7 @@ describe("conversations", () => {
 	it("sends a message naming a conversation there, whatever the socket watches, and confirms proposals only from the main chat", async () => {
 		faux.setResponses([fauxAssistantMessage("From the side.")]);
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-routed"));
-		const side = await sideConversation(stub);
+		const side = await newThread(stub);
 		await inside(stub, (instance) => {
 			instance.confirmed = [];
 			instance.clients.afterSubmit = (text: string) => void instance.confirmed.push(text);
@@ -280,13 +286,17 @@ describe("conversations", () => {
 
 		client.send({ type: "submit", text: "nowhere", requestId: "x1", conversationId: 999 });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "x1")).toMatchObject({ message: expect.stringContaining("unknown conversation") });
+		// A helper's or job's conversation is not one of the user's chats.
+		const helper = await sideConversation(stub);
+		client.send({ type: "submit", text: "to a helper", requestId: "h1", conversationId: helper });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "h1")).toMatchObject({ message: expect.stringContaining("unknown conversation") });
 		client.send({ type: "abort", conversationId: "1; drop" });
 		expect(await client.next((m) => m.type === "error" && m.message === "unknown conversation")).toBeTruthy();
 	});
 
 	it("restores each socket's focus from its attachment after hibernation, and falls back to the main chat for one that is gone", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-focus"));
-		const side = await sideConversation(stub);
+		const side = await newThread(stub);
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "snapshot");
 		// What hibernation leaves: the attachment, and no stream.
@@ -304,7 +314,110 @@ describe("conversations", () => {
 
 		await focus(4242);
 		expect(await client.next((m) => m.type === "error" && m.message.includes("that chat is gone"))).toBeTruthy();
+		// The client is told it shows the main chat now, so it keeps the snapshot that follows.
+		expect(await client.next((m) => m.type === "opened" && m.conversationId === 1)).toMatchObject({ kind: "main" });
 		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "error"))).toBeTruthy();
 		expect(await inside(stub, (instance) => instance.clients.focused(1))).toBe(true);
+	});
+
+	it("switches a socket's stream with open: a new thread, the main chat again, and back to the main chat for one it can't open", async () => {
+		faux.setResponses([fauxAssistantMessage("In the thread.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open"));
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+		// Every client hears the list on attach.
+		expect(await client.next((m) => m.type === "conversations")).toMatchObject({ list: [] });
+
+		client.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
+		const opened = (await client.next((m) => m.type === "opened" && m.requestId === "o1")) as Extract<ServerToClient, { type: "opened" }>;
+		expect(opened).toMatchObject({ kind: "thread", title: "" });
+		const thread = opened.conversationId;
+		expect(thread).toBeGreaterThan(1);
+		const snapshot = await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
+		expect(snapshot.type === "snapshot" && snapshot.snapshot.entries).toEqual([]);
+		// The new thread starts on the main chat's model.
+		expect(snapshot.type === "snapshot" && snapshot.snapshot.agent.model).toEqual({ provider: "faux", modelId: "chat" });
+		expect(await client.next((m) => m.type === "conversations" && m.list.some((c) => c.id === thread))).toBeTruthy();
+		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([true, false]);
+
+		// A message without a conversation goes to the focus, and the run's frames name it.
+		client.send({ type: "submit", text: "hello thread", requestId: "t1" });
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "t1")).toMatchObject({ conversationId: thread });
+		await client.next((m) => m.type === "events" && m.conversationId === thread && m.events.some((e) => e.type === "run_end"));
+		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("hello thread")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+		const state = client.received.reduce((s, m) => reduce(s, m), emptyState());
+		expect(state.focusId).toBe(thread);
+		expect(transcript(state).map((item: { kind: string }) => item.kind)).toEqual(["user", "assistant"]);
+		// A reaction in a thread carries its own line for the model: no memory logs it there.
+		const reply = state.entries.find((e: { kind: string }) => e.kind === "pi.assistant").id;
+		client.send({ type: "react", entry: reply, emoji: "👍", on: true, key: "r1", requestId: "r1" });
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "r1")).toMatchObject({ conversationId: thread });
+		const seen = await (await stub.fetch(`https://agent/context?conversation=${thread}`)).json();
+		expect(JSON.stringify(seen)).toContain('reacted 👍 to your reply \\"In the thread.\\"');
+
+		client.send({ type: "open", conversation: "main", requestId: "o2" });
+		expect(await client.next((m) => m.type === "opened" && m.requestId === "o2")).toMatchObject({ conversationId: 1, kind: "main" });
+		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "opened" && e.requestId === "o2"))).toBeTruthy();
+
+		client.send({ type: "open", conversation: thread, requestId: "o3" });
+		expect(await client.next((m) => m.type === "opened" && m.requestId === "o3")).toMatchObject({ conversationId: thread, kind: "thread" });
+		const again = await client.next((m) => m.type === "snapshot" && m.conversationId === thread && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "opened" && e.requestId === "o3"));
+		expect(JSON.stringify(again)).toContain("In the thread.");
+
+		client.send({ type: "open", conversation: 4242, requestId: "o4" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "o4")).toMatchObject({ message: expect.stringContaining("showing the main chat") });
+		expect(await client.next((m) => m.type === "opened" && m.requestId === "o4")).toMatchObject({ conversationId: 1 });
+		expect(await inside(stub, (instance) => instance.clients.focused(1))).toBe(true);
+	});
+
+	it("sends the globals once to a client that opens right after connecting, and a message sent behind an open goes to the new focus", async () => {
+		faux.setResponses([fauxAssistantMessage("Answered in the thread.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open-early"));
+		// Slow the connecting attach and the `open`, so the `open` overtakes the one and the message lands during the other.
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const delay = <T>(ms: number, work: () => Promise<T>) => new Promise((resolve) => setTimeout(resolve, ms)).then(work);
+			const resolve = hub.resolve;
+			let first = true;
+			hub.resolve = (id: number) => (first ? ((first = false), delay(400, () => resolve(id))) : resolve(id));
+			const open = hub.open;
+			hub.open = (target: unknown) => delay(100, () => open(target));
+		});
+		const client = await openClient(stub);
+		client.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
+		client.send({ type: "submit", text: "first words", requestId: "s1" });
+		const opened = (await client.next((m) => m.type === "opened" && m.requestId === "o1")) as Extract<ServerToClient, { type: "opened" }>;
+		const thread = opened.conversationId;
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "s1")).toMatchObject({ conversationId: thread });
+		await client.next((m) => m.type === "events" && m.conversationId === thread && m.events.some((e) => e.type === "run_end"));
+		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("first words")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+		for (const type of ["approvals", "memory_spend", "tickers"]) expect(client.received.filter((m) => m.type === type)).toHaveLength(1);
+		expect(await client.next((m) => m.type === "conversations")).toBeTruthy();
+	});
+
+	it("opens a thread first when the client connects with ?c=, and the main chat for one that isn't a chat of the user's", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-initial"));
+		const thread = await newThread(stub);
+		const connect = async (query: string) => {
+			const response = await stub.fetch(`https://agent/client${query}`, { headers: { upgrade: "websocket" } });
+			const socket = response.webSocket!;
+			socket.accept();
+			const received: ServerToClient[] = [];
+			socket.addEventListener("message", (event) => void received.push(JSON.parse(event.data as string)));
+			for (let i = 0; i < 100 && !received.some((m) => m.type === "snapshot"); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			return received;
+		};
+		const first = await connect(`?c=${thread}`);
+		// Never the main chat's snapshot first.
+		expect(first.filter((m) => m.type === "opened" || m.type === "snapshot").map((m) => [m.type, (m as { conversationId: number }).conversationId])).toEqual([
+			["opened", thread],
+			["snapshot", thread],
+		]);
+		const helper = await sideConversation(stub);
+		const refused = await connect(`?c=${helper}`);
+		expect(refused.map((m) => m.type).slice(0, 3)).toEqual(["error", "opened", "snapshot"]);
+		expect(refused.find((m) => m.type === "snapshot")).toMatchObject({ conversationId: 1 });
 	});
 });
