@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, parseRoute, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, sizeLabel, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -28,6 +28,49 @@ describe("parseRoute", () => {
 
 	it("names anything else unknown", () => {
 		for (const hash of ["#c/", "#c/abc", "#c/0", "#c/-3", "#c/12/x", "#nope", "#c/99999999999999999"]) expect(parseRoute(hash, known).kind).toBe("unknown");
+	});
+});
+
+describe("project pages", () => {
+	const id = "AbCdEfGh_-012345";
+
+	it("reads #p/<id> as a project's page, with the server's id shape", () => {
+		expect(parseRoute(`#p/${id}`, known)).toEqual({ kind: "project", id });
+		expect(parseRoute(projectHash(id), known)).toEqual({ kind: "project", id });
+		// A mangled project link is the main chat, and says so, so the app takes it out of the URL.
+		for (const hash of ["#p/", "#p/short", `#p/${id}x`, `#p/${id}/x`, "#p/AbCdEfGh.-012345"]) {
+			expect(parseRoute(hash, known)).toEqual({ kind: "main", fallback: true });
+			expect(chatRoute(parseRoute(hash, known), true)).toEqual({ kind: "main", fallback: true });
+		}
+		expect(parseRoute(`#P/${id}`, known).kind).toBe("unknown");
+	});
+
+	it("sizes a folder's files, an empty one at 0 KB", () => {
+		expect(sizeLabel(0)).toBe("0 KB");
+		expect(sizeLabel(undefined)).toBe("0 KB");
+		expect(sizeLabel(10)).toBe("1 KB");
+		expect(sizeLabel(12 * 1024)).toBe("12 KB");
+		expect(sizeLabel(3.5 * 1024 * 1024)).toBe("3.5 MB");
+	});
+
+	it("says how long ago in a sentence, just now under a minute", () => {
+		const now = 1_800_000_000_000;
+		expect(ago(now, now)).toBe("just now");
+		expect(ago(now - 25_000, now)).toBe("just now");
+		expect(ago(now + 5_000, now)).toBe("just now");
+		expect(ago(now - 5 * 60_000, now)).toBe("5m ago");
+		expect(ago(now - 3 * 3_600_000, now)).toBe("3h ago");
+		expect(ago(now - 3 * 86_400_000, now)).toBe("3d ago");
+	});
+
+	it("says where a project lives and how its copy on the cloud machine stands", () => {
+		expect(projectWhere({ kind: "folder", path: "~/cloud/projects/notes", machine: { state: "absent" } })).toBe("Folder · ~/cloud/projects/notes · not on the cloud machine yet");
+		expect(projectWhere({ kind: "github", repo: "azs06/pi-term", path: "~/cloud/azs06/pi-term", machine: { state: "ready" } })).toBe("GitHub · azs06/pi-term at ~/cloud/azs06/pi-term · on the cloud machine");
+		expect(projectWhere({ kind: "folder", path: "~/p", machine: { state: "ready" } }, "Uploading 2 of 5…")).toBe("Folder · ~/p · Uploading 2 of 5…");
+		expect(machineWords({ state: "failed", error: "disk full" })).toBe("sync failed: disk full");
+		expect(machineWords({ state: "failed" })).toBe("sync failed: unknown error");
+		expect(machineWords({ state: "syncing" })).toBe("syncing…");
+		expect(machineWords(undefined)).toBe("not on the cloud machine yet");
 	});
 });
 

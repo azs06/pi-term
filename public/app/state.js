@@ -555,11 +555,11 @@ export function tokens(n) {
 
 /**
  * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
- * (`#c/<id>`), one of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the
- * first two say which chat to watch: a view or page keeps the chat as it was.
+ * (`#c/<id>`), an added project's page (`#p/<id>`) or one of the views in the chat's place (`#files`), or a page over it
+ * (`#settings`, `#diff?…`). Only the first two say which chat to watch: a project, view or page keeps the chat as it was.
  * @param {string} hash `location.hash`, with or without its `#`
  * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
- * @returns {{ kind: "main" } | { kind: "thread", id: number } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "project", id: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
  */
 export function parseRoute(hash, known = {}) {
 	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
@@ -571,6 +571,11 @@ export function parseRoute(hash, known = {}) {
 		if (Number.isSafeInteger(id) && id > MAIN_CONVERSATION) return { kind: "thread", id };
 		if (id === MAIN_CONVERSATION) return { kind: "main" };
 	}
+	// A project's id has the server's shape (src/projects/projects.ts PROJECT_ID); whether it still exists is the app's to find.
+	const project = /^p\/([A-Za-z0-9_-]{16})$/.exec(name);
+	if (project) return { kind: "project", id: project[1] };
+	// A project's link cut short or mangled: the main chat, and the URL says so.
+	if (name.startsWith("p/")) return { kind: "main", fallback: true };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
 	return { kind: "unknown", name };
@@ -579,6 +584,48 @@ export function parseRoute(hash, known = {}) {
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
 export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
+}
+
+/** The hash that shows an added project's page. */
+export function projectHash(id) {
+	return `#p/${id}`;
+}
+
+/** A file's size: KB under a megabyte (at least 1 KB for any bytes at all; an empty folder is 0 KB), else MB. */
+export function sizeLabel(bytes) {
+	if (!bytes) return "0 KB";
+	return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * How long ago, in a sentence ("updated 3h ago"): "just now" under a minute, then minutes, hours, days.
+ * @param {number} at
+ * @param {number} [now]
+ */
+export function ago(at, now = Date.now()) {
+	const minutes = Math.max(0, Math.round((now - at) / 60_000));
+	if (minutes < 1) return "just now";
+	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
+}
+
+/** Where a project's copy on the cloud machine stands, in words. */
+export function machineWords(machine) {
+	if (machine?.state === "ready") return "on the cloud machine";
+	if (machine?.state === "syncing") return "syncing…";
+	if (machine?.state === "failed") return `sync failed: ${machine.error ?? "unknown error"}`;
+	return "not on the cloud machine yet";
+}
+
+/**
+ * The line under a project page's name: its kind, where it lives (a GitHub project's repo at its clone's path), and
+ * its copy on the cloud machine, or how an upload into it is going.
+ * @param {{ kind: string, path: string, repo?: string, machine?: { state: string, error?: string | null } }} project
+ * @param {string} [uploading] "Uploading 2 of 5…", while files go up
+ */
+export function projectWhere(project, uploading) {
+	const kind = project.kind === "github" ? "GitHub" : "Folder";
+	const where = project.repo ? `${project.repo} at ${project.path}` : project.path;
+	return [kind, where, uploading ?? machineWords(project.machine)].join(" · ");
 }
 
 /**
