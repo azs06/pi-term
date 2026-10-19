@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubNotice } from "../src/github/webhook.ts";
 import { b64url, encryptPayload, fromB64url, generateVapidKeys, vapidAuthorization, vapidPublicKey } from "../src/push/webpush.ts";
@@ -176,6 +177,27 @@ describe("notifications from the agent", () => {
 		await stub.fetch(`https://agent/wait?submission=${again.body.submissionId}`);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect(pushed).toHaveLength(1);
+	});
+
+	it("pushes a thread's answer from a run that ended before its watcher opened", async () => {
+		const stub = agent("push-thread-fast");
+		const me = await browser();
+		await call(stub, "/push/subscribe", { subscription: me.subscription });
+		const thread = (await call(stub, "/conversations", { kind: "thread" })).body.id as number;
+		// The run is over by the time its thread is followed.
+		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
+		await run(stub, (instance) => {
+			const submitted = instance.submitted.bind(instance);
+			instance.submitted = async (id: number) => {
+				await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+				return submitted(id);
+			};
+		});
+		main.setResponses([fauxAssistantMessage("Oslo.")]);
+		await call(stub, `/submit?conversation=${thread}`, { text: "Capital of Norway?" });
+		await until(() => pushed.length === 1);
+		expect(pushed).toHaveLength(1);
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term answered", body: "Oslo.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
 	});
 
 	it("pushes an answer when no open app watches its conversation, even with one open on another", async () => {

@@ -397,6 +397,61 @@ describe("conversations", () => {
 		expect(await client.next((m) => m.type === "conversations")).toBeTruthy();
 	});
 
+	it("keeps the focus an open set when the attach on connecting finds its chat gone only after it", async () => {
+		faux.setResponses([fauxAssistantMessage("In the new thread.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-stale-attach"));
+		// The chat asked for on connecting turns out to be gone, slowly: after the `open` that follows has gone through.
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const resolve = hub.resolve;
+			instance.gone = new Promise<void>((done) => {
+				hub.resolve = (id: number) =>
+					id === 4242
+						? new Promise((resolveLater) => setTimeout(resolveLater, 300)).then(() => resolve(id)).finally(() => setTimeout(done, 50))
+						: resolve(id);
+			});
+		});
+		const response = await stub.fetch("https://agent/client?c=4242", { headers: { upgrade: "websocket" } });
+		const socket = response.webSocket!;
+		socket.accept();
+		const received: ServerToClient[] = [];
+		socket.addEventListener("message", (event) => void received.push(JSON.parse(event.data as string)));
+		const next = async (match: (m: ServerToClient) => boolean) => {
+			for (let i = 0; i < 200 && !received.some(match); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			return received.find(match)!;
+		};
+		socket.send(JSON.stringify({ type: "open", conversation: { new: "thread" }, requestId: "o1" }));
+		const thread = ((await next((m) => m.type === "opened" && m.requestId === "o1")) as Extract<ServerToClient, { type: "opened" }>).conversationId;
+		await inside(stub, (instance) => instance.gone);
+
+		socket.send(JSON.stringify({ type: "submit", text: "after the stale attach", requestId: "s1" }));
+		expect(await next((m) => m.type === "ack" && m.requestId === "s1")).toMatchObject({ conversationId: thread });
+		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("after the stale attach")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+		// The client was never told it shows the main chat.
+		expect(received.filter((m) => m.type === "opened").map((m) => (m as { conversationId: number }).conversationId)).toEqual([thread]);
+		expect(received.some((m) => m.type === "snapshot" && m.conversationId === 1)).toBe(false);
+		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([true, false]);
+	});
+
+	it("takes no message for a thread deleted while its photos were being prepared", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-deleted-mid-submit"));
+		const thread = await newThread(stub);
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const prepareInput = hub.prepareInput;
+			hub.prepareInput = (...args: unknown[]) => new Promise((resolve) => setTimeout(resolve, 200)).then(() => prepareInput(...args));
+		});
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+		client.send({ type: "submit", text: "look", requestId: "p1", images: [{ data: "aGVsbG8=", mimeType: "image/png" }], conversationId: thread });
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
+		expect(await client.next((m) => m.type === "error" && m.requestId === "p1")).toMatchObject({ message: expect.stringContaining("was deleted") });
+		expect(client.received.some((m) => m.type === "ack" && m.requestId === "p1")).toBe(false);
+		expect(await userTexts(stub, thread)).toEqual([]);
+	});
+
 	it("opens a thread first when the client connects with ?c=, and the main chat for one that isn't a chat of the user's", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-initial"));
 		const thread = await newThread(stub);

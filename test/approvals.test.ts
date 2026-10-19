@@ -307,6 +307,22 @@ describe("answers that outlast the wait", () => {
 		});
 	});
 
+	it("grants nothing on Always for a parked push whose chat can't go on, and drops its card", async () => {
+		await setup("parked-orphan-grant", async (approvals, kv, clock, resumed) => {
+			// Parked in a thread, which is deleted since (it no longer parks).
+			kv.put("approval:p1", { id: "p1", what: "Push code", detail: "git push", conversationId: "5", at: clock.now, kind: "push", parkedAt: clock.now } satisfies Approval);
+			expect(approvals.pending()).toEqual([]);
+			expect(approvals.decide("p1", true, true)).toBe(true);
+			expect(kv.get<Approval>("approval:p1")?.decision).toBe("denied");
+			expect(approvals.grants()).toEqual([]);
+			expect(resumed).toEqual([]);
+			// One nobody answered is dropped with the rest.
+			kv.put("approval:p2", { id: "p2", what: "Push code", detail: "git push", conversationId: "5", at: clock.now, kind: "push", parkedAt: clock.now } satisfies Approval);
+			approvals.prune();
+			expect(kv.get("approval:p2")).toBeUndefined();
+		});
+	});
+
 	it("keeps an answer that lands just as the wait runs out", async () => {
 		await setup("approval-race", async (approvals, kv, clock) => {
 			const asking = approvals.ask("1", "1", "Push code", "git push", BACKGROUND_CONTEXT);
@@ -591,6 +607,8 @@ describe("approvals of other conversations", () => {
 		const gone = await made();
 		await parked("t2", gone);
 		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
+		// Its card goes with the chat.
+		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toEqual([]);
 		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2")?.decision)).toBe("denied");
 		expect(await userTexts(stub, gone)).toEqual([]);

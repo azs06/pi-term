@@ -48,6 +48,8 @@ export type ConversationRow = {
 	readonly deletedAt?: number;
 	/** The last entry copied into the search corpus. */
 	readonly indexedTo: number;
+	/** The last entry of the last run whose end was handled in full (answer pushed, title, compaction, reconcile). */
+	readonly handledTo: number;
 	/** The last entry the usage reconcile read. */
 	readonly reconciledTo: number;
 };
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS pt_conversations (
 	deleted_at INTEGER,
 	expires_at INTEGER,
 	indexed_to INTEGER NOT NULL DEFAULT 0,
+	handled_to INTEGER NOT NULL DEFAULT 0,
 	reconciled_to INTEGER NOT NULL DEFAULT 0,
 	forked_from TEXT,
 	agent_id TEXT,
@@ -96,6 +99,7 @@ type Row = {
 	pinned: number;
 	deleted_at: number | null;
 	indexed_to: number;
+	handled_to: number;
 	reconciled_to: number;
 };
 
@@ -109,6 +113,7 @@ const fromRow = (row: Row): ConversationRow => ({
 	pinned: row.pinned === 1,
 	...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
 	indexedTo: row.indexed_to,
+	handledTo: row.handled_to,
 	reconciledTo: row.reconciled_to,
 });
 
@@ -311,22 +316,24 @@ export class Conversations {
 	}
 
 	/**
-	 * Copy a thread's new user and assistant words into the search corpus, from the entry after the last one copied.
-	 * Returns how many were added.
+	 * Copy a thread's new user and assistant words into the search corpus, from the entry after the last one copied up
+	 * to `upTo` (a run's last entry; all of them without it). Returns how many were added.
 	 */
-	async indexText(conversation: Conversation): Promise<number> {
+	async indexText(conversation: Conversation, upTo?: number): Promise<number> {
 		const id = conversation.id as unknown as number;
 		const row = this.live(id);
 		if (row?.kind !== "thread") return 0;
+		if (upTo !== undefined && upTo <= row.indexedTo) return 0;
+		const query = { ...(row.indexedTo > 0 ? { minEntryId: (row.indexedTo + 1) as EntryId } : {}), ...(upTo === undefined ? {} : { maxEntryId: upTo as EntryId }) };
 		let last = row.indexedTo;
 		let added = 0;
 		let cursor: Parameters<Conversation["entries"]>[2];
 		do {
 			// Newest first; the cursor is the highest id seen, whatever the page order.
-			const page = await conversation.entries(row.indexedTo > 0 ? { minEntryId: (row.indexedTo + 1) as EntryId } : {}, 200, cursor, context);
+			const page = await conversation.entries(query, 200, cursor, context);
 			for (const entry of page.items) {
 				const entryId = entry.id as unknown as number;
-				if (entryId <= row.indexedTo) continue;
+				if (entryId <= row.indexedTo || (upTo !== undefined && entryId > upTo)) continue;
 				last = Math.max(last, entryId);
 				if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") continue;
 				const text = entryText(entry);
@@ -343,13 +350,46 @@ export class Conversations {
 			}
 			cursor = page.next;
 		} while (cursor !== undefined);
-		if (last > row.indexedTo) this.sql("UPDATE pt_conversations SET indexed_to = ? WHERE id = ?", last, id);
+		if (last > row.indexedTo) this.sql("UPDATE pt_conversations SET indexed_to = ? WHERE id = ? AND indexed_to < ?", last, id, last);
 		return added;
+	}
+
+	/**
+	 * Whether a thread has user or assistant words past the last run end handled in full: a run whose end nobody
+	 * handled, or whose handling a restart cut short (other entries, such as a compaction's summary or a reaction, land
+	 * after a run's end without one).
+	 */
+	async unhandled(conversation: Conversation): Promise<boolean> {
+		const row = this.live(conversation.id as unknown as number);
+		if (row?.kind !== "thread") return false;
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation.entries({ minEntryId: (row.handledTo + 1) as EntryId }, 50, cursor, context);
+			if (page.items.some((entry) => (entry.id as unknown as number) > row.handledTo && (entry.kind === "pi.user" || entry.kind === "pi.assistant"))) return true;
+			cursor = page.next;
+		} while (cursor !== undefined);
+		return false;
 	}
 
 	/** The first thing said in a thread by `role`, from the search corpus. */
 	firstText(id: number, role: "user" | "assistant"): string | undefined {
 		return this.sql<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? ORDER BY entry_id LIMIT 1", id, role).toArray()[0]?.text;
+	}
+
+	/** The last thing said in a thread by `role` after entry `after` and up to entry `upTo`, from the search corpus. */
+	lastText(id: number, role: "user" | "assistant", after = 0, upTo = Number.MAX_SAFE_INTEGER): string | undefined {
+		return this.sql<{ text: string }>(
+			"SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? AND entry_id > ? AND entry_id <= ? ORDER BY entry_id DESC LIMIT 1",
+			id,
+			role,
+			after,
+			upTo,
+		).toArray()[0]?.text;
+	}
+
+	/** A run's end, up to entry `entryId`, was handled in full: a restart doesn't handle it again. */
+	setHandledTo(id: number, entryId: number): void {
+		this.sql("UPDATE pt_conversations SET handled_to = ? WHERE id = ? AND handled_to < ?", entryId, id, entryId);
 	}
 
 	/** The usage reconcile's cursor for a chat. */

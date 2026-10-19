@@ -11,7 +11,7 @@ import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.t
 
 // Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
 
-const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 4_000 }], tokensPerSecond: 200 });
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 12_000 }], tokensPerSecond: 200 });
 /** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 
@@ -171,7 +171,7 @@ describe("a thread's runs", () => {
 		expect(corpus.map((r) => r.text)).toContain("Paris, after the restart.");
 	});
 
-	it("compacts a thread whose last request came near its model's window", async () => {
+	it("compacts a thread whose last request came near its model's window, keeping what fits a small window", async () => {
 		const stub = agent("threads-compact");
 		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "small" } });
 		const prompts: string[] = [];
@@ -181,7 +181,8 @@ describe("a thread's runs", () => {
 		};
 		faux.setResponses([answer("Hello."), answer("Noted."), answer("## Goal\nRead a long note.")]);
 		titler.setResponses([fauxAssistantMessage("Long note"), fauxAssistantMessage("Long note")]);
-		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(5_000)}`]) {
+		// The whole chat is far below pi-durable's 20k kept word for word, which would leave nothing to summarize.
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
 			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 			await call(stub, `/wait?submission=${body.submissionId}`);
 			await settle(stub);
@@ -189,16 +190,205 @@ describe("a thread's runs", () => {
 		// The third request was the summary, with the conversation's own model.
 		expect(prompts).toHaveLength(3);
 		expect(prompts[2]).toContain("context summarization assistant");
-		const kinds = await inside(stub, async (instance) => {
+		const context = await inside(stub, async (instance) => {
 			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
-			return (await conversation.context(BACKGROUND_CONTEXT)).entries.map((e: { kind: string }) => e.kind);
+			return (await conversation.context(BACKGROUND_CONTEXT)).entries.map((e: { kind: string; model?: { content?: unknown }[] }) => ({ kind: e.kind, text: JSON.stringify(e.model?.[0]?.content ?? "") }));
 		});
-		expect(kinds[0]).toBe("pi.compaction");
+		// The context starts at the summary now, and "hi" is behind it.
+		expect(context[0].kind).toBe("pi.compaction");
+		expect(context.some((e: { text: string }) => e.text.includes('"hi"'))).toBe(false);
+		expect(await inside(stub, (instance) => instance.threads.keepRecentTokens())).toBe(20_000);
 		// The answers are the thread's spend in the ledger; the summary's is in the thread's own totals (pi.usage) only,
 		// since pi-durable's compaction has no response hook (docs/threads.md §6).
 		expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT source FROM usage_calls WHERE model = 'faux/small'").toArray().map((r) => r.source))).toEqual(["thread", "thread"]);
 		const totals = await inside(stub, (instance) => instance.harness.snapshot(UsageDoc, thread.id, BACKGROUND_CONTEXT));
 		expect(Object.keys(totals.models)).toEqual(["faux/small"]);
+
+		// A run's end handled again (after a restart) doesn't compact again over the same request.
+		await inside(stub, async (instance) => instance.threads.compactIfLong(await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT)));
+		expect(prompts).toHaveLength(3);
+	});
+
+	it("keeps watching a run that starts while an idle thread's last run end is being handled", async () => {
+		const stub = agent("threads-idle-race");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Unseen."), fauxAssistantMessage(`A long answer. ${"More of it. ".repeat(80)}`)]);
+		titler.setResponses([fauxAssistantMessage("Race")]);
+		// A run nobody watched (sent past the watcher), then its end handled slowly.
+		await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			await conversation.submit({ type: "input", content: "first" }, BACKGROUND_CONTEXT);
+			await conversation.waitForIdle(BACKGROUND_CONTEXT);
+			const indexText = instance.conversations.indexText.bind(instance.conversations);
+			let first = true;
+			instance.conversations.indexText = async (c: unknown) => {
+				if (first) {
+					first = false;
+					await new Promise((resolve) => setTimeout(resolve, 150));
+				}
+				return indexText(c);
+			};
+			void instance.threads.watch(thread.id);
+		});
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "second" });
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body.status).toBe("done");
+		await settle(stub);
+		const corpus = await inside(stub, (_instance, state) => state.storage.sql.exec<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? ORDER BY entry_id", thread.id).toArray());
+		expect(corpus.map((r) => r.text)).toEqual(["first", "Unseen.", "second", expect.stringContaining("A long answer.")]);
+		expect(await inside(stub, (instance) => instance.threads.watching(thread.id))).toBe(false);
+	});
+
+	it("handles at startup a run that ended before the instance before could handle its end", { timeout: 60_000 }, async () => {
+		let stub = agent("threads-unhandled");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Answered before the restart.")]);
+		titler.setResponses([fauxAssistantMessage("Restart")]);
+		// The run ends, and its end is never handled: the instance stops first.
+		await inside(stub, (instance) => {
+			instance.conversations.indexText = () => new Promise(() => {});
+		});
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "Answer, then restart" });
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body.status).toBe("done");
+		await abortAllDurableObjects();
+		stub = agent("threads-unhandled");
+		await call(stub, "/conversations");
+		await settle(stub);
+		const corpus = await inside(stub, (_instance, state) => state.storage.sql.exec<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? ORDER BY entry_id", thread.id).toArray());
+		expect(corpus.map((r) => r.text)).toEqual(["Answer, then restart", "Answered before the restart."]);
+		expect(await row(stub, thread.id)).toMatchObject({ title: "Restart" });
+		expect(await inside(stub, (instance) => instance.threads.watching(thread.id))).toBe(false);
+	});
+});
+
+describe("a thread's run ends, raced", () => {
+	/** Hold the first `indexText` until `instance.openIndex()`; record the pushed answers in `instance.pushed`. */
+	const holdFirstIndex = (stub: DurableObjectStub) =>
+		inside(stub, (instance) => {
+			instance.pushed = [];
+			instance.pushAnswer = async (conversationId: number, text: string) => void instance.pushed.push([conversationId, text]);
+			const held = new Promise<void>((resolve) => {
+				instance.openIndex = resolve;
+			});
+			const indexText = instance.conversations.indexText.bind(instance.conversations);
+			let first = true;
+			instance.conversations.indexText = async (c: unknown, upTo?: number) => {
+				if (first) {
+					first = false;
+					await held;
+				}
+				return indexText(c, upTo);
+			};
+		});
+	const pushed = (stub: DurableObjectStub) => inside(stub, (instance) => instance.pushed);
+
+	it("pushes each run's own answer once, though the next run ends while the first one's end is handled", async () => {
+		const stub = agent("threads-bounded");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Answer A."), fauxAssistantMessage("Answer B.")]);
+		titler.setResponses([fauxAssistantMessage("Bounded")]);
+		await holdFirstIndex(stub);
+		const a = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "A?" });
+		await call(stub, `/wait?submission=${a.body.submissionId}`);
+		const b = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "B?" });
+		expect((await call(stub, `/wait?submission=${b.body.submissionId}`)).body.status).toBe("done");
+		await inside(stub, (instance) => instance.openIndex());
+		await settle(stub);
+		expect(await pushed(stub)).toEqual([
+			[thread.id, "Answer A."],
+			[thread.id, "Answer B."],
+		]);
+		const after = await row(stub, thread.id);
+		expect(after.handledTo).toBe(after.indexedTo);
+	});
+
+	it("pushes nothing for a thread deleted while its run's end is handled", async () => {
+		const stub = agent("threads-deleted-push");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Secret answer.")]);
+		await holdFirstIndex(stub);
+		const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "Tell me" });
+		await call(stub, `/wait?submission=${body.submissionId}`);
+		expect((await call(stub, `/conversations/${thread.id}`, "DELETE")).status).toBe(200);
+		await inside(stub, (instance) => instance.openIndex());
+		await settle(stub);
+		expect(await pushed(stub)).toEqual([]);
+		expect(await row(stub, thread.id)).toMatchObject({ handledTo: 0 });
+	});
+
+	it("handles again after a restart a run end whose compaction never started", { timeout: 60_000 }, async () => {
+		let stub = agent("threads-checkpoint");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "small" } });
+		faux.setResponses([fauxAssistantMessage("Hello."), fauxAssistantMessage("Noted."), fauxAssistantMessage("## Goal\nRead a long note.")]);
+		titler.setResponses([fauxAssistantMessage("Long note")]);
+		const hi = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: "hi" });
+		await call(stub, `/wait?submission=${hi.body.submissionId}`);
+		await settle(stub);
+		// The long note's run ends and is indexed, but the instance stops before its compaction starts.
+		await inside(stub, (instance) => {
+			instance.threads.compactIfLong = () => new Promise(() => {});
+		});
+		const note = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: `Here is a long note: ${"words to keep in mind ".repeat(600)}` });
+		await call(stub, `/wait?submission=${note.body.submissionId}`);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const before = await row(stub, thread.id);
+		expect(before.indexedTo).toBeGreaterThan(before.handledTo);
+		await abortAllDurableObjects();
+		stub = agent("threads-checkpoint");
+		await call(stub, "/conversations");
+		await settle(stub);
+		const kinds = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			return (await conversation.context(BACKGROUND_CONTEXT)).entries.map((e: { kind: string }) => e.kind);
+		});
+		expect(kinds[0]).toBe("pi.compaction");
+		const after = await row(stub, thread.id);
+		expect(after.handledTo).toBe(after.indexedTo);
+	});
+
+	it("starts one compaction for two run ends that both find the thread long", async () => {
+		const stub = agent("threads-one-compaction");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "small" } });
+		faux.setResponses([fauxAssistantMessage("Hello."), fauxAssistantMessage("Noted."), fauxAssistantMessage("## Goal\nRead a long note."), fauxAssistantMessage("## Goal\nAgain.")]);
+		titler.setResponses([fauxAssistantMessage("Long note")]);
+		// Both runs end without compacting; then two ends' compactions race over the long one.
+		await inside(stub, (instance) => {
+			instance.threads.compactIfLong = async () => {};
+		});
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
+			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
+			await call(stub, `/wait?submission=${body.submissionId}`);
+			await settle(stub);
+		}
+		const compactions = await inside(stub, async (instance) => {
+			delete instance.threads.compactIfLong; // the prototype's again
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			await Promise.all([instance.threads.compactIfLong(conversation), instance.threads.compactIfLong(conversation)]);
+			await instance.threads.settled();
+			const page = await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT);
+			return page.items.filter((entry: { kind: string }) => entry.kind === "pi.compaction").length;
+		});
+		expect(compactions).toBe(1);
+	});
+
+	it("holds the run ends found at startup until every watcher is attached", async () => {
+		const stub = agent("threads-held");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("Unseen.")]);
+		titler.setResponses([fauxAssistantMessage("Held")]);
+		await inside(stub, async (instance) => {
+			// A run nobody watched, then a startup's restore.
+			const conversation = await instance.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+			await conversation.submit({ type: "input", content: "first" }, BACKGROUND_CONTEXT);
+			await conversation.waitForIdle(BACKGROUND_CONTEXT);
+			await instance.threads.restore();
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		});
+		expect(await row(stub, thread.id)).toMatchObject({ handledTo: 0, indexedTo: 0 });
+		await inside(stub, (instance) => instance.threads.release());
+		await settle(stub);
+		const after = await row(stub, thread.id);
+		expect(after.handledTo).toBeGreaterThan(0);
+		expect(after).toMatchObject({ title: "Held" });
 	});
 });
 

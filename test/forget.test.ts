@@ -119,6 +119,33 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 	expect(runViews).toBe(0);
 });
 
+it("leaves the user's threads alone: forgetting a main-chat message doesn't touch the same words in a thread", async () => {
+	main.setResponses([fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted in the thread.")]);
+	const stub = agent("forget-threads");
+	await ask(stub, SECRET);
+	const thread = (await post(stub, "/conversations", { kind: "thread" })).body.id as number;
+	const { body } = await post(stub, `/submit?conversation=${thread}`, { text: SECRET });
+	await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
+	await settledView(stub);
+	const threadCopies = () =>
+		runInDurableObject(real(stub), (_instance, state) => ({
+			entries: state.storage.sql.exec<{ record: string }>("SELECT record FROM entries WHERE conversation_id = ?", thread).toArray().filter((row) => row.record.includes(SECRET)).length,
+			submissions: state.storage.sql.exec<{ record: string }>("SELECT record FROM submissions WHERE conversation_id = ?", thread).toArray().filter((row) => row.record.includes(SECRET)).length,
+		}));
+	const before = await threadCopies();
+	expect(before.entries).toBeGreaterThan(0);
+
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: 1 });
+	expect(forgot.body).toMatchObject({ scheduled: true, repeating: 0 });
+	await applied(stub, 1);
+	const context = (await (await stub.fetch("https://agent/context")).json()) as unknown;
+	expect(JSON.stringify(context)).not.toContain(SECRET);
+	// The thread keeps its words: deleting it is how they go (docs/threads.md §16).
+	expect(await threadCopies()).toEqual(before);
+	const seen = (await (await stub.fetch(`https://agent/context?conversation=${thread}`)).json()) as unknown;
+	expect(JSON.stringify(seen)).toContain(SECRET);
+});
+
 it("forgets the user's reactions to a forgotten reply, though they quote it cut and respaced", async () => {
 	const long = `Noted, here it is again:\n\n    ${SECRET}, and the spare key is under the third flowerpot.`;
 	main.setResponses([fauxAssistantMessage(long)]);

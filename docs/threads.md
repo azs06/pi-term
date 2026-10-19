@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS pt_conversations (
   deleted_at  INTEGER,                      -- hidden; purge queued
   expires_at  INTEGER,                      -- temp chats: auto-delete deadline
   indexed_to  INTEGER NOT NULL DEFAULT 0,   -- last entry id copied into pt_thread_text
+  handled_to  INTEGER NOT NULL DEFAULT 0,   -- last entry id of the last run whose end was handled in full
   reconciled_to INTEGER NOT NULL DEFAULT 0, -- usage reconcile cursor (per conversation)
   forked_from TEXT,                         -- JSON {conversationId, entryId} for "continue in new thread"
   -- reserved, unused in v1:
@@ -100,17 +101,17 @@ A thread needs side effects that nothing else gives it. There is one in-memory `
 
 **When a watcher starts:**
 - When a submit is admitted to a thread (ClientHub `onSubmitted(cid)`).
-- At startup, for each `pt_conversations` id that has live tasks or submissions in `harness.inspect()`. This is the same survival trick as `helper-run:` and `job-run:` (background.ts:78, jobs.ts:461), but driven by the index, so no run record is needed.
+- At startup, for each `pt_conversations` id that has live tasks or submissions in `harness.inspect()`. As built (PR 2), also for each thread with user or assistant entries past `handled_to`: a run that ended before its end was handled in full (before its stream opened, or before a restart, even one between indexing and the end's other work). This runs before anything resumes the harness's tasks, and the ends it finds are handled only once the main chat's watcher is attached too (`ThreadWatchers.release`), since a compaction resumes every task, the main chat's with them. `handled_to` is written only after steps 2-6 below are done (or failed; a compaction once it has started, since the harness resumes it), so a restart in between handles the end again. The answer pushed is the last one between `handled_to` and the run's last entry, so a run that finished before its watcher opened still gets its push. This is the same survival trick as `helper-run:` and `job-run:` (background.ts:78, jobs.ts:461), but driven by the index, so no run record is needed.
 
 **When it stops:** at `run_end`, when the conversation is idle.
 
-**What it does at each `run_end`:**
+**What it does at each `run_end`:** bounded by the run's last entry (the newest the stream had seen at `run_end`, or the newest in the snapshot for a run already over), so a run that starts meanwhile has none of its words indexed or pushed for the one that ended. Ends are handled one at a time per thread, and a thread compacts at most once at a time.
 1. Sets `updated_at` and broadcasts `conversations`.
-2. For `kind='thread'` only: copies new user and assistant text entries after `indexed_to` into `pt_thread_text` (via `conversation.entries(…, cursor)`), then advances `indexed_to`.
+2. For `kind='thread'` only: copies new user and assistant text entries after `indexed_to`, up to the run's last entry, into `pt_thread_text` (via `conversation.entries(…, cursor)`), then advances `indexed_to`.
 3. Titles: on the first `run_end` with `title_auto=1`, the title is the first user message cut to 60 characters, set immediately. Then an asynchronous `JOB_MODEL` (Haiku) call writes a 3-6 word title, recorded as usage source `"thread"`. Temp chats get no model-made title.
 4. Compaction check (§6).
 5. Usage reconcile for replies stopped mid-stream, using `reconciled_to`. This is the same logic as `reconcileUsage` (agent-do.ts:2908-2933) with the conversation as a parameter.
-6. Push notification (§9).
+6. Push notification (§9), unless the thread was deleted meanwhile.
 
 ### 3.3 `threadAgent(kind, model)`
 
@@ -271,6 +272,8 @@ Threads do not get OptChat. Instead, the thread watcher calls `harness.conversat
 
 **As built (PR 2):**
 - For a window no larger than the 48k reserve, the trigger is 70% of the window alone (otherwise `window - 48k` would be negative and every run would compact).
+- What a compaction keeps word for word is a quarter of the window, at most pi-durable's 20k: with the default alone, a chat on a small window never has more than 20k to keep, so its compaction summarizes nothing. `keepRecentTokens` is one harness setting, so it is read through a getter that gives the smallest any compaction in progress asked for (only threads compact).
+- A run's end handled twice (after a restart) does not compact again: a `pi.compaction` entry newer than the last answer means one already followed it.
 - The summary call's spend is in the thread's `pi.usage` (per-thread totals) but **not** in the usage ledger: the compaction task has no `afterResponse` hook. Recording it needs the `beforeCompact` route above.
 - The title model is the jobs' model (`AgentDeps.jobModel`: Claude Haiku with `ANTHROPIC_API_KEY`, else DeepSeek Flash), as jobs pick it; the model title is skipped when the registry can't serve it.
 

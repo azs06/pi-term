@@ -92,7 +92,7 @@ import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
 import { type ConversationKind, Conversations } from "./conversations/conversations.ts";
-import { ThreadWatchers } from "./conversations/watchers.ts";
+import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
@@ -929,14 +929,17 @@ export class AgentDO extends DurableObject<Env> {
 					jobRun,
 				],
 			});
+			// Made after the harness: until then, pi-durable's default.
+			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
 					models,
 					registry,
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
-						// don't choose their own extensions (the main chat) get everything but a job run's.
-						settings: { compaction: { enabled: false }, extensions: mainChat },
+						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
+						// hand, keeping what fits their model's window (read at each compaction).
+						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, extensions: mainChat },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -992,6 +995,7 @@ export class AgentDO extends DurableObject<Env> {
 				models: () => this.registry,
 				titleModel: () => jobModel,
 				onEvents: (conversationId, events) => void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`)),
+				onAnswer: (conversationId, text) => void this.pushAnswer(conversationId, text).catch((error) => console.error(`push: ${String(error)}`)),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
 					const call = callFrom(reply, "thread", Date.now(), viaMac);
@@ -1025,9 +1029,15 @@ export class AgentDO extends DurableObject<Env> {
 						: { env: new RemoteExecutionEnv(DEFAULT_RUNNER, hello.home, () => this.link(DEFAULT_RUNNER)), home: hello.home, workspace: workspacePath(hello) };
 				},
 			});
+			// Threads that were working when the instance before stopped, or whose run ended before it handled the end:
+			// followed before anything resumes the harness's tasks, so no run ends unseen. The ends they hold are handled
+			// once the main chat's watcher is attached too (a compaction resumes every task, the main chat's with them).
+			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
-			void this.watchForMemory();
+			void this.watchForMemory()
+				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
+				.finally(() => this.threads.release());
 			if ((ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? []).length > 0) this.restartWhenIdle();
 			// Work left unfinished by an evicted or crashed instance continues here; the alarm keeps us alive for it.
 			if (await this.hasPendingWork()) {
@@ -1036,8 +1046,6 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			await this.background.reattach();
 			await this.jobs.reattach();
-			// Threads that were working when the instance before stopped: their runs' ends still need handling.
-			await this.threads.restore();
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 		});
@@ -1325,6 +1333,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (request.method === "DELETE") {
 				await this.conversations.remove(id);
+				// Its parked approvals can't go on any more: their cards go.
+				this.clients.broadcastApprovals(this.pendingWithProposals());
 				return Response.json({ deleted: true });
 			}
 			return fail("not found", 404);
@@ -1732,8 +1742,17 @@ export class AgentDO extends DurableObject<Env> {
 		return { conversation, kind: row === undefined ? "main" : "thread", title: row?.title ?? "" };
 	}
 
-	/** A message was admitted to a conversation: keep the object alive for its run, and follow a thread's. */
+	/**
+	 * A message was admitted to a conversation: keep the object alive for its run, and follow a thread's. A thread
+	 * deleted while the message was on its way (its delete found no run to stop) has its run stopped here instead.
+	 */
 	private async submitted(conversationId: ConversationId): Promise<void> {
+		const id = conversationId as unknown as number;
+		if (conversationId !== ROOT_CONVERSATION_ID && this.conversations.has(id) && this.conversations.live(id) === undefined) {
+			const conversation = await this.harness.conversation(conversationId, context);
+			await conversation?.abort(context);
+			throw new Error(`chat ${id} was deleted`);
+		}
 		await this.keepAlive();
 		if (conversationId === ROOT_CONVERSATION_ID || !this.conversations.isThread(conversationId)) return;
 		this.conversations.touch(conversationId as unknown as number);
@@ -3182,12 +3201,19 @@ export class AgentDO extends DurableObject<Env> {
 				const fromTelegram = main && (reply === true || reply?.conversationId === conversationId);
 				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
 				if (answer && fromTelegram) replies.push(answer);
-				if (answer && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
+				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
+				if (answer && main && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
 		}
 		for (const message of messages) await this.notify(message);
 		for (const message of pushes) await this.push.notify(message);
 		for (const reply of replies) await this.telegram?.send(reply);
+	}
+
+	/** A thread's run ended with this answer: pushed unless an app shows the thread already, or it was deleted. */
+	private async pushAnswer(conversationId: ConversationId, answer: string): Promise<void> {
+		if (this.conversations.live(conversationId as unknown as number) === undefined || this.clients.focused(conversationId)) return;
+		await this.push.notify({ title: "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
 	}
 
 	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */

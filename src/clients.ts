@@ -130,6 +130,9 @@ export class ClientHub {
 	private readonly owesGlobals = new Set<WebSocket>();
 	/** Each socket's `open` in progress: a message that names no conversation waits for it, so it goes to the new focus. */
 	private readonly opening = new Map<WebSocket, Promise<void>>();
+	/** Each socket's latest attach: an older one still under way changes nothing (not the focus, not what it shows). */
+	private readonly attaching = new Map<WebSocket, number>();
+	private attaches = 0;
 
 	constructor(
 		private readonly ctx: DurableObjectState,
@@ -263,8 +266,10 @@ export class ClientHub {
 			if (message.type === "submit") {
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
-				const into = await conversation();
+				let into = await conversation();
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
+				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
+				if (photos.length > 0) into = await conversation();
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
 				await this.onSubmitted(into.id);
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
@@ -317,6 +322,7 @@ export class ClientHub {
 		this.unwatch(socket);
 		this.owesGlobals.delete(socket);
 		this.opening.delete(socket);
+		this.attaching.delete(socket);
 	}
 
 	private unwatch(socket: WebSocket): void {
@@ -340,6 +346,8 @@ export class ClientHub {
 			opened = { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
 		}
 		this.unwatch(socket);
+		// An attach still under way (the one on connecting) must not move the focus back after this.
+		this.attaching.set(socket, ++this.attaches);
 		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
 		socket.serializeAttachment(main ? null : ({ focus: opened.conversation.id } satisfies ClientAttachment));
 		await this.attach(socket, { announce: true, requestId, globals: false });
@@ -355,11 +363,15 @@ export class ClientHub {
 		let announce = options.announce === true;
 		// Owed until an attach gets through: one that turns out stale leaves them to the `open` that overtook it.
 		if (globals) this.owesGlobals.add(socket);
+		const generation = ++this.attaches;
+		this.attaching.set(socket, generation);
+		const stale = () => this.attaching.get(socket) !== generation;
 		try {
 			let conversation: Conversation;
 			try {
 				conversation = await this.resolve(focusOf(socket));
 			} catch (error) {
+				if (stale()) return;
 				if (focusOf(socket) === ROOT_CONVERSATION_ID) throw error;
 				send(socket, { type: "error", message: `that chat is gone (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
 				socket.serializeAttachment(null);
@@ -369,7 +381,7 @@ export class ClientHub {
 			const conversationId = conversation.id as unknown as number;
 			const stream = await watchEvents(this.harness(), conversation.id, context);
 			// An `open` that came in meanwhile has its own stream now; this one is stale.
-			if (this.streams.has(socket) || focusOf(socket) !== conversation.id) {
+			if (stale() || this.streams.has(socket) || focusOf(socket) !== conversation.id) {
 				void stream.stop();
 				return;
 			}
@@ -397,6 +409,7 @@ export class ClientHub {
 				if (rest.length > 0) send(socket, { type: "events", conversationId, events: rest });
 			});
 		} catch (error) {
+			if (stale()) return;
 			send(socket, { type: "error", message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
 		}
 	}
