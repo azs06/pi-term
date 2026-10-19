@@ -22,15 +22,19 @@ self.addEventListener("push", (event) => {
 	);
 });
 
+// A tap opens the chat the notification is about (`data.url`: "/" for the main chat, "/#c/<id>" for a thread). An open
+// window is focused and told which, so it switches in place (app.js handles the message) instead of reloading; with
+// none open, a new one opens at that address.
 self.addEventListener("notificationclick", (event) => {
 	event.notification.close();
 	const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
 	event.waitUntil(
 		(async () => {
 			const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-			const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-			if (open) return open.focus();
-			return self.clients.openWindow(url);
+			const open = windows.find((client) => client.focused) ?? windows.find((client) => new URL(client.url).origin === self.location.origin);
+			if (!open) return self.clients.openWindow(url);
+			const focused = await open.focus().catch(() => open);
+			(focused ?? open).postMessage({ type: "open", url });
 		})(),
 	);
 });

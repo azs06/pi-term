@@ -1,0 +1,359 @@
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain JS module shared with the browser
+import { acceptOpened, adoptPendingDraft, chatHash, chatRoute, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, parseRoute, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
+
+const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
+
+describe("parseRoute", () => {
+	it("reads no hash, #agent and #c/1 as the main chat", () => {
+		expect(parseRoute("", known)).toEqual({ kind: "main" });
+		expect(parseRoute("#", known)).toEqual({ kind: "main" });
+		expect(parseRoute("#agent", known)).toEqual({ kind: "main" });
+		expect(parseRoute("#c/1", known)).toEqual({ kind: "main" });
+	});
+
+	it("reads #c/<id> as a thread", () => {
+		expect(parseRoute("#c/12", known)).toEqual({ kind: "thread", id: 12 });
+		expect(parseRoute("c/7", known)).toEqual({ kind: "thread", id: 7 });
+	});
+
+	it("keeps views and pages apart from chats, with a page's query", () => {
+		expect(parseRoute("#files", known)).toEqual({ kind: "view", name: "files" });
+		const diff = parseRoute("#diff?repo=a%2Fb&path=x.ts", known);
+		expect(diff.kind).toBe("page");
+		expect(diff.name).toBe("diff");
+		expect(diff.params.get("repo")).toBe("a/b");
+		expect(diff.params.get("path")).toBe("x.ts");
+	});
+
+	it("names anything else unknown", () => {
+		for (const hash of ["#c/", "#c/abc", "#c/0", "#c/-3", "#c/12/x", "#nope", "#c/99999999999999999"]) expect(parseRoute(hash, known).kind).toBe("unknown");
+	});
+});
+
+describe("chatHash", () => {
+	it("is empty for the main chat and #c/<id> for a thread", () => {
+		expect(chatHash(1)).toBe("");
+		expect(chatHash(undefined)).toBe("");
+		expect(chatHash(0)).toBe("");
+		expect(chatHash(42)).toBe("#c/42");
+	});
+});
+
+describe("groupChats", () => {
+	// Noon on a Wednesday, local time.
+	const now = new Date(2026, 9, 21, 12, 0, 0).getTime();
+	const at = (daysAgo: number, hour = 9) => new Date(2026, 9, 21 - daysAgo, hour, 0, 0).getTime();
+
+	it("puts pinned chats first, then Today, Yesterday, Previous 7 days, Previous 30 days and Older, newest first", () => {
+		const list = [
+			{ id: 2, updatedAt: at(0, 8), pinned: false },
+			{ id: 3, updatedAt: at(0, 11), pinned: false },
+			{ id: 4, updatedAt: at(1, 23), pinned: false },
+			{ id: 5, updatedAt: at(3), pinned: false },
+			{ id: 6, updatedAt: at(20), pinned: false },
+			{ id: 7, updatedAt: at(90), pinned: false },
+			{ id: 8, updatedAt: at(40), pinned: true },
+			{ id: 9, updatedAt: at(0, 10), pinned: true },
+		];
+		expect(groupChats(list, now).map((g: { label: string; chats: { id: number }[] }) => [g.label, g.chats.map((c) => c.id)])).toEqual([
+			["Pinned", [9, 8]],
+			["Today", [3, 2]],
+			["Yesterday", [4]],
+			["Previous 7 days", [5]],
+			["Previous 30 days", [6]],
+			["Older", [7]],
+		]);
+	});
+
+	it("counts days from the device's midnight, not 24 hours back", () => {
+		const justAfterMidnight = new Date(2026, 9, 21, 0, 5).getTime();
+		const lateLastNight = new Date(2026, 9, 20, 23, 55).getTime();
+		expect(groupChats([{ id: 2, updatedAt: lateLastNight }], justAfterMidnight)[0].label).toBe("Yesterday");
+		expect(groupChats([{ id: 2, updatedAt: justAfterMidnight }], justAfterMidnight)[0].label).toBe("Today");
+	});
+
+	it("leaves out empty groups, and an empty list has none", () => {
+		expect(groupChats([], now)).toEqual([]);
+		expect(groupChats([{ id: 2, updatedAt: at(0) }], now).map((g: { label: string }) => g.label)).toEqual(["Today"]);
+	});
+
+	it("does not reorder the list it was given", () => {
+		const list = [
+			{ id: 2, updatedAt: at(3) },
+			{ id: 3, updatedAt: at(0) },
+		];
+		groupChats(list, now);
+		expect(list.map((c) => c.id)).toEqual([2, 3]);
+	});
+});
+
+describe("resetConversation", () => {
+	it("clears the shown conversation and keeps what is everyone's", () => {
+		const state = emptyState();
+		Object.assign(state, {
+			entries: [{ id: 1, kind: "pi.user" }],
+			live: { content: [] },
+			busy: true,
+			inbox: [{ id: 1, mode: "queue" }],
+			agent: { model: { provider: "p", modelId: "m" } },
+			usage: { models: { a: {} }, tools: {} },
+			pendingReactions: [{ key: "k", entry: 1, emoji: "👍", on: true }],
+			runners: [{ runnerId: "mac" }],
+			choices: [{ value: "p/m" }],
+			conversations: [{ id: 2 }],
+			approvals: [{ id: "x" }],
+			focusId: 2,
+		});
+		state.tools.set("c", {});
+		resetConversation(state);
+		expect(state.entries).toEqual([]);
+		expect(state.live).toBeNull();
+		expect(state.tools.size).toBe(0);
+		expect(state.busy).toBe(false);
+		expect(state.inbox).toEqual([]);
+		expect(state.agent.model.modelId).toBe("m");
+		expect(state.usage).toEqual({ models: {}, tools: {} });
+		expect(state.pendingReactions).toEqual([]);
+		expect(state.runners).toHaveLength(1);
+		expect(state.choices).toHaveLength(1);
+		expect(state.conversations).toHaveLength(1);
+		expect(state.approvals).toHaveLength(1);
+		expect(state.focusId).toBe(2);
+	});
+});
+
+describe("opening a chat while the socket connects", () => {
+	it("names a thread in the URL, else the main chat (a new chat being made is not one)", () => {
+		expect(urlFocus(7)).toBe(7);
+		expect(urlFocus(1)).toBe(1);
+		expect(urlFocus(0)).toBe(1);
+	});
+
+	it("asks again for a chat picked after the URL was built, not for the one the URL names", () => {
+		expect(resendOnOpen(undefined, 7)).toBe(false);
+		expect(resendOnOpen({ conversation: 7 }, 7)).toBe(false);
+		expect(resendOnOpen({ conversation: 9 }, 7)).toBe(true);
+		expect(resendOnOpen({ conversation: 9 }, 1)).toBe(true);
+		expect(resendOnOpen({ conversation: "main" }, 1)).toBe(false);
+		expect(resendOnOpen({ conversation: "main" }, 7)).toBe(true);
+		expect(resendOnOpen({ conversation: { new: "thread" } }, 1)).toBe(true);
+	});
+
+	it("ignores the URL chat's announcement while a later open is unanswered, and opens since overtaken", () => {
+		// Socket opened with ?c=7, thread 9 picked during the handshake: the server's `opened 7` comes first.
+		expect(acceptOpened({}, { lastOpen: "b", pending: { conversation: 9 } })).toBe(false);
+		// Nothing asked since: the server's announcement counts (a reconnect, or a deleted chat falling back to main).
+		expect(acceptOpened({}, { lastOpen: "b", pending: undefined })).toBe(true);
+		expect(acceptOpened({ requestId: "b" }, { lastOpen: "b", pending: { conversation: 9 } })).toBe(true);
+		expect(acceptOpened({ requestId: "a" }, { lastOpen: "b", pending: { conversation: 9 } })).toBe(false);
+	});
+});
+
+describe("isFreshChat", () => {
+	const at = (loaded: number | undefined, opening = false) => ({ pendingChat: 0, loaded, opening });
+	const thread = (id: number) => ({ ...emptyState(), focusId: id, focus: { kind: "thread", title: "" } });
+
+	it("counts a new chat being made, and a loaded empty untitled thread", () => {
+		expect(isFreshChat({ ...emptyState(), focusId: 0 }, at(undefined, true))).toBe(true);
+		expect(isFreshChat(thread(4), at(4))).toBe(true);
+	});
+
+	it("doesn't count a thread whose snapshot hasn't come (it may yet show a transcript or a run)", () => {
+		expect(isFreshChat(thread(4), at(undefined, true))).toBe(false);
+		expect(isFreshChat(thread(4), at(3))).toBe(false);
+		expect(isFreshChat(thread(4), at(4, true))).toBe(false);
+	});
+
+	it("doesn't count the main chat, or a thread with messages, a run, or a title", () => {
+		expect(isFreshChat({ ...emptyState(), focusId: 1 }, at(1))).toBe(false);
+		expect(isFreshChat({ ...thread(4), entries: [{ id: 1 }] }, at(4))).toBe(false);
+		expect(isFreshChat({ ...thread(4), busy: true }, at(4))).toBe(false);
+		expect(isFreshChat({ ...thread(4), focus: { kind: "thread", title: "Trip" } }, at(4))).toBe(false);
+	});
+});
+
+describe("heldToDraft", () => {
+	it("puts back the texts and photos of messages sent to a new chat that wasn't made", () => {
+		const held = [
+			{ type: "submit", text: "first", requestId: "a" },
+			{ type: "configure", model: {} },
+			{ type: "submit", text: "", images: [{ data: "QUJD", mimeType: "image/jpeg" }], requestId: "b" },
+			{ type: "submit", text: "second", requestId: "c" },
+		];
+		const draft = heldToDraft(held);
+		expect(draft.text).toBe("first\n\nsecond");
+		expect(draft.photos).toEqual([{ url: "data:image/jpeg;base64,QUJD", mimeType: "image/jpeg", data: "QUJD" }]);
+	});
+
+	it("gives nothing for nothing held", () => {
+		expect(heldToDraft([])).toEqual({ text: "", photos: [] });
+	});
+});
+
+describe("adoptPendingDraft", () => {
+	const draft = (text: string, request?: string) => ({ text, photos: [], attachments: [], ...(request && { request }) });
+
+	it("moves a new chat's draft to the thread its late `opened` names, so the next new chat starts empty", () => {
+		const drafts = new Map([[0, draft("half a thought", "o1")]]);
+		expect(adoptPendingDraft(drafts, { type: "opened", requestId: "o1", kind: "thread", conversationId: 67 }, 0)).toBe(true);
+		expect(drafts.has(0)).toBe(false);
+		expect(drafts.get(67)).toEqual(draft("half a thought"));
+	});
+
+	it("leaves it for another open's answer, a chat not made, or a draft kept for New chat", () => {
+		const drafts = new Map([[0, draft("mine", "o2")]]);
+		expect(adoptPendingDraft(drafts, { requestId: "o1", kind: "thread", conversationId: 67 }, 0)).toBe(false);
+		expect(adoptPendingDraft(drafts, { requestId: "o2", kind: "main", conversationId: 1 }, 0)).toBe(false);
+		expect(adoptPendingDraft(drafts, { kind: "thread", conversationId: 67 }, 0)).toBe(false);
+		expect(drafts.get(0)?.text).toBe("mine");
+		const returned = new Map([[0, draft("returned")]]);
+		expect(adoptPendingDraft(returned, { requestId: "o1", kind: "thread", conversationId: 67 }, 0)).toBe(false);
+	});
+});
+
+describe("dropSavedNote", () => {
+	it("takes the saved text out of the draft of the chat it was typed in, and drops a draft left empty", () => {
+		const drafts = new Map([[3, { text: " note text ", photos: [], attachments: [] }]]);
+		expect(dropSavedNote(drafts, 3, "note text")).toBe(true);
+		expect(drafts.has(3)).toBe(false);
+	});
+
+	it("keeps a draft's photos, and leaves a draft changed since alone", () => {
+		const drafts = new Map([
+			[3, { text: "note text", photos: [{}], attachments: [] }],
+			[4, { text: "something else now", photos: [], attachments: [] }],
+		]);
+		expect(dropSavedNote(drafts, 3, "note text")).toBe(true);
+		expect(drafts.get(3)).toEqual({ text: "", photos: [{}], attachments: [] });
+		expect(dropSavedNote(drafts, 4, "note text")).toBe(false);
+		expect(drafts.get(4)?.text).toBe("something else now");
+		expect(dropSavedNote(drafts, 5, "note text")).toBe(false);
+	});
+});
+
+describe("threadsFlag", () => {
+	const store = (value: string | null) => ({ getItem: (key: string) => (key === THREADS_FLAG_KEY ? value : null) });
+
+	it("is off by default, and on only when turned on", () => {
+		expect(threadsFlag(store(null))).toBe(false);
+		expect(threadsFlag(store("off"))).toBe(false);
+		expect(threadsFlag(store("on"))).toBe(true);
+	});
+
+	it("is off where storage is missing or throws (a private window, blocked site data)", () => {
+		expect(threadsFlag(undefined)).toBe(false);
+		expect(
+			threadsFlag({
+				getItem: () => {
+					throw new Error("SecurityError");
+				},
+			}),
+		).toBe(false);
+	});
+});
+
+describe("chatRoute", () => {
+	it("follows a thread's link with the thread UI on", () => {
+		expect(chatRoute(parseRoute("#c/12", known), true)).toEqual({ kind: "thread", id: 12 });
+	});
+
+	it("falls back to the main chat with it off, and says so", () => {
+		expect(chatRoute(parseRoute("#c/12", known), false)).toEqual({ kind: "main", fallback: true });
+	});
+
+	it("leaves the main chat, views and pages as they are either way", () => {
+		for (const on of [true, false]) {
+			expect(chatRoute(parseRoute("", known), on)).toEqual({ kind: "main" });
+			expect(chatRoute(parseRoute("#files", known), on)).toEqual({ kind: "view", name: "files" });
+			expect(chatRoute(parseRoute("#settings", known), on).kind).toBe("page");
+		}
+	});
+});
+
+describe("relativeTime", () => {
+	// Noon on a Wednesday, local time.
+	const now = new Date(2026, 9, 21, 12, 0, 0).getTime();
+
+	it("says now, minutes and hours within today", () => {
+		expect(relativeTime(now - 20_000, now)).toBe("now");
+		expect(relativeTime(now - 5 * 60_000, now)).toBe("5m");
+		expect(relativeTime(now - 59 * 60_000, now)).toBe("59m");
+		expect(relativeTime(now - 3 * 3600_000, now)).toBe("3h");
+		expect(relativeTime(new Date(2026, 9, 21, 0, 5).getTime(), now)).toBe("11h");
+	});
+
+	it("says Yesterday from the device's midnight, then a weekday, then a date", () => {
+		expect(relativeTime(new Date(2026, 9, 20, 9, 0).getTime(), now)).toBe("Yesterday");
+		const weekday = new Date(2026, 9, 17, 9, 0);
+		expect(relativeTime(weekday.getTime(), now)).toBe(weekday.toLocaleDateString(undefined, { weekday: "short" }));
+		const older = new Date(2026, 8, 2, 9, 0);
+		expect(relativeTime(older.getTime(), now)).toBe(older.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+		const lastYear = new Date(2025, 8, 2, 9, 0);
+		expect(relativeTime(lastYear.getTime(), now)).toContain("2025");
+	});
+
+	it("keeps hours for a late-night message just after midnight", () => {
+		const justAfter = new Date(2026, 9, 21, 0, 30).getTime();
+		expect(relativeTime(new Date(2026, 9, 20, 23, 0).getTime(), justAfter)).toBe("1h");
+	});
+
+	it("says nothing without a time", () => {
+		expect(relativeTime(undefined, now)).toBe("");
+		expect(relativeTime(0, now)).toBe("");
+		expect(relativeTime(Number.NaN, now)).toBe("");
+	});
+});
+
+describe("lastMessage", () => {
+	const user = (id: number, content: unknown, timestamp = id) => ({ id, kind: "pi.user", model: [{ role: "user", content, timestamp }] });
+	const assistant = (id: number, text: string, extra: Record<string, unknown> = {}) => ({
+		id,
+		kind: "pi.assistant",
+		model: [{ role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text }], timestamp: id, ...extra }],
+	});
+
+	it("is the agent's last reply, on one line, with its time", () => {
+		const entries = [user(1, "Plan four days in Lisbon"), assistant(2, "Here is a four-day plan:\n\nAlfama and the castle")];
+		expect(lastMessage(entries)).toEqual({ text: "Here is a four-day plan: Alfama and the castle", at: 2, from: "assistant" });
+	});
+
+	it("is the user's message when it came last, and says Photo for photos alone", () => {
+		expect(lastMessage([assistant(1, "Hi"), user(2, "Remind me on Friday")])).toEqual({ text: "Remind me on Friday", at: 2, from: "user" });
+		expect(lastMessage([user(3, [{ type: "image", data: "QUJD", mimeType: "image/png" }])])).toEqual({ text: "Photo", at: 3, from: "user" });
+	});
+
+	it("skips tool calls with no words, errors and other entries", () => {
+		const entries = [
+			assistant(1, "The answer"),
+			{ id: 2, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "c", name: "bash" }], timestamp: 2 }] },
+			{ id: 3, kind: "pi.tool-result", model: [{ role: "toolResult", content: [] }] },
+			assistant(4, "Sorry", { stopReason: "error" }),
+			{ id: 5, kind: "pt.reaction", data: {} },
+		];
+		expect(lastMessage(entries)?.text).toBe("The answer");
+	});
+
+	it("takes a streaming reply once it has words, and cuts long ones", () => {
+		const live = { role: "assistant", content: [{ type: "text", text: "x".repeat(400) }], timestamp: 9 };
+		const found = lastMessage([user(1, "go")], live);
+		expect(found?.from).toBe("assistant");
+		expect(found?.text.length).toBe(140);
+		expect(found?.text.endsWith("…")).toBe(true);
+		expect(lastMessage([user(1, "go")], { role: "assistant", content: [{ type: "text", text: "  " }] })?.text).toBe("go");
+	});
+
+	it("is nothing for an empty chat", () => {
+		expect(lastMessage([])).toBeUndefined();
+	});
+});
+
+describe("unreadCount", () => {
+	const reply = (id: number, text: string, stopReason?: string) => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text }], stopReason }] });
+
+	it("counts the agent's replies with words after the one last seen", () => {
+		const entries = [reply(1, "old"), { id: 2, kind: "pi.user", model: [] }, reply(3, "new"), reply(4, ""), reply(5, "failed", "error"), reply(6, "newer")];
+		expect(unreadCount(entries, 1)).toBe(2);
+		expect(unreadCount(entries, 6)).toBe(0);
+	});
+});

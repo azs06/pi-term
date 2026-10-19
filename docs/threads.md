@@ -462,3 +462,19 @@ Follow-ups, not v1:
 4. **New-thread model.** A new thread uses whatever model the picker shows, which is the main chat's current model. It can be changed per thread.
 5. **"Continue in new thread".** Deferred.
 6. **Telegram.** Stays main-chat only.
+
+## 17. Direction change: one conversation per agent (2026-10-19)
+
+The user compared mockups and chose a **messenger model** over ChatGPT-style chat lists:
+
+- **Agents, not chats.** The sidebar's **Agents** group has one row per agent: avatar, last message and time, and an unread badge. Opening a row opens that agent's single ongoing conversation. Main is the first agent, and it is the existing endless chat with OptChat memory. Dedicated agents come later; each will be one conversation of `kind='agent'`.
+- **A new topic means a new agent**, created from a "New agent" form: name, what it's for, preferred model, when it runs, tools, and an optional brief from Main.
+- **Temporary chat** is a top-bar toggle that works with any agent. It shows a dashed "Temporary chat with <agent>" pill and a dashed composer, isn't listed anywhere, and writes nothing to memory. It ends when you leave or reload. Leaving asks "End this temporary chat?" with *End and delete* or *Keep it as a chat*.
+- **Threads stay, behind a flag.** The server side (§2–§9, PR 2) is kept: agents and temporary chats are built on it. The thread UI (chats nested under an agent, with New chat, rename, pin, delete and search) is only shown when **Settings → Experimental → Multiple chats per agent** is on. It is off by default.
+
+The PR plan becomes:
+3. the web sidebar with Agents (Main) and the experimental thread UI;
+4. temporary chats, server and UI, plus the purge;
+5. dedicated agents.
+
+The `threads` tool for the main agent, and pt chat commands, wait until agents exist.

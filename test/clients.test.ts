@@ -371,6 +371,46 @@ describe("conversations", () => {
 		expect(await inside(stub, (instance) => instance.clients.focused(1))).toBe(true);
 	});
 
+	it("makes one thread per new-chat open: one asked again on a new socket (its answer lost with the old) gets the same thread", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open-again"));
+		// Slow the first open, so the second comes while the thread is still being made, as well as after.
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const open = hub.open;
+			hub.open = (target: unknown) => new Promise((resolve) => setTimeout(resolve, 100)).then(() => open(target));
+		});
+		const first = await openClient(stub);
+		const second = await openClient(stub);
+		first.send({ type: "open", conversation: { new: "thread" }, requestId: "n1" });
+		second.send({ type: "open", conversation: { new: "thread" }, requestId: "n1" });
+		const a = (await first.next((m) => m.type === "opened" && m.requestId === "n1")) as Extract<ServerToClient, { type: "opened" }>;
+		const b = (await second.next((m) => m.type === "opened" && m.requestId === "n1")) as Extract<ServerToClient, { type: "opened" }>;
+		expect(a.kind).toBe("thread");
+		expect(b.conversationId).toBe(a.conversationId);
+		const third = await openClient(stub);
+		third.send({ type: "open", conversation: { new: "thread" }, requestId: "n1" });
+		expect(await third.next((m) => m.type === "opened" && m.requestId === "n1")).toMatchObject({ conversationId: a.conversationId, kind: "thread" });
+		// Another requestId is another new chat.
+		third.send({ type: "open", conversation: { new: "thread" }, requestId: "n2" });
+		const other = (await third.next((m) => m.type === "opened" && m.requestId === "n2")) as Extract<ServerToClient, { type: "opened" }>;
+		expect(other.conversationId).not.toBe(a.conversationId);
+		const list = (await (await stub.fetch("https://agent/conversations")).json()) as { conversations: { id: number }[] };
+		expect(list.conversations.map((c) => c.id).sort()).toEqual([a.conversationId, other.conversationId].sort());
+	});
+
+	it("moves a client still showing a thread deleted elsewhere to the main chat, and says so", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-deleted-elsewhere"));
+		const client = await openClient(stub);
+		client.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
+		const thread = ((await client.next((m) => m.type === "opened" && m.requestId === "o1")) as Extract<ServerToClient, { type: "opened" }>).conversationId;
+		await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
+		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
+		expect(await client.next((m) => m.type === "error" && m.message.includes("deleted"))).toBeTruthy();
+		expect(await client.next((m) => m.type === "opened" && m.conversationId === 1)).toMatchObject({ kind: "main" });
+		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "error"))).toBeTruthy();
+		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([false, true]);
+	});
+
 	it("sends the globals once to a client that opens right after connecting, and a message sent behind an open goes to the new focus", async () => {
 		faux.setResponses([fauxAssistantMessage("Answered in the thread.")]);
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open-early"));

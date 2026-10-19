@@ -1333,6 +1333,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (request.method === "DELETE") {
 				await this.conversations.remove(id);
+				// Clients still showing it (another tab, another device) show the main chat instead.
+				this.clients.evict(id as unknown as ConversationId);
 				// Its parked approvals can't go on any more: their cards go.
 				this.clients.broadcastApprovals(this.pendingWithProposals());
 				return Response.json({ deleted: true });

@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { addReaction, answerPath, dropReaction, emptyState, macRunner, meter, money, REACTIONS, reduce, tokens, toolSummary, transcript } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -214,7 +214,8 @@ function showTab(name) {
 	const onAgent = name === "agent";
 	if (!onAgent && !els.scroller.hidden) stuckBeforeFiles = stickToBottom;
 	for (const [key, row] of Object.entries(views)) {
-		if (key === name) row.setAttribute("aria-current", "page");
+		// The chat view is the main chat's row only while the main chat is shown; a thread's row is marked instead.
+		if (key === name && (key !== "agent" || state.focusId === MAIN_CONVERSATION)) row.setAttribute("aria-current", "page");
 		else row.removeAttribute("aria-current");
 	}
 	// The bar names the view in the model picker's place (style.css, keyed on body[data-tab]).
@@ -235,8 +236,9 @@ function showTab(name) {
 		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 	}
 	document.body.dataset.tab = name;
-	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views.
-	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search : `#${name}`);
+	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views. On the
+	// chat, the thread shown (#c/<id>) stays in it.
+	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search + chatHash(state.focusId) : `#${name}`);
 	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
 	// as they were.
 	if (name === "files") void loadTree();
@@ -244,12 +246,15 @@ function showTab(name) {
 	if (name === "artifacts") void loadArtifacts();
 	if (name === "memory") void loadMemory();
 	if (name === "usage") void loadUsage();
+	renderChats();
 }
 
 // Picking a view closes the drawer on a phone; a docked sidebar stays.
 for (const [name, row] of Object.entries(views)) {
 	row.addEventListener("click", () => {
 		closeDrawer();
+		// Main: the main chat, from a thread too (pushed, so Back returns to the thread).
+		if (name === "agent" && state.focusId !== MAIN_CONVERSATION) return goToChat(MAIN_CONVERSATION);
 		showTab(name);
 	});
 }
@@ -504,18 +509,44 @@ els.tokenForm.addEventListener("submit", (event) => {
 });
 
 function connect() {
-	const url = `${location.origin.replace(/^http/, "ws")}/client`;
+	// The chat shown, so the server streams it from the start (docs/threads.md §4.1), not the main chat first.
+	const inUrl = urlFocus(state.focusId);
+	const focus = inUrl > MAIN_CONVERSATION ? `?c=${inUrl}` : "";
+	const url = `${location.origin.replace(/^http/, "ws")}/client${focus}`;
 	const protocols = memoryToken ? ["pi-term", `bearer.${memoryToken}`] : ["pi-term"];
 	socket = new WebSocket(url, protocols);
 	socket.addEventListener("open", () => {
 		connected = true;
 		backoff = 500;
+		// A chat picked while offline is in the URL above; one picked during the handshake (after the URL was built), or a
+		// new chat asked for and not yet made, is asked for again.
+		if (resendOnOpen(pendingOpen, inUrl)) socket.send(JSON.stringify(pendingOpen));
+		else pendingOpen = undefined;
+		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
+		for (const requestId of [...heldForChat.keys()]) if (requestId !== pendingOpen?.requestId) returnHeld(requestId);
 		for (const message of outbox.values()) socket.send(JSON.stringify(message));
 		render();
 		refreshGitSoon();
 	});
 	socket.addEventListener("message", (event) => {
 		const message = JSON.parse(event.data);
+		if (message.type === "opened") {
+			// An `opened` for an `open` since overtaken by another, or the URL's chat announced while a later `open` is
+			// unanswered: its snapshot is dropped too (not the focus).
+			const accepted = acceptOpened(message, { lastOpen, pending: pendingOpen });
+			// What was sent to a new chat goes to it once made, even if another chat is shown by now.
+			if (heldForChat.has(message.requestId)) releaseHeld(message);
+			// The server shows another chat than the one asked for (a new chat not made, a deleted one): its draft, not
+			// this one's. A new chat made keeps what is being typed.
+			const made = state.focusId === PENDING_CHAT && message.kind === "thread";
+			// A thread gone (deleted elsewhere, or found gone) takes nothing with it: what was typed there comes along.
+			const gone = state.focusId > MAIN_CONVERSATION;
+			if (accepted && message.conversationId !== state.focusId && !made) (gone ? carryDraft : swapDraft)(message.conversationId ?? MAIN_CONVERSATION);
+			// A new chat left before this came: its draft is the thread's now.
+			if (!accepted) adoptPendingDraft(drafts, message, PENDING_CHAT);
+			if (!accepted) return;
+		}
+		if (message.type === "snapshot" && inFocus(state, message)) loadedFocus = state.focusId;
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
 		if (message.type === "error" && message.requestId) {
 			outbox.delete(message.requestId);
@@ -523,6 +554,7 @@ function connect() {
 			dropReaction(state, message.requestId);
 		}
 		state = reduce(state, message);
+		if (message.type === "opened") opened(message);
 		scheduleRender();
 		// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a
 		// GitHub card: CI, a review, a merge).
@@ -551,6 +583,12 @@ function connect() {
 const TARGETED = new Set(["submit", "abort", "react", "configure"]);
 
 function send(message) {
+	// A new chat not made yet has no id to name: what is sent to it waits for its `opened`.
+	if (TARGETED.has(message.type) && message.conversationId === undefined && state.focusId === PENDING_CHAT) {
+		const held = heldForChat.get(lastOpen) ?? [];
+		heldForChat.set(lastOpen, [...held, message]);
+		return render();
+	}
 	if (TARGETED.has(message.type) && message.conversationId === undefined) message = { ...message, conversationId: state.focusId };
 	if (message.requestId) outbox.set(message.requestId, message);
 	if (connected) socket.send(JSON.stringify(message));
@@ -675,10 +713,26 @@ addItem("add-files", () => $("files-input").click());
 /** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
 async function addFiles(chosen) {
 	const images = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - photos.length);
+	// The chat's draft these are for: another chat may be shown by the time each is ready (swapDraft).
+	const owner = composerDraft;
+	owner.busy = (owner.busy ?? 0) + 1;
+	const into = () => (owner === composerDraft ? { photos, attachments } : owner);
 	els.add.disabled = true;
+	try {
+		await addFilesTo(chosen, images, into);
+	} finally {
+		owner.busy -= 1;
+		els.add.disabled = false;
+	}
+	renderTray();
+	render();
+}
+
+async function addFilesTo(chosen, images, into) {
 	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
 		try {
-			attachments.push(await uploadAttachment(file));
+			const uploaded = await uploadAttachment(file);
+			into().attachments.push(uploaded);
 		} catch (error) {
 			state.notices.push({ level: "error", text: `Could not attach ${file.name}: ${error.message ?? error}`, at: Date.now() });
 		}
@@ -686,18 +740,15 @@ async function addFiles(chosen) {
 	for (const file of images) {
 		try {
 			const photo = await shrink(file);
-			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
+			if (into().photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
 				state.notices.push({ level: "error", text: "That's as many photos as one message can carry; send these first.", at: Date.now() });
 				break;
 			}
-			photos.push(photo);
+			into().photos.push(photo);
 		} catch {
 			state.notices.push({ level: "error", text: `Could not read ${file.name} as a photo.`, at: Date.now() });
 		}
 	}
-	els.add.disabled = false;
-	renderTray();
-	render();
 }
 for (const input of document.querySelectorAll(".attach-input")) {
 	input.addEventListener("change", () => {
@@ -803,13 +854,17 @@ els.voice.addEventListener("click", async () => {
 addItem("note", async () => {
 	const text = els.input.value.trim();
 	if (!text) return els.input.focus();
+	// The chat it was typed in: another may be shown by the time it is saved.
+	const from = state.focusId;
 	els.add.disabled = true;
 	const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
 	try {
 		const response = await fetch("/capture", { method: "POST", headers, body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error ?? response.status);
-		els.input.value = "";
+		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's).
+		if (state.focusId === from) els.input.value = "";
+		else dropSavedNote(drafts, from, text);
 		autosize();
 		stickToBottom = true;
 		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
@@ -1379,6 +1434,14 @@ function renderTranscript() {
 		}
 	}
 	els.empty.hidden = items.length > 0 || state.busy;
+	const thread = state.focusId !== MAIN_CONVERSATION;
+	if (els.empty.dataset.kind !== String(thread)) {
+		els.empty.dataset.kind = String(thread);
+		$("empty-title").textContent = thread ? "What can I help with?" : "Nothing here yet.";
+		$("empty-text").textContent = thread
+			? "A new chat starts fresh: it has your instructions and skills, not the main chat's memory."
+			: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.";
+	}
 }
 
 /** The machines tools can run on: the Mac always (the server lists only those connected, so a missing one is asleep), then the others. */
@@ -1458,7 +1521,7 @@ function renderComposer() {
 	els.note.hidden = busy;
 	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
-	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : "Message your agent";
+	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
 	renderSend();
 }
 
@@ -1500,6 +1563,8 @@ function approvalCard(approval) {
 	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : approval.what);
 	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
 	if (!ci && !schedule && approval.detail) title.append(" ", el("span", "approval-peek", peek(approval.detail).replace(/:$/, "")));
+	// Asked in a thread: which one, above the question.
+	if (approval.conversationTitle) title.prepend(el("span", "approval-chat", approval.conversationTitle));
 	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body = [];
 	if (ci) {
@@ -1567,7 +1632,9 @@ function approvalCard(approval) {
 		for (const button of buttons) button.disabled = true;
 		if (schedule) {
 			// Approve says what the user would type, so the agent hears it too; Deny just drops the proposal.
-			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, steer: state.busy, requestId: crypto.randomUUID() });
+			// To the main chat, whose tools proposed it, whichever chat is shown.
+			// It steers the main chat's run, as typing it there would; while a thread is shown, `state.busy` is the thread's.
+			if (yes) send({ type: "submit", text: `confirm schedule ${approval.code}`, conversationId: MAIN_CONVERSATION, steer: state.focusId === MAIN_CONVERSATION && state.busy, requestId: crypto.randomUUID() });
 			else {
 				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.
 				await api(`/jobs/proposals/${encodeURIComponent(approval.code)}`, { method: "DELETE" }).catch((error) => {
@@ -1808,6 +1875,7 @@ function render() {
 	renderNotices();
 	renderApprovals();
 	renderTickers();
+	renderChats();
 	if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 
@@ -3849,6 +3917,563 @@ async function refreshToday() {
 	today.inbox.replaceChildren(...(!inbox ? [empty("Couldn't load the inbox.")] : queued.length ? queued.map((c) => row(c.text, localWhen(c.at, zone))) : [empty("Notes you save with + → Save as note, or as a voice note, land in workspace/inbox.md.")]));
 }
 
+/* ---------- Chats: the main chat and the user's threads (docs/threads.md §5), listed in the sidebar ---------- */
+
+/** The focus while a new chat is being made: no conversation has this id, so every frame naming one is dropped. */
+const PENDING_CHAT = 0;
+/** The `open` sent last and not yet answered by `opened` (asked for again on reconnecting, for a new chat). */
+let pendingOpen;
+/** The requestId of the last `open` sent: its `opened` is the one that counts. */
+let lastOpen;
+/** The requestId of a New chat's `open`, whose `opened` pushes the chat's URL (so Back goes to the chat before). */
+let newChatRequest;
+/**
+ * What was sent to a new chat before it was made (a message typed at once), by its `open`'s requestId: sent to the chat
+ * when that `opened` names it, even if another chat is shown by then; back in a draft if it wasn't made.
+ */
+const heldForChat = new Map();
+/** The chat whose snapshot is shown (not one still loading after openChat). */
+let loadedFocus;
+/**
+ * Each chat's unsent draft (text, photos, files), by chat id, kept while another is shown, as ChatGPT and Claude do.
+ * The one in the composer is `composerDraft` (its arrays are `photos` and `attachments` while it shows), not in the map.
+ */
+const drafts = new Map();
+let composerDraft = { text: "", photos: [], attachments: [] };
+
+/** Put the composer's draft away under the chat shown, and bring out the one for chat `id`. */
+function swapDraft(id) {
+	composerDraft.text = els.input.value;
+	composerDraft.photos = photos;
+	composerDraft.attachments = attachments;
+	const empty = !composerDraft.text.trim() && photos.length === 0 && attachments.length === 0;
+	// A new chat's names the `open` making it, so it follows the thread made when that `opened` comes late
+	// (adoptPendingDraft), not into the next new chat.
+	if (state.focusId === PENDING_CHAT) composerDraft.request = lastOpen;
+	else delete composerDraft.request;
+	// One still uploading or shrinking a file is kept: the file lands in it (addFiles).
+	if (!empty || composerDraft.busy) drafts.set(state.focusId, composerDraft);
+	composerDraft = drafts.get(id) ?? { text: "", photos: [], attachments: [] };
+	// The map holds drafts not shown: a new chat's becomes the thread's it turns into, not the next new chat's too.
+	drafts.delete(id);
+	els.input.value = composerDraft.text;
+	photos = composerDraft.photos;
+	attachments = composerDraft.attachments;
+	renderTray();
+	autosize();
+	renderSend();
+}
+
+/**
+ * Show chat `id`'s draft with what the composer holds added to it: for a thread gone, whose own draft would be kept
+ * under an id nothing opens again. One still uploading a file is put away as usual (the file lands in it).
+ */
+function carryDraft(id) {
+	if (composerDraft.busy) return swapDraft(id);
+	const carried = { text: els.input.value.trim(), photos, attachments };
+	els.input.value = "";
+	photos = [];
+	attachments = [];
+	swapDraft(id);
+	if (carried.text) els.input.value = [els.input.value.trim(), carried.text].filter(Boolean).join("\n\n");
+	photos.push(...carried.photos);
+	attachments.push(...carried.attachments);
+	renderTray();
+	autosize();
+	renderSend();
+}
+
+/** Send what waited for a new chat to the thread made for it; one that wasn't made gets its messages back. */
+function releaseHeld(message) {
+	const held = heldForChat.get(message.requestId) ?? [];
+	if (message.kind !== "thread") return returnHeld(message.requestId);
+	heldForChat.delete(message.requestId);
+	for (const m of held) send({ ...m, conversationId: message.conversationId });
+}
+
+/**
+ * What waited for a new chat that wasn't made (or whose answer went with a closed socket): nothing of it is sent
+ * anywhere else. It goes back to New chat's draft: the composer if a new chat is shown, else kept for the next one.
+ */
+function returnHeld(requestId) {
+	const held = heldForChat.get(requestId) ?? [];
+	heldForChat.delete(requestId);
+	const back = heldToDraft(held);
+	if (!back.text && back.photos.length === 0) return;
+	const here = state.focusId === PENDING_CHAT;
+	const into = here ? composerDraft : (drafts.get(PENDING_CHAT) ?? { text: "", photos: [], attachments: [] });
+	const text = [(here ? els.input.value : into.text).trim(), back.text].filter(Boolean).join("\n\n");
+	if (here) {
+		els.input.value = text;
+		photos.push(...back.photos);
+		renderTray();
+		autosize();
+		renderSend();
+	} else {
+		into.text = text;
+		into.photos.push(...back.photos);
+		// Kept for New chat, as the toast says: not moved to a thread a late `opened` names.
+		delete into.request;
+		drafts.set(PENDING_CHAT, into);
+	}
+	toast("error", "The new chat couldn't be made, so your message wasn't sent. It's kept in New chat.");
+}
+
+const chatsUi = {
+	section: $("chats"),
+	list: $("chat-list"),
+	search: $("chat-search"),
+	newChat: $("new-chat"),
+	main: $("nav-agent"),
+	title: $("chat-title"),
+	dialog: $("chat-delete"),
+	dialogText: $("chat-delete-text"),
+};
+/** The search typed, its hits once they came, and which reply is current. */
+const chatSearch = { query: "", hits: undefined, asked: 0, timer: undefined };
+/** The chat being renamed in its row, while the field is open. */
+let renaming;
+let chatsSignature = "";
+
+const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
+const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
+
+/** A chat's name as the list shows it: an untitled one is a new chat. */
+const chatName = (chat) => chat?.title || "New chat";
+
+/**
+ * Watch another chat: the main chat, a thread by id, or a new thread (`{new: "thread", model}`). The chat shown is
+ * forgotten first (transcript, live reply, reactions not yet recorded, the scroll), so nothing of it lingers while the
+ * next one's snapshot comes; frames still in flight for it are dropped by their conversationId (state.js `inFocus`).
+ */
+function openChat(target) {
+	const id = typeof target === "number" ? target : PENDING_CHAT;
+	if (id !== PENDING_CHAT && id === state.focusId) return;
+	swapDraft(id);
+	state.focusId = id;
+	const known = state.conversations.find((c) => c.id === id);
+	state.focus = id === MAIN_CONVERSATION ? { kind: "main", title: "" } : { kind: "thread", title: known?.title ?? "" };
+	resetConversation(state);
+	loadedFocus = undefined;
+	rendered.clear();
+	els.log.replaceChildren();
+	stickToBottom = true;
+	stuckBeforeFiles = true;
+	lastOpen = crypto.randomUUID();
+	pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? target : id === MAIN_CONVERSATION ? "main" : id, requestId: lastOpen };
+	if (connected) socket.send(JSON.stringify(pendingOpen));
+	render();
+}
+
+/** Go to a chat through the URL (pushed, so Back returns): route() opens it. */
+function goToChat(id) {
+	const hash = chatHash(id);
+	if (hash === "") {
+		if (location.hash !== "") history.pushState(null, "", location.pathname + location.search);
+		route();
+	} else if (location.hash === hash) route();
+	else location.hash = hash;
+}
+
+/** The server watches this chat for this page now: keep the URL on it. */
+function opened(message) {
+	if (message.requestId === undefined || message.requestId === pendingOpen?.requestId) pendingOpen = undefined;
+	const id = message.conversationId;
+	const hash = chatHash(id);
+	const named = parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) });
+	const onChat = named.kind === "main" || named.kind === "thread";
+	if (message.requestId !== undefined && message.requestId === newChatRequest) {
+		newChatRequest = undefined;
+		// A new chat gets its own entry in the history; on another view the URL keeps naming that view.
+		// One that wasn't made (the main chat is shown instead) gets none: the URL follows below, replaced.
+		if (onChat && message.kind === "thread") return history.pushState(null, "", location.pathname + location.search + hash);
+	}
+	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.id) !== id) {
+		// The server showed another chat than the URL names (that one was deleted): the URL follows, replaced.
+		history.replaceState(null, "", location.pathname + location.search + hash);
+	}
+}
+
+chatsUi.newChat.addEventListener("click", () => {
+	if (!threadsOn) return;
+	closeDrawer();
+	if (document.body.dataset.tab !== "agent") showTab("agent");
+	// A chat with nothing in it yet is already a new chat; one on its way is too.
+	const fresh = isFreshChat(state, { pendingChat: PENDING_CHAT, loaded: loadedFocus, opening: pendingOpen !== undefined });
+	if (!fresh) {
+		// The model in the picker answers it (docs/threads.md §16.4); none chosen yet, the server takes the main chat's.
+		const [provider, ...rest] = els.model.value.split("/");
+		const model = provider && rest.length ? { provider, modelId: rest.join("/") } : undefined;
+		openChat({ new: "thread", ...(model && { model }) });
+		newChatRequest = lastOpen;
+	}
+	els.input.focus();
+});
+
+/*
+ * ---------- Agents (docs/threads.md §17): Main's row in the sidebar, and the agent in the bar ----------
+ * One row per agent, as a messenger lists its conversations: an avatar, the name, the last thing said and when, a dot
+ * while it works and a count of replies not yet seen. Main is the only agent until dedicated ones come (PR 5).
+ */
+const agentsUi = {
+	section: $("agents"),
+	toggle: $("agents-toggle"),
+	list: $("agent-list"),
+	time: $("agent-main-time"),
+	preview: $("agent-main-preview"),
+	busy: $("agent-main-busy"),
+	unread: $("agent-main-unread"),
+	bar: $("bar-agent"),
+	flag: $("flag-threads"),
+};
+const AGENTS_OPEN_KEY = "pi-term.agents";
+/** Whether this device shows the thread UI (Settings → Experimental → Multiple chats per agent). */
+let threadsOn = threadsFlag(safeStorage());
+/**
+ * The main chat's last message, kept while a thread is shown (the socket streams only the chat on screen), and on this
+ * device for a page that opens on a thread.
+ */
+const MAIN_LAST_KEY = "pi-term.main-last";
+let mainLast = (() => {
+	try {
+		const kept = JSON.parse(localStorage.getItem(MAIN_LAST_KEY) ?? "null");
+		return typeof kept?.text === "string" ? kept : undefined;
+	} catch {
+		return undefined;
+	}
+})();
+/** The newest main-chat entry the user had on screen, and the replies since then (counted while it is out of sight). */
+let mainSeen;
+let mainUnread = 0;
+/** How many threads the list shows before "Show all". */
+const THREADS_SHOWN = 8;
+let threadsAll = false;
+
+function safeStorage() {
+	try {
+		return localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+function setAgentsOpen(open, remember = true) {
+	agentsUi.toggle.setAttribute("aria-expanded", String(open));
+	agentsUi.list.hidden = !open;
+	if (!remember) return;
+	try {
+		if (open) localStorage.removeItem(AGENTS_OPEN_KEY);
+		else localStorage.setItem(AGENTS_OPEN_KEY, "closed");
+	} catch {
+		// Private mode: it opens as before next time.
+	}
+}
+try {
+	setAgentsOpen(localStorage.getItem(AGENTS_OPEN_KEY) !== "closed", false);
+} catch {
+	setAgentsOpen(true, false);
+}
+agentsUi.toggle.addEventListener("click", () => setAgentsOpen(agentsUi.toggle.getAttribute("aria-expanded") !== "true"));
+
+/** Turn the thread UI on or off for this device; off while a thread is shown goes back to the main chat. */
+function setThreads(on) {
+	threadsOn = on;
+	try {
+		if (on) localStorage.setItem(THREADS_FLAG_KEY, "on");
+		else localStorage.removeItem(THREADS_FLAG_KEY);
+	} catch {
+		// Private mode: on for this page only.
+	}
+	agentsUi.flag.checked = on;
+	chatsSignature = "";
+	if (!on && state.focusId !== MAIN_CONVERSATION) {
+		history.replaceState(null, "", location.pathname + location.search + (location.hash.startsWith("#c/") ? "" : location.hash));
+		openChat(MAIN_CONVERSATION);
+	}
+	render();
+}
+agentsUi.flag.checked = threadsOn;
+agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked));
+
+/** What the main chat last said, and whether replies came while it was out of sight. */
+function trackMain() {
+	if (state.focusId !== MAIN_CONVERSATION || loadedFocus !== MAIN_CONVERSATION) return;
+	const last = lastMessage(state.entries, state.live) ?? mainLast;
+	if (last && !state.live && (last.text !== mainLast?.text || last.at !== mainLast?.at)) {
+		try {
+			localStorage.setItem(MAIN_LAST_KEY, JSON.stringify(last));
+		} catch {
+			// Private mode: shown for this page only.
+		}
+	}
+	mainLast = last;
+	const newest = state.entries.at(-1)?.id ?? 0;
+	const inSight = document.body.dataset.tab === "agent" && document.visibilityState === "visible";
+	// The transcript the page opened with is read; only replies that come while the chat is out of sight count.
+	if (mainSeen === undefined || inSight) {
+		mainSeen = newest;
+		mainUnread = 0;
+	} else mainUnread = unreadCount(state.entries, mainSeen);
+}
+document.addEventListener("visibilitychange", () => scheduleRender());
+
+/** The agents' rows, the agent in the bar, and (with the thread UI on) Main's threads under its row. */
+function renderChats() {
+	trackMain();
+	const tab = document.body.dataset.tab;
+	const shown = tab === "agent" ? state.focusId : undefined;
+	agentsUi.time.textContent = relativeTime(mainLast?.at);
+	agentsUi.time.title = mainLast?.at ? new Date(mainLast.at).toLocaleString() : "";
+	agentsUi.preview.textContent = mainLast ? `${mainLast.from === "user" ? "You: " : ""}${mainLast.text}` : "Your agent, with memory";
+	const mainBusy = state.focusId === MAIN_CONVERSATION && state.busy;
+	agentsUi.busy.hidden = !mainBusy;
+	agentsUi.unread.hidden = mainBusy || mainUnread === 0;
+	agentsUi.unread.textContent = mainUnread > 99 ? "99+" : String(mainUnread);
+	agentsUi.unread.setAttribute("aria-label", `${mainUnread} unread`);
+	// The bar names the thread on screen, and so does the window's title.
+	const thread = threadsOn && tab === "agent" && state.focusId !== MAIN_CONVERSATION;
+	chatsUi.title.hidden = !thread;
+	chatsUi.title.textContent = thread ? chatName(state.focus) : "";
+	document.title = threadsOn && state.focusId !== MAIN_CONVERSATION ? `${chatName(state.focus)} · PiTerm` : "PiTerm";
+	// With the threads under it, "The main chat" is the row marked, not Main's own.
+	if (!threadsOn && tab === "agent" && state.focusId === MAIN_CONVERSATION) chatsUi.main.setAttribute("aria-current", "page");
+	else chatsUi.main.removeAttribute("aria-current");
+	chatsUi.newChat.hidden = !threadsOn;
+	chatsUi.section.hidden = !threadsOn;
+	agentsUi.section.classList.toggle("threads-on", threadsOn);
+	if (!threadsOn) return;
+	// A row being renamed stays as it is until the name is in.
+	if (renaming !== undefined) return;
+	const list = state.conversations ?? [];
+	// Pinned first, then by when each was last active (groupChats' order, without its labels: a nested list is short).
+	const ordered = chatSearch.query ? undefined : groupChats(list).flatMap((g) => g.chats);
+	const signature = JSON.stringify([shown, chatSearch.query, chatSearch.hits, threadsAll, ordered?.map((c) => [c.id, c.title, c.pinned, c.busy])]);
+	if (signature === chatsSignature) return;
+	chatsSignature = signature;
+	if (ordered === undefined) return chatsUi.list.replaceChildren(...searchRows(list));
+	const rows = [mainChatRow(shown)];
+	const cut = threadsAll ? ordered : ordered.slice(0, THREADS_SHOWN);
+	rows.push(...cut.map((chat) => chatRow(chat, shown)));
+	if (ordered.length > THREADS_SHOWN) {
+		const more = Object.assign(document.createElement("button"), { type: "button", className: "chat-all", textContent: threadsAll ? "Show fewer" : `Show all ${ordered.length} chats` });
+		more.addEventListener("click", () => {
+			threadsAll = !threadsAll;
+			renderChats();
+		});
+		rows.push(more);
+	}
+	chatsUi.list.replaceChildren(...rows);
+}
+
+/** "The main chat": Main's endless conversation, first among its chats. */
+function mainChatRow(shown) {
+	const row = Object.assign(document.createElement("div"), { className: "chat-row chat-row-main" });
+	const link = Object.assign(document.createElement("a"), { className: "chat-link", href: "#agent" });
+	if (shown === MAIN_CONVERSATION) link.setAttribute("aria-current", "page");
+	link.append(Object.assign(document.createElement("span"), { className: "chat-text", textContent: "The main chat" }));
+	link.title = "Main's own chat: it remembers across conversations";
+	link.addEventListener("click", (event) => {
+		event.preventDefault();
+		closeDrawer();
+		goToChat(MAIN_CONVERSATION);
+	});
+	row.append(link);
+	return row;
+}
+
+/** One chat in the list: a link to it (#c/<id>), a dot while it works, and its ⋯ menu. */
+function chatRow(chat, shown, snippet) {
+	const row = Object.assign(document.createElement("div"), { className: "chat-row" });
+	row.dataset.id = String(chat.id);
+	const link = Object.assign(document.createElement("a"), { className: "chat-link", href: `#c/${chat.id}` });
+	if (chat.id === shown) link.setAttribute("aria-current", "page");
+	const name = Object.assign(document.createElement("span"), { className: "chat-name", textContent: chatName(chat) });
+	const text = Object.assign(document.createElement("span"), { className: "chat-text" });
+	text.append(name);
+	if (snippet) text.append(Object.assign(document.createElement("span"), { className: "chat-snippet", textContent: snippet }));
+	link.append(text);
+	if (chat.busy) link.append(Object.assign(document.createElement("span"), { className: "chat-busy", title: "Working" }));
+	if (chat.pinned && !snippet) {
+		link.title = `${chatName(chat)} (pinned)`;
+		const pin = Object.assign(document.createElement("span"), { className: "chat-pin" });
+		pin.innerHTML = iconSvg(PIN_ICON);
+		link.append(pin);
+	}
+	// The link itself navigates (pushed, so Back returns); the drawer closes as it does for a view.
+	link.addEventListener("click", () => closeDrawer());
+	const more = Object.assign(document.createElement("button"), { type: "button", className: "icon-button chat-more" });
+	more.setAttribute("aria-label", `More for ${chatName(chat)}`);
+	more.setAttribute("aria-haspopup", "menu");
+	more.title = "Rename, pin, delete";
+	more.innerHTML = iconSvg(MORE_ICON);
+	more.addEventListener("click", () => openChatMenu(chat, more.getBoundingClientRect()));
+	// A right-click, or a long press on Android, opens the same menu.
+	row.addEventListener("contextmenu", (event) => {
+		event.preventDefault();
+		openChatMenu(chat, pointRect(event.clientX, event.clientY));
+	});
+	row.append(link, more);
+	return row;
+}
+
+/** A chat's menu: Rename (in its row), Pin or Unpin, Delete (confirmed). */
+function openChatMenu(chat, at) {
+	const rename = artifactMenuRow(PENCIL_ICON, "Rename");
+	rename.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		startRename(chat);
+	});
+	const pin = artifactMenuRow(PIN_ICON, chat.pinned ? "Unpin" : "Pin");
+	pin.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned.");
+	});
+	const remove = artifactMenuRow(TRASH_ICON, "Delete");
+	remove.classList.add("danger");
+	remove.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		confirmDelete(chat);
+	});
+	messageMenu.replaceChildren(rename, pin, remove);
+	if (!messageMenu.matches(":popover-open")) messageMenu.showPopover();
+	place(at);
+	rename.focus();
+}
+
+/** Rename in the row: Enter or leaving the field saves, Escape keeps the old name. */
+function startRename(chat) {
+	const row = chatsUi.list.querySelector(`.chat-row[data-id="${chat.id}"]`);
+	if (!row) return;
+	renaming = chat.id;
+	const input = Object.assign(document.createElement("input"), { type: "text", className: "chat-rename", value: chat.title, maxLength: 120, placeholder: "New chat" });
+	input.setAttribute("aria-label", "Chat name");
+	let done = false;
+	const finish = (save) => {
+		if (done) return;
+		done = true;
+		renaming = undefined;
+		chatsSignature = "";
+		const title = input.value.trim();
+		if (save && title && title !== chat.title) void patchChat(chat.id, { title });
+		else renderChats();
+	};
+	input.addEventListener("keydown", (event) => {
+		if (event.key === "Enter") {
+			event.preventDefault();
+			finish(true);
+		} else if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			finish(false);
+		}
+	});
+	input.addEventListener("blur", () => finish(true));
+	row.replaceChildren(input);
+	input.focus();
+	input.select();
+}
+
+/** Rename or pin a chat: shown at once, then as the server's list has it. */
+async function patchChat(id, change, done) {
+	const chat = state.conversations.find((c) => c.id === id);
+	const before = chat && { ...chat };
+	if (chat) Object.assign(chat, change);
+	if (id === state.focusId && change.title !== undefined) state.focus = { ...state.focus, title: change.title };
+	render();
+	try {
+		await api(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+		if (done) toast("info", done);
+	} catch (error) {
+		if (chat && before) Object.assign(chat, before);
+		if (id === state.focusId && before) state.focus = { ...state.focus, title: before.title };
+		render();
+		toast("error", `Could not change the chat: ${error.message ?? error}`);
+	}
+}
+
+/** Delete, once confirmed: the chat goes from the list at once; the main chat takes its place if it was on screen. */
+function confirmDelete(chat) {
+	chatsUi.dialogText.textContent = `This deletes "${chatName(chat)}".`;
+	chatsUi.dialog.returnValue = "";
+	chatsUi.dialog.onclose = async () => {
+		if (chatsUi.dialog.returnValue !== "delete") return;
+		const index = state.conversations.findIndex((c) => c.id === chat.id);
+		const removed = index >= 0 ? state.conversations.splice(index, 1)[0] : undefined;
+		if (state.focusId === chat.id) {
+			history.replaceState(null, "", location.pathname + location.search);
+			route();
+		}
+		render();
+		try {
+			await api(`/conversations/${chat.id}`, { method: "DELETE" });
+			toast("info", "Chat deleted.");
+		} catch (error) {
+			// Gone already counts as deleted.
+			if (error.status === 404) return;
+			if (removed) state.conversations.splice(index, 0, removed);
+			render();
+			toast("error", `Could not delete the chat: ${error.message ?? error}`);
+		}
+	};
+	chatsUi.dialog.showModal();
+}
+
+/** What a search found: chats whose name matches, then those whose words do (one row each, with the words around it). */
+function searchRows(list) {
+	const query = chatSearch.query.toLowerCase();
+	const byTitle = list.filter((c) => chatName(c).toLowerCase().includes(query));
+	const seen = new Set(byTitle.map((c) => c.id));
+	const rows = byTitle.map((chat) => chatRow(chat, state.focusId));
+	for (const hit of chatSearch.hits ?? []) {
+		if (seen.has(hit.conversationId)) continue;
+		seen.add(hit.conversationId);
+		const chat = list.find((c) => c.id === hit.conversationId) ?? { id: hit.conversationId, title: hit.title, pinned: false, busy: false };
+		rows.push(chatRow(chat, state.focusId, hit.snippet));
+	}
+	if (rows.length === 0) {
+		const words = chatSearch.hits === undefined ? "Searching…" : "No chats match.";
+		return [Object.assign(document.createElement("p"), { className: "chat-empty", textContent: words })];
+	}
+	return rows;
+}
+
+/** Search the chats' words on the server (GET /conversations?q=), a moment after typing stops. */
+chatsUi.search.addEventListener("input", () => {
+	clearTimeout(chatSearch.timer);
+	chatSearch.query = chatsUi.search.value.trim();
+	chatSearch.hits = undefined;
+	renderChats();
+	if (!chatSearch.query) return;
+	const asked = ++chatSearch.asked;
+	chatSearch.timer = setTimeout(async () => {
+		const found = await api(`/conversations?q=${encodeURIComponent(chatSearch.query)}&limit=30`).catch(() => ({ results: [] }));
+		if (asked !== chatSearch.asked) return;
+		chatSearch.hits = found.results ?? [];
+		renderChats();
+	}, 250);
+});
+chatsUi.search.addEventListener("keydown", (event) => {
+	if (event.key !== "Escape" || !chatsUi.search.value) return;
+	// Escape clears the search first; a second closes the drawer.
+	event.stopPropagation();
+	chatsUi.search.value = "";
+	chatsUi.search.dispatchEvent(new Event("input"));
+});
+
+// A tapped notification (public/sw.js) names the chat it is about: show it here.
+navigator.serviceWorker?.addEventListener("message", (event) => {
+	if (event.data?.type !== "open" || typeof event.data.url !== "string") return;
+	const url = new URL(event.data.url, location.origin);
+	if (url.origin !== location.origin) return;
+	closeDrawer();
+	// A thread's notification opens the thread with the thread UI on, else the main chat.
+	const target = chatRoute(parseRoute(url.hash), threadsOn);
+	if (target.kind === "thread") goToChat(target.id);
+	else if (target.kind === "main") goToChat(MAIN_CONVERSATION);
+	else location.hash = url.hash;
+});
+navigator.serviceWorker?.startMessages?.();
+
 /*
  * ---------- Pages in the URL, so a reload comes back to the view on screen ----------
  * #files, #today, #artifacts and #memory name a view (the chat has none); #settings and #diff?repo=…&path=… a page over it. A page
@@ -3873,6 +4498,15 @@ function goTo(hash) {
 /** Shows what the URL names, closing any page it no longer names. */
 function route() {
 	const { name, params } = readRoute();
+	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
+	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat, and the URL says so.
+	const chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn);
+	if (chat.fallback) history.replaceState(null, "", location.pathname + location.search);
+	if (chat.kind === "main" || chat.kind === "thread") {
+		const id = chat.kind === "main" ? MAIN_CONVERSATION : chat.id;
+		if (id !== state.focusId) openChat(id);
+		if (document.body.dataset.tab !== "agent") showTab("agent");
+	}
 	if (!(name in pages)) pagePushed = false;
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in views && document.body.dataset.tab !== name) showTab(name);
@@ -3886,11 +4520,13 @@ for (const [key, dialog] of Object.entries(pages)) {
 	dialog.addEventListener("close", () => {
 		if (readRoute().name !== key) return;
 		if (pagePushed) history.back();
-		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search);
+		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search + chatHash(state.focusId));
 		pagePushed = false;
 	});
 }
 addEventListener("hashchange", route);
+// Back and Forward between chats: entries pushed with pushState (a new chat, Main) fire no hashchange.
+addEventListener("popstate", route);
 
 // Before route(): a sign-in's return names #settings, so the first route opens it.
 signInReturn();

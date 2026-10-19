@@ -41,6 +41,10 @@ export type OpenTarget = number | "main" | { readonly new: "thread"; readonly mo
 /** The conversation a socket now watches, as `open` found it. */
 export type Opened = { readonly conversation: Conversation; readonly kind: "main" | "thread"; readonly title: string };
 
+/** Where the threads made for new-thread `open`s are kept by requestId, and how many (the latest). */
+const NEW_OPENS_KEY = "clients.new-thread-opens";
+const NEW_OPENS_KEPT = 32;
+
 export type RunnerStatus = {
 	readonly runnerId: string;
 	readonly hostname: string;
@@ -325,6 +329,48 @@ export class ClientHub {
 		this.attaching.delete(socket);
 	}
 
+	/**
+	 * Sockets watching a thread just deleted show the main chat instead, told so as when their chat is found gone on
+	 * attaching (an `opened` with no requestId). One with an `open` under way is left to it.
+	 */
+	evict(id: ConversationId): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (focusOf(socket) !== id || this.opening.has(socket)) continue;
+			send(socket, { type: "error", message: "that chat was deleted; showing the main chat" });
+			this.unwatch(socket);
+			socket.serializeAttachment(null);
+			void this.attach(socket, { announce: true, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));
+		}
+	}
+
+	/** New threads made for an `open`'s requestId still under way, so one sent again (on a new socket) waits for it. */
+	private readonly making = new Map<string, Promise<number>>();
+
+	/**
+	 * `open` for a new thread makes one per requestId: a client asks again on reconnecting when the socket closed before
+	 * its `opened` came, and gets the thread the first one made, not another (docs/threads.md §4.1).
+	 */
+	private async openOnce(target: OpenTarget, requestId: string | undefined): Promise<Opened> {
+		if (typeof target !== "object" || target === null || requestId === undefined) return this.open(target);
+		const kv = this.ctx.storage.kv;
+		const made = (kv.get<[string, number][]>(NEW_OPENS_KEY) ?? []).find(([r]) => r === requestId)?.[1];
+		if (made !== undefined) return this.open(made);
+		const making = this.making.get(requestId);
+		if (making !== undefined) return this.open(await making);
+		const opening = this.open(target);
+		const id = opening.then((o) => o.conversation.id as unknown as number);
+		id.catch(() => {});
+		this.making.set(requestId, id);
+		try {
+			const opened = await opening;
+			const kept = (kv.get<[string, number][]>(NEW_OPENS_KEY) ?? []).slice(-(NEW_OPENS_KEPT - 1));
+			kv.put(NEW_OPENS_KEY, [...kept, [requestId, opened.conversation.id as unknown as number]]);
+			return opened;
+		} finally {
+			this.making.delete(requestId);
+		}
+	}
+
 	private unwatch(socket: WebSocket): void {
 		const stream = this.streams.get(socket);
 		this.streams.delete(socket);
@@ -340,7 +386,7 @@ export class ClientHub {
 		try {
 			const valid = target === "main" || (typeof target === "number" && Number.isSafeInteger(target) && target > 0) || (typeof target === "object" && target !== null && target.new === "thread");
 			if (!valid) throw new Error("unknown conversation");
-			opened = await this.open(target);
+			opened = await this.openOnce(target, requestId);
 		} catch (error) {
 			send(socket, { type: "error", requestId, message: `can't open that chat (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
 			opened = { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
