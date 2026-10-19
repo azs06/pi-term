@@ -210,6 +210,16 @@ describe("adoptPendingDraft", () => {
 		const returned = new Map([[0, draft("returned")]]);
 		expect(adoptPendingDraft(returned, { requestId: "o1", kind: "thread", conversationId: 67 }, 0)).toBe(false);
 	});
+
+	it("keeps a draft the thread has already, dropping the pending one", () => {
+		const drafts = new Map([
+			[0, draft("pending", "o1")],
+			[67, draft("typed in the thread")],
+		]);
+		expect(adoptPendingDraft(drafts, { requestId: "o1", kind: "thread", conversationId: 67 }, 0)).toBe(true);
+		expect(drafts.has(0)).toBe(false);
+		expect(drafts.get(67)?.text).toBe("typed in the thread");
+	});
 });
 
 describe("dropSavedNote", () => {
@@ -229,6 +239,12 @@ describe("dropSavedNote", () => {
 		expect(dropSavedNote(drafts, 4, "note text")).toBe(false);
 		expect(drafts.get(4)?.text).toBe("something else now");
 		expect(dropSavedNote(drafts, 5, "note text")).toBe(false);
+	});
+
+	it("keeps an emptied draft that is still uploading", () => {
+		const drafts = new Map([[3, { text: "note text", photos: [], attachments: [], busy: true }]]);
+		expect(dropSavedNote(drafts, 3, "note text")).toBe(true);
+		expect(drafts.get(3)).toEqual({ text: "", photos: [], attachments: [], busy: true });
 	});
 });
 

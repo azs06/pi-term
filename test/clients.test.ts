@@ -405,7 +405,12 @@ describe("conversations", () => {
 		const thread = ((await client.next((m) => m.type === "opened" && m.requestId === "o1")) as Extract<ServerToClient, { type: "opened" }>).conversationId;
 		await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
 		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
-		expect(await client.next((m) => m.type === "error" && m.message.includes("deleted"))).toBeTruthy();
+		// The eviction is sent before the DELETE answers, so it is in before the reply to a later status: no waiting it out.
+		client.send({ type: "status" });
+		const runners = await client.next((m) => m.type === "runners");
+		const error = client.received.findIndex((m) => m.type === "error" && m.message.includes("deleted"));
+		expect(error).toBeGreaterThan(-1);
+		expect(error).toBeLessThan(client.received.indexOf(runners));
 		expect(await client.next((m) => m.type === "opened" && m.conversationId === 1)).toMatchObject({ kind: "main" });
 		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "error"))).toBeTruthy();
 		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([false, true]);
