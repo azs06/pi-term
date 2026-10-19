@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -520,7 +520,7 @@ function connect() {
 		backoff = 500;
 		// A chat picked while offline is in the URL above; one picked during the handshake (after the URL was built), or a
 		// new chat asked for and not yet made, is asked for again.
-		if (resendOnOpen(pendingOpen, inUrl)) socket.send(JSON.stringify(pendingOpen));
+		if (resendOnOpen(pendingOpen, inUrl, { sentAt: pendingOpenAt })) socket.send(JSON.stringify(pendingOpen));
 		else pendingOpen = undefined;
 		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
 		for (const requestId of [...heldForChat.keys()]) if (requestId !== pendingOpen?.requestId) returnHeld(requestId);
@@ -3923,6 +3923,8 @@ async function refreshToday() {
 const PENDING_CHAT = 0;
 /** The `open` sent last and not yet answered by `opened` (asked for again on reconnecting, for a new chat). */
 let pendingOpen;
+/** When `pendingOpen` was first sent (a new chat's isn't replayed once the server has forgotten its requestId). */
+let pendingOpenAt;
 /** The requestId of the last `open` sent: its `opened` is the one that counts. */
 let lastOpen;
 /** The requestId of a New chat's `open`, whose `opened` pushes the chat's URL (so Back goes to the chat before). */
@@ -4061,18 +4063,19 @@ function openChat(target) {
 	stuckBeforeFiles = true;
 	lastOpen = crypto.randomUUID();
 	pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? target : id === MAIN_CONVERSATION ? "main" : id, requestId: lastOpen };
+	pendingOpenAt = Date.now();
 	if (connected) socket.send(JSON.stringify(pendingOpen));
 	render();
 }
 
 /** Go to a chat through the URL (pushed, so Back returns): route() opens it. */
 function goToChat(id) {
-	const hash = chatHash(id);
-	if (hash === "") {
-		if (location.hash !== "") history.pushState(null, "", location.pathname + location.search);
+	const how = chatNavigation(id, location.hash);
+	if (how === "assign") location.hash = chatHash(id);
+	else {
+		if (how === "push") history.pushState(null, "", location.pathname + location.search);
 		route();
-	} else if (location.hash === hash) route();
-	else location.hash = hash;
+	}
 }
 
 /** The server watches this chat for this page now: keep the URL on it. */
@@ -4299,8 +4302,15 @@ function chatRow(chat, shown, snippet) {
 		pin.innerHTML = iconSvg(PIN_ICON);
 		link.append(pin);
 	}
-	// The link itself navigates (pushed, so Back returns); the drawer closes as it does for a view.
-	link.addEventListener("click", () => closeDrawer());
+	// Through the URL (pushed, so Back returns), as Main's row; the drawer closes as it does for a view. Not the link's
+	// own navigation: a New chat begun here leaves the URL on this thread, and setting the same hash opens nothing.
+	link.addEventListener("click", (event) => {
+		// A click to open it in another tab or window is the browser's.
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		closeDrawer();
+		goToChat(chat.id);
+	});
 	const more = Object.assign(document.createElement("button"), { type: "button", className: "icon-button chat-more" });
 	more.setAttribute("aria-label", `More for ${chatName(chat)}`);
 	more.setAttribute("aria-haspopup", "menu");
@@ -4471,6 +4481,8 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 	if (target.kind === "thread") goToChat(target.id);
 	else if (target.kind === "main") goToChat(MAIN_CONVERSATION);
 	else location.hash = url.hash;
+	// Answered, so the worker doesn't navigate this window there too (a window that can't answer is navigated).
+	if (typeof event.data.nonce === "string") (event.source ?? navigator.serviceWorker.controller)?.postMessage({ type: "opened", nonce: event.data.nonce });
 });
 navigator.serviceWorker?.startMessages?.();
 

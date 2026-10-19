@@ -41,9 +41,16 @@ export type OpenTarget = number | "main" | { readonly new: "thread"; readonly mo
 /** The conversation a socket now watches, as `open` found it. */
 export type Opened = { readonly conversation: Conversation; readonly kind: "main" | "thread"; readonly title: string };
 
-/** Where the threads made for new-thread `open`s are kept by requestId, and how many (the latest). */
+/**
+ * Where the threads made for new-thread `open`s are kept by requestId, for how long (a client asks again only on
+ * reconnecting, well within it), and at most how many (the latest), however many chats are made in that time.
+ */
 const NEW_OPENS_KEY = "clients.new-thread-opens";
-const NEW_OPENS_KEPT = 32;
+const NEW_OPENS_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const NEW_OPENS_KEPT = 1000;
+
+/** A new-thread `open`'s thread, by its requestId, and when it was made. */
+type NewOpens = Record<string, { readonly id: number; readonly at: number }>;
 
 export type RunnerStatus = {
 	readonly runnerId: string;
@@ -134,8 +141,11 @@ export class ClientHub {
 	private readonly owesGlobals = new Set<WebSocket>();
 	/** Each socket's `open` in progress: a message that names no conversation waits for it, so it goes to the new focus. */
 	private readonly opening = new Map<WebSocket, Promise<void>>();
-	/** Each socket's latest attach: an older one still under way changes nothing (not the focus, not what it shows). */
-	private readonly attaching = new Map<WebSocket, number>();
+	/**
+	 * Each socket's latest attach, and the `open` it answers: an older one still under way changes nothing (not the focus,
+	 * not what it shows).
+	 */
+	private readonly attaching = new Map<WebSocket, { readonly generation: number; readonly requestId?: string }>();
 	private attaches = 0;
 
 	constructor(
@@ -331,17 +341,22 @@ export class ClientHub {
 
 	/**
 	 * Sockets watching a thread just deleted show the main chat instead, told so as when their chat is found gone on
-	 * attaching (an `opened` with no requestId). One with an `open` under way is left to it.
+	 * attaching (an `opened` with no requestId). One whose `open` of it is still attaching (it found the thread just
+	 * before) is moved too: that attach goes stale, and the `opened` answers the `open` with the main chat.
 	 */
 	evict(id: ConversationId): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
-			if (focusOf(socket) !== id || this.opening.has(socket)) continue;
+			if (focusOf(socket) !== id) continue;
+			const requestId = this.streams.has(socket) ? undefined : this.attaching.get(socket)?.requestId;
 			send(socket, { type: "error", message: "that chat was deleted; showing the main chat" });
 			this.unwatch(socket);
 			socket.serializeAttachment(null);
-			void this.attach(socket, { announce: true, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));
+			void this.attach(socket, { announce: true, requestId, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));
 		}
 	}
+
+	/** The clock new-thread `open`s are kept by; tests move it. */
+	now: () => number = () => Date.now();
 
 	/** New threads made for an `open`'s requestId still under way, so one sent again (on a new socket) waits for it. */
 	private readonly making = new Map<string, Promise<number>>();
@@ -353,8 +368,8 @@ export class ClientHub {
 	private async openOnce(target: OpenTarget, requestId: string | undefined): Promise<Opened> {
 		if (typeof target !== "object" || target === null || requestId === undefined) return this.open(target);
 		const kv = this.ctx.storage.kv;
-		const made = (kv.get<[string, number][]>(NEW_OPENS_KEY) ?? []).find(([r]) => r === requestId)?.[1];
-		if (made !== undefined) return this.open(made);
+		const made = kv.get<NewOpens>(NEW_OPENS_KEY)?.[requestId];
+		if (made !== undefined && this.now() - made.at < NEW_OPENS_LIFETIME_MS) return this.open(made.id);
 		const making = this.making.get(requestId);
 		if (making !== undefined) return this.open(await making);
 		const opening = this.open(target);
@@ -363,8 +378,13 @@ export class ClientHub {
 		this.making.set(requestId, id);
 		try {
 			const opened = await opening;
-			const kept = (kv.get<[string, number][]>(NEW_OPENS_KEY) ?? []).slice(-(NEW_OPENS_KEPT - 1));
-			kv.put(NEW_OPENS_KEY, [...kept, [requestId, opened.conversation.id as unknown as number]]);
+			// Those past their lifetime go, and the oldest beyond the cap.
+			const at = this.now();
+			const kept = Object.entries(kv.get<NewOpens>(NEW_OPENS_KEY) ?? {})
+				.filter(([r, made]) => r !== requestId && at - made.at < NEW_OPENS_LIFETIME_MS)
+				.sort(([, a], [, b]) => a.at - b.at)
+				.slice(-(NEW_OPENS_KEPT - 1));
+			kv.put(NEW_OPENS_KEY, Object.fromEntries([...kept, [requestId, { id: opened.conversation.id as unknown as number, at }]]) satisfies NewOpens);
 			return opened;
 		} finally {
 			this.making.delete(requestId);
@@ -393,7 +413,7 @@ export class ClientHub {
 		}
 		this.unwatch(socket);
 		// An attach still under way (the one on connecting) must not move the focus back after this.
-		this.attaching.set(socket, ++this.attaches);
+		this.attaching.set(socket, { generation: ++this.attaches });
 		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
 		socket.serializeAttachment(main ? null : ({ focus: opened.conversation.id } satisfies ClientAttachment));
 		await this.attach(socket, { announce: true, requestId, globals: false });
@@ -410,8 +430,8 @@ export class ClientHub {
 		// Owed until an attach gets through: one that turns out stale leaves them to the `open` that overtook it.
 		if (globals) this.owesGlobals.add(socket);
 		const generation = ++this.attaches;
-		this.attaching.set(socket, generation);
-		const stale = () => this.attaching.get(socket) !== generation;
+		this.attaching.set(socket, { generation, requestId });
+		const stale = () => this.attaching.get(socket)?.generation !== generation;
 		try {
 			let conversation: Conversation;
 			try {

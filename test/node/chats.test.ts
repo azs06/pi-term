@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, chatHash, chatRoute, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, parseRoute, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, parseRoute, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -28,6 +28,21 @@ describe("parseRoute", () => {
 
 	it("names anything else unknown", () => {
 		for (const hash of ["#c/", "#c/abc", "#c/0", "#c/-3", "#c/12/x", "#nope", "#c/99999999999999999"]) expect(parseRoute(hash, known).kind).toBe("unknown");
+	});
+});
+
+describe("chatNavigation", () => {
+	it("opens the chat the URL already names directly: setting the same hash fires no hashchange", () => {
+		// New chat begun on thread 7 leaves the URL there; thread 7's row must still open it.
+		expect(chatNavigation(7, "#c/7")).toBe("route");
+		expect(chatNavigation(1, "")).toBe("route");
+	});
+
+	it("sets another thread's hash, and pushes the main chat's empty one", () => {
+		expect(chatNavigation(7, "#c/9")).toBe("assign");
+		expect(chatNavigation(7, "")).toBe("assign");
+		expect(chatNavigation(1, "#c/7")).toBe("push");
+		expect(chatNavigation(1, "#files")).toBe("push");
 	});
 });
 
@@ -138,6 +153,25 @@ describe("opening a chat while the socket connects", () => {
 		expect(resendOnOpen({ conversation: "main" }, 1)).toBe(false);
 		expect(resendOnOpen({ conversation: "main" }, 7)).toBe(true);
 		expect(resendOnOpen({ conversation: { new: "thread" } }, 1)).toBe(true);
+	});
+
+	it("doesn't replay a new chat's open once the server has forgotten its requestId (it would make a second thread)", () => {
+		const fresh = { conversation: { new: "thread" } };
+		expect(resendOnOpen(fresh, 1, { sentAt: 0, now: NEW_CHAT_REPLAY_MS - 1 })).toBe(true);
+		expect(resendOnOpen(fresh, 1, { sentAt: 0, now: NEW_CHAT_REPLAY_MS })).toBe(false);
+		// A chat by id has no request to forget: it is asked for again however old.
+		expect(resendOnOpen({ conversation: 9 }, 7, { sentAt: 0, now: 2 * NEW_CHAT_REPLAY_MS })).toBe(true);
+	});
+
+	it("drops a New chat's late opened once another chat was picked (it doesn't pull the focus back)", () => {
+		// New chat sent open "new"; thread 7 picked (open "seven") before its `opened` came.
+		const late = { type: "opened", requestId: "new", kind: "thread", conversationId: 42 };
+		expect(acceptOpened(late, { lastOpen: "seven", pending: { conversation: 7 } })).toBe(false);
+		expect(acceptOpened(late, { lastOpen: "seven", pending: undefined })).toBe(false);
+		// What was typed in the new chat follows the thread it made.
+		const drafts = new Map([[0, { text: "hi", photos: [], attachments: [], request: "new" }]]);
+		expect(adoptPendingDraft(drafts, late, 0)).toBe(true);
+		expect(drafts.get(42)?.text).toBe("hi");
 	});
 
 	it("ignores the URL chat's announcement while a later open is unanswered, and opens since overtaken", () => {

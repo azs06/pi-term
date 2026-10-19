@@ -581,21 +581,44 @@ export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
 }
 
+/**
+ * How going to chat `id` through the URL (goToChat) gets there from `hash`: the main chat's empty hash is pushed
+ * (setting "" would leave a bare "#"), another chat's hash is set, and the hash already there is opened directly, as
+ * setting it again fires no hashchange (a New chat begun on #c/7 leaves the URL on thread 7).
+ * @param {number} id
+ * @param {string} hash `location.hash`
+ * @returns {"push" | "assign" | "route"}
+ */
+export function chatNavigation(id, hash) {
+	const to = chatHash(id);
+	if (to === "") return hash === "" ? "route" : "push";
+	return hash === to ? "route" : "assign";
+}
+
 /** The chat a socket's URL names (`/client?c=<id>`): a thread, or else the main chat. */
 export function urlFocus(focusId) {
 	return Number.isSafeInteger(focusId) && focusId > MAIN_CONVERSATION ? focusId : MAIN_CONVERSATION;
 }
 
 /**
- * Whether an `open` not yet answered must be sent again on a new socket: always for a new chat; for a chat by id or the
- * main chat, unless the socket's URL already named it (it was picked before connect() built the URL, not during the
- * handshake).
+ * How long the server keeps a new chat's `open` requestId (the thread it made for it), so a replay makes no second one.
+ * An hour under the server's 24 h mapping lifetime (src/, which the web app can't import), so clock drift between the
+ * two never lets a replay reach a server that has forgotten it.
+ */
+export const NEW_CHAT_REPLAY_MS = 23 * 60 * 60_000;
+
+/**
+ * Whether an `open` not yet answered must be sent again on a new socket: for a new chat, unless it was sent so long ago
+ * the server no longer knows its requestId (a tab asleep a day), so a replay could make a second thread; for a chat by id
+ * or the main chat, unless the socket's URL already named it (it was picked before connect() built the URL, not during
+ * the handshake).
  * @param {{ conversation: number | "main" | object } | undefined} pending
  * @param {number} inUrl the chat the socket's URL named (urlFocus)
+ * @param {{ sentAt?: number, now?: number }} [at] when `pending` was first sent, and now
  */
-export function resendOnOpen(pending, inUrl) {
+export function resendOnOpen(pending, inUrl, at = {}) {
 	if (!pending) return false;
-	if (typeof pending.conversation === "object") return true;
+	if (typeof pending.conversation === "object") return !(at.sentAt !== undefined && (at.now ?? Date.now()) - at.sentAt >= NEW_CHAT_REPLAY_MS);
 	return (pending.conversation === "main" ? MAIN_CONVERSATION : pending.conversation) !== inUrl;
 }
 

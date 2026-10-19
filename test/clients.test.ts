@@ -416,6 +416,65 @@ describe("conversations", () => {
 		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([false, true]);
 	});
 
+	it("moves a client to the main chat when the thread its open just found is deleted before its stream starts", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-deleted-mid-open"));
+		const thread = await newThread(stub);
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+		// The open's attach finds the thread, then waits (where it would await its stream) until the thread is deleted.
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const resolve = hub.resolve;
+			let release!: () => void;
+			const held = new Promise<void>((done) => (release = done));
+			instance.release = release;
+			instance.found = new Promise<void>((found) => {
+				hub.resolve = (id: number) => (id === thread ? resolve(id).then(async (c: unknown) => (found(), await held, c)) : resolve(id));
+			});
+		});
+		client.send({ type: "open", conversation: thread, requestId: "o1" });
+		await inside(stub, (instance) => instance.found);
+		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
+		await inside(stub, (instance) => instance.release());
+		// The open is answered with the main chat, its snapshot follows, and nothing of the deleted thread is shown.
+		expect(await client.next((m) => m.type === "opened" && m.requestId === "o1")).toMatchObject({ conversationId: 1, kind: "main" });
+		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "opened" && e.requestId === "o1"))).toBeTruthy();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(client.received.some((m) => (m.type === "opened" || m.type === "snapshot") && m.conversationId === thread)).toBe(false);
+		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([false, true]);
+	});
+
+	it("keeps a new-chat open's thread by requestId for a day, however many chats are made meanwhile", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open-kept"));
+		let now = Date.parse("2026-10-20T12:00:00Z");
+		await inside(stub, (instance) => {
+			instance.clients.now = () => now;
+		});
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+		const open = async (requestId: string) => {
+			client.send({ type: "open", conversation: { new: "thread" }, requestId });
+			return ((await client.next((m) => m.type === "opened" && m.requestId === requestId)) as Extract<ServerToClient, { type: "opened" }>).conversationId;
+		};
+		const first = await open("first");
+		for (let i = 0; i < 40; i++) await open(`other-${i}`);
+		// Asked again (its answer lost with a closed socket) after 40 other new chats: the same thread.
+		client.received.length = 0;
+		expect(await open("first")).toBe(first);
+		now += 23 * 60 * 60 * 1000;
+		client.received.length = 0;
+		expect(await open("first")).toBe(first);
+		// Past a day, the requestId is a new chat's again.
+		now += 2 * 60 * 60 * 1000;
+		client.received.length = 0;
+		const fresh = await open("first");
+		expect(fresh).not.toBe(first);
+		expect(fresh).toBeGreaterThan(first);
+		// The writes since dropped those past their lifetime.
+		const kept = await inside(stub, (_instance, state) => state.storage.kv.get<Record<string, unknown>>("clients.new-thread-opens"));
+		expect(Object.keys(kept ?? {})).toEqual(["first"]);
+	});
+
 	it("sends the globals once to a client that opens right after connecting, and a message sent behind an open goes to the new focus", async () => {
 		faux.setResponses([fauxAssistantMessage("Answered in the thread.")]);
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open-early"));
