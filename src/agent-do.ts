@@ -31,7 +31,7 @@ import { usageExtension } from "./usage/extension.ts";
 import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
-import { ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
+import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -91,7 +91,9 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationKind, Conversations } from "./conversations/conversations.ts";
+import { type ConversationKind, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
+import { applyPendingPurges, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
+import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
@@ -539,6 +541,11 @@ type Proposal = { readonly code: string; readonly from: number; readonly n: numb
 /** Idle restarts a queued forget waits through before it is given up. */
 const MAX_FORGET_TRIES = 3;
 
+/** A queued purge asks for a restart once its oldest chat has waited this long, and no client is connected... */
+const PURGE_AFTER_MS = 12 * 60 * 60_000;
+/** ...and looks again this often while one is. */
+const PURGE_RECHECK_MS = 60 * 60_000;
+
 /** How long a proposed forget can be confirmed. */
 const PROPOSAL_TTL_MS = 60 * 60_000;
 
@@ -582,6 +589,8 @@ export class AgentDO extends DurableObject<Env> {
 	private threadAgent: ((kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange) | undefined;
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
+	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
+	private readonly tempNotice = tempChatNoticeExtension();
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
@@ -661,7 +670,10 @@ export class AgentDO extends DurableObject<Env> {
 				return this.threadAgent(kind, model, thinkingLevel);
 			},
 		});
-		this.conversations.changed = () => this.clients.broadcastConversations();
+		this.conversations.changed = () => {
+			this.clients.broadcastConversations();
+			this.clients.broadcastSummaries();
+		};
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
@@ -673,7 +685,22 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.open = (target) => this.openConversation(target);
 		this.clients.describe = (id) => {
 			const row = id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(id as unknown as number);
-			return row === undefined ? { kind: "main", title: "" } : { kind: "thread", title: row.title };
+			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title };
+		};
+		this.clients.summaries = () => this.summaries();
+		this.clients.end = async (id) => {
+			if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be ended");
+			await this.endChat(id as unknown as number);
+		};
+		this.clients.keep = (id) => this.keepChat(id);
+		// A temporary chat ends when the user leaves it: once no client shows it for a grace period (docs/threads.md §7).
+		this.clients.onUnwatched = (id) => {
+			if (!this.conversations.isTemp(id)) return;
+			const at = this.conversations.unwatched(id as unknown as number);
+			if (at !== undefined) void this.alarmBy(at).catch((error: unknown) => console.warn(`temporary chat's end not scheduled: ${String(error)}`));
+		};
+		this.clients.onWatched = (id) => {
+			if (this.conversations.isTemp(id)) this.conversations.refresh(id as unknown as number);
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.prepareInput = async (text, photos, conversation) =>
@@ -691,6 +718,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
+			this.applyPendingPurges();
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env) } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
@@ -887,11 +915,11 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			for (const extension of [...mainChat, jobRun, threadReactions]) registry.install(extension);
+			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice]) registry.install(extension);
 			// A thread (docs/threads.md §3.3): the main chat's tools for work and the web, without memory, projects,
 			// scheduling, reminders, tickers, helpers, Claude Code, apps, sharing tools, or codemode (built over the main
 			// chat's tool list). Prompt order as in the main chat.
-			this.threadAgent = (_kind, model, thinkingLevel) => ({
+			this.threadAgent = (kind, model, thinkingLevel) => ({
 				model,
 				...(thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevel as ThinkingLevel }),
 				extensions: [
@@ -911,6 +939,8 @@ export class AgentDO extends DurableObject<Env> {
 					skills,
 					machine,
 					...(githubTools === undefined ? [] : [githubTools]),
+					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
+					...(kind === "temp" ? [this.tempNotice] : []),
 				],
 			});
 			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.
@@ -1035,6 +1065,8 @@ export class AgentDO extends DurableObject<Env> {
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
+			// Temporary chats no client came back to (the instance before stopped with them open): the grace period starts now.
+			for (const temp of this.conversations.liveTemps()) if (!this.clients.focused(temp.id as unknown as ConversationId)) this.conversations.unwatched(temp.id);
 			void this.watchForMemory()
 				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
 				.finally(() => this.threads.release());
@@ -1317,26 +1349,33 @@ export class AgentDO extends DurableObject<Env> {
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as { kind?: unknown; model?: ModelRef; thinkingLevel?: unknown };
 					const kind = body.kind ?? "thread";
-					if (kind !== "thread" && kind !== "temp") return fail("kind must be thread");
+					if (kind !== "thread" && kind !== "temp") return fail("kind must be thread or temp");
 					if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") return fail("unknown thinking level");
-					return Response.json(await this.conversations.create(kind, { model: body.model, thinkingLevel: body.thinkingLevel as string | undefined }), { status: 201 });
+					const made = await this.conversations.create(kind, { model: body.model, thinkingLevel: body.thinkingLevel as string | undefined });
+					// A temporary chat's day-long deadline: swept even if nobody ever opens it.
+					if (kind === "temp") await this.alarmForDeadlines();
+					return Response.json(made, { status: 201 });
 				}
 				return fail("not found", 404);
 			}
 			const id = Number(rest.slice(1));
 			if (!Number.isSafeInteger(id) || id <= 0 || this.conversations.live(id) === undefined) return fail("unknown conversation", 404);
 			if (request.method === "PATCH") {
-				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown };
+				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown };
+				// "Keep it as a chat": a temporary chat becomes a thread (first, so a title given with it is the user's).
+				if (body.kind !== undefined) {
+					if (body.kind !== "thread") return fail("kind can only become thread");
+					if (this.conversations.isTemp(id)) await this.keepChat(id as unknown as ConversationId);
+				}
+				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
 				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
 				if (body.pinned !== undefined) this.conversations.pin(id, body.pinned === true);
-				return Response.json((await this.conversations.list({ limit: 200 })).conversations.find((c) => c.id === id) ?? { id });
+				const row = this.conversations.live(id);
+				return Response.json(row === undefined ? { id } : await this.conversations.summary(row));
 			}
 			if (request.method === "DELETE") {
-				await this.conversations.remove(id);
-				// Clients still showing it (another tab, another device) show the main chat instead.
-				this.clients.evict(id as unknown as ConversationId);
-				// Its parked approvals can't go on any more: their cards go.
-				this.clients.broadcastApprovals(this.pendingWithProposals());
+				// Clients still showing it (another tab, another device) show the main chat instead; its parked approvals' cards go.
+				await this.endChat(id);
 				return Response.json({ deleted: true });
 			}
 			return fail("not found", 404);
@@ -1737,11 +1776,12 @@ export class AgentDO extends DurableObject<Env> {
 	private async openConversation(target: OpenTarget): Promise<Opened> {
 		if (typeof target === "object") {
 			const made = await this.conversations.create(target.new, { model: target.model, thinkingLevel: target.thinkingLevel });
-			return { conversation: await this.conversationFor(made.id), kind: "thread", title: made.title };
+			if (target.new === "temp") await this.alarmForDeadlines();
+			return { conversation: await this.conversationFor(made.id), kind: target.new, title: made.title };
 		}
 		const conversation = await this.conversationFor(target);
 		const row = conversation.id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(conversation.id as unknown as number);
-		return { conversation, kind: row === undefined ? "main" : "thread", title: row?.title ?? "" };
+		return { conversation, kind: row?.kind ?? "main", title: row?.title ?? "" };
 	}
 
 	/**
@@ -1756,9 +1796,108 @@ export class AgentDO extends DurableObject<Env> {
 			throw new Error(`chat ${id} was deleted`);
 		}
 		await this.keepAlive();
-		if (conversationId === ROOT_CONVERSATION_ID || !this.conversations.isThread(conversationId)) return;
-		this.conversations.touch(conversationId as unknown as number);
-		await this.threads.watch(conversationId as unknown as number);
+		if (conversationId === ROOT_CONVERSATION_ID || this.conversations.live(id) === undefined) return;
+		this.conversations.touch(id);
+		await this.threads.watch(id);
+	}
+
+	/**
+	 * Delete a chat (DELETE /conversations/<id>), or end a temporary one (`end`, or its grace period or day without use
+	 * running out): hidden at once and queued for the purge. Clients showing it show the main chat (told it was deleted,
+	 * unless it was a temporary chat, which ending deletes), and its parked approvals' cards go.
+	 */
+	private async endChat(id: number): Promise<void> {
+		const temp = this.conversations.isTemp(id);
+		await this.conversations.remove(id);
+		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
+		this.clients.broadcastApprovals(this.pendingWithProposals());
+		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
+		await this.alarmForDeadlines();
+	}
+
+	/** Arm the alarm for the next deadline (a temporary chat's end, the purge's restart check, a job's time). */
+	private async alarmForDeadlines(): Promise<void> {
+		const due = this.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+	}
+
+	/**
+	 * "Keep it as a chat": a temporary chat becomes a thread. Its words so far are indexed, it is named as a new thread
+	 * is, its agent is no longer told it is temporary, and clients showing it are told it is a thread now.
+	 */
+	private async keepChat(conversationId: ConversationId): Promise<void> {
+		const id = conversationId as unknown as number;
+		if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be kept");
+		const conversation = await this.harness.conversation(conversationId, context);
+		if (conversation === undefined || !(await this.conversations.keep(id))) throw new Error("only a temporary chat can be kept");
+		// A thread's own list, without the notice (an edit like `{remove}` would apply to the main chat's default list).
+		const current = await conversation.agent(context);
+		await conversation.configure({ extensions: current.extensions.filter((extension) => extension.name !== this.tempNotice.name) }, context);
+		this.clients.refocus(conversationId);
+		// Not awaited: the title model's few words come later, as for a new thread.
+		void this.threads.nameKept(conversation);
+	}
+
+	/**
+	 * Temporary chats past their deadline (no client has shown one for the grace period, or nobody wrote in it for a
+	 * day) end. One a client shows is in use, whatever its deadline: it lasts a day more.
+	 */
+	private async sweepTemps(): Promise<void> {
+		const now = Date.now();
+		for (const { id } of this.conversations.liveTemps()) {
+			// Read again: ending the one before awaited, and meanwhile this one may have been kept, shown or ended.
+			const temp = this.conversations.live(id);
+			if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
+			if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
+			else await this.endChat(id).catch((error: unknown) => console.warn(`temporary chat ${id} not ended: ${String(error)}`));
+		}
+	}
+
+	/** When the purge next asks for a restart: none when nothing is queued, or its tries are spent. */
+	private purgeDue(): number | undefined {
+		const kv = this.ctx.storage.kv;
+		if ((kv.get<number[]>(PURGE_PENDING_KEY) ?? []).length === 0 || (kv.get<number>(PURGE_TRIES_KEY) ?? 0) >= MAX_PURGE_TRIES) return undefined;
+		const since = kv.get<number>(PURGE_SINCE_KEY) ?? Date.now();
+		if (!kv.get(PURGE_SINCE_KEY)) kv.put(PURGE_SINCE_KEY, since);
+		return Math.max(since + PURGE_AFTER_MS, (kv.get<number>(PURGE_CHECKED_KEY) ?? 0) + PURGE_RECHECK_MS);
+	}
+
+	/**
+	 * From the alarm: deleted chats wait for a restart to be purged, and deploys restart the object often. When the
+	 * oldest has waited half a day, no client is connected and nothing is in flight, restart for them: one restart for
+	 * however many are queued, never one per chat.
+	 */
+	private checkPurge(): void {
+		const due = this.purgeDue();
+		if (due === undefined || due > Date.now()) return;
+		this.ctx.storage.kv.put(PURGE_CHECKED_KEY, Date.now());
+		if (this.ctx.getWebSockets(CLIENT_TAG).length > 0 || workInFlight(this.ctx.storage)) return;
+		this.restartWhenIdle();
+	}
+
+	/**
+	 * Purge the deleted and ended chats queued (src/conversations/purge.ts), at startup before the harness opens, as
+	 * queued forgets are. Afterwards the providers' per-session caches here and on the runners are dropped.
+	 */
+	private applyPendingPurges(): void {
+		try {
+			const { purged } = applyPendingPurges(this.ctx.storage, {
+				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id)],
+				prefixesFor: (id) => [`approval-resume:${id}:`],
+				records: [{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId }],
+			});
+			if (purged.length === 0) return;
+			this.ctx.storage.kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+			cleanupSessionResources();
+		} catch (error) {
+			console.error(`purge: ${String(error)}`);
+		}
+	}
+
+	/** The sidebar's rows (the `summaries` frame): the main chat's, then the user's threads'. Never a temporary chat's. */
+	private async summaries(): Promise<ConversationSummary[]> {
+		const [main, threads] = await Promise.all([this.conversations.mainSummary(), this.conversations.list({ limit: 200 })]);
+		return [main, ...threads.conversations];
 	}
 
 	/**
@@ -1868,7 +2007,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.harness.waitForIdle(context);
 			await new Promise((resolve) => setTimeout(resolve, 100));
 			if (workInFlight(this.ctx.storage)) return attempt();
-			this.ctx.abort("applying a forget");
+			this.ctx.abort("applying queued forgets and purges");
 		};
 		void attempt();
 	}
@@ -1913,6 +2052,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		kv.delete("forget-pending");
 		kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+		// The sidebar's previews may quote what was forgotten: each is read again from the (now redacted) entries.
+		for (const [key] of kv.list({ prefix: LAST_PREFIX })) kv.delete(key);
 		cleanupSessionResources();
 		// Clients reconnect after the restart; they hear the outcome then.
 		const outcome = store.auditLog().slice(-pending.length);
@@ -3062,6 +3203,9 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async alarm(): Promise<void> {
 		this.harness.resume();
+		// Temporary chats left (docs/threads.md §7), then the purge of deleted ones, if it is time to restart for it.
+		await this.sweepTemps().catch((error) => console.error(`temporary chats: ${String(error)}`));
+		this.checkPurge();
 		// Old attachments go once a day (src/attachments.ts).
 		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("attachments-pruned") ?? 0) > 86_400_000) {
 			this.ctx.storage.kv.put("attachments-pruned", Date.now());
@@ -3107,7 +3251,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** When the next scheduled job, reminder or ticker poll is due. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
@@ -3177,6 +3321,22 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async notifyFrom(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
 		const main = conversationId === ROOT_CONVERSATION_ID;
+		// The sidebar's rows (the `summaries` frame): the last thing said, and whether a run is going. Never a temporary chat's.
+		if (main || !this.conversations.isTemp(conversationId)) {
+			let summarize = false;
+			for (const event of events) {
+				if (event.type === "run_start" || event.type === "run_end") summarize = true;
+				else if (event.type === "snapshot") {
+					// A thread's watcher opens after the message that starts its run: that message is in the snapshot.
+					const last = event.entries.toReversed().map(lastOf).find((found) => found !== undefined);
+					if (last !== undefined && this.conversations.setLast(conversationId as unknown as number, last)) summarize = true;
+				} else if (event.type === "message_end" || event.type === "entry_appended") {
+					const last = lastOf(event.entry);
+					if (last !== undefined && this.conversations.setLast(conversationId as unknown as number, last)) summarize = true;
+				}
+			}
+			if (summarize) this.clients.broadcastSummaries();
+		}
 		const url = this.conversationUrl(conversationId);
 		// The main chat's tags predate other conversations; theirs say which one, so one chat's push doesn't replace another's.
 		const tag = (name: string) => (main ? name : `c${conversationId}:${name}`);
@@ -3214,7 +3374,10 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A thread's run ended with this answer: pushed unless an app shows the thread already, or it was deleted. */
 	private async pushAnswer(conversationId: ConversationId, answer: string): Promise<void> {
-		if (this.conversations.live(conversationId as unknown as number) === undefined || this.clients.focused(conversationId)) return;
+		const row = this.conversations.live(conversationId as unknown as number);
+		if (row === undefined || this.clients.focused(conversationId)) return;
+		// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
+		if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
 		await this.push.notify({ title: "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
 	}
 

@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain JS module shared with the browser
+import { emptyState, focusHash, isFreshChat, leavesTemp, markUnread, parseRoute, previewText, reduce, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
+
+const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
+const user = (id: number) => ({ id, kind: "pi.user", model: [{ role: "user", content: "hi" }] });
+const last = (entryId: number, from: "user" | "assistant", text = "words") => ({ text, at: 1000 + entryId, from, entryId });
+const row = (id: number, l?: ReturnType<typeof last>) => ({ id, kind: id === 1 ? "main" : "thread", title: "", updatedAt: l?.at ?? 0, pinned: id === 1, busy: false, ...(l && { last: l }) });
+
+describe("the temporary chat in the URL", () => {
+	it("reads #temp as the temporary chat, and keeps its id out of the hash", () => {
+		expect(parseRoute("#temp", known)).toEqual({ kind: "temp" });
+		const state = emptyState();
+		reduce(state, { type: "opened", conversationId: 42, kind: "temp", title: "" });
+		expect(focusHash(state)).toBe("#temp");
+	});
+
+	it("names #temp while one is on its way, and the chat's own hash otherwise", () => {
+		const state = emptyState();
+		state.focusId = 0;
+		state.focus = { kind: "temp", title: "" };
+		expect(focusHash(state)).toBe("#temp");
+		reduce(state, { type: "opened", conversationId: 7, kind: "thread", title: "Trip" });
+		expect(focusHash(state)).toBe("#c/7");
+		reduce(state, { type: "opened", conversationId: 1, kind: "main", title: "" });
+		expect(focusHash(state)).toBe("");
+	});
+
+	it("comes back to it from a view: the view keeps the chat, and going back names #temp again", () => {
+		const state = emptyState();
+		reduce(state, { type: "opened", conversationId: 42, kind: "temp", title: "" });
+		expect(leavesTemp(parseRoute("#files", known))).toBe(false);
+		expect(leavesTemp(parseRoute("#settings", known))).toBe(false);
+		expect(leavesTemp(parseRoute("#temp", known))).toBe(false);
+		// Back to the chat: the hash it is given, and the route that hash reads as, are the temporary chat's.
+		expect(parseRoute(focusHash(state), known)).toEqual({ kind: "temp" });
+	});
+
+	it("leaves it for another chat", () => {
+		expect(leavesTemp(parseRoute("", known))).toBe(true);
+		expect(leavesTemp(parseRoute("#c/7", known))).toBe(true);
+	});
+
+	it("reconnects to it by id within the grace period (the socket's URL names it)", () => {
+		expect(urlFocus(42)).toBe(42);
+	});
+});
+
+describe("leaving a temporary chat", () => {
+	it("ends an empty one without asking", () => {
+		expect(tempLeave({ messages: false, threads: true, made: true })).toEqual({ ask: false });
+	});
+
+	it("asks with Keep it as a chat only where a kept chat would show, and once it is made", () => {
+		expect(tempLeave({ messages: true, threads: true, made: true })).toEqual({ ask: true, keep: true });
+		expect(tempLeave({ messages: true, threads: false, made: true })).toEqual({ ask: true, keep: false });
+		expect(tempLeave({ messages: true, threads: true, made: false })).toEqual({ ask: true, keep: false });
+	});
+
+	it("counts a message, a run, a queued message or one sent before it was made", () => {
+		const state = emptyState();
+		expect(tempHasMessages(state)).toBe(false);
+		expect(tempHasMessages(state, 1)).toBe(true);
+		expect(tempHasMessages({ ...state, entries: [user(3)] })).toBe(true);
+		expect(tempHasMessages({ ...state, busy: true })).toBe(true);
+		expect(tempHasMessages({ ...state, inbox: [{ id: 1, mode: "follow_up" }] })).toBe(true);
+		expect(tempHasMessages({ ...state, entries: [{ id: 2, kind: "pi.reset" }] })).toBe(false);
+	});
+
+	it("is never a new chat to stay in, so New chat leaves it", () => {
+		const state = emptyState();
+		reduce(state, { type: "opened", conversationId: 42, kind: "temp", title: "" });
+		expect(isFreshChat(state, { pendingChat: 0, loaded: 42, opening: false })).toBe(false);
+		state.focusId = 0;
+		expect(isFreshChat(state, { pendingChat: 0, loaded: undefined, opening: true })).toBe(false);
+	});
+});
+
+describe("the summaries frame", () => {
+	it("is kept across a snapshot, and its rows replace the last frame's", () => {
+		const state = emptyState();
+		reduce(state, { type: "summaries", list: [row(1, last(5, "user"))] });
+		reduce(state, { type: "snapshot", conversationId: 1, snapshot: { entries: [] }, runners: [], choices: [] });
+		expect(state.summaries).toHaveLength(1);
+		reduce(state, { type: "summaries", list: [row(1), row(7)] });
+		expect(state.summaries.map((r: { id: number }) => r.id)).toEqual([1, 7]);
+	});
+
+	it("previews the user's own words with You:", () => {
+		expect(previewText(last(1, "user", "Plan Lisbon"))).toBe("You: Plan Lisbon");
+		expect(previewText(last(2, "assistant", "Day one: Alfama"))).toBe("Day one: Alfama");
+		expect(previewText(undefined)).toBe("");
+	});
+});
+
+describe("unread", () => {
+	it("reads what the page opens with", () => {
+		const marks = markUnread({}, [row(1, last(9, "assistant")), row(7, last(4, "assistant"))], undefined);
+		expect(unreadOf(marks[1], row(1, last(9, "assistant")))).toBe(0);
+		expect(unreadOf(marks[7], row(7, last(4, "assistant")))).toBe(0);
+	});
+
+	it("counts each reply that comes to a conversation out of sight, once", () => {
+		let marks = markUnread({}, [row(1, last(9, "assistant"))], 7);
+		marks = markUnread(marks, [row(1, last(12, "assistant"))], 7);
+		marks = markUnread(marks, [row(1, last(12, "assistant"))], 7);
+		expect(unreadOf(marks[1], row(1, last(12, "assistant")))).toBe(1);
+		marks = markUnread(marks, [row(1, last(15, "assistant"))], 7);
+		expect(unreadOf(marks[1], row(1, last(15, "assistant")))).toBe(2);
+	});
+
+	it("clears when the conversation is in sight", () => {
+		let marks = markUnread({}, [row(1, last(9, "assistant"))], undefined);
+		marks = markUnread(marks, [row(1, last(12, "assistant"))], undefined);
+		marks = markUnread(marks, [row(1, last(12, "assistant"))], 1);
+		expect(marks[1]).toEqual({ seen: 12, n: 0 });
+		expect(unreadOf(marks[1], row(1, last(12, "assistant")))).toBe(0);
+	});
+
+	it("is not unread when the last word is the user's (sent here or on another device)", () => {
+		let marks = markUnread({}, [row(1, last(9, "assistant"))], undefined);
+		marks = markUnread(marks, [row(1, last(12, "assistant"))], undefined);
+		marks = markUnread(marks, [row(1, last(13, "user"))], undefined);
+		expect(unreadOf(marks[1], row(1, last(13, "user")))).toBe(0);
+		marks = markUnread(marks, [row(1, last(14, "assistant"))], undefined);
+		expect(unreadOf(marks[1], row(1, last(14, "assistant")))).toBe(1);
+	});
+
+	it("shows one for a reply newer than a mark kept from before a reload, which has no count", () => {
+		expect(unreadOf({ seen: 9, n: 0 }, row(1, last(12, "assistant")))).toBe(1);
+	});
+
+	it("drops conversations no longer listed (deleted) and starts a new one as read", () => {
+		let marks = markUnread({}, [row(1, last(9, "assistant")), row(7, last(4, "assistant"))], undefined);
+		marks = markUnread(marks, [row(1, last(9, "assistant")), row(8, last(20, "assistant"))], undefined);
+		expect(Object.keys(marks).sort()).toEqual(["1", "8"]);
+		expect(unreadOf(marks[8], row(8, last(20, "assistant")))).toBe(0);
+	});
+});

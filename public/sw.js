@@ -22,7 +22,8 @@ self.addEventListener("push", (event) => {
 	);
 });
 
-// A tap opens the chat the notification is about (`data.url`: "/" for the main chat, "/#c/<id>" for a thread). An open
+// A tap opens the chat the notification is about (`data.url`: "/" for the main chat, "/#c/<id>" for a thread, "/#temp"
+// for the temporary chat, which the app holds by id in memory only). An open
 // app window is focused and told which, so it switches in place (app.js handles the message and answers) instead of
 // reloading. One that doesn't answer soon (a tab from before that message existed, kept by skipWaiting/claim through a
 // deploy) is sent to the address; with no app window open (another page of this origin, say a shared file, is not

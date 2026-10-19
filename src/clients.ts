@@ -19,7 +19,11 @@ import { userReaction } from "./reactions.ts";
  *
  * A client changes its focus with `open` (a thread by id, the main chat, or a new thread), or picks it when it
  * connects (`/client?c=<id>`); either way it hears `opened`, then the snapshot. The user's chats, as the sidebar lists
- * them, go to every client as `conversations` whenever the list changes (docs/threads.md §4).
+ * them, go to every client as `conversations` whenever the list changes (docs/threads.md §4); the sidebar's live rows
+ * (the main chat's first, with the last thing said in each) as `summaries`.
+ *
+ * A temporary chat (`open {new: "temp"}`) is watched like a thread but listed nowhere. It ends on `end`, or once no
+ * socket has watched it for a grace period (`onUnwatched`), and `keep` makes it a thread (docs/threads.md §7).
  */
 
 export type ClientToServer =
@@ -32,14 +36,24 @@ export type ClientToServer =
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number }
-	/** Watch another conversation: a thread by id, the main chat, or a new thread (on `model`, else the main chat's). */
-	| { readonly type: "open"; readonly conversation: OpenTarget; readonly requestId?: string };
+	/**
+	 * Watch another conversation: a thread or temporary chat by id, the main chat, or a new thread or temporary chat (on
+	 * `model`, else the main chat's).
+	 */
+	| { readonly type: "open"; readonly conversation: OpenTarget; readonly requestId?: string }
+	/** End a temporary chat now ("End and delete"): it is deleted, and sockets showing it show the main chat. */
+	| { readonly type: "end"; readonly conversationId?: number; readonly requestId?: string }
+	/** "Keep it as a chat": a temporary chat becomes a thread (listed, searchable, titled). */
+	| { readonly type: "keep"; readonly conversationId?: number; readonly requestId?: string };
 
 /** What `open` asks for. */
-export type OpenTarget = number | "main" | { readonly new: "thread"; readonly model?: ModelRef; readonly thinkingLevel?: string };
+export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
+
+/** What kind of conversation a socket watches. */
+export type FocusKind = "main" | "thread" | "temp";
 
 /** The conversation a socket now watches, as `open` found it. */
-export type Opened = { readonly conversation: Conversation; readonly kind: "main" | "thread"; readonly title: string };
+export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string };
 
 /**
  * Where the threads made for new-thread `open`s are kept by requestId, for how long (a client asks again only on
@@ -92,9 +106,15 @@ export type ServerToClient =
 	/** The live ticker cards (src/ticker/), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
 	| { readonly type: "tickers"; readonly tickers: readonly unknown[]; readonly now: number }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
-	| { readonly type: "opened"; readonly conversationId: number; readonly kind: "main" | "thread"; readonly title: string; readonly requestId?: string }
+	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly requestId?: string }
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
-	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] };
+	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] }
+	/**
+	 * The sidebar's rows, live: the main chat's first, then the user's threads, each with the last thing said and whether
+	 * it is working. On attach, and when a message or answer lands, a run starts or ends, or the list changes. Never a
+	 * temporary chat's.
+	 */
+	| { readonly type: "summaries"; readonly list: readonly ConversationSummary[] };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -182,9 +202,69 @@ export class ClientHub {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
 	}
 
-	/** Whether an open client socket watches this conversation (so its answer is on someone's screen already). */
-	focused(id: ConversationId): boolean {
-		return this.ctx.getWebSockets(CLIENT_TAG).some((socket) => focusOf(socket) === id);
+	/**
+	 * Whether an open client socket watches this conversation (so its answer is on someone's screen already); `except`
+	 * one (a socket closing, or moving elsewhere).
+	 */
+	focused(id: ConversationId, except?: WebSocket): boolean {
+		return this.ctx.getWebSockets(CLIENT_TAG).some((socket) => socket !== except && focusOf(socket) === id);
+	}
+
+	/** Set by the AgentDO: no socket watches this conversation any more (a temporary chat's grace period starts). */
+	onUnwatched: (id: ConversationId) => void = () => {};
+
+	/** Set by the AgentDO: a socket watches this conversation now (a temporary chat is shown again). */
+	onWatched: (id: ConversationId) => void = () => {};
+
+	/** Set by the AgentDO: end a temporary chat (`end`); throws for anything else. */
+	end: (id: ConversationId) => Promise<void> = async () => {
+		throw new Error("only a temporary chat can be ended");
+	};
+
+	/** Set by the AgentDO: keep a temporary chat as a thread (`keep`); throws for anything else. */
+	keep: (id: ConversationId) => Promise<void> = async () => {
+		throw new Error("only a temporary chat can be kept");
+	};
+
+	/** Set by the AgentDO: the sidebar's rows, the main chat's first (the `summaries` frame). */
+	summaries: () => Promise<readonly ConversationSummary[]> = async () => [];
+
+	/**
+	 * Tell every client the sidebar's rows changed. Coalesced: several changes in one turn send one frame. One build at a
+	 * time, so an older list never lands after a newer one: a change while one is built builds again after it. A socket
+	 * already sent the same list is not sent it again.
+	 */
+	broadcastSummaries(): void {
+		this.summariesDirty = true;
+		if (this.summarizing) return;
+		this.summarizing = true;
+		queueMicrotask(() => void this.buildSummaries());
+	}
+	private summarizing = false;
+	private summariesDirty = false;
+	/** The list each socket was sent last, as JSON (lost on hibernation, which costs one resend). */
+	private readonly summariesSent = new WeakMap<WebSocket, string>();
+
+	private async buildSummaries(): Promise<void> {
+		try {
+			while (this.summariesDirty) {
+				this.summariesDirty = false;
+				if (this.ctx.getWebSockets(CLIENT_TAG).length === 0) continue;
+				try {
+					const list = await this.summaries();
+					const json = JSON.stringify(list);
+					for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+						if (this.summariesSent.get(socket) === json) continue;
+						this.summariesSent.set(socket, json);
+						send(socket, { type: "summaries", list });
+					}
+				} catch (error: unknown) {
+					console.warn(`summaries not sent: ${String(error)}`);
+				}
+			}
+		} finally {
+			this.summarizing = false;
+		}
 	}
 
 	broadcastApprovals(pending: readonly unknown[]): void {
@@ -308,6 +388,14 @@ export class ClientHub {
 				await (await conversation()).configure({ model: message.model, thinkingLevel: message.thinkingLevel as never }, context);
 				return send(socket, { type: "ack", conversationId });
 			}
+			if (message.type === "end") {
+				await this.end(target);
+				return send(socket, { type: "ack", conversationId, requestId });
+			}
+			if (message.type === "keep") {
+				await this.keep(target);
+				return send(socket, { type: "ack", conversationId, requestId });
+			}
 			send(socket, { type: "error", message: `unknown message type` });
 		} catch (error) {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
@@ -333,6 +421,8 @@ export class ClientHub {
 	onSubmitted: (conversationId: ConversationId) => Promise<void> = async () => {};
 
 	closed(socket: WebSocket): void {
+		const focus = focusOf(socket);
+		if (!this.focused(focus, socket)) this.onUnwatched(focus);
 		this.unwatch(socket);
 		this.owesGlobals.delete(socket);
 		this.opening.delete(socket);
@@ -342,16 +432,29 @@ export class ClientHub {
 	/**
 	 * Sockets watching a thread just deleted show the main chat instead, told so as when their chat is found gone on
 	 * attaching (an `opened` with no requestId). One whose `open` of it is still attaching (it found the thread just
-	 * before) is moved too: that attach goes stale, and the `opened` answers the `open` with the main chat.
+	 * before) is moved too: that attach goes stale, and the `opened` answers the `open` with the main chat. `why`: the
+	 * error they are sent first; none for a temporary chat ended as asked (the `opened` says enough).
 	 */
-	evict(id: ConversationId): void {
+	evict(id: ConversationId, why: string | null = "that chat was deleted; showing the main chat"): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
 			if (focusOf(socket) !== id) continue;
 			const requestId = this.streams.has(socket) ? undefined : this.attaching.get(socket)?.requestId;
-			send(socket, { type: "error", message: "that chat was deleted; showing the main chat" });
+			if (why !== null) send(socket, { type: "error", message: why });
 			this.unwatch(socket);
 			socket.serializeAttachment(null);
 			void this.attach(socket, { announce: true, requestId, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));
+		}
+	}
+
+	/**
+	 * Sockets watching this conversation are told again what it is (an `opened` with no requestId, then a snapshot): a
+	 * temporary chat kept as a thread.
+	 */
+	refocus(id: ConversationId): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (focusOf(socket) !== id || !this.streams.has(socket)) continue;
+			this.unwatch(socket);
+			void this.attach(socket, { announce: true, globals: false }).catch((error: unknown) => console.warn(`attach after keep failed: ${String(error)}`));
 		}
 	}
 
@@ -404,7 +507,10 @@ export class ClientHub {
 	private async switchTo(socket: WebSocket, target: OpenTarget, requestId: string | undefined): Promise<void> {
 		let opened: Opened;
 		try {
-			const valid = target === "main" || (typeof target === "number" && Number.isSafeInteger(target) && target > 0) || (typeof target === "object" && target !== null && target.new === "thread");
+			const valid =
+				target === "main" ||
+				(typeof target === "number" && Number.isSafeInteger(target) && target > 0) ||
+				(typeof target === "object" && target !== null && (target.new === "thread" || target.new === "temp"));
 			if (!valid) throw new Error("unknown conversation");
 			opened = await this.openOnce(target, requestId);
 		} catch (error) {
@@ -414,8 +520,10 @@ export class ClientHub {
 		this.unwatch(socket);
 		// An attach still under way (the one on connecting) must not move the focus back after this.
 		this.attaching.set(socket, { generation: ++this.attaches });
+		const before = focusOf(socket);
 		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
 		socket.serializeAttachment(main ? null : ({ focus: opened.conversation.id } satisfies ClientAttachment));
+		if (before !== opened.conversation.id && !this.focused(before)) this.onUnwatched(before);
 		await this.attach(socket, { announce: true, requestId, globals: false });
 	}
 
@@ -452,6 +560,7 @@ export class ClientHub {
 				return;
 			}
 			this.streams.set(socket, stream);
+			this.onWatched(conversation.id);
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
 			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices() });
@@ -463,6 +572,9 @@ export class ClientHub {
 				void this.conversations()
 					.then((list) => send(socket, { type: "conversations", list }))
 					.catch((error: unknown) => console.warn(`conversations not sent: ${String(error)}`));
+				// Through the one queue of builds, so it can't land after a newer list (the others skip an unchanged one).
+				this.summariesSent.delete(socket);
+				this.broadcastSummaries();
 			}
 			stream.start(async (events) => {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.

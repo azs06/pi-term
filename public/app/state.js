@@ -20,9 +20,12 @@
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   focusId: number,
- *   focus: { kind: "main" | "thread", title: string },
- *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean }[],
+ *   focus: { kind: "main" | "thread" | "temp", title: string },
+ *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
+ *   summaries: Summary[],
  * }} State
+ * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
+ * @typedef {{ id: number, kind: "main" | "thread", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -30,7 +33,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -145,6 +148,7 @@ export function reduce(state, message) {
 		next.focusId = state.focusId ?? MAIN_CONVERSATION;
 		next.focus = state.focus ?? next.focus;
 		next.conversations = state.conversations ?? [];
+		next.summaries = state.summaries ?? [];
 		Object.assign(state, next);
 		dropArrived(state);
 		return state;
@@ -162,6 +166,12 @@ export function reduce(state, message) {
 		state.conversations = message.list ?? [];
 		const shown = state.conversations.find((c) => c.id === state.focusId);
 		if (shown) state.focus = { kind: "thread", title: shown.title };
+		return state;
+	}
+	// Every conversation's row in the sidebar, Main's first, with the last thing said (docs/threads.md §4.2): kept live
+	// while another is shown, since the socket streams only the one on screen.
+	if (message.type === "summaries") {
+		state.summaries = message.list ?? [];
 		return state;
 	}
 	if (message.type === "runners") {
@@ -555,15 +565,17 @@ export function tokens(n) {
 
 /**
  * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
- * (`#c/<id>`), one of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the
- * first two say which chat to watch: a view or page keeps the chat as it was.
+ * (`#c/<id>`), the temporary chat (`#temp`: its id is held in memory only), one of the views in the chat's place
+ * (`#files`), or a page over it (`#settings`, `#diff?…`). Only the first three say which chat to watch: a view or page
+ * keeps the chat as it was.
  * @param {string} hash `location.hash`, with or without its `#`
  * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
- * @returns {{ kind: "main" } | { kind: "thread", id: number } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ * @returns {{ kind: "main" } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
  */
 export function parseRoute(hash, known = {}) {
 	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
 	if (name === "" || name === "agent" || name === "main") return { kind: "main" };
+	if (name === "temp") return { kind: "temp" };
 	const thread = /^c\/(\d{1,15})$/.exec(name);
 	if (thread) {
 		const id = Number(thread[1]);
@@ -579,6 +591,15 @@ export function parseRoute(hash, known = {}) {
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
 export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
+}
+
+/**
+ * The hash for the chat on screen: `#temp` for a temporary chat, made or on its way (never its id, so a reload doesn't
+ * find it again and coming back from a view returns to it), else chatHash.
+ * @param {State} state
+ */
+export function focusHash(state) {
+	return state.focus?.kind === "temp" ? "#temp" : chatHash(state.focusId);
 }
 
 /**
@@ -640,6 +661,8 @@ export function acceptOpened(message, asked) {
  * @param {{ pendingChat: number, loaded: number | undefined, opening: boolean }} at
  */
 export function isFreshChat(state, at) {
+	// A temporary chat, made or on its way, is never a new chat to stay in: New chat leaves it.
+	if (state.focus?.kind === "temp") return false;
 	if (state.focusId === at.pendingChat) return true;
 	if (state.focusId === MAIN_CONVERSATION || at.opening || at.loaded !== state.focusId) return false;
 	return state.entries.length === 0 && !state.busy && state.focus.title === "";
@@ -842,4 +865,88 @@ export function unreadCount(entries, seen) {
 		if (message?.stopReason !== "error" && (message?.content ?? []).some((b) => b.type === "text" && b.text?.trim())) count += 1;
 	}
 	return count;
+}
+
+/* ---------- Temporary chats (docs/threads.md §7, §17) ---------- */
+
+/**
+ * Whether the temporary chat on screen has had anything said in it: a message or reply, a run, a queued message, or one
+ * sent before the chat was made (`held`). One with nothing in it ends without asking.
+ * @param {State} state
+ * @param {number} [held] messages waiting for the chat to be made
+ */
+export function tempHasMessages(state, held = 0) {
+	if (held > 0 || state.busy || state.inbox.length > 0) return true;
+	return state.entries.some((e) => e.kind === "pi.user" || e.kind === "pi.assistant");
+}
+
+/**
+ * What leaving the temporary chat does: an empty one just ends; one with messages asks "End this temporary chat?". Keep
+ * it as a chat is offered only where a kept chat would show (Settings → Experimental → Multiple chats per agent) and
+ * once the server made it (one still on its way has no id to keep).
+ * @param {{ messages: boolean, threads: boolean, made: boolean }} at
+ * @returns {{ ask: false } | { ask: true, keep: boolean }}
+ */
+export function tempLeave(at) {
+	if (!at.messages) return { ask: false };
+	return { ask: true, keep: at.threads && at.made };
+}
+
+/**
+ * Whether going to `route` leaves the temporary chat: another chat does (Main, a thread); a view or page in the chat's
+ * place (Files, Artifacts, Settings) doesn't, and coming back returns to it.
+ * @param {ReturnType<typeof parseRoute>} route
+ */
+export function leavesTemp(route) {
+	return route.kind === "main" || route.kind === "thread";
+}
+
+/* ---------- Unread, from the summaries frame ---------- */
+
+/**
+ * @typedef {{ seen: number, n: number, counted?: number }} Mark
+ * `seen`: the newest entry id the user had on screen; `n`: replies counted since; `counted`: the last reply counted.
+ */
+
+/**
+ * The replies not yet seen in each conversation, from the newest `summaries` frame (docs/threads.md §4.2). A row is
+ * unread when its last message is the agent's and newer than the one the user saw; each such reply that comes adds
+ * one. The conversation in sight (`inSight`: on screen, the tab visible) is read up to its last message, and so is one
+ * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
+ * device) reads it too. Conversations no longer listed are dropped.
+ * @param {Record<string, Mark>} marks
+ * @param {Summary[]} list
+ * @param {number | undefined} inSight
+ * @returns {Record<string, Mark>}
+ */
+export function markUnread(marks, list, inSight) {
+	/** @type {Record<string, Mark>} */
+	const next = {};
+	for (const row of list) {
+		const mark = marks[row.id];
+		const last = row.last;
+		const newest = last?.entryId ?? 0;
+		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
+		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
+		else if (last.from === "user") next[row.id] = { seen: newest, n: 0 };
+		else next[row.id] = mark.counted === newest ? mark : { seen: mark.seen, n: mark.n + 1, counted: newest };
+	}
+	return next;
+}
+
+/**
+ * How many unread replies a row shows: the count kept, at least one while its last message is an unseen reply (a mark
+ * kept from before a reload has no count).
+ * @param {Mark | undefined} mark
+ * @param {Summary} row
+ */
+export function unreadOf(mark, row) {
+	if (!mark || row.last?.from !== "assistant" || row.last.entryId <= mark.seen) return 0;
+	return Math.max(1, mark.n);
+}
+
+/** A row's preview line: the last thing said, "You: " before the user's own. */
+export function previewText(last) {
+	if (!last?.text) return "";
+	return last.from === "user" ? `You: ${last.text}` : last.text;
 }

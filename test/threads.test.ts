@@ -56,7 +56,7 @@ describe("the conversation index", () => {
 		expect(first.body).toMatchObject({ kind: "thread", title: "", model: { provider: "faux", modelId: "chat" }, pinned: false, busy: false });
 		const second = await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" });
 		expect(second.body).toMatchObject({ model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" });
-		expect((await call(stub, "/conversations", "POST", { kind: "temp" })).status).toBe(400);
+		expect((await call(stub, "/conversations", "POST", { kind: "nope" })).status).toBe(400);
 		expect((await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "nope", modelId: "x" } })).body.error).toContain("not available");
 
 		// Newest first; a pinned one above them.

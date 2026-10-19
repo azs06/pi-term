@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -237,8 +237,8 @@ function showTab(name) {
 	}
 	document.body.dataset.tab = name;
 	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views. On the
-	// chat, the thread shown (#c/<id>) stays in it.
-	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search + chatHash(state.focusId) : `#${name}`);
+	// chat, the thread shown (#c/<id>) stays in it, or #temp for the temporary chat.
+	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search + focusHash(state) : `#${name}`);
 	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
 	// as they were.
 	if (name === "files") void loadTree();
@@ -538,12 +538,15 @@ function connect() {
 			if (heldForChat.has(message.requestId)) releaseHeld(message);
 			// The server shows another chat than the one asked for (a new chat not made, a deleted one): its draft, not
 			// this one's. A new chat made keeps what is being typed.
-			const made = state.focusId === PENDING_CHAT && message.kind === "thread";
+			const made = state.focusId === PENDING_CHAT && (message.kind === "thread" || message.kind === "temp");
 			// A thread gone (deleted elsewhere, or found gone) takes nothing with it: what was typed there comes along.
 			const gone = state.focusId > MAIN_CONVERSATION;
 			if (accepted && message.conversationId !== state.focusId && !made) (gone ? carryDraft : swapDraft)(message.conversationId ?? MAIN_CONVERSATION);
 			// A new chat left before this came: its draft is the thread's now.
 			if (!accepted) adoptPendingDraft(drafts, message, PENDING_CHAT);
+			// A temporary chat made for an `open` since overtaken (it was left before it came): ended now, not after the
+			// server's grace period.
+			if (!accepted && message.kind === "temp" && message.conversationId !== temp?.id) socket.send(JSON.stringify({ type: "end", conversationId: message.conversationId }));
 			if (!accepted) return;
 		}
 		if (message.type === "snapshot" && inFocus(state, message)) loadedFocus = state.focusId;
@@ -1434,13 +1437,17 @@ function renderTranscript() {
 		}
 	}
 	els.empty.hidden = items.length > 0 || state.busy;
-	const thread = state.focusId !== MAIN_CONVERSATION;
-	if (els.empty.dataset.kind !== String(thread)) {
-		els.empty.dataset.kind = String(thread);
-		$("empty-title").textContent = thread ? "What can I help with?" : "Nothing here yet.";
-		$("empty-text").textContent = thread
-			? "A new chat starts fresh: it has your instructions and skills, not the main chat's memory."
-			: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.";
+	const kind = state.focusId === MAIN_CONVERSATION ? "main" : state.focus.kind === "temp" ? "temp" : "thread";
+	if (els.empty.dataset.kind !== kind) {
+		els.empty.dataset.kind = kind;
+		$("empty-title").textContent = { main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?" }[kind];
+		// What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
+		// in storage until the next sweep, about a day at most.
+		$("empty-text").textContent = {
+			main: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.",
+			thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
+			temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within a day.",
+		}[kind];
 	}
 }
 
@@ -1521,7 +1528,10 @@ function renderComposer() {
 	els.note.hidden = busy;
 	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
-	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
+	const temporary = state.focus.kind === "temp";
+	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
+	// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
+	els.composer.classList.toggle("composer-temp", temporary);
 	renderSend();
 }
 
@@ -3953,8 +3963,10 @@ function swapDraft(id) {
 	// (adoptPendingDraft), not into the next new chat.
 	if (state.focusId === PENDING_CHAT) composerDraft.request = lastOpen;
 	else delete composerDraft.request;
-	// One still uploading or shrinking a file is kept: the file lands in it (addFiles).
-	if (!empty || composerDraft.busy) drafts.set(state.focusId, composerDraft);
+	// One still uploading or shrinking a file is kept: the file lands in it (addFiles). A temporary chat just ended takes
+	// its draft with it.
+	const ended = state.focus.kind === "temp" && temp === undefined;
+	if ((!empty || composerDraft.busy) && !ended) drafts.set(state.focusId, composerDraft);
 	composerDraft = drafts.get(id) ?? { text: "", photos: [], attachments: [] };
 	// The map holds drafts not shown: a new chat's becomes the thread's it turns into, not the next new chat's too.
 	drafts.delete(id);
@@ -3988,7 +4000,7 @@ function carryDraft(id) {
 /** Send what waited for a new chat to the thread made for it; one that wasn't made gets its messages back. */
 function releaseHeld(message) {
 	const held = heldForChat.get(message.requestId) ?? [];
-	if (message.kind !== "thread") return returnHeld(message.requestId);
+	if (message.kind !== "thread" && message.kind !== "temp") return returnHeld(message.requestId);
 	heldForChat.delete(message.requestId);
 	for (const m of held) send({ ...m, conversationId: message.conversationId });
 }
@@ -4044,17 +4056,24 @@ const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
 const chatName = (chat) => chat?.title || "New chat";
 
 /**
- * Watch another chat: the main chat, a thread by id, or a new thread (`{new: "thread", model}`). The chat shown is
- * forgotten first (transcript, live reply, reactions not yet recorded, the scroll), so nothing of it lingers while the
- * next one's snapshot comes; frames still in flight for it are dropped by their conversationId (state.js `inFocus`).
+ * Watch another chat: the main chat, a thread by id, or a new thread or temporary chat (`{new: "thread" | "temp",
+ * model}`). The chat shown is forgotten first (transcript, live reply, reactions not yet recorded, the scroll), so
+ * nothing of it lingers while the next one's snapshot comes; frames still in flight for it are dropped by their
+ * conversationId (state.js `inFocus`). Leaving a temporary chat ends it, asked first when it has messages (leaveTemp).
  */
 function openChat(target) {
 	const id = typeof target === "number" ? target : PENDING_CHAT;
 	if (id !== PENDING_CHAT && id === state.focusId) return;
+	if (temp !== undefined && id !== temp.id) return leaveTemp(() => openChat(target));
+	const temporary = typeof target === "object" && target.new === "temp";
+	// A temporary chat starts with an empty composer, not New chat's kept draft.
+	const newChatDraft = temporary ? drafts.get(PENDING_CHAT) : undefined;
+	if (newChatDraft) drafts.delete(PENDING_CHAT);
 	swapDraft(id);
+	if (newChatDraft) drafts.set(PENDING_CHAT, newChatDraft);
 	state.focusId = id;
 	const known = state.conversations.find((c) => c.id === id);
-	state.focus = id === MAIN_CONVERSATION ? { kind: "main", title: "" } : { kind: "thread", title: known?.title ?? "" };
+	state.focus = id === MAIN_CONVERSATION ? { kind: "main", title: "" } : temporary ? { kind: "temp", title: "" } : { kind: "thread", title: known?.title ?? "" };
 	resetConversation(state);
 	loadedFocus = undefined;
 	rendered.clear();
@@ -4070,6 +4089,8 @@ function openChat(target) {
 
 /** Go to a chat through the URL (pushed, so Back returns): route() opens it. */
 function goToChat(id) {
+	// Leaving the temporary chat ends it (asked first), before the URL moves.
+	if (temp !== undefined && id !== temp.id) return leaveTemp(() => goToChat(id));
 	const how = chatNavigation(id, location.hash);
 	if (how === "assign") location.hash = chatHash(id);
 	else {
@@ -4082,16 +4103,22 @@ function goToChat(id) {
 function opened(message) {
 	if (message.requestId === undefined || message.requestId === pendingOpen?.requestId) pendingOpen = undefined;
 	const id = message.conversationId;
-	const hash = chatHash(id);
+	trackTemp(message);
+	const hash = focusHash(state);
 	const named = parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) });
-	const onChat = named.kind === "main" || named.kind === "thread";
+	const onChat = named.kind === "main" || named.kind === "thread" || named.kind === "temp";
+	// The temporary chat is #temp, never its id; it gets no entry in the history of its own.
+	if (message.kind === "temp") {
+		if (onChat && named.kind !== "temp") history.replaceState(null, "", location.pathname + location.search + hash);
+		return;
+	}
 	if (message.requestId !== undefined && message.requestId === newChatRequest) {
 		newChatRequest = undefined;
 		// A new chat gets its own entry in the history; on another view the URL keeps naming that view.
 		// One that wasn't made (the main chat is shown instead) gets none: the URL follows below, replaced.
 		if (onChat && message.kind === "thread") return history.pushState(null, "", location.pathname + location.search + hash);
 	}
-	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.id) !== id) {
+	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.kind === "thread" ? named.id : undefined) !== id) {
 		// The server showed another chat than the URL names (that one was deleted): the URL follows, replaced.
 		history.replaceState(null, "", location.pathname + location.search + hash);
 	}
@@ -4100,18 +4127,150 @@ function opened(message) {
 chatsUi.newChat.addEventListener("click", () => {
 	if (!threadsOn) return;
 	closeDrawer();
+	// From a temporary chat: ended first (asked when it has messages), then the new chat.
+	newChat();
+});
+
+function newChat() {
+	if (temp !== undefined) return leaveTemp(newChat);
 	if (document.body.dataset.tab !== "agent") showTab("agent");
 	// A chat with nothing in it yet is already a new chat; one on its way is too.
 	const fresh = isFreshChat(state, { pendingChat: PENDING_CHAT, loaded: loadedFocus, opening: pendingOpen !== undefined });
 	if (!fresh) {
-		// The model in the picker answers it (docs/threads.md §16.4); none chosen yet, the server takes the main chat's.
-		const [provider, ...rest] = els.model.value.split("/");
-		const model = provider && rest.length ? { provider, modelId: rest.join("/") } : undefined;
+		const model = pickerModel();
 		openChat({ new: "thread", ...(model && { model }) });
 		newChatRequest = lastOpen;
 	}
 	els.input.focus();
+}
+
+/** The model in the picker, which answers a new chat (docs/threads.md §16.4); none chosen yet, the server takes the main chat's. */
+function pickerModel() {
+	const [provider, ...rest] = els.model.value.split("/");
+	return provider && rest.length ? { provider, modelId: rest.join("/") } : undefined;
+}
+
+/*
+ * ---------- Temporary chats (docs/threads.md §7, §17) ----------
+ * The bar's Temporary toggle opens one with the agent on screen (Main, until dedicated agents come): a dashed pill and
+ * composer, listed nowhere, kept out of memory. Its id is held here only, never in the URL (#temp) or storage, so a
+ * reload or a closed tab leaves it and the server ends it after a grace period (a dropped connection that comes back
+ * within it reconnects to it). Going to another chat ends it, asked first when it has messages; a view in the chat's
+ * place (Files, Artifacts, Settings) doesn't, and coming back returns to it.
+ */
+const tempUi = { toggle: $("temp-toggle"), banner: $("temp-banner"), dialog: $("temp-end"), keep: $("temp-end-keep"), unlisted: $("temp-unlisted") };
+/** The temporary chat: its `open`'s requestId, its id once made, and the chat it was started from (the toggle goes back there). */
+let temp;
+
+function startTemp() {
+	closeDrawer();
+	if (document.body.dataset.tab !== "agent") showTab("agent");
+	const from = state.focus.kind === "thread" && state.focusId !== PENDING_CHAT ? state.focusId : MAIN_CONVERSATION;
+	const model = pickerModel();
+	openChat({ new: "temp", ...(model && { model }) });
+	temp = { request: lastOpen, from };
+	// Replaced, not pushed: Back from it goes where Back went before, through leaving it.
+	history.replaceState(null, "", location.pathname + location.search + "#temp");
+	render();
+	els.input.focus();
+}
+
+tempUi.toggle.addEventListener("click", () => {
+	if (temp === undefined) return startTemp();
+	const back = temp.from;
+	leaveTemp(() => goToChat(back));
 });
+
+/**
+ * Leave the temporary chat, then `proceed` (to the chat asked for): an empty one ends at once; one with messages asks
+ * first, with Keep it as a chat where a kept chat would show (state.js tempLeave). Cancel stays, the URL back on it.
+ */
+function leaveTemp(proceed) {
+	const leaving = temp;
+	const choice = tempLeave({ messages: tempHasMessages(state, heldForChat.get(leaving.request)?.length ?? 0), threads: threadsOn, made: leaving.id !== undefined });
+	if (!choice.ask) {
+		endTemp();
+		return proceed();
+	}
+	if (tempUi.dialog.open) return;
+	tempUi.keep.hidden = !choice.keep;
+	tempUi.dialog.returnValue = "";
+	tempUi.dialog.onclose = () => {
+		const answer = tempUi.dialog.returnValue;
+		if (answer !== "end" && answer !== "keep") return stayInTemp();
+		// Ended meanwhile (on another device, say): nothing left to end or keep, only to go.
+		if (temp === leaving) (answer === "keep" ? keepTemp : endTemp)();
+		proceed();
+	};
+	tempUi.dialog.showModal();
+}
+
+/** Cancel: the URL names the temporary chat again (Back, or a link, may have moved it), or the view on screen. */
+function stayInTemp() {
+	if (temp === undefined) return;
+	const tab = document.body.dataset.tab;
+	const hash = tab && tab !== "agent" ? `#${tab}` : "#temp";
+	if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
+}
+
+/** End and delete: the server purges it (docs/threads.md §7). Its draft and anything waiting to be sent to it go too. */
+function endTemp() {
+	const ended = temp;
+	temp = undefined;
+	backToTempOrigin(chatHash(ended.from));
+	if (ended.id === undefined) return heldForChat.delete(ended.request);
+	drafts.delete(ended.id);
+	// Messages sent offline would otherwise be replayed into it on reconnect, within its grace period.
+	for (const [requestId, message] of outbox) if (message.conversationId === ended.id) outbox.delete(requestId);
+	// Straight to the socket, not the outbox: offline, the server ends it after its grace period anyway, and a replay of
+	// one already ended would only be refused.
+	if (connected) socket.send(JSON.stringify({ type: "end", conversationId: ended.id }));
+}
+
+/** Keep it as a chat: a thread from now on, in the list under Main; its draft stays with it, as a thread's. */
+function keepTemp() {
+	const kept = temp;
+	temp = undefined;
+	backToTempOrigin(chatHash(kept.id));
+	state.focus = { kind: "thread", title: "" };
+	send({ type: "keep", conversationId: kept.id, requestId: crypto.randomUUID() });
+	toast("info", "Kept in your chats.");
+}
+
+/**
+ * The history entry the temporary chat took over (#temp replaced the chat it was started from) names a chat again once
+ * it is over: the one it came from, or the kept chat. Otherwise going on from it pushes past a stale #temp, and Back
+ * lands there and does nothing. Only while the URL still says #temp (Back or a link has already moved it otherwise).
+ */
+function backToTempOrigin(hash) {
+	if (location.hash === "#temp") history.replaceState(null, "", location.pathname + location.search + hash);
+}
+
+/**
+ * Follow the temporary chat through an `opened` the page took: the one made for it (its id, held here), or another chat
+ * shown instead, so it is over: not made, kept on another device, or ended there or by the server (idle a day, or a
+ * connection lost past its grace period).
+ */
+function trackTemp(message) {
+	if (message.kind === "temp") {
+		temp = { from: MAIN_CONVERSATION, ...temp, id: message.conversationId };
+		return;
+	}
+	if (temp === undefined) return;
+	const was = temp;
+	temp = undefined;
+	if (message.requestId === undefined && was.id !== undefined) toast("info", message.kind === "thread" && message.conversationId === was.id ? "The temporary chat was kept as a chat." : "The temporary chat ended.");
+}
+
+/** The toggle pressed, the dashed pill over the chat, while a temporary chat is on screen. */
+function renderTemp() {
+	const on = state.focus.kind === "temp";
+	tempUi.toggle.setAttribute("aria-pressed", String(on));
+	tempUi.toggle.title = on ? "End the temporary chat" : "Temporary chat: not saved, not remembered";
+	tempUi.banner.hidden = !on;
+	// With the threads listed, say why it isn't among them.
+	tempUi.unlisted.hidden = !on || !threadsOn;
+}
 
 /*
  * ---------- Agents (docs/threads.md §17): Main's row in the sidebar, and the agent in the bar ----------
@@ -4133,21 +4292,19 @@ const AGENTS_OPEN_KEY = "pi-term.agents";
 /** Whether this device shows the thread UI (Settings → Experimental → Multiple chats per agent). */
 let threadsOn = threadsFlag(safeStorage());
 /**
- * The main chat's last message, kept while a thread is shown (the socket streams only the chat on screen), and on this
- * device for a page that opens on a thread.
+ * Each conversation's unread mark (state.js markUnread: the newest entry seen and the replies counted since), from the
+ * `summaries` frame. Kept on this device, so what came while the app was closed still shows after a reload.
  */
-const MAIN_LAST_KEY = "pi-term.main-last";
-let mainLast = (() => {
+const SEEN_KEY = "pi-term.seen";
+let marks = (() => {
 	try {
-		const kept = JSON.parse(localStorage.getItem(MAIN_LAST_KEY) ?? "null");
-		return typeof kept?.text === "string" ? kept : undefined;
+		const kept = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null");
+		return kept && typeof kept === "object" ? kept : {};
 	} catch {
-		return undefined;
+		return {};
 	}
 })();
-/** The newest main-chat entry the user had on screen, and the replies since then (counted while it is out of sight). */
-let mainSeen;
-let mainUnread = 0;
+let marksSaved = JSON.stringify(marks);
 /** How many threads the list shows before "Show all". */
 const THREADS_SHOWN = 8;
 let threadsAll = false;
@@ -4178,7 +4335,10 @@ try {
 }
 agentsUi.toggle.addEventListener("click", () => setAgentsOpen(agentsUi.toggle.getAttribute("aria-expanded") !== "true"));
 
-/** Turn the thread UI on or off for this device; off while a thread is shown goes back to the main chat. */
+/**
+ * Turn the thread UI on or off for this device; off while a thread is shown goes back to the main chat. A temporary
+ * chat isn't a thread: it stays.
+ */
 function setThreads(on) {
 	threadsOn = on;
 	try {
@@ -4189,7 +4349,7 @@ function setThreads(on) {
 	}
 	agentsUi.flag.checked = on;
 	chatsSignature = "";
-	if (!on && state.focusId !== MAIN_CONVERSATION) {
+	if (!on && state.focusId !== MAIN_CONVERSATION && state.focus.kind === "thread") {
 		history.replaceState(null, "", location.pathname + location.search + (location.hash.startsWith("#c/") ? "" : location.hash));
 		openChat(MAIN_CONVERSATION);
 	}
@@ -4198,46 +4358,60 @@ function setThreads(on) {
 agentsUi.flag.checked = threadsOn;
 agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked));
 
-/** What the main chat last said, and whether replies came while it was out of sight. */
-function trackMain() {
-	if (state.focusId !== MAIN_CONVERSATION || loadedFocus !== MAIN_CONVERSATION) return;
-	const last = lastMessage(state.entries, state.live) ?? mainLast;
-	if (last && !state.live && (last.text !== mainLast?.text || last.at !== mainLast?.at)) {
-		try {
-			localStorage.setItem(MAIN_LAST_KEY, JSON.stringify(last));
-		} catch {
-			// Private mode: shown for this page only.
-		}
+/** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
+function trackUnread() {
+	// Before the first frame nothing is known: no row is unread, and no mark is dropped.
+	if (state.summaries.length === 0) return;
+	const inSight = document.body.dataset.tab === "agent" && document.visibilityState === "visible" && loadedFocus === state.focusId ? state.focusId : undefined;
+	marks = markUnread(marks, state.summaries, inSight);
+	const json = JSON.stringify(marks);
+	if (json === marksSaved) return;
+	marksSaved = json;
+	try {
+		localStorage.setItem(SEEN_KEY, json);
+	} catch {
+		// Private mode: kept for this page only.
 	}
-	mainLast = last;
-	const newest = state.entries.at(-1)?.id ?? 0;
-	const inSight = document.body.dataset.tab === "agent" && document.visibilityState === "visible";
-	// The transcript the page opened with is read; only replies that come while the chat is out of sight count.
-	if (mainSeen === undefined || inSight) {
-		mainSeen = newest;
-		mainUnread = 0;
-	} else mainUnread = unreadCount(state.entries, mainSeen);
 }
 document.addEventListener("visibilitychange", () => scheduleRender());
+// "now" becomes "1m", and so on.
+setInterval(() => renderChats(), 60_000);
+
+/**
+ * A conversation's row as the sidebar shows it: the server's summary (the last thing said, busy), with the one on
+ * screen taken from its own transcript (a reply's words show as they stream, and busy follows its events).
+ */
+function chatSummary(id, fallback) {
+	const row = state.summaries.find((r) => r.id === id) ?? fallback ?? { id, kind: "thread", title: "", updatedAt: 0, pinned: false, busy: false };
+	if (id !== state.focusId || loadedFocus !== id) return { ...row, unread: unreadOf(marks[id], row) };
+	const last = lastMessage(state.entries, state.live);
+	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } }), busy: state.busy, unread: 0 };
+}
+
+/** One row's unread count, as its badge shows it. */
+function setUnread(badge, n, busy) {
+	badge.hidden = busy || n === 0;
+	badge.textContent = n > 99 ? "99+" : String(n);
+	badge.setAttribute("aria-label", `${n} unread`);
+}
 
 /** The agents' rows, the agent in the bar, and (with the thread UI on) Main's threads under its row. */
 function renderChats() {
-	trackMain();
+	trackUnread();
+	renderTemp();
 	const tab = document.body.dataset.tab;
 	const shown = tab === "agent" ? state.focusId : undefined;
-	agentsUi.time.textContent = relativeTime(mainLast?.at);
-	agentsUi.time.title = mainLast?.at ? new Date(mainLast.at).toLocaleString() : "";
-	agentsUi.preview.textContent = mainLast ? `${mainLast.from === "user" ? "You: " : ""}${mainLast.text}` : "Your agent, with memory";
-	const mainBusy = state.focusId === MAIN_CONVERSATION && state.busy;
-	agentsUi.busy.hidden = !mainBusy;
-	agentsUi.unread.hidden = mainBusy || mainUnread === 0;
-	agentsUi.unread.textContent = mainUnread > 99 ? "99+" : String(mainUnread);
-	agentsUi.unread.setAttribute("aria-label", `${mainUnread} unread`);
+	const main = chatSummary(MAIN_CONVERSATION);
+	agentsUi.time.textContent = relativeTime(main.last?.at);
+	agentsUi.time.title = main.last?.at ? new Date(main.last.at).toLocaleString() : "";
+	agentsUi.preview.textContent = previewText(main.last) || "Your agent, with memory";
+	agentsUi.busy.hidden = !main.busy;
+	setUnread(agentsUi.unread, main.unread, main.busy);
 	// The bar names the thread on screen, and so does the window's title.
-	const thread = threadsOn && tab === "agent" && state.focusId !== MAIN_CONVERSATION;
+	const thread = threadsOn && tab === "agent" && state.focus.kind === "thread" && state.focusId !== MAIN_CONVERSATION;
 	chatsUi.title.hidden = !thread;
 	chatsUi.title.textContent = thread ? chatName(state.focus) : "";
-	document.title = threadsOn && state.focusId !== MAIN_CONVERSATION ? `${chatName(state.focus)} · PiTerm` : "PiTerm";
+	document.title = state.focus.kind === "temp" ? (tab === "agent" ? "Temporary chat · PiTerm" : "PiTerm") : threadsOn && state.focusId !== MAIN_CONVERSATION ? `${chatName(state.focus)} · PiTerm` : "PiTerm";
 	// With the threads under it, "The main chat" is the row marked, not Main's own.
 	if (!threadsOn && tab === "agent" && state.focusId === MAIN_CONVERSATION) chatsUi.main.setAttribute("aria-current", "page");
 	else chatsUi.main.removeAttribute("aria-current");
@@ -4247,10 +4421,11 @@ function renderChats() {
 	if (!threadsOn) return;
 	// A row being renamed stays as it is until the name is in.
 	if (renaming !== undefined) return;
-	const list = state.conversations ?? [];
+	const list = (state.conversations ?? []).map((chat) => ({ ...chat, ...chatSummary(chat.id, chat), title: chat.title }));
 	// Pinned first, then by when each was last active (groupChats' order, without its labels: a nested list is short).
 	const ordered = chatSearch.query ? undefined : groupChats(list).flatMap((g) => g.chats);
-	const signature = JSON.stringify([shown, chatSearch.query, chatSearch.hits, threadsAll, ordered?.map((c) => [c.id, c.title, c.pinned, c.busy])]);
+	const now = Date.now();
+	const signature = JSON.stringify([shown, chatSearch.query, chatSearch.hits, threadsAll, ordered?.map((c) => [c.id, c.title, c.pinned, c.busy, c.unread, c.last?.text, c.last?.from, relativeTime(c.last?.at, now)])]);
 	if (signature === chatsSignature) return;
 	chatsSignature = signature;
 	if (ordered === undefined) return chatsUi.list.replaceChildren(...searchRows(list));
@@ -4284,7 +4459,10 @@ function mainChatRow(shown) {
 	return row;
 }
 
-/** One chat in the list: a link to it (#c/<id>), a dot while it works, and its ⋯ menu. */
+/**
+ * One chat in the list: a link to it (#c/<id>) with its last message and when (or a search's words around the match), a
+ * dot while it works or a count of unseen replies, and its ⋯ menu.
+ */
 function chatRow(chat, shown, snippet) {
 	const row = Object.assign(document.createElement("div"), { className: "chat-row" });
 	row.dataset.id = String(chat.id);
@@ -4293,9 +4471,16 @@ function chatRow(chat, shown, snippet) {
 	const name = Object.assign(document.createElement("span"), { className: "chat-name", textContent: chatName(chat) });
 	const text = Object.assign(document.createElement("span"), { className: "chat-text" });
 	text.append(name);
-	if (snippet) text.append(Object.assign(document.createElement("span"), { className: "chat-snippet", textContent: snippet }));
+	const preview = snippet ?? previewText(chat.last);
+	if (preview) text.append(Object.assign(document.createElement("span"), { className: "chat-snippet", textContent: preview }));
 	link.append(text);
+	if (!snippet && chat.last?.at) link.append(Object.assign(document.createElement("span"), { className: "agent-time chat-time", textContent: relativeTime(chat.last.at), title: new Date(chat.last.at).toLocaleString() }));
 	if (chat.busy) link.append(Object.assign(document.createElement("span"), { className: "chat-busy", title: "Working" }));
+	else if (chat.unread > 0) {
+		const badge = Object.assign(document.createElement("span"), { className: "agent-unread" });
+		setUnread(badge, chat.unread, false);
+		link.append(badge);
+	}
 	if (chat.pinned && !snippet) {
 		link.title = `${chatName(chat)} (pinned)`;
 		const pin = Object.assign(document.createElement("span"), { className: "chat-pin" });
@@ -4476,9 +4661,13 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 	const url = new URL(event.data.url, location.origin);
 	if (url.origin !== location.origin) return;
 	closeDrawer();
-	// A thread's notification opens the thread with the thread UI on, else the main chat.
+	// A thread's notification opens the thread with the thread UI on, else the main chat. The temporary chat's (#temp)
+	// opens the one this page holds, or the main chat (route).
 	const target = chatRoute(parseRoute(url.hash), threadsOn);
-	if (target.kind === "thread") goToChat(target.id);
+	if (target.kind === "temp") {
+		if (location.hash === "#temp") route();
+		else location.hash = "#temp";
+	} else if (target.kind === "thread") goToChat(target.id);
 	else if (target.kind === "main") goToChat(MAIN_CONVERSATION);
 	else location.hash = url.hash;
 	// Answered, so the worker doesn't navigate this window there too (a window that can't answer is navigated).
@@ -4512,8 +4701,15 @@ function route() {
 	const { name, params } = readRoute();
 	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
 	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat, and the URL says so.
-	const chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn);
+	let chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn);
 	if (chat.fallback) history.replaceState(null, "", location.pathname + location.search);
+	// #temp: the temporary chat this page holds. With none (a reload ended it, or a notification came after it ended),
+	// the main chat, and the URL says so.
+	if (chat.kind === "temp" && state.focus.kind !== "temp") {
+		history.replaceState(null, "", location.pathname + location.search);
+		chat = { kind: "main" };
+	}
+	if (chat.kind === "temp" && document.body.dataset.tab !== "agent") showTab("agent");
 	if (chat.kind === "main" || chat.kind === "thread") {
 		const id = chat.kind === "main" ? MAIN_CONVERSATION : chat.id;
 		if (id !== state.focusId) openChat(id);
@@ -4532,7 +4728,7 @@ for (const [key, dialog] of Object.entries(pages)) {
 	dialog.addEventListener("close", () => {
 		if (readRoute().name !== key) return;
 		if (pagePushed) history.back();
-		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search + chatHash(state.focusId));
+		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search + focusHash(state));
 		pagePushed = false;
 	});
 }
