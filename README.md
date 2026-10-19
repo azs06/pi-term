@@ -345,8 +345,10 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 ```bash
 npm test          # workerd tests (storage, crash/resume, auth, runner, relay) + Node runner tests
 npm run typecheck
-DEEPSEEK_API_KEY=... PI_TERM_TOKEN=dev CLOUDFLARE_INCLUDE_PROCESS_ENV=true npm run dev
+npm run dev       # local Worker at http://localhost:8787, token `dev` (Authorization: Bearer dev)
 ```
+
+`npm run dev` runs everything locally (no remote bindings, no cloud container). Model keys come from `.dev.vars`: when that file exists, wrangler reads secrets only from it and ignores the shell's environment, so put extra keys there rather than on the command line.
 
 ## Apps
 

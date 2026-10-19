@@ -34,7 +34,7 @@
 	</script>
 	<header class="bar">
 		<div class="bar-start">
-			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Agent, Today, Files, Artifacts, Memory, devices, projects and Settings">
+			<button type="button" id="sidebar-toggle" class="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Today, Files, Artifacts, Memory, Usage, agents, devices, projects and Settings">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
 			</button>
 			<!-- On Files and Today: back to the chat. -->
@@ -43,10 +43,14 @@
 			</button>
 		</div>
 		<div class="bar-center">
+			<!-- The agent this chat is with: its avatar and name, before the model it answers on. -->
+			<span id="bar-agent" class="bar-agent"><span class="agent-avatar" aria-hidden="true">M</span><span id="bar-agent-name" class="bar-agent-name">Main</span></span>
 			<label class="model" id="model-wrap" hidden>
 				<span class="visually-hidden">Model</span>
 				<select id="model" aria-label="Model"></select>
 			</label>
+			<!-- Experimental: the thread shown (its title), after the model; the main chat says nothing. -->
+			<p id="chat-title" class="chat-title" hidden></p>
 			<h1 id="view-title" class="view-title"></h1>
 		</div>
 		<div class="bar-end">
@@ -77,9 +81,6 @@
 		</div>
 		<div class="sidebar-scroll">
 			<nav class="sidebar-nav" aria-label="Views">
-				<button type="button" id="nav-agent" class="nav-row" aria-current="page">
-					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7 8.5h6M7 11h4" /></svg><span>Agent</span>
-				</button>
 				<button type="button" id="nav-today" class="nav-row">
 					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg><span>Today</span>
 				</button>
@@ -96,6 +97,40 @@
 					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 16V9M8.7 16V4.5M13.3 16v-5M18 16H3" /></svg><span>Usage</span>
 				</button>
 			</nav>
+			<!--
+				Agents (docs/threads.md §17): one row per agent, as a messenger lists conversations. Main is the first and,
+				for now, the only one. With Settings → Experimental → Multiple chats per agent on, Main's row opens onto its
+				threads (Main.dc.html's option A).
+			-->
+			<section id="agents" class="sidebar-section agents" aria-labelledby="agents-toggle">
+				<button type="button" id="agents-toggle" class="nav-row agents-toggle" aria-expanded="true" aria-controls="agent-list">
+					<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M7 9.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5M14 10.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM12.6 12.4c.4-.2.9-.3 1.4-.3 2 0 3.5 1.6 3.5 3.9" /></svg><span>Agents</span>
+					<svg class="icon agents-chevron" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+				</button>
+				<div id="agent-list" class="agent-list">
+					<div class="agent-item" data-agent="main">
+						<!-- The main chat: the one with memory. Its preview is its last message; the dot shows it working. -->
+						<button type="button" id="nav-agent" class="agent-row" aria-current="page" title="Main: your agent, with memory across conversations">
+							<span class="agent-avatar" aria-hidden="true">M</span>
+							<span class="agent-text">
+								<span class="agent-line"><span class="agent-name">Main</span><span id="agent-main-time" class="agent-time"></span></span>
+								<span class="agent-line"><span id="agent-main-preview" class="agent-preview">Your agent, with memory</span><span id="agent-main-busy" class="agent-busy" title="Working" hidden></span><span id="agent-main-unread" class="agent-unread" hidden></span></span>
+							</span>
+						</button>
+						<!-- Experimental: a new thread with Main, on the model in the picker. -->
+						<button type="button" id="new-chat" class="icon-button agent-new-thread" aria-label="New chat with Main" title="New chat with Main" hidden>
+							<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+						</button>
+					</div>
+					<!-- Experimental: Main's threads, under its row (docs/threads.md §5). -->
+					<div id="chats" class="agent-threads" hidden>
+						<label class="visually-hidden" for="chat-search">Search chats</label>
+						<input id="chat-search" class="chat-search" type="search" placeholder="Search chats" autocomplete="off" spellcheck="false" />
+						<div id="chat-list" class="chat-list"></div>
+					</div>
+					<!-- Hook: dedicated agents (PR 5) list here, each an .agent-item, then a "New agent" row. -->
+				</div>
+			</section>
 			<section id="devices" class="sidebar-section devices" aria-label="Devices"></section>
 			<section id="background" class="sidebar-section runs" aria-label="Running in the background" hidden></section>
 			<section id="git" class="sidebar-section git" aria-label="Projects" hidden></section>
@@ -129,8 +164,8 @@
 	<div id="scroller" class="scroller" role="region" aria-label="Chat">
 		<ol id="log" class="log" aria-live="polite" aria-relevant="additions"></ol>
 		<section id="empty" class="empty" hidden>
-			<p class="empty-title">Nothing here yet.</p>
-			<p>Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.</p>
+			<p id="empty-title" class="empty-title">Nothing here yet.</p>
+			<p id="empty-text">Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.</p>
 		</section>
 	</div>
 
@@ -261,6 +296,19 @@
 		</form>
 	</dialog>
 
+	<!-- Delete a chat: confirmed, as ChatGPT and Claude do. -->
+	<dialog id="chat-delete" class="token chat-delete" aria-labelledby="chat-delete-title">
+		<form method="dialog">
+			<p id="chat-delete-title" class="token-title">Delete chat?</p>
+			<p id="chat-delete-text"></p>
+			<p class="chat-delete-note">Deleted chats are hidden now and removed from storage later.</p>
+			<div class="chat-delete-actions">
+				<button type="submit" value="cancel" class="ghost">Cancel</button>
+				<button type="submit" value="delete" class="danger-button">Delete</button>
+			</div>
+		</form>
+	</dialog>
+
 	<dialog id="settings" class="sheet settings page" aria-labelledby="settings-title" data-page="general">
 		<header class="panel-head">
 			<!-- A phone's way back from Connectors, Approvals or the token to the first page; a wide screen has the list. -->
@@ -347,6 +395,16 @@
 						<label class="setting">
 							<span class="setting-text"><span>Alerts on this device</span><small id="notify-note">Approvals, reminders, finished tasks</small></span>
 							<input type="checkbox" id="notify" class="switch" role="switch" />
+						</label>
+					</div>
+				</section>
+				<!-- Per device: features still being tried out, off until turned on here. -->
+				<section id="setting-experimental" data-page="general" aria-labelledby="experimental-title">
+					<h3 id="experimental-title" class="settings-head">Experimental</h3>
+					<div class="settings-card">
+						<label class="setting">
+							<span class="setting-text"><span>Multiple chats per agent</span><small>New chats with Main, listed under it in the sidebar. On this device only.</small></span>
+							<input type="checkbox" id="flag-threads" class="switch" role="switch" />
 						</label>
 					</div>
 				</section>

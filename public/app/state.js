@@ -552,3 +552,294 @@ export function tokens(n) {
 	if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
 	return `${(n / 1_000_000).toFixed(1)}M`;
 }
+
+/**
+ * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
+ * (`#c/<id>`), one of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the
+ * first two say which chat to watch: a view or page keeps the chat as it was.
+ * @param {string} hash `location.hash`, with or without its `#`
+ * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
+ * @returns {{ kind: "main" } | { kind: "thread", id: number } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ */
+export function parseRoute(hash, known = {}) {
+	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
+	if (name === "" || name === "agent" || name === "main") return { kind: "main" };
+	const thread = /^c\/(\d{1,15})$/.exec(name);
+	if (thread) {
+		const id = Number(thread[1]);
+		// Id 1 is the main chat itself.
+		if (Number.isSafeInteger(id) && id > MAIN_CONVERSATION) return { kind: "thread", id };
+		if (id === MAIN_CONVERSATION) return { kind: "main" };
+	}
+	if ((known.views ?? []).includes(name)) return { kind: "view", name };
+	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
+	return { kind: "unknown", name };
+}
+
+/** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
+export function chatHash(id) {
+	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
+}
+
+/**
+ * How going to chat `id` through the URL (goToChat) gets there from `hash`: the main chat's empty hash is pushed
+ * (setting "" would leave a bare "#"), another chat's hash is set, and the hash already there is opened directly, as
+ * setting it again fires no hashchange (a New chat begun on #c/7 leaves the URL on thread 7).
+ * @param {number} id
+ * @param {string} hash `location.hash`
+ * @returns {"push" | "assign" | "route"}
+ */
+export function chatNavigation(id, hash) {
+	const to = chatHash(id);
+	if (to === "") return hash === "" ? "route" : "push";
+	return hash === to ? "route" : "assign";
+}
+
+/** The chat a socket's URL names (`/client?c=<id>`): a thread, or else the main chat. */
+export function urlFocus(focusId) {
+	return Number.isSafeInteger(focusId) && focusId > MAIN_CONVERSATION ? focusId : MAIN_CONVERSATION;
+}
+
+/**
+ * How long the server keeps a new chat's `open` requestId (the thread it made for it), so a replay makes no second one.
+ * An hour under the server's 24 h mapping lifetime (src/, which the web app can't import), so clock drift between the
+ * two never lets a replay reach a server that has forgotten it.
+ */
+export const NEW_CHAT_REPLAY_MS = 23 * 60 * 60_000;
+
+/**
+ * Whether an `open` not yet answered must be sent again on a new socket: for a new chat, unless it was sent so long ago
+ * the server no longer knows its requestId (a tab asleep a day), so a replay could make a second thread; for a chat by id
+ * or the main chat, unless the socket's URL already named it (it was picked before connect() built the URL, not during
+ * the handshake).
+ * @param {{ conversation: number | "main" | object } | undefined} pending
+ * @param {number} inUrl the chat the socket's URL named (urlFocus)
+ * @param {{ sentAt?: number, now?: number }} [at] when `pending` was first sent, and now
+ */
+export function resendOnOpen(pending, inUrl, at = {}) {
+	if (!pending) return false;
+	if (typeof pending.conversation === "object") return !(at.sentAt !== undefined && (at.now ?? Date.now()) - at.sentAt >= NEW_CHAT_REPLAY_MS);
+	return (pending.conversation === "main" ? MAIN_CONVERSATION : pending.conversation) !== inUrl;
+}
+
+/**
+ * Whether an `opened` frame is the one that counts: not one for an `open` since overtaken by another, and not one with
+ * no requestId (the server announcing the chat the socket's URL named) while an `open` sent since is unanswered.
+ * @param {{ requestId?: string }} message
+ * @param {{ lastOpen?: string, pending?: unknown }} asked
+ */
+export function acceptOpened(message, asked) {
+	if (message.requestId === undefined) return asked.pending === undefined;
+	return message.requestId === asked.lastOpen;
+}
+
+/**
+ * Whether the chat shown is already a new chat, so New chat makes no other: one being made, or a thread whose snapshot
+ * came and has nothing in it (not one still loading, which may yet show a transcript or a run).
+ * @param {State} state
+ * @param {{ pendingChat: number, loaded: number | undefined, opening: boolean }} at
+ */
+export function isFreshChat(state, at) {
+	if (state.focusId === at.pendingChat) return true;
+	if (state.focusId === MAIN_CONVERSATION || at.opening || at.loaded !== state.focusId) return false;
+	return state.entries.length === 0 && !state.busy && state.focus.title === "";
+}
+
+/**
+ * A new chat left before its `opened` came keeps its draft under `pendingChat`, tagged with that `open`'s requestId
+ * (`request`). When that `opened` comes (late, so dropped) and names the thread made, the draft becomes that thread's,
+ * so the next New chat starts empty. Returns whether it moved.
+ * @param {Map<number, { request?: string }>} drafts
+ * @param {{ requestId?: string, kind?: string, conversationId?: number }} message an `opened` frame
+ * @param {number} pendingChat
+ */
+export function adoptPendingDraft(drafts, message, pendingChat) {
+	const draft = drafts.get(pendingChat);
+	if (!draft || message.requestId === undefined || draft.request !== message.requestId || message.kind !== "thread") return false;
+	if (!Number.isSafeInteger(message.conversationId) || message.conversationId === pendingChat) return false;
+	drafts.delete(pendingChat);
+	delete draft.request;
+	if (!drafts.has(message.conversationId)) drafts.set(message.conversationId, draft);
+	return true;
+}
+
+/**
+ * A note saved from chat `from`'s composer after another chat was shown: its text comes out of `from`'s kept draft (not
+ * the composer, which is another chat's now). A draft left with nothing in it goes. Returns whether one changed.
+ * @param {Map<number, { text: string, photos: unknown[], attachments: unknown[], busy?: boolean }>} drafts
+ * @param {number} from
+ * @param {string} text the note's text (trimmed)
+ */
+export function dropSavedNote(drafts, from, text) {
+	const draft = drafts.get(from);
+	if (!draft || draft.text.trim() !== text) return false;
+	draft.text = "";
+	if (draft.photos.length === 0 && draft.attachments.length === 0 && !draft.busy) drafts.delete(from);
+	return true;
+}
+
+/**
+ * What was sent to a new chat that wasn't made, back as a draft for the composer: the texts, and the photos as data URLs.
+ * @param {any[]} held
+ * @returns {{ text: string, photos: { url: string, mimeType: string, data: string }[] }}
+ */
+export function heldToDraft(held) {
+	const submits = held.filter((m) => m.type === "submit");
+	return {
+		text: submits.map((m) => m.text).filter(Boolean).join("\n\n"),
+		photos: submits.flatMap((m) => (m.images ?? []).map((i) => ({ url: `data:${i.mimeType};base64,${i.data}`, mimeType: i.mimeType, data: i.data }))),
+	};
+}
+
+/**
+ * The sidebar's chats in groups, as ChatGPT lists them: pinned first, then by when each was last active (Today,
+ * Yesterday, Previous 7 days, Previous 30 days, Older), newest first within each. Days are the device's own, from its
+ * midnight. Empty groups are left out.
+ * @template {{ id: number, updatedAt: number, pinned?: boolean }} C
+ * @param {C[]} list
+ * @param {number} [now]
+ * @returns {{ label: string, chats: C[] }[]}
+ */
+export function groupChats(list, now = Date.now()) {
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	const today = midnight.getTime();
+	// Calendar days back, not 24-hour spans: yesterday's midnight with the date set back keeps a DST change right.
+	const daysBack = (n) => {
+		const day = new Date(today);
+		day.setDate(day.getDate() - n);
+		return day.getTime();
+	};
+	const bounds = [
+		{ label: "Today", from: today },
+		{ label: "Yesterday", from: daysBack(1) },
+		{ label: "Previous 7 days", from: daysBack(7) },
+		{ label: "Previous 30 days", from: daysBack(30) },
+		{ label: "Older", from: -Infinity },
+	];
+	const newest = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.id - a.id;
+	const groups = [{ label: "Pinned", chats: list.filter((c) => c.pinned).sort(newest) }];
+	const rest = list.filter((c) => !c.pinned).sort(newest);
+	for (const { label } of bounds) groups.push({ label, chats: [] });
+	for (const chat of rest) {
+		const at = chat.updatedAt ?? 0;
+		const index = bounds.findIndex((b) => at >= b.from);
+		groups[1 + index].chats.push(chat);
+	}
+	return groups.filter((g) => g.chats.length > 0);
+}
+
+/**
+ * Forget the conversation shown, before another's snapshot arrives: its transcript, live reply, tools, queue, spend,
+ * and reactions not yet recorded. What isn't any one conversation's (machines, models offered, approvals, tickers, the
+ * chat list, notices) stays, and so does the model until the snapshot says the next one's (the picker doesn't blank).
+ * @param {State} state
+ */
+export function resetConversation(state) {
+	state.entries = [];
+	state.live = null;
+	state.tools = new Map();
+	state.busy = false;
+	state.inbox = [];
+	state.usage = { models: {}, tools: {} };
+	state.pendingReactions = [];
+	return state;
+}
+
+/* ---------- Agents in the sidebar (docs/threads.md §17) ---------- */
+
+/** Where this device keeps Settings → Experimental → Multiple chats per agent ("on", or nothing). */
+export const THREADS_FLAG_KEY = "pi-term.flag.threads";
+
+/**
+ * Whether the thread UI is on for this device: off unless turned on, and off where storage can't be read (a private
+ * window, blocked site data).
+ * @param {{ getItem(key: string): string | null } | undefined} storage
+ */
+export function threadsFlag(storage) {
+	try {
+		return storage?.getItem(THREADS_FLAG_KEY) === "on";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A route as the app follows it: with the thread UI off, a thread's link (`#c/<id>`) shows the main chat instead.
+ * @param {ReturnType<typeof parseRoute>} route
+ * @param {boolean} threads whether the thread UI is on
+ */
+export function chatRoute(route, threads) {
+	return route.kind === "thread" && !threads ? { kind: "main", fallback: true } : route;
+}
+
+/**
+ * How long ago, as a messenger's list says it: "now", "5m", "3h", then "Yesterday", a weekday within the week, and a
+ * date beyond it. Days are the device's own, from its midnight.
+ * @param {number | undefined} at
+ * @param {number} [now]
+ */
+export function relativeTime(at, now = Date.now()) {
+	if (!Number.isFinite(at) || at <= 0) return "";
+	const seconds = Math.max(0, Math.round((now - at) / 1000));
+	if (seconds < 60) return "now";
+	if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	if (at >= midnight.getTime() || seconds < 6 * 3600) return `${Math.floor(seconds / 3600)}h`;
+	const yesterday = new Date(midnight);
+	yesterday.setDate(yesterday.getDate() - 1);
+	if (at >= yesterday.getTime()) return "Yesterday";
+	const weekAgo = new Date(midnight);
+	weekAgo.setDate(weekAgo.getDate() - 6);
+	const date = new Date(at);
+	if (at >= weekAgo.getTime()) return date.toLocaleDateString(undefined, { weekday: "short" });
+	return date.toLocaleDateString(undefined, date.getFullYear() === new Date(now).getFullYear() ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** A message's words on one line, cut to `max` characters. */
+function oneLine(text, max) {
+	const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+	return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+/**
+ * The last thing said in a conversation, for its row in the sidebar: the agent's reply or the user's message (photos
+ * alone say so), with when. A reply still streaming counts once it has words.
+ * @param {Entry[]} entries
+ * @param {any} [live]
+ * @returns {{ text: string, at: number | undefined, from: "user" | "assistant" } | undefined}
+ */
+export function lastMessage(entries, live) {
+	const words = (message) => (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+	if (live && words(live).trim()) return { text: oneLine(words(live), 140), at: live.timestamp, from: "assistant" };
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		const message = entry.model?.[0];
+		if (entry.kind === "pi.assistant" && message && message.stopReason !== "error") {
+			const text = words(message);
+			if (text.trim()) return { text: oneLine(text, 140), at: message.timestamp, from: "assistant" };
+		} else if (entry.kind === "pi.user" && message) {
+			const text = userText(message);
+			if (text.trim()) return { text: oneLine(text, 140), at: message.timestamp, from: "user" };
+			if (userImages(message).length) return { text: "Photo", at: message.timestamp, from: "user" };
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Replies to show as unread: the agent's messages with words that came after `seen` (the newest entry id the user had
+ * on screen).
+ * @param {Entry[]} entries
+ * @param {number} seen
+ */
+export function unreadCount(entries, seen) {
+	let count = 0;
+	for (const entry of entries) {
+		if (entry.id <= seen || entry.kind !== "pi.assistant") continue;
+		const message = entry.model?.[0];
+		if (message?.stopReason !== "error" && (message?.content ?? []).some((b) => b.type === "text" && b.text?.trim())) count += 1;
+	}
+	return count;
+}
