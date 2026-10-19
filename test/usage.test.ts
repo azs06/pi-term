@@ -1,6 +1,10 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { callFrom, UsageLedger } from "../src/usage/ledger.ts";
 
 function withStorage(fn: (storage: DurableObjectStorage) => void) {
@@ -89,6 +93,25 @@ it("adds the API-price column to a ledger made before it", async () => {
 	});
 });
 
+it("adds the conversation column to a ledger made before it, and keeps which conversation made each call", async () => {
+	await withStorage((storage) => {
+		storage.sql.exec(
+			"CREATE TABLE usage_calls (key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL, list_cost REAL NOT NULL DEFAULT 0)",
+		);
+		storage.sql.exec("INSERT INTO usage_calls VALUES ('old', ?, 'chat', 'a/m', 1, 1, 0, 0, 0.5, 0)", NOW);
+		const ledger = new UsageLedger(storage);
+		expect(ledger.record(call(1, "a/m", 0.1, { source: "thread", conversationId: 7, id: "r1" }))).toBe(true);
+		expect(ledger.record(call(1, "a/m", 0.1, { id: "r2" }))).toBe(true);
+		const rows = storage.sql.exec<{ key: string; source: string; conversation_id: number | null }>("SELECT key, source, conversation_id FROM usage_calls ORDER BY key").toArray();
+		expect(rows).toEqual([
+			{ key: "id:a/m:r1", source: "thread", conversation_id: 7 },
+			{ key: "id:a/m:r2", source: "chat", conversation_id: null },
+			{ key: "old", source: "chat", conversation_id: null },
+		]);
+		expect(ledger.report(1, "UTC", NOW).sources.map((s) => s.source).sort()).toEqual(["chat", "thread"]);
+	});
+});
+
 it("keeps a call once however often it is recorded", async () => {
 	await withStorage((storage) => {
 		const ledger = new UsageLedger(storage);
@@ -148,4 +171,31 @@ it("reports an empty ledger", async () => {
 		expect(report).toMatchObject({ since: null, models: [], total: { calls: 0, cost: 0, listCost: 0 }, countedDays: 0 });
 		expect(report.days).toHaveLength(30);
 	});
+});
+
+it("records which conversation each of the agent's calls was for: the main chat's as chat, a side conversation's as side", async () => {
+	const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+	faux.setResponses([fauxAssistantMessage("Main answer."), fauxAssistantMessage("Side answer.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("usage-conversations"));
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "hi" }) })).json()) as { submissionId: number };
+	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+	const side = await inside(stub, async (instance) => {
+		const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
+		await conversation.submit({ type: "input", content: "hi" }, BACKGROUND_CONTEXT);
+		for (let i = 0; i < 100 && (await instance.harness.inspect(BACKGROUND_CONTEXT)).tasks.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		return conversation.id as number;
+	});
+	const rows = await inside(stub, (_instance, state) =>
+		state.storage.sql.exec<{ source: string; conversation_id: number }>("SELECT source, conversation_id FROM usage_calls WHERE source != 'memory' ORDER BY at").toArray(),
+	);
+	expect(rows).toEqual([
+		{ source: "chat", conversation_id: 1 },
+		{ source: "side", conversation_id: side },
+	]);
 });

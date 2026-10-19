@@ -547,7 +547,11 @@ function connect() {
 	});
 }
 
+/** Messages that act on one conversation: each names the one shown when it was sent, so a replay goes there too. */
+const TARGETED = new Set(["submit", "abort", "react", "configure"]);
+
 function send(message) {
+	if (TARGETED.has(message.type) && message.conversationId === undefined) message = { ...message, conversationId: state.focusId };
 	if (message.requestId) outbox.set(message.requestId, message);
 	if (connected) socket.send(JSON.stringify(message));
 	render();

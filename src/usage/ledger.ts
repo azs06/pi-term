@@ -6,8 +6,11 @@ import { localDay, zonedTime } from "../jobs/schedule.ts";
  * Rows are never edited; a call recorded twice (a replayed hook, or the backfill meeting a live row) is kept once.
  */
 
-/** Who made the call: the user's chat, a scheduled job or a helper (a side conversation), or memory's compactor. */
-export type UsageSource = "chat" | "side" | "memory";
+/**
+ * Who made the call: the user's main chat, another chat of theirs (a thread, docs/threads.md), a scheduled job or a
+ * helper (a side conversation), or memory's compactor.
+ */
+export type UsageSource = "chat" | "thread" | "side" | "memory";
 
 export type UsageCall = {
 	/** When the request was made (the message's own timestamp), ms since the epoch; a call is counted on the day it started. */
@@ -28,6 +31,8 @@ export type UsageCall = {
 	readonly listCost?: number;
 	/** The provider's id for this response, when it gave one: it tells two identical calls apart, and a live row from its transcript copy. */
 	readonly id?: string;
+	/** The pi-durable conversation that made the call; none for memory's compactor, and for rows from before it was kept. */
+	readonly conversationId?: number;
 };
 
 /** The fields of a pi-ai assistant message that a call is read from. */
@@ -95,7 +100,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS usage_calls (
 	key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL,
 	input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL,
-	list_cost REAL NOT NULL DEFAULT 0
+	list_cost REAL NOT NULL DEFAULT 0, conversation_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS usage_calls_at ON usage_calls (at);
 `;
@@ -127,14 +132,18 @@ export class UsageLedger {
 		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("list_cost")) {
 			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN list_cost REAL NOT NULL DEFAULT 0");
 		}
+		// ...or before conversation_id.
+		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("conversation_id")) {
+			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN conversation_id INTEGER");
+		}
 	}
 
-	/** Keep one call. False when it was already there. Which conversation made it doesn't matter, only the call itself. */
+	/** Keep one call. False when it was already there. Which conversation made it doesn't make it another call. */
 	record(call: UsageCall): boolean {
 		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
 		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
 		const result = this.storage.sql.exec(
-			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost, conversation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			key,
 			Math.round(call.at),
 			call.source,
@@ -145,6 +154,7 @@ export class UsageLedger {
 			call.cacheWrite,
 			call.cost,
 			call.listCost ?? 0,
+			call.conversationId ?? null,
 		);
 		return result.rowsWritten > 0;
 	}

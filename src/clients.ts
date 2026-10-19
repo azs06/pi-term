@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type AgentEvent, type AgentEventStream, type Conversation, type Harness, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
 
@@ -10,18 +10,23 @@ import { userReaction } from "./reactions.ts";
  *
  * Streams live in memory, so they are lost when the object hibernates. Nothing changes while it sleeps, though, and
  * whatever wakes it calls `reattach()`, which gives every open socket a fresh snapshot (clients replace their state).
+ *
+ * Each socket watches one conversation, its focus, kept in the socket's attachment so it outlives hibernation. A socket
+ * without one (every socket so far: old clients never ask for another) watches the main chat. Messages that act on a
+ * conversation may name one (`conversationId`); otherwise they act on the socket's focus. Frames that belong to one
+ * conversation (snapshot, events, ack) say which, so a client that switched can drop frames still in flight.
  */
 
 export type ClientToServer =
-	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[] }
-	| { readonly type: "abort" }
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number }
+	| { readonly type: "abort"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
-	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string }
+	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
 	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
 	| { readonly type: "status" }
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
-	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string };
+	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number };
 
 export type RunnerStatus = {
 	readonly runnerId: string;
@@ -44,14 +49,15 @@ export type ModelChoice = {
 export type ServerToClient =
 	| {
 			readonly type: "snapshot";
+			readonly conversationId: number;
 			readonly snapshot: AgentEvent & { type: "snapshot" };
 			readonly truncated: number;
 			readonly runners: readonly RunnerStatus[];
 			readonly choices: readonly ModelChoice[];
 	  }
-	| { readonly type: "events"; readonly events: readonly AgentEvent[] }
+	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
-	| { readonly type: "ack"; readonly requestId?: string; readonly submissionId?: number }
+	| { readonly type: "ack"; readonly conversationId: number; readonly requestId?: string; readonly submissionId?: number }
 	| { readonly type: "error"; readonly requestId?: string; readonly message: string }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
 	| { readonly type: "notice"; readonly message: string }
@@ -70,6 +76,14 @@ export const CLIENT_SUBPROTOCOL = "pi-term";
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
 
 const context = BACKGROUND_CONTEXT;
+
+/** What a client socket keeps across hibernation: the conversation it watches. None means the main chat. */
+type ClientAttachment = { readonly focus: ConversationId };
+
+/** The conversation a socket watches. */
+function focusOf(socket: WebSocket): ConversationId {
+	return (socket.deserializeAttachment() as ClientAttachment | null)?.focus ?? ROOT_CONVERSATION_ID;
+}
 
 function send(socket: WebSocket, message: ServerToClient): void {
 	try {
@@ -99,7 +113,8 @@ export class ClientHub {
 	constructor(
 		private readonly ctx: DurableObjectState,
 		private readonly harness: () => Harness,
-		private readonly conversation: () => Conversation,
+		/** The conversation with this id a client may watch or act on; throws for one it may not (unknown, deleted). */
+		private readonly resolve: (id: ConversationId) => Promise<Conversation>,
 		private readonly runners: () => RunnerStatus[],
 		private readonly choices: () => ModelChoice[] = () => [],
 	) {}
@@ -123,6 +138,11 @@ export class ClientHub {
 
 	isClient(socket: WebSocket): boolean {
 		return this.ctx.getTags(socket).includes(CLIENT_TAG);
+	}
+
+	/** Whether an open client socket watches this conversation (so its answer is on someone's screen already). */
+	focused(id: ConversationId): boolean {
+		return this.ctx.getWebSockets(CLIENT_TAG).some((socket) => focusOf(socket) === id);
 	}
 
 	broadcastApprovals(pending: readonly unknown[]): void {
@@ -170,35 +190,39 @@ export class ClientHub {
 		}
 		const requestId = "requestId" in message ? message.requestId : undefined;
 		try {
-			const conversation = this.conversation();
+			// The conversation the message names, else the one this socket watches.
+			const named = "conversationId" in message ? message.conversationId : undefined;
+			if (named !== undefined && !(Number.isSafeInteger(named) && named > 0)) throw new Error("unknown conversation");
+			const target = named === undefined ? focusOf(socket) : (named as ConversationId);
+			const conversation = () => this.resolve(target);
+			const conversationId = target as unknown as number;
 			if (message.type === "submit") {
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
-				const content = photos.length > 0 ? await this.prepareInput(message.text, photos) : message.text;
-				const submission = await conversation.submit(
-					{ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined },
-					context,
-				);
+				const into = await conversation();
+				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
+				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
 				await this.onSubmitted();
-				await this.afterSubmit(message.text, requestId);
-				return send(socket, { type: "ack", requestId, submissionId: submission.id as unknown as number });
+				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
+				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
+				return send(socket, { type: "ack", conversationId, requestId, submissionId: submission.id as unknown as number });
 			}
 			if (message.type === "react") {
-				await userReaction(conversation, message.entry, message.emoji, message.on, message.key, context);
-				return send(socket, { type: "ack", requestId });
+				await userReaction(await conversation(), message.entry, message.emoji, message.on, message.key, context);
+				return send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "ticker_stop") {
 				await this.stopTicker(String(message.id));
-				return send(socket, { type: "ack", requestId });
+				return send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners(), choices: this.choices() });
 			if (message.type === "abort") {
-				await conversation.abort(context);
-				return send(socket, { type: "ack" });
+				await (await conversation()).abort(context);
+				return send(socket, { type: "ack", conversationId });
 			}
 			if (message.type === "configure") {
-				await conversation.configure({ model: message.model, thinkingLevel: message.thinkingLevel as never }, context);
-				return send(socket, { type: "ack" });
+				await (await conversation()).configure({ model: message.model, thinkingLevel: message.thinkingLevel as never }, context);
+				return send(socket, { type: "ack", conversationId });
 			}
 			send(socket, { type: "error", message: `unknown message type` });
 		} catch (error) {
@@ -206,13 +230,16 @@ export class ClientHub {
 		}
 	}
 
-	/** Set by the AgentDO: the content of a message with photos (described first for a model that can't see them). */
-	prepareInput: (text: string, photos: readonly Photo[]) => Promise<string | (TextContent | ImageContent)[]> = async (text, photos) => [
+	/**
+	 * Set by the AgentDO: the content of a message with photos for the conversation it goes to (described first for a
+	 * model that can't see them).
+	 */
+	prepareInput: (text: string, photos: readonly Photo[], conversation: Conversation) => Promise<string | (TextContent | ImageContent)[]> = async (text, photos) => [
 		{ type: "text", text },
 		...photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType })),
 	];
 
-	/** Set by the AgentDO: sees each message the user sent, once admitted (a forget confirmation). */
+	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
 	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;
 
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
@@ -227,12 +254,23 @@ export class ClientHub {
 		void stream?.stop();
 	}
 
+	/** Stream the socket's focus to it, from a snapshot; a focus it may no longer watch falls back to the main chat. */
 	private async attach(socket: WebSocket): Promise<void> {
 		try {
-			const stream = await watchEvents(this.harness(), this.conversation().id, context);
+			let conversation: Conversation;
+			try {
+				conversation = await this.resolve(focusOf(socket));
+			} catch (error) {
+				if (focusOf(socket) === ROOT_CONVERSATION_ID) throw error;
+				send(socket, { type: "error", message: `that chat is gone (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
+				socket.serializeAttachment(null);
+				conversation = await this.resolve(ROOT_CONVERSATION_ID);
+			}
+			const conversationId = conversation.id as unknown as number;
+			const stream = await watchEvents(this.harness(), conversation.id, context);
 			this.streams.set(socket, stream);
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			send(socket, { type: "snapshot", snapshot, truncated, runners: this.runners(), choices: this.choices() });
+			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices() });
 			for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 			send(socket, { type: "approvals", pending: this.pendingApprovals() });
 			send(socket, { type: "memory_spend", usd: this.memorySpend() });
@@ -242,10 +280,10 @@ export class ClientHub {
 				const restart = events.findLastIndex((event) => event.type === "snapshot");
 				if (restart >= 0) {
 					const fitted = fitSnapshot(events[restart] as AgentEvent & { type: "snapshot" });
-					send(socket, { type: "snapshot", snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices() });
+					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices() });
 				}
 				const rest = events.slice(restart + 1);
-				if (rest.length > 0) send(socket, { type: "events", events: rest });
+				if (rest.length > 0) send(socket, { type: "events", conversationId, events: rest });
 			});
 		} catch (error) {
 			send(socket, { type: "error", message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });

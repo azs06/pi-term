@@ -87,7 +87,10 @@ export type Approval = {
 	readonly id: string;
 	readonly what: string;
 	readonly detail: string;
+	/** The conversation that asked (pi-durable's id, as text), where a late approval goes on. */
 	readonly conversationId: string;
+	/** That conversation's title, for a card to say which chat asks; none for the main chat. */
+	readonly conversationTitle?: string;
 	readonly at: number;
 	/** Server-owned scope: approving display text alone never grants repository access. */
 	readonly ci?: Pick<CiReview, "workflows" | "trees" | "active" | "versions" | "links"> & { readonly repo: string };
@@ -242,8 +245,11 @@ export class Approvals {
 			.sort((a, b) => a.at - b.at);
 	}
 
-	/** Refuse this push and ask once; the user can approve in the existing UI, then the agent retries. */
-	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "active" | "versions" | "links">): CiRequest {
+	/**
+	 * Refuse this push and ask once; the user can approve in the existing UI, then the agent retries. `conversationId`:
+	 * the conversation whose push it is.
+	 */
+	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "active" | "versions" | "links">, conversationId: string): CiRequest {
 		repo = repo.toLowerCase();
 		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
 		this.prune();
@@ -258,7 +264,7 @@ export class Approvals {
 		const at = this.now();
 		const record: Approval = {
 			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail: review.detail,
-			conversationId: "root", at, expiresAt: at + APPROVAL_TIMEOUT_MS,
+			conversationId, at, expiresAt: at + APPROVAL_TIMEOUT_MS,
 			ci: { repo, workflows: review.workflows, trees: review.trees, active: review.active, versions: review.versions, links: review.links },
 		};
 		this.deps.kv.put(PREFIX + record.id, record);
@@ -343,6 +349,8 @@ export class Approvals {
 		const found = this.deps.kv.get<Approval>(PREFIX + id);
 		if (found === undefined || found.decision !== undefined) return false;
 		if (this.expired(found) || this.stale(found)) return false;
+		// A late approval goes on in the conversation that asked; one that no longer parks (deleted since) can't, so it is denied.
+		if (found.parkedAt !== undefined && approve && this.deps.parks?.(found.conversationId) !== true) approve = false;
 		const decision = approve ? "approved" : "denied";
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
 		if (approve && found.ci !== undefined) {
