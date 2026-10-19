@@ -17,26 +17,26 @@ it("expires repository review buttons at the deadline, without expiring an appro
 	await runInDurableObject(stub, (_instance, state) => {
 		let now = 1000;
 		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {} });
-		expect(approvals.requestCiRepository("me/repo", review(["a"]))).toBe("requested");
+		expect(approvals.requestCiRepository("me/repo", review(["a"]), "1")).toBe("requested");
 		const [first] = approvals.pending();
 		expect(first.expiresAt).toBe(1000 + APPROVAL_TIMEOUT_MS);
 		now += APPROVAL_TIMEOUT_MS - 1;
 		expect(approvals.decide(first.id, true)).toBe(true);
-		approvals.requestCiRepository("me/expired", review(["a"]));
+		approvals.requestCiRepository("me/expired", review(["a"]), "1");
 		const [expired] = approvals.pending();
 		now += APPROVAL_TIMEOUT_MS;
 		expect(approvals.pending()).toEqual([]);
 		expect(approvals.decide(expired.id, true)).toBe(false);
 		// Another repo's request clears the unanswered record.
-		approvals.requestCiRepository("me/other", review(["a"]));
+		approvals.requestCiRepository("me/other", review(["a"]), "1");
 		expect(state.storage.kv.get(`approval:${expired.id}`)).toBeUndefined();
 		now += 1;
-		expect(approvals.requestCiRepository("me/expired", review(["a"]))).toBe("requested");
-		expect(approvals.requestCiRepository("me/expired", review(["a"]))).toBe("pending");
+		expect(approvals.requestCiRepository("me/expired", review(["a"]), "1")).toBe("requested");
+		expect(approvals.requestCiRepository("me/expired", review(["a"]), "1")).toBe("pending");
 		expect(approvals.pending().map((a) => a.ci?.repo)).toEqual(["me/other", "me/expired"]);
 		now += 86_400_001;
 		approvals.prune();
-		expect(approvals.requestCiRepository("ME/REPO", review(["a"]))).toBe("granted");
+		expect(approvals.requestCiRepository("ME/REPO", review(["a"]), "1")).toBe("granted");
 	});
 });
 
@@ -44,24 +44,24 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-versions"));
 	await runInDurableObject(stub, (_instance, state) => {
 		const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {} });
-		approvals.requestCiRepository("me/repo", review(["a", "b"]));
+		approvals.requestCiRepository("me/repo", review(["a", "b"]), "1");
 		approvals.decide(approvals.pending()[0].id, true);
 		// A deleted branch leaves fewer versions: still covered.
-		expect(approvals.requestCiRepository("me/repo", review(["a"]))).toBe("granted");
+		expect(approvals.requestCiRepository("me/repo", review(["a"]), "1")).toBe("granted");
 		// A version nobody reviewed, or a changed workflow list, asks again.
-		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]))).toBe("requested");
+		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]), "1")).toBe("requested");
 		const [newer] = approvals.pending();
 		expect(newer.ci).toMatchObject({ repo: "me/repo", trees: ["a", "c"] });
 		approvals.decide(newer.id, false);
-		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]))).toBe("denied");
+		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]), "1")).toBe("denied");
 		expect(approvals.pending()).toEqual([]);
-		expect(approvals.requestCiRepository("me/repo", review(["a"], "w2"))).toBe("requested");
+		expect(approvals.requestCiRepository("me/repo", review(["a"], "w2"), "1")).toBe("requested");
 		// An approval replaces the grant: a version it did not include is no longer covered.
 		approvals.decide(approvals.pending()[0].id, true);
-		expect(approvals.requestCiRepository("me/repo", review(["b"], "w2"))).toBe("requested");
+		expect(approvals.requestCiRepository("me/repo", review(["b"], "w2"), "1")).toBe("requested");
 		// A grant stored before reviews listed versions covers nothing.
 		state.storage.kv.put("github-ci-approved:me/old", { repo: "me/old", fingerprint: "f", at: 1 });
-		expect(approvals.requestCiRepository("me/old", review([""]))).toBe("requested");
+		expect(approvals.requestCiRepository("me/old", review([""]), "1")).toBe("requested");
 	});
 });
 
@@ -533,5 +533,69 @@ describe("waiting for the user", () => {
 			return { models, model: { provider: "faux", modelId: "tools" }, approvals: false };
 		});
 		expect(await lend("lend-approvals-off", "write")).toMatchObject({ status: 403, error: expect.stringContaining("approvals, which are off") });
+	});
+});
+
+describe("approvals of other conversations", () => {
+	const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+	beforeEach(() => {
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			return { models, model: { provider: "faux", modelId: "tools" } };
+		});
+	});
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	/** The user messages in a conversation's transcript, as text, once its run is over. */
+	const userTexts = (stub: DurableObjectStub, conversationId: number) =>
+		inside(stub, async (instance) => {
+			for (let i = 0; i < 100 && (await instance.harness.inspect(BACKGROUND_CONTEXT)).tasks.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			const conversation = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+			const page = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+			return page.items.filter((e: { kind: string }) => e.kind === "pi.user").map((e: { model?: { content: unknown }[] }) => JSON.stringify(e.model?.[0]?.content));
+		});
+	const late = (conversationId: string): Approval => ({ id: "late-1", what: "Push code", detail: "git push origin pi/x", conversationId, at: 0, parkedAt: 0, decision: "approved" });
+
+	it("goes on in the conversation that asked, not the main chat, once approved late", async () => {
+		main.setResponses([fauxAssistantMessage("Pushed.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("approval-own-conversation"));
+		const side = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "tools" } } }, BACKGROUND_CONTEXT);
+			await instance.resumeApproved(late(String(conversation.id)));
+			return conversation.id as number;
+		});
+		expect(await userTexts(stub, side)).toEqual([expect.stringContaining("The user approved \\\"Push code\\\"")]);
+		expect(await userTexts(stub, 1)).toEqual([]);
+	});
+
+	it("starts nothing for a conversation that is gone", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("approval-gone-conversation"));
+		await expect(inside(stub, (instance) => instance.resumeApproved(late("4242")))).rejects.toThrow("gone");
+		expect(await userTexts(stub, 1)).toEqual([]);
+	});
+
+	it("denies a late approval in a conversation that no longer parks", async () => {
+		const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-no-longer-parks"));
+		await runInDurableObject(stub, (_instance, state) => {
+			const resumed: Approval[] = [];
+			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {}, parks: (id) => id === "1", resume: (a) => void resumed.push(a) });
+			state.storage.kv.put("approval:p1", { ...late("9"), id: "p1", decision: undefined, at: Date.now(), parkedAt: Date.now() } satisfies Approval);
+			expect(approvals.decide("p1", true)).toBe(true);
+			expect(state.storage.kv.get<Approval>("approval:p1")?.decision).toBe("denied");
+			expect(resumed).toEqual([]);
+		});
+	});
+
+	it("records a repository approval under the conversation that pushed, the main chat when none other is running", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("approval-ci-conversation"));
+		const ci = stub as unknown as { githubCiApproval(runnerId: string, token: string, repo: string, review: unknown): Promise<string> };
+		expect(await ci.githubCiApproval("mac", await mintRunnerToken(stub), "me/repo", review(["a"]))).toBe("requested");
+		const { pending } = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: Approval[] };
+		expect(pending).toMatchObject([{ what: "Allow agent pushes to me/repo", conversationId: "1" }]);
+		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-ci-id")), (_instance, state) => {
+			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {} });
+			approvals.requestCiRepository("me/repo", review(["a"]), "7");
+			expect(approvals.pending()).toMatchObject([{ conversationId: "7" }]);
+		});
 	});
 });

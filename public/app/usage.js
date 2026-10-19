@@ -145,7 +145,7 @@ export function perMillion(m) {
 	return used > 0 ? (m.cost / used) * 1_000_000 : 0;
 }
 
-const SOURCE_NAMES = { chat: "Your chat", side: "Jobs and helpers", memory: "Memory summaries" };
+const SOURCE_NAMES = { chat: "Your chat", thread: "Other chats", side: "Jobs and helpers", memory: "Memory summaries" };
 
 /** The whole view into `root`. `state` is { days, metric, day }; `on` has what its controls do. */
 export function renderUsage(root, report, state, on) {

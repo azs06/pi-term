@@ -147,4 +147,22 @@ describe("notifications from the agent", () => {
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect(pushed).toHaveLength(2);
 	});
+
+	it("pushes an answer when no open app watches its conversation, even with one open on another", async () => {
+		const stub = agent("push-focus");
+		const me = await browser();
+		await call(stub, "/push/subscribe", { subscription: me.subscription });
+		// An app open on another chat doesn't see the main chat's answer.
+		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
+		await run(stub, (_instance, state) => {
+			const [, server] = Object.values(new WebSocketPair());
+			state.acceptWebSocket(server, ["client"]);
+			server.serializeAttachment({ focus: 7 });
+		});
+		main.setResponses([fauxAssistantMessage("Rome.")]);
+		const { body } = await call(stub, "/submit", { text: "Capital of Italy?" });
+		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
+		await until(() => pushed.length === 1);
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term answered", body: "Rome.", tag: "answer", url: "/" });
+	});
 });

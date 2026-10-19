@@ -19,12 +19,24 @@
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
+ *   focusId: number,
  * }} State
  */
 
+/** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
+export const MAIN_CONVERSATION = 1;
+
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION };
+}
+
+/**
+ * Whether a frame is about the conversation shown: one that names another (still in flight from before a switch) is
+ * not. Frames that name none (an older server, or ones about everything) are.
+ */
+export function inFocus(state, message) {
+	return message.conversationId === undefined || message.conversationId === (state.focusId ?? MAIN_CONVERSATION);
 }
 
 /** The reactions offered, quick ones first; the same list as src/reactions.ts, which accepts only these. */
@@ -107,6 +119,7 @@ function applyChange(message, change) {
  * @param {any} message
  */
 export function reduce(state, message) {
+	if ((message.type === "snapshot" || message.type === "events" || message.type === "ack") && !inFocus(state, message)) return state;
 	if (message.type === "snapshot") {
 		const s = message.snapshot;
 		const next = emptyState();
@@ -127,6 +140,7 @@ export function reduce(state, message) {
 		next.tickerSkew = state.tickerSkew ?? 0;
 		next.memorySpend = state.memorySpend ?? 0;
 		next.pendingReactions = state.pendingReactions ?? [];
+		next.focusId = state.focusId ?? MAIN_CONVERSATION;
 		Object.assign(state, next);
 		dropArrived(state);
 		return state;

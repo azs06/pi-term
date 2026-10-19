@@ -31,7 +31,7 @@ import { usageExtension } from "./usage/extension.ts";
 import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
-import { CLIENT_TAG, ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
+import { ClientHub, type ModelChoice, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -120,8 +120,12 @@ import {
 
 const context = BACKGROUND_CONTEXT;
 
-/** Set while a message from Telegram is being answered, so the answer goes back there. */
+/**
+ * A message from Telegram is in the main chat's current run: its answer goes back there. Holds `TelegramReply`; a
+ * plain `true` from before it named the conversation means the main chat too.
+ */
 const TELEGRAM_REPLY_KEY = "telegram-reply";
+type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
@@ -375,6 +379,7 @@ const PIN_PREFIX = "pinned-runner";
 /** CI checks that failed last on a branch, so a later pass is news: `github-ci:<repo>|<branch>|<check>`. */
 const GITHUB_CI_PREFIX = "github-ci:";
 const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
+const pinned = (key: string) => (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : Number(key.slice(PIN_PREFIX.length + 1))) as ConversationId;
 
 /** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
 export type NotesHub = { credentials(): Promise<{ remote: string; token: string; expiresAt: string }> };
@@ -633,13 +638,13 @@ export class AgentDO extends DurableObject<Env> {
 		this.prs = new PullRequests(ctx.storage.kv);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
-		this.clients = new ClientHub(ctx, () => this.harness, () => this.root, () => this.runnerStatuses(), () => this.modelChoices());
+		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
 		this.clients.onSubmitted = () => this.keepAlive();
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
-		this.clients.prepareInput = async (text, photos) =>
+		this.clients.prepareInput = async (text, photos, conversation) =>
 			photoInput(text, photos, {
 				models: this.registry!,
-				model: (await this.root.agent(context)).model as ModelRef,
+				model: (await conversation.agent(context)).model as ModelRef,
 				describer: env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined,
 			});
 		this.clients.takeNotices = () => {
@@ -694,8 +699,7 @@ export class AgentDO extends DurableObject<Env> {
 					const element = BrowserTab.element(ctx.storage.kv, n);
 					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
 				},
-				// Only the main chat goes on after a late answer; a helper's or job's run is over by then.
-				parks: (conversationId) => conversationId === String(ROOT_CONVERSATION_ID),
+				parks: (conversationId) => this.parks(Number(conversationId) as ConversationId),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
@@ -713,7 +717,7 @@ export class AgentDO extends DurableObject<Env> {
 					this.clients.broadcastApprovals(this.pendingWithProposals(pending));
 					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
 					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
-					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: "/" });
+					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: this.conversationUrl(Number(added.conversationId) as ConversationId) });
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -1217,7 +1221,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */
 	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
-		return this.approvals.requestCiRepository(repo, review);
+		return this.approvals.requestCiRepository(repo, review, String(await this.askingConversation(runnerId)));
 	}
 
 	/** GitHub took a push through the Worker: those branches are the agent's, for the webhook's filter. */
@@ -1569,14 +1573,43 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * A conversation a client may watch or write to, by id (src/clients.ts). Threads (docs/threads.md) will check their
+	 * index here and refuse deleted ones; until then the main chat, or a conversation the harness has.
+	 */
+	private async conversationFor(id: ConversationId): Promise<Conversation> {
+		if (id === ROOT_CONVERSATION_ID) return this.root;
+		const conversation = await this.harness.conversation(id, context);
+		if (conversation === undefined) throw new Error(`unknown conversation ${id}`);
+		return conversation;
+	}
+
+	/**
+	 * Where the app shows a conversation, for a notification about it: a thread's own page (docs/threads.md, once there
+	 * are threads), else the app (the main chat, and a helper's or job's work, which the app shows no page for).
+	 */
+	private conversationUrl(_conversationId: ConversationId): string {
+		return "/";
+	}
+
+	/**
+	 * Whether an unanswered approval in this conversation stays answerable, and approving it later goes on there: the
+	 * main chat (threads will join it). A helper's or job's run is over by then, so theirs are denied.
+	 */
+	private parks(conversationId: ConversationId): boolean {
+		return conversationId === ROOT_CONVERSATION_ID;
+	}
+
+	/**
 	 * The user approved, in the app, a call the agent stopped waiting for: the chat goes on, back on the machine the call
 	 * was asked on, and the agent reruns it.
 	 */
 	private async resumeApproved(approval: Approval): Promise<void> {
-		if (approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
+		// Where the main chat's work is follows only its own approvals.
+		const main = approval.conversationId === String(ROOT_CONVERSATION_ID);
+		if (main && approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
 			const task = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
 			this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: task !== undefined && this.cloudTask() !== undefined ? task.since : Date.now(), usedAt: Date.now() } satisfies CloudTask);
-		} else if (approval.runnerId === DEFAULT_RUNNER && (this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY)?.since ?? 0) <= approval.at) {
+		} else if (main && approval.runnerId === DEFAULT_RUNNER && (this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY)?.since ?? 0) <= approval.at) {
 			// Back to the Mac, unless newer work went to the cloud machine since this was asked.
 			this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
 		}
@@ -1589,7 +1622,10 @@ export class AgentDO extends DurableObject<Env> {
 					? " It was asked on the user's computer: if that is asleep now, it asks again; say so and wait rather than redoing the work elsewhere."
 					: "";
 		const content = `(The user approved "${approval.what}" in the app, after you had stopped waiting:\n${approval.detail}\nRun it now, then carry on with the task.${where})`;
-		await this.root.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
+		// Back into the conversation that asked; one that is gone since can't go on (Approvals denies those it knows of).
+		const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
+		if (asked === undefined) throw new Error("the chat that asked for it is gone");
+		await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
 		await this.keepAlive();
 	}
 
@@ -2803,10 +2839,22 @@ export class AgentDO extends DurableObject<Env> {
 	async cloudBusy(): Promise<boolean> {
 		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
 			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
-			const conversationId = (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : key.slice(PIN_PREFIX.length + 1)) as ConversationId;
-			if (pin.run === (await this.currentRun(conversationId))) return true;
+			if (pin.run === (await this.currentRun(pinned(key)))) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * The conversation whose run is working on this machine now, for a request the runner makes on its behalf (a CI
+	 * review of a push): the one run pinned there, else the main chat (none, or several to tell apart).
+	 */
+	private async askingConversation(runnerId: string): Promise<ConversationId> {
+		const running: ConversationId[] = [];
+		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
+			if (pin.runnerId !== runnerId || pin.run === undefined) continue;
+			if (pin.run === (await this.currentRun(pinned(key)))) running.push(pinned(key));
+		}
+		return running.length === 1 ? running[0] : ROOT_CONVERSATION_ID;
 	}
 
 	/** The Box container behind the cloud machine, when this deployment has one. */
@@ -2892,7 +2940,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.memory.needsKeepAlive) await this.keepAlive();
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
-			void this.notifyFrom(events).catch((error) => console.error(`push: ${String(error)}`));
+			void this.notifyFrom(this.root.id, events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
 			if (events.some((e) => e.type === "run_end")) void this.reconcileUsage();
@@ -2920,7 +2968,7 @@ export class AgentDO extends DurableObject<Env> {
 						last = Math.max(last, entry.id);
 						if (entry.kind !== "pi.assistant") continue;
 						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], "chat", 0, viaMac);
-						if (call !== undefined && call.at > 0) this.usage.record(call);
+						if (call !== undefined && call.at > 0) this.usage.record({ ...call, conversationId: this.root.id });
 					}
 					cursor = page.next;
 				} while (cursor !== undefined);
@@ -2930,14 +2978,19 @@ export class AgentDO extends DurableObject<Env> {
 		return this.usageReconcile;
 	}
 
-	/** The last answer's text in the main chat, for the notification when the run ends. */
-	private lastAnswer = "";
+	/** The last answer's text in each conversation's run, for the notification when the run ends. */
+	private readonly lastAnswer = new Map<ConversationId, string>();
 
 	/**
-	 * Push what the user would want on their phone: a scheduled job's report and a GitHub card always; an answer only
-	 * when it finishes while no app or CLI is connected (whoever is watching already sees it).
+	 * Push what the user would want on their phone, from one conversation's events: a scheduled job's report and a
+	 * GitHub card always; an answer only when it finishes while no app or CLI watches that conversation (whoever is
+	 * watching already sees it).
 	 */
-	private async notifyFrom(events: readonly AgentEvent[]): Promise<void> {
+	private async notifyFrom(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
+		const main = conversationId === ROOT_CONVERSATION_ID;
+		const url = this.conversationUrl(conversationId);
+		// The main chat's tags predate other conversations; theirs say which one, so one chat's push doesn't replace another's.
+		const tag = (name: string) => (main ? name : `c${conversationId}:${name}`);
 		// Decide synchronously, then send: a batch arriving while these pushes are in flight must not see a half-read answer.
 		const messages: PushMessage[] = [];
 		const pushes: PushMessage[] = [];
@@ -2946,21 +2999,22 @@ export class AgentDO extends DurableObject<Env> {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
 				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
-				if (text) this.lastAnswer = text;
+				if (text) this.lastAnswer.set(conversationId, text);
 			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === REMINDER_KIND)) {
 				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
-				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: `entry-${event.entry.id}`, url: "/" });
+				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
-				void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
-				const answer = this.lastAnswer;
-				this.lastAnswer = "";
-				// Asked from Telegram: the answer goes back there, whoever else is watching.
-				const fromTelegram = this.ctx.storage.kv.get<boolean>(TELEGRAM_REPLY_KEY) === true;
+				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
+				const answer = this.lastAnswer.get(conversationId) ?? "";
+				this.lastAnswer.delete(conversationId);
+				// Asked from Telegram: the answer goes back there, whoever else is watching. Only the main chat's run ends it.
+				const reply = this.ctx.storage.kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
+				const fromTelegram = main && (reply === true || reply?.conversationId === conversationId);
 				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
 				if (answer && fromTelegram) replies.push(answer);
-				if (answer && this.ctx.getWebSockets(CLIENT_TAG).length === 0) pushes.push({ title: "pi-term answered", body: answer, tag: "answer", url: "/" });
+				if (answer && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
 		}
 		for (const message of messages) await this.notify(message);
@@ -2989,7 +3043,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
 			return;
 		}
-		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, true);
+		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, { conversationId: this.root.id, requestId: `telegram:${incoming.updateId}` } satisfies TelegramReply);
 		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
 		await this.keepAlive();
 		await this.confirmProposals(incoming.text, `telegram:${incoming.updateId}`);
