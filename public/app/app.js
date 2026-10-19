@@ -1885,8 +1885,8 @@ function renderMemory() {
 	memoryUi.lines.replaceChildren(...(shown.length ? shown.map(memoryRow) : [empty(filter ? "No line matches." : "Nothing remembered yet.")]));
 }
 
-const CHECK = "M4.5 10.5l3.5 3.5 7.5-8";
-const CROSS = "M5.5 5.5l9 9M14.5 5.5l-9 9";
+const CHECK_PATH = "M4.5 10.5l3.5 3.5 7.5-8";
+const CROSS_PATH = "M5.5 5.5l9 9M14.5 5.5l-9 9";
 
 /** A small square button holding one icon, named for screen readers and on hover. */
 function memoryIcon(label, path, className = "") {
@@ -1911,8 +1911,8 @@ function memoryRow(line) {
 	/** Swaps the row's buttons for a cross and a check, keeping the message id where it was. */
 	function confirmRow(checkLabel, checkClass, onCheck) {
 		const note = meta();
-		const cancel = memoryIcon("Cancel", CROSS);
-		const check = memoryIcon(checkLabel, CHECK, checkClass);
+		const cancel = memoryIcon("Cancel", CROSS_PATH);
+		const check = memoryIcon(checkLabel, CHECK_PATH, checkClass);
 		cancel.addEventListener("click", () => li.replaceWith(memoryRow(line)));
 		check.addEventListener("click", async () => {
 			check.disabled = cancel.disabled = true;
