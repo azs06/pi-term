@@ -8,6 +8,7 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type AgentChange,
+	AgentDoc,
 	type AgentEvent,
 	type Conversation,
 	type ConversationId,
@@ -15,6 +16,7 @@ import {
 	defineExtension,
 	defineTool,
 	type EntryId,
+	type Extension,
 	Harness,
 	hook,
 	LiveDoc,
@@ -27,7 +29,8 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
-import { usageExtension } from "./usage/extension.ts";
+import { type ChatSource, usageExtension } from "./usage/extension.ts";
+import { AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, checkAgent } from "./agents/agents.ts";
 import { callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
@@ -91,7 +94,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationKind, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
+import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -576,6 +579,19 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
 ];
 
+/**
+ * What `agentFor` builds a conversation's agent from (docs/threads.md §18.1): a thread's is a model alone (every
+ * extension of the thread set); a temporary chat's adds the notice; an agent's names the extensions it chose and, if
+ * it narrowed them, its tools.
+ */
+type AgentSpec = {
+	readonly model: ModelRef;
+	readonly thinkingLevel?: string;
+	readonly extensions?: readonly string[];
+	readonly tools?: readonly string[] | null;
+	readonly temp?: boolean;
+};
+
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
 	private root!: Conversation;
@@ -588,8 +604,18 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly usage: UsageLedger;
 	/** The user's other chats, threads (docs/threads.md), by the index that makes a conversation one. */
 	private readonly conversations: Conversations;
-	/** What a new chat's conversation gets (`threadAgent`), once the extensions are built. */
-	private threadAgent: ((kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange) | undefined;
+	/** The user's dedicated agents (docs/threads.md §18, src/agents/agents.ts): what each one is. */
+	private readonly agents: Agents;
+	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
+	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
+	/** What this deployment offers an agent (the installed `AGENT_EXTENSIONS` and their tools), once the extensions are built. */
+	private agentOffer: { readonly extensions: ReadonlySet<string>; readonly toolsOf: (extension: string) => readonly string[] } | undefined;
+	/** The model the deployment starts on: an agent whose model left the registry falls back to it. */
+	private defaultModel: ModelRef = DEFAULT_MODEL;
+	/** Agents being made for a requestId now, so one sent again (another socket, a retried POST) waits for it. */
+	private readonly makingAgents = new Map<string, Promise<AgentRecord>>();
+	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
+	private agentWrites: Promise<unknown> = Promise.resolve();
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
 	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
@@ -663,15 +689,13 @@ export class AgentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
+		this.agents = new Agents(ctx.storage);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
 			root: () => this.root,
 			models: () => this.registry,
-			agentFor: (kind, model, thinkingLevel) => {
-				if (this.threadAgent === undefined) throw new Error("not started yet");
-				return this.threadAgent(kind, model, thinkingLevel);
-			},
+			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp" }),
 		});
 		this.conversations.changed = () => {
 			this.clients.broadcastConversations();
@@ -688,9 +712,11 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.open = (target) => this.openConversation(target);
 		this.clients.describe = (id) => {
 			const row = id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(id as unknown as number);
-			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title };
+			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title, ...(row.agentId === undefined ? {} : { agentId: row.agentId }) };
 		};
 		this.clients.summaries = () => this.summaries();
+		this.clients.createAgent = (input, requestId) => this.createAgent(input, requestId);
+		this.clients.configure = (conversation, change) => this.configureChat(conversation, change);
 		this.clients.end = async (id) => {
 			// A keep cut short is still temporary (its error said so): End and delete deletes it.
 			if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be ended");
@@ -729,6 +755,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
+			this.defaultModel = model;
 			this.fallbackModels = fallbacks;
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
@@ -834,7 +861,7 @@ export class AgentDO extends DurableObject<Env> {
 			const timeZone = validTimeZone(env.TIMEZONE);
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
-			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.conversations.has(conversationId));
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId));
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
@@ -928,35 +955,50 @@ export class AgentDO extends DurableObject<Env> {
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
 			// gets the same list, and its reminders, tickers and background helpers refuse (they would outlive it).
-			this.threadAgent = (kind, model, thinkingLevel) => ({
-				model,
-				...(thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevel as ThinkingLevel }),
-				extensions: [
-					CodingTools,
-					...(attachments === undefined ? [] : [attachments]),
-					webTools,
-					...(connectors === undefined ? [] : [connectors]),
-					...(browserTools === undefined ? [] : [browserTools]),
-					screenshot,
-					usageTap,
-					claudeCode,
-					...(imageTools === undefined ? [] : [imageTools]),
-					files,
-					...(artifacts === undefined ? [] : [artifacts]),
-					...(approvals === undefined ? [] : [approvals]),
-					threadReactions,
-					...(appTools === undefined ? [] : [appTools]),
-					instructions,
-					skills,
-					machine,
-					...(githubTools === undefined ? [] : [githubTools]),
-					helperTools,
-					remindTools,
-					...(tickerTools === undefined ? [] : [tickerTools]),
+			// An agent (§18.1, §18.3) gets the ones it chose of this list (`AGENT_EXTENSIONS`, by name), in the same order.
+			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
+			// chat's (usage, approvals, reactions, standing instructions, skills).
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string }[] = [
+				{ extension: CodingTools },
+				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
+				{ extension: webTools },
+				...(connectors === undefined ? [] : [{ extension: connectors }]),
+				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
+				{ extension: screenshot, with: CodingTools.name },
+				{ extension: usageTap, with: "" },
+				{ extension: claudeCode },
+				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
+				{ extension: files },
+				...(artifacts === undefined ? [] : [{ extension: artifacts }]),
+				...(approvals === undefined ? [] : [{ extension: approvals, with: "" }]),
+				{ extension: threadReactions, with: "" },
+				...(appTools === undefined ? [] : [{ extension: appTools }]),
+				{ extension: instructions, with: "" },
+				{ extension: skills, with: "" },
+				{ extension: machine, with: CodingTools.name },
+				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
+				{ extension: helperTools },
+				{ extension: remindTools },
+				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
+			];
+			const offered = new Map(chatSet.filter((each) => each.with === undefined && (AGENT_EXTENSIONS as readonly string[]).includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
+			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
+			this.agentSpec = (spec) => {
+				// None chosen is a thread's: all of them. An agent's names not offered here (a binding gone) are left out.
+				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
+				const picked = chatSet.filter((each) => chosen === undefined || (each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
+				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
+				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
+				const tools = allow === undefined ? undefined : picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => each.with !== undefined || allow.has(tool.name)));
+				return {
+					model: spec.model,
+					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
 					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
-					...(kind === "temp" ? [this.tempNotice] : []),
-				],
-			});
+					extensions: [...picked.map((each) => each.extension), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
+					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
+				};
+			};
 			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.
 			const jobAgent = (job: { machine: string }): AgentChange => ({
 				model: jobModel,
@@ -1051,8 +1093,9 @@ export class AgentDO extends DurableObject<Env> {
 				onAnswer: (conversationId, text) => this.pushAnswer(conversationId, text),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
-					const call = callFrom(reply, "thread", Date.now(), viaMac);
-					if (call !== undefined) this.usage.record({ ...call, conversationId });
+					const chat = this.chatSource(conversationId) ?? { source: "thread" as const };
+					const call = callFrom(reply, chat.source, Date.now(), viaMac);
+					if (call !== undefined) this.usage.record({ ...call, conversationId, ...("agentId" in chat ? { agentId: chat.agentId } : {}) });
 				},
 				notice: (conversationId, message) => this.clients.broadcastNotice(message, conversationId),
 			});
@@ -1078,7 +1121,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				root: () => this.root,
 				target: (deliverTo) => this.deliveryTarget(deliverTo),
-				gone: (deliverTo) => !this.conversations.isThread(deliverTo),
+				gone: (deliverTo) => !this.conversations.lasting(deliverTo),
 				extract: async ({ id, extract, hosts }) =>
 					loader === undefined
 						? { ok: false, error: "Dynamic Workers (the LOADER binding) are not set up", logs: [] }
@@ -1088,7 +1131,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A thread's ticker pushes open the thread, and only by push: Telegram is the main chat's.
 				notify: async (message, deliverTo) => {
 					if (deliverTo === undefined) return await this.notify(message);
-					if (this.conversations.isThread(deliverTo)) await this.push.notify({ ...message, url: this.conversationUrl(deliverTo as unknown as ConversationId) });
+					if (this.conversations.lasting(deliverTo)) await this.push.notify({ ...message, url: this.conversationUrl(deliverTo as unknown as ConversationId) });
 				},
 			});
 			this.clients.tickers = (conversationId) => this.tickers.cards(deliverToOf(conversationId));
@@ -1107,6 +1150,9 @@ export class AgentDO extends DurableObject<Env> {
 			// Threads that were working when the instance before stopped, or whose run ended before it handled the end:
 			// followed before anything resumes the harness's tasks, so no run ends unseen. The ends they hold are handled
 			// once the main chat's watcher is attached too (a compaction resumes every task, the main chat's with them).
+			// Agents whose last edit wasn't configured onto their conversation, or whose extensions or model this deploy
+			// no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
+			await this.reapplyAgents();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
@@ -1192,15 +1238,17 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "POST" && url.pathname === "/configure") {
 				const body = (await request.json()) as { model?: ModelRef; thinkingLevel?: string };
 				const conversation = await target();
-				await conversation.configure(
-					{ model: body.model, thinkingLevel: body.thinkingLevel as never },
-					context,
-				);
+				try {
+					await this.configureChat(conversation, body);
+				} catch (error) {
+					throw error instanceof AgentInputError ? new BadRequest(error.message) : error;
+				}
 				const agent = await conversation.agent(context);
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
 			if (url.pathname === "/conversations" || url.pathname.startsWith("/conversations/")) return await this.conversationsRoute(request, url);
+			if (url.pathname === "/agents" || url.pathname.startsWith("/agents/")) return await this.agentsRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/wait") {
 				const id = url.searchParams.get("submission");
 				const submission = id ? await this.harness.submission(id as never, context) : undefined;
@@ -1406,6 +1454,9 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const id = Number(rest.slice(1));
 			if (!Number.isSafeInteger(id) || id <= 0 || this.conversations.live(id) === undefined) return fail("unknown conversation", 404);
+			// An agent's chat is renamed and deleted with its record, so the two never part.
+			const agentId = this.conversations.live(id)?.agentId;
+			if (agentId !== undefined) return fail(`that is agent ${agentId}'s chat: change it at /agents/${agentId}`);
 			if (request.method === "PATCH") {
 				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown };
 				// "Keep it as a chat": a temporary chat becomes a thread (first, so a title given with it is the user's).
@@ -1428,6 +1479,211 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return fail(error);
 		}
+	}
+
+	/**
+	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
+	 * `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * connectors?, dailyUsd?, runsPerDay?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of those fields,
+	 * and `paused`), and `DELETE /agents/<id>` deletes one with all it set.
+	 */
+	private async agentsRoute(request: Request, url: URL): Promise<Response> {
+		const rest = url.pathname.slice("/agents".length);
+		const fail = (error: unknown, status = error instanceof AgentInputError ? 400 : 500) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
+		try {
+			if (rest === "" || rest === "/") {
+				if (request.method === "GET") return Response.json({ agents: this.agents.list() });
+				if (request.method === "POST") {
+					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
+					return Response.json(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined), { status: 201 });
+				}
+				return fail("not found", 404);
+			}
+			const id = decodeURIComponent(rest.slice(1));
+			if (this.agents.live(id) === undefined) return fail(this.agents.get(id) === undefined ? "unknown agent" : `agent ${id} was deleted`, 404);
+			if (request.method === "GET") return Response.json(this.agents.live(id));
+			if (request.method === "PATCH") return Response.json(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput));
+			if (request.method === "DELETE") {
+				await this.deleteAgent(id);
+				return Response.json({ deleted: true });
+			}
+			return fail("not found", 404);
+		} catch (error) {
+			return fail(error);
+		}
+	}
+
+	/** What a conversation's agent is made of (docs/threads.md §18.1), once the extensions are built. */
+	private agentFor(spec: AgentSpec): AgentChange {
+		if (this.agentSpec === undefined) throw new Error("not started yet");
+		return this.agentSpec(spec);
+	}
+
+	/** An agent's record as `agentFor` takes it. */
+	private agentChange(record: AgentRecord): AgentChange {
+		// thinkingLevel null clears one the record no longer has; the conversation then follows the host's default.
+		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null }) };
+	}
+
+	/** What an agent may be given here, for `checkAgent`. */
+	private agentChoices(except?: string) {
+		if (this.agentOffer === undefined) throw new Error("not started yet");
+		return {
+			...this.agentOffer,
+			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
+			connectors: () => this.mcpServers().map((server) => server.name),
+			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
+		};
+	}
+
+	/**
+	 * A new agent (POST /agents, `create-agent`): checked, its conversation made from its record, then its index row and
+	 * record stored in one transaction. A crash between the two leaves a conversation nothing lists, as a thread's does.
+	 * A requestId sent again within a day gets the agent the first one made, not another. The form is the user's
+	 * approval: nothing more is asked.
+	 */
+	private async createAgent(input: AgentInput, requestId?: string): Promise<AgentRecord> {
+		if (requestId !== undefined) {
+			const made = this.agents.madeFor(requestId);
+			if (made !== undefined) {
+				const record = this.agents.live(made);
+				if (record === undefined) throw new AgentInputError(`agent ${made} was deleted`);
+				return record;
+			}
+			const making = this.makingAgents.get(requestId);
+			if (making !== undefined) return await making;
+		}
+		const creating = this.oneAgentWrite(async () => {
+			const fields = checkAgent(input, this.agentChoices());
+			const id = this.agents.newId();
+			// Its conversation id isn't known until it is made: the record's other fields are what the agent is made of.
+			const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.agentChange(this.agents.draft(id, 0, fields, "user")) }, context);
+			const record = this.agents.draft(id, conversation.id as unknown as number, fields, "user");
+			this.ctx.storage.transactionSync(() => {
+				this.conversations.insertAgent(record.conversationId, id, record.name);
+				this.agents.insert(record);
+				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
+			});
+			this.conversations.changed();
+			return this.agents.get(id)!;
+		});
+		if (requestId === undefined) return await creating;
+		creating.catch(() => {});
+		this.makingAgents.set(requestId, creating);
+		try {
+			return await creating;
+		} finally {
+			this.makingAgents.delete(requestId);
+		}
+	}
+
+	/** An edit (PATCH /agents/<id>, Pause and Resume too): stored with its rev bumped, configured at once, then marked applied. */
+	private editAgent(id: string, input: AgentInput): Promise<AgentRecord> {
+		return this.oneAgentWrite(async () => {
+			const current = this.agents.live(id);
+			if (current === undefined) throw new AgentInputError("unknown agent");
+			const record = this.agents.update(id, checkAgent(input, this.agentChoices(id), current));
+			if (record.name !== current.name) this.conversations.retitle(record.conversationId, record.name);
+			await this.applyAgent(record);
+			this.conversations.changed();
+			return this.agents.get(id)!;
+		});
+	}
+
+	/**
+	 * Run a create, edit or agent chat's `configure` after those before it: making a conversation can wait on more than
+	 * storage, and two creates with one name would otherwise both pass the check before either is stored. One refused
+	 * doesn't stop the next.
+	 */
+	private oneAgentWrite<T>(write: () => Promise<T>): Promise<T> {
+		const done = this.agentWrites.then(write);
+		this.agentWrites = done.catch(() => {});
+		return done;
+	}
+
+	/** Configure a record onto its conversation; a restart before `applied` does it again (`reapplyAgents`). */
+	private async applyAgent(record: AgentRecord): Promise<void> {
+		const conversation = await this.harness.conversation(record.conversationId as unknown as ConversationId, context);
+		if (conversation === undefined) throw new Error(`agent ${record.id} has no conversation`);
+		await conversation.configure(this.agentChange(record), context);
+		this.agents.applied(record.id, record.rev);
+	}
+
+	/**
+	 * Delete an agent (only the user can, docs/threads.md §18.8): hidden at once, then its conversation goes as a deleted
+	 * thread's does (`endChat`): its run stopped, clients showing it moved to the main chat, its approvals cancelled, the
+	 * reminders, tickers and background helpers it set cancelled (`deliverTo`), and the conversation queued for the purge,
+	 * which removes its record too. Its jobs (PR 12) and standing grants (PR 10) don't exist yet.
+	 */
+	private async deleteAgent(id: string): Promise<void> {
+		const record = this.agents.live(id);
+		if (record === undefined) throw new AgentInputError("unknown agent");
+		this.agents.markDeleted(id);
+		if (this.conversations.live(record.conversationId) !== undefined) await this.endChat(record.conversationId);
+	}
+
+	/**
+	 * At startup (docs/threads.md §18.1, §18.12): each live agent is configured again when its last edit wasn't, when its
+	 * record names an extension this build doesn't have (dropped from the record, with a log line), when its model left
+	 * the registry (the deployment's model instead, and the agent paused for failures), or when what its conversation has
+	 * differs from what its record now makes (an extension whose binding came or went).
+	 */
+	private async reapplyAgents(): Promise<void> {
+		for (const record of this.agents.list()) {
+			try {
+				let current = record;
+				const unknown = current.extensions.filter((name) => !(AGENT_EXTENSIONS as readonly string[]).includes(name));
+				const modelGone = this.registry?.getModel(current.model.provider, current.model.modelId) === undefined;
+				for (const name of unknown) console.warn(`agent ${current.id}: dropped extension ${name}`);
+				if (modelGone) console.warn(`agent ${current.id}: model ${current.model.provider}/${current.model.modelId} is gone; paused on ${this.defaultModel.provider}/${this.defaultModel.modelId}`);
+				if (unknown.length > 0 || modelGone) {
+					current = this.agents.update(current.id, {
+						...current,
+						extensions: current.extensions.filter((name) => !unknown.includes(name)),
+						tools: current.tools,
+						connectors: current.connectors,
+						thinkingLevel: modelGone ? undefined : current.thinkingLevel,
+						...(modelGone ? { model: this.defaultModel, status: "paused" as const, pausedReason: "failures" as const } : { pausedReason: current.pausedReason }),
+					});
+				}
+				const stored = await this.harness.snapshot(AgentDoc, current.conversationId as unknown as ConversationId, context);
+				const wanted = this.agentChange(current);
+				const names = (wanted.extensions as readonly Extension[]).map((extension) => extension.name);
+				const differs =
+					!Array.isArray(stored?.extensions) ||
+					stored.extensions.join("\n") !== names.join("\n") ||
+					stored.model?.provider !== current.model.provider ||
+					stored.model?.modelId !== current.model.modelId;
+				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
+			} catch (error) {
+				console.error(`agent ${record.id} not configured: ${String(error)}`);
+			}
+		}
+	}
+
+	/**
+	 * `configure` from the model pill (WS or `/configure`): an agent's chat is checked as an edit of its model or thinking
+	 * level is, before either is written (an `AgentInputError`), and its record follows, so a re-apply keeps it. It waits
+	 * its turn with the edits (`oneAgentWrite`): an edit landing between the configure and the read-back would leave the
+	 * record on one model and the conversation on another. The main chat's and threads' are configured as they always were.
+	 */
+	private async configureChat(conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }): Promise<void> {
+		const configure = () => conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
+		const agentId = this.conversations.agentOf(conversation.id);
+		if (agentId === undefined) return await configure();
+		await this.oneAgentWrite(async () => {
+			const record = this.agents.live(agentId);
+			if (record !== undefined) checkAgent({ model: change.model, thinkingLevel: change.thinkingLevel }, this.agentChoices(record.id), record);
+			await configure();
+			if (record !== undefined) await this.followAgentModel(record.id, conversation);
+		});
+	}
+
+	/** The model was changed on an agent's conversation itself (`configure`): its record follows, so a re-apply keeps it. */
+	private async followAgentModel(agentId: string, conversation: Conversation): Promise<void> {
+		// The stored choice, not the resolved one: a thinking level never set stays unset (the host's default).
+		const stored = await this.harness.snapshot(AgentDoc, conversation.id, context);
+		this.agents.followModel(agentId, stored?.model, stored?.thinkingLevel);
 	}
 
 	/**
@@ -1681,7 +1937,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) {
 				void this.cloud?.touch().catch(() => {});
-				if (this.jobs.ofConversation(conversationId) === undefined) this.cloudTaskUsed();
+				// An agent's cloud use is its own, not the main chat's task (docs/threads.md §18.3).
+				if (this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined) this.cloudTaskUsed();
 			}
 			return pin.runnerId;
 		}
@@ -1697,8 +1954,9 @@ export class AgentDO extends DurableObject<Env> {
 		// A job that runs only on the Mac never falls back to the cloud machine; its tools report the Mac offline instead.
 		const macOnly = job?.machine === "mac";
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		// The chat's work is on the cloud machine: stay with it (helpers too). Jobs choose per run.
-		const task = job === undefined ? (this.cloudTask() ?? this.projectTask()) : undefined;
+		// The chat's work is on the cloud machine: stay with it (helpers too). Jobs choose per run, and so does an agent: its
+		// own pin, then the Mac if alive, never the main chat's task or open project (docs/threads.md §18.3).
+		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : undefined;
 		const useCloud = this.cloud !== undefined && !macOnly && (!macAlive || task !== undefined);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
@@ -1749,8 +2007,13 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return pin.runnerId;
 		const job = this.jobs.ofConversation(conversationId);
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (job === undefined && (this.cloudTask() ?? this.projectTask()) !== undefined));
+		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (this.followsMainMachine(conversationId) && (this.cloudTask() ?? this.projectTask()) !== undefined));
 		return useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+	}
+
+	/** Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a job's or an agent's. */
+	private followsMainMachine(conversationId: ConversationId): boolean {
+		return this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined;
 	}
 
 	/**
@@ -1970,6 +2233,8 @@ export class AgentDO extends DurableObject<Env> {
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
 				],
+				// A deleted agent's record (its purpose, brief and notes) goes with its conversation (docs/threads.md §18.8).
+				rows: [{ table: "pt_agents", column: "conversation_id" }],
 			});
 			if (purged.length === 0) return;
 			// Reminders, tickers and their lines for a purged thread (its delete cancelled them; these are what a race left).
@@ -1987,39 +2252,69 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** Which of the user's chats a conversation is, for the tools that deliver into the chat that used them (src/conversations/deliver.ts). */
+	/**
+	 * Which of the user's chats a conversation is, for the tools that deliver into the chat that used them
+	 * (src/conversations/deliver.ts). An agent's are its own: whether it has each tool at all is its record's choice.
+	 */
 	private chatOf(conversationId: ConversationId): ChatKind | undefined {
-		if (conversationId === ROOT_CONVERSATION_ID) return "main";
-		const kind = this.conversations.live(conversationId as unknown as number)?.kind;
-		return kind === "thread" || kind === "temp" ? kind : undefined;
+		return this.conversations.userConversation(conversationId)?.kind;
 	}
 
-	/** The thread a reminder, ticker or background helper delivers into; none for one deleted since (docs/threads.md §16.3). */
+	/** The thread or agent a reminder, ticker or background helper delivers into; none for one deleted since (docs/threads.md §16.3). */
 	private async deliveryTarget(deliverTo: number): Promise<Conversation | undefined> {
-		return this.conversations.isThread(deliverTo) ? await this.harness.conversation(deliverTo as unknown as ConversationId, context) : undefined;
+		return this.conversations.lasting(deliverTo) ? await this.harness.conversation(deliverTo as unknown as ConversationId, context) : undefined;
 	}
 
-	/** The sidebar's rows (the `summaries` frame): the main chat's, then the user's threads'. Never a temporary chat's. */
-	private async summaries(): Promise<ConversationSummary[]> {
-		const [main, threads] = await Promise.all([this.conversations.mainSummary(), this.conversations.list({ limit: 200 })]);
-		return [main, ...threads.conversations];
+	/** What the usage ledger counts a conversation's calls as: an agent's (with its id, deleted or not), a chat's, or none (side work). */
+	private chatSource(conversationId: ConversationId): ChatSource | undefined {
+		const agentId = this.conversations.agentOf(conversationId);
+		if (agentId !== undefined) return { source: "agent", agentId };
+		// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
+		return this.conversations.has(conversationId) ? { source: "thread" } : undefined;
 	}
 
 	/**
-	 * Where the app shows a conversation, for a notification about it: a thread's own page, else the app (the main chat,
-	 * and a helper's or job's work, which the app shows no page for).
+	 * The sidebar's rows (the `summaries` frame): the main chat's, then the user's threads', then their agents' (most
+	 * recently active first, with who each is and whether it is paused, docs/threads.md §18.8). Never a temporary chat's.
+	 */
+	private async summaries(): Promise<ConversationSummary[]> {
+		const [main, threads, agents] = await Promise.all([
+			this.conversations.mainSummary(),
+			this.conversations.list({ limit: 200 }),
+			Promise.all(this.conversations.liveAgents().map((row) => this.agentSummary(row.id))),
+		]);
+		return [main, ...threads.conversations, ...agents.filter((row) => row !== undefined)];
+	}
+
+	/** An agent's sidebar row: its conversation's summary, with its name, avatar and paused state. */
+	private async agentSummary(conversationId: number): Promise<ConversationSummary | undefined> {
+		const row = this.conversations.live(conversationId);
+		const agent = row?.agentId === undefined ? undefined : this.agents.live(row.agentId);
+		if (row === undefined || agent === undefined) return undefined;
+		const summary = await this.conversations.summary(row);
+		return {
+			...summary,
+			title: agent.name,
+			agent: { id: agent.id, name: agent.name, avatar: agent.avatar, paused: agent.status === "paused", ...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }) },
+		};
+	}
+
+	/**
+	 * Where the app shows a conversation, for a notification about it: a thread's or agent's own page, else the app (the
+	 * main chat, and a helper's or job's work, which the app shows no page for).
 	 */
 	private conversationUrl(conversationId: ConversationId): string {
-		return conversationId !== ROOT_CONVERSATION_ID && this.conversations.isThread(conversationId) ? `/#c/${conversationId}` : "/";
+		return conversationId !== ROOT_CONVERSATION_ID && this.conversations.lasting(conversationId) ? `/#c/${conversationId}` : "/";
 	}
 
 	/**
 	 * Whether an unanswered approval in this conversation stays answerable, and approving it later goes on there: the
-	 * main chat and the user's threads. A helper's or job's run is over by then, so theirs are denied, and so are those
-	 * of a thread deleted since.
+	 * main chat, the user's threads and their agents (docs/threads.md §18.7). A helper's or job's run is over by then, so
+	 * theirs are denied, and so are those of a chat deleted since.
 	 */
 	private parks(conversationId: ConversationId): boolean {
-		return conversationId === ROOT_CONVERSATION_ID || this.conversations.isThread(conversationId);
+		const kind = this.conversations.userConversation(conversationId)?.kind;
+		return kind === "main" || kind === "thread" || kind === "agent";
 	}
 
 	/**
@@ -3394,6 +3689,7 @@ export class AgentDO extends DurableObject<Env> {
 	private reconcileUsage(conversation: Conversation = this.root): Promise<void> {
 		const main = conversation.id === ROOT_CONVERSATION_ID;
 		const id = conversation.id as unknown as number;
+		const chat: { source: "chat" } | ChatSource = main ? { source: "chat" } : (this.chatSource(conversation.id) ?? { source: "thread" });
 		this.usageReconcile = this.usageReconcile
 			.then(async () => {
 				const from = main ? (this.ctx.storage.kv.get<number>("usage-cursor") ?? 0) : this.conversations.reconciledTo(id);
@@ -3404,8 +3700,8 @@ export class AgentDO extends DurableObject<Env> {
 					for (const entry of page.items) {
 						last = Math.max(last, entry.id);
 						if (entry.kind !== "pi.assistant") continue;
-						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], main ? "chat" : "thread", 0, viaMac);
-						if (call !== undefined && call.at > 0) this.usage.record({ ...call, conversationId: conversation.id });
+						const call = callFrom((entry.model?.[0] ?? {}) as Parameters<typeof callFrom>[0], chat.source, 0, viaMac);
+						if (call !== undefined && call.at > 0) this.usage.record({ ...call, conversationId: conversation.id, ...("agentId" in chat ? { agentId: chat.agentId } : {}) });
 					}
 					cursor = page.next;
 				} while (cursor !== undefined);

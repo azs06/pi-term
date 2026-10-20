@@ -7,10 +7,10 @@ import { localDay, zonedTime } from "../jobs/schedule.ts";
  */
 
 /**
- * Who made the call: the user's main chat, another chat of theirs (a thread, docs/threads.md), a scheduled job or a
- * helper (a side conversation), or memory's compactor.
+ * Who made the call: the user's main chat, another chat of theirs (a thread, docs/threads.md), a dedicated agent's
+ * conversation (docs/threads.md §18.11), a scheduled job or a helper (a side conversation), or memory's compactor.
  */
-export type UsageSource = "chat" | "thread" | "side" | "memory";
+export type UsageSource = "chat" | "thread" | "agent" | "side" | "memory";
 
 export type UsageCall = {
 	/** When the request was made (the message's own timestamp), ms since the epoch; a call is counted on the day it started. */
@@ -33,6 +33,8 @@ export type UsageCall = {
 	readonly id?: string;
 	/** The pi-durable conversation that made the call; none for memory's compactor, and for rows from before it was kept. */
 	readonly conversationId?: number;
+	/** The agent (`pt_agents.id`) whose conversation made the call; none for anything else. */
+	readonly agentId?: string;
 };
 
 /** The fields of a pi-ai assistant message that a call is read from. */
@@ -104,6 +106,7 @@ CREATE TABLE IF NOT EXISTS usage_calls (
 );
 CREATE INDEX IF NOT EXISTS usage_calls_at ON usage_calls (at);
 `;
+const AGENT_INDEX = "CREATE INDEX IF NOT EXISTS usage_calls_agent ON usage_calls (agent_id, at)";
 
 const zero = (): { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; listCost: number } => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, listCost: 0 });
 
@@ -136,6 +139,11 @@ export class UsageLedger {
 		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("conversation_id")) {
 			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN conversation_id INTEGER");
 		}
+		// ...or before agent_id (docs/threads.md §18.11): per-agent spend is summed over it and the day.
+		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("agent_id")) {
+			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN agent_id TEXT");
+		}
+		storage.sql.exec(AGENT_INDEX);
 	}
 
 	/** Keep one call. False when it was already there. Which conversation made it doesn't make it another call. */
@@ -143,7 +151,7 @@ export class UsageLedger {
 		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
 		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
 		const result = this.storage.sql.exec(
-			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost, conversation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost, conversation_id, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			key,
 			Math.round(call.at),
 			call.source,
@@ -155,6 +163,7 @@ export class UsageLedger {
 			call.cost,
 			call.listCost ?? 0,
 			call.conversationId ?? null,
+			call.agentId ?? null,
 		);
 		return result.rowsWritten > 0;
 	}

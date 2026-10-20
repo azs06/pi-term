@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
+import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
@@ -44,16 +45,21 @@ export type ClientToServer =
 	/** End a temporary chat now ("End and delete"): it is deleted, and sockets showing it show the main chat. */
 	| { readonly type: "end"; readonly conversationId?: number; readonly requestId?: string }
 	/** "Keep it as a chat": a temporary chat becomes a thread (listed, searchable, titled). */
-	| { readonly type: "keep"; readonly conversationId?: number; readonly requestId?: string };
+	| { readonly type: "keep"; readonly conversationId?: number; readonly requestId?: string }
+	/**
+	 * Make a dedicated agent (docs/threads.md §18.2), with POST /agents's body: answered by `agent_created`. Sent again
+	 * with the same requestId (a reconnect), it answers with the agent the first one made.
+	 */
+	| ({ readonly type: "create-agent"; readonly requestId?: string } & AgentInput);
 
 /** What `open` asks for. */
 export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
 
 /** What kind of conversation a socket watches. */
-export type FocusKind = "main" | "thread" | "temp";
+export type FocusKind = "main" | "thread" | "temp" | "agent";
 
-/** The conversation a socket now watches, as `open` found it. */
-export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string };
+/** The conversation a socket now watches, as `open` found it; an agent's says which agent. */
+export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string; readonly agentId?: string };
 
 /**
  * Where the threads made for new-thread `open`s are kept by requestId, for how long (a client asks again only on
@@ -106,12 +112,14 @@ export type ServerToClient =
 	/** The live ticker cards (src/ticker/) of the chat shown (`conversationId`), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
 	| { readonly type: "tickers"; readonly conversationId: number; readonly tickers: readonly unknown[]; readonly now: number }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
-	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly requestId?: string }
+	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly agentId?: string; readonly requestId?: string }
+	/** The agent a `create-agent` made (or had made already, for its requestId). */
+	| { readonly type: "agent_created"; readonly agent: AgentRecord; readonly requestId?: string }
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
 	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] }
 	/**
-	 * The sidebar's rows, live: the main chat's first, then the user's threads, each with the last thing said and whether
-	 * it is working. On attach, and when a message or answer lands, a run starts or ends, or the list changes. Never a
+	 * The sidebar's rows, live: the main chat's first, then the user's threads, then their agents (kind "agent", with
+	 * name, avatar and paused state), each with the last thing said and whether it is working. On attach, and when a message or answer lands, a run starts or ends, or the list changes. Never a
 	 * temporary chat's.
 	 */
 	| { readonly type: "summaries"; readonly list: readonly ConversationSummary[] };
@@ -311,7 +319,17 @@ export class ClientHub {
 	};
 
 	/** Set by the AgentDO: what `opened` says about a conversation a socket watches. */
-	describe: (id: ConversationId) => Pick<Opened, "kind" | "title"> = () => ({ kind: "main", title: "" });
+	describe: (id: ConversationId) => Pick<Opened, "kind" | "title" | "agentId"> = () => ({ kind: "main", title: "" });
+
+	/** Set by the AgentDO: make an agent for `create-agent` (once per requestId). */
+	createAgent: (input: AgentInput, requestId?: string) => Promise<AgentRecord> = async () => {
+		throw new Error("agents aren't available");
+	};
+
+	/** Set by the AgentDO: `configure` a conversation's model or thinking level (an agent's is checked first, and its record follows). */
+	configure: (conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }) => Promise<void> = async (conversation, change) => {
+		await conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
+	};
 
 	/** Tell every client the list changed. Coalesced: several changes in one turn send one list. */
 	broadcastConversations(): void {
@@ -388,7 +406,7 @@ export class ClientHub {
 				return send(socket, { type: "ack", conversationId });
 			}
 			if (message.type === "configure") {
-				await (await conversation()).configure({ model: message.model, thinkingLevel: message.thinkingLevel as never }, context);
+				await this.configure(await conversation(), { model: message.model, thinkingLevel: message.thinkingLevel });
 				return send(socket, { type: "ack", conversationId });
 			}
 			if (message.type === "end") {
@@ -398,6 +416,11 @@ export class ClientHub {
 			if (message.type === "keep") {
 				await this.keep(target);
 				return send(socket, { type: "ack", conversationId, requestId });
+			}
+			if (message.type === "create-agent") {
+				const { type: _type, requestId: _requestId, ...input } = message;
+				const agent = await this.createAgent(input, requestId);
+				return send(socket, { type: "agent_created", agent, ...(requestId === undefined ? {} : { requestId }) });
 			}
 			send(socket, { type: "error", message: `unknown message type` });
 		} catch (error) {

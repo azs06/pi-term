@@ -78,6 +78,8 @@ export function helpersExtension(deps: HelperDeps) {
 			if (args.background === true) {
 				// Its answer would come after the chat is gone, and its own conversation would outlive it: wait for it instead.
 				if (chat === "temp") return text("Background helpers can't be started in a temporary chat: it is deleted when the user leaves it, and the helper would report after. Call the helper without background and wait for its answer.", true);
+				// Its report starts a run nobody asked for, which an agent's limits and pause must gate first (docs/threads.md §18.14, PR 6).
+				if (chat === "agent") return text("Background helpers can't be started in an agent's chat yet: its daily limits aren't enforced, and the helper's report would start a run of its own. Call the helper without background and wait for its answer.", true);
 				const background = deps.background?.();
 				if (background === undefined) return text("Background helpers aren't available here.", true);
 				try {
