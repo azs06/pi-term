@@ -49,6 +49,16 @@ export type BackgroundDeps = {
 	/** A report went into a thread: its run needs following (push, index), as a message the user sent does. */
 	readonly delivered?: (deliverTo: number) => Promise<void>;
 	readonly agentFor: (machine: boolean) => AgentChange;
+	/**
+	 * Put the report into the chat it goes to: true when it started a run there that `delivered` must follow. Absent:
+	 * submitted as a follow-up. An agent's chat gates it (src/agents/caps.ts, which follows a run it starts itself): held
+	 * while the agent waits for the Mac, or written down without a run.
+	 */
+	readonly report?: (into: Conversation, deliverTo: number | undefined, report: { readonly content: string; readonly requestId: string; readonly what: string }) => Promise<boolean>;
+	/** A helper's conversation was made for a chat (`deliverTo`): an agent's helper's spend counts against the agent. */
+	readonly attribute?: (helper: ConversationId, deliverTo: number) => Promise<void>;
+	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
+	readonly stopFor?: (helper: ConversationId) => Promise<string | undefined>;
 	/** Keep the object awake while runs are going (its alarm). */
 	readonly keepAlive: () => Promise<void>;
 };
@@ -89,7 +99,10 @@ export class BackgroundHelpers {
 		if (this.running().length >= MAX_BACKGROUND) throw new Error(`at most ${MAX_BACKGROUND} background helpers run at once; wait for one to report`);
 		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
 		const run: BackgroundRun = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
-		if (deliverTo !== undefined) this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
+		if (deliverTo !== undefined) {
+			this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
+			await this.deps.attribute?.(conversation.id, deliverTo);
+		}
 		this.deps.kv.put(runKey(id), run);
 		await this.deps.keepAlive();
 		void this.follow(run);
@@ -135,6 +148,8 @@ export class BackgroundHelpers {
 			stream.start(async (events) => {
 				if (!events.some((event) => event.type === "message_end")) return;
 				if ((await spentBy(harness, run.conversationId)) >= HELPER_CAP_USD) stop(`it reached the $${HELPER_CAP_USD.toFixed(2)} limit`);
+				const why = await this.deps.stopFor?.(run.conversationId).catch(() => undefined);
+				if (why !== undefined) stop(why);
 			});
 			let failure: string | undefined;
 			try {
@@ -152,10 +167,15 @@ export class BackgroundHelpers {
 			const report = [`[Background helper "${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// A follow-up, so it waits for any run in progress rather than steering it.
 			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
+			let started = false;
 			if (into === undefined) console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
-			else await into.submit({ type: "input", content: report, requestId: `background-report:${run.id}`, whenBusy: "followUp" }, context);
+			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: `background-report:${run.id}`, what: `background helper "${run.title}"'s report` });
+			else {
+				await into.submit({ type: "input", content: report, requestId: `background-report:${run.id}`, whenBusy: "followUp" }, context);
+				started = true;
+			}
 			this.deps.kv.delete(runKey(run.id));
-			if (into !== undefined && run.deliverTo !== undefined) await this.deps.delivered?.(run.deliverTo).catch((error: unknown) => console.warn(`background helper ${run.id}: ${String(error)}`));
+			if (started && run.deliverTo !== undefined) await this.deps.delivered?.(run.deliverTo).catch((error: unknown) => console.warn(`background helper ${run.id}: ${String(error)}`));
 			await this.deps.keepAlive();
 		})()
 			.catch((error) => console.error(`background helper ${run.id}: ${String(error)}`))

@@ -10,9 +10,9 @@ import type { ModelRef } from "@earendil-works/pi-durable";
  * again any agent whose edit was cut short (`AgentDO.reapplyAgents`). Deleting sets `deleted_at` and queues the
  * conversation for the purge, which removes this row with it (src/conversations/purge.ts).
  *
- * Stored here for later PRs, unused so far: `brief`/`brief_at`/`notes` (PR 8), `when_mac_sleeps` (PR 6),
- * `share_user_md` (PR 8), `connectors` (the per-agent allowlist, PR 10), and `daily_usd`/`runs_per_day`, which
- * `AgentCaps` enforces (PR 6).
+ * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). Stored here for later PRs,
+ * unused so far: `brief`/`brief_at`/`notes` (PR 8), `share_user_md` (PR 8) and `connectors` (the per-agent allowlist,
+ * PR 10).
  */
 
 /**
@@ -58,8 +58,9 @@ export type AgentRecord = {
 	readonly tools?: readonly string[];
 	/** MCP server names; none for none. */
 	readonly connectors?: readonly string[];
-	readonly dailyUsd: number;
-	readonly runsPerDay: number;
+	/** The day's limits (§18.3); null for none. */
+	readonly dailyUsd: number | null;
+	readonly runsPerDay: number | null;
 	readonly status: AgentStatus;
 	readonly pausedReason?: PausedReason;
 	readonly createdBy: "user" | "main";
@@ -218,15 +219,18 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		connectors = names;
 	}
 
-	let dailyUsd = current?.dailyUsd ?? AGENT_DEFAULT_DAILY_USD;
-	if (given("dailyUsd")) {
+	// Null is no limit, and the ceilings are for a limit; omitted, a new agent gets the default and an edit keeps its own.
+	let dailyUsd = current === undefined ? AGENT_DEFAULT_DAILY_USD : current.dailyUsd;
+	if (input.dailyUsd === null) dailyUsd = null;
+	else if (given("dailyUsd")) {
 		if (typeof input.dailyUsd !== "number" || !Number.isFinite(input.dailyUsd) || input.dailyUsd < 0) fail("dailyUsd must be a number of dollars");
 		if ((input.dailyUsd as number) > AGENT_MAX_DAILY_USD) fail(`dailyUsd can be at most ${AGENT_MAX_DAILY_USD}`);
 		dailyUsd = input.dailyUsd as number;
 	}
 
-	let runsPerDay = current?.runsPerDay ?? AGENT_DEFAULT_RUNS;
-	if (given("runsPerDay")) {
+	let runsPerDay = current === undefined ? AGENT_DEFAULT_RUNS : current.runsPerDay;
+	if (input.runsPerDay === null) runsPerDay = null;
+	else if (given("runsPerDay")) {
 		if (!Number.isSafeInteger(input.runsPerDay) || (input.runsPerDay as number) < 0) fail("runsPerDay must be a whole number");
 		if ((input.runsPerDay as number) > AGENT_MAX_RUNS) fail(`runsPerDay can be at most ${AGENT_MAX_RUNS}`);
 		runsPerDay = input.runsPerDay as number;
@@ -248,8 +252,9 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	let pausedReason = current?.pausedReason;
 	if (given("paused")) {
 		if (typeof input.paused !== "boolean") fail("paused must be true or false");
-		// Paused by the user (one already paused keeps its reason); resuming clears whatever paused it.
-		if (input.paused === true && current?.status !== "paused") pausedReason = "user";
+		// Paused by the user (one already paused keeps its reason, but a cap's would clear at midnight: the user's holds);
+		// resuming clears whatever paused it, failures included (only the user clears those, docs/threads.md §18.3).
+		if (input.paused === true && (current?.status !== "paused" || current.pausedReason === "cap")) pausedReason = "user";
 		if (input.paused === false) pausedReason = undefined;
 		status = input.paused === true ? "paused" : "active";
 	}
@@ -272,8 +277,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	};
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS pt_agents (
+const TABLE = (name: string) => `
+CREATE TABLE IF NOT EXISTS ${name} (
 	id TEXT PRIMARY KEY,
 	conversation_id INTEGER NOT NULL UNIQUE,
 	name TEXT NOT NULL,
@@ -289,8 +294,8 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 	extensions TEXT NOT NULL,
 	tools TEXT,
 	connectors TEXT,
-	daily_usd REAL NOT NULL,
-	runs_per_day INTEGER NOT NULL,
+	daily_usd REAL,
+	runs_per_day INTEGER,
 	status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),
 	paused_reason TEXT,
 	created_by TEXT NOT NULL CHECK (created_by IN ('user','main')),
@@ -301,6 +306,25 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 	deleted_at INTEGER
 );
 `;
+const COLUMNS =
+	"id, conversation_id, name, avatar, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+
+/**
+ * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
+ * which SQLite can't alter, so it is rebuilt with them nullable and every row copied (as `allowAgentKind` does). One
+ * transaction: one cut short leaves the old table, and the next start does it again.
+ */
+export function allowNoLimit(storage: DurableObjectStorage): void {
+	const columns = storage.sql.exec<{ name: string; notnull: number }>("PRAGMA table_info(pt_agents)").toArray();
+	if (!columns.some((column) => (column.name === "daily_usd" || column.name === "runs_per_day") && column.notnull === 1)) return;
+	storage.transactionSync(() => {
+		storage.sql.exec("DROP TABLE IF EXISTS pt_agents_new");
+		storage.sql.exec(TABLE("pt_agents_new"));
+		storage.sql.exec(`INSERT INTO pt_agents_new (${COLUMNS}) SELECT ${COLUMNS} FROM pt_agents`);
+		storage.sql.exec("DROP TABLE pt_agents");
+		storage.sql.exec("ALTER TABLE pt_agents_new RENAME TO pt_agents");
+	});
+}
 
 type Row = {
 	id: string;
@@ -318,8 +342,8 @@ type Row = {
 	extensions: string;
 	tools: string | null;
 	connectors: string | null;
-	daily_usd: number;
-	runs_per_day: number;
+	daily_usd: number | null;
+	runs_per_day: number | null;
 	status: AgentStatus;
 	paused_reason: string | null;
 	created_by: "user" | "main";
@@ -369,7 +393,8 @@ export class Agents {
 		private readonly storage: DurableObjectStorage,
 		private readonly now: () => number = Date.now,
 	) {
-		storage.sql.exec(SCHEMA);
+		storage.sql.exec(TABLE("pt_agents"));
+		allowNoLimit(storage);
 	}
 
 	private sql<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]) {
@@ -489,6 +514,15 @@ export class Agents {
 	followModel(id: string, model: ModelRef | undefined, thinkingLevel: string | undefined): void {
 		if (model === undefined) return;
 		this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
+	}
+
+	/**
+	 * Paused or resumed by the server itself (docs/threads.md §18.3: a cap reached, failed runs in a row), not an edit:
+	 * no rev, since nothing is configured onto the conversation for it.
+	 */
+	setPause(id: string, status: AgentStatus, reason: PausedReason | undefined): AgentRecord | undefined {
+		this.sql("UPDATE pt_agents SET status = ?, paused_reason = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", status, reason ?? null, this.now(), id);
+		return this.live(id);
 	}
 
 	/** Deleted: hidden at once. Its row goes with its conversation in the purge. */
