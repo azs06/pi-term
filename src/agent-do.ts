@@ -65,7 +65,7 @@ import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
 import { helpersExtension } from "./helpers/extension.ts";
-import { BackgroundHelpers } from "./helpers/background.ts";
+import { BackgroundHelpers, helpersOf, helperThreadKey } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
@@ -94,11 +94,12 @@ import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
 import { type ConversationKind, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
+import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
 import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
-import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
+import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
-import { Tickers } from "./ticker/tickers.ts";
+import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
@@ -858,6 +859,26 @@ export class AgentDO extends DurableObject<Env> {
 			const files = filesExtension(() => this.shares);
 			// Creating and deleting repos only with approvals on: without them they would run unasked.
 			const artifacts = env.ARTIFACTS === undefined ? undefined : artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined });
+			// The main chat's and threads' (docs/threads.md §16.3); a temporary chat's refuse what would outlive it.
+			const chatOf: ChatOf = (id) => this.chatOf(id);
+			// Claude Code on the Mac with the user's subscription: Mac only, the user's chats only, never a fallback (src/claude-code/).
+			const claudeCode = claudeCodeExtension(() => {
+				const link = this.link(DEFAULT_RUNNER);
+				if (!link?.alive || link.hello === undefined) return undefined;
+				return {
+					hello: link.hello,
+					exec: async (command, { cwd, timeout, onOutput }, context) => {
+						const env = new RemoteExecutionEnv(DEFAULT_RUNNER, cwd, () => this.link(DEFAULT_RUNNER));
+						const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
+						return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
+					},
+				};
+			});
+			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf) : undefined;
+			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf });
+			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
+			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
+			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -867,19 +888,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
-				// Claude Code on the Mac with the user's subscription: Mac only, main chat only, never a fallback (src/claude-code/).
-				claudeCodeExtension(() => {
-					const link = this.link(DEFAULT_RUNNER);
-					if (!link?.alive || link.hello === undefined) return undefined;
-					return {
-						hello: link.hello,
-						exec: async (command, { cwd, timeout, onOutput }, context) => {
-							const env = new RemoteExecutionEnv(DEFAULT_RUNNER, cwd, () => this.link(DEFAULT_RUNNER));
-							const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
-							return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
-						},
-					};
-				}),
+				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
 				files,
@@ -888,7 +897,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(approvals === undefined ? [] : [approvals]),
 				memoryExtension({ memory: () => this.memory, harness: () => this.harness, root: () => this.root, propose: (from, n) => this.proposeForget(from, n) }),
 				reactionsExtension({ root: () => this.root, memory: () => this.memory }),
-				...(env.FILES && env.APPS_URL ? [appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined)] : []),
+				...(appTools === undefined ? [] : [appTools]),
 				instructions,
 				skills,
 				machine,
@@ -901,15 +910,10 @@ export class AgentDO extends DurableObject<Env> {
 					pushDown: (path) => this.pushDownFile(path),
 				}),
 				...(githubTools === undefined ? [] : [githubTools]),
-				helpersExtension({
-					harness: () => this.harness,
-					background: () => this.background,
-					agentFor: helperAgent,
-				}),
+				helperTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
-				remindersExtension(() => this.reminders, timeZone),
-				// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
-				...(env.LOADER === undefined ? [] : [tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS))]),
+				remindTools,
+				...(tickerTools === undefined ? [] : [tickerTools]),
 			];
 			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
@@ -920,9 +924,10 @@ export class AgentDO extends DurableObject<Env> {
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice]) registry.install(extension);
-			// A thread (docs/threads.md §3.3): the main chat's tools for work and the web, without memory, projects,
-			// scheduling, reminders, tickers, helpers, Claude Code, apps, sharing tools, or codemode (built over the main
-			// chat's tool list). Prompt order as in the main chat.
+			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
+			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
+			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
+			// gets the same list, and its reminders, tickers and background helpers refuse (they would outlive it).
 			this.threadAgent = (kind, model, thinkingLevel) => ({
 				model,
 				...(thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevel as ThinkingLevel }),
@@ -934,15 +939,20 @@ export class AgentDO extends DurableObject<Env> {
 					...(browserTools === undefined ? [] : [browserTools]),
 					screenshot,
 					usageTap,
+					claudeCode,
 					...(imageTools === undefined ? [] : [imageTools]),
 					files,
 					...(artifacts === undefined ? [] : [artifacts]),
 					...(approvals === undefined ? [] : [approvals]),
 					threadReactions,
+					...(appTools === undefined ? [] : [appTools]),
 					instructions,
 					skills,
 					machine,
 					...(githubTools === undefined ? [] : [githubTools]),
+					helperTools,
+					remindTools,
+					...(tickerTools === undefined ? [] : [tickerTools]),
 					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
 					...(kind === "temp" ? [this.tempNotice] : []),
 				],
@@ -1009,7 +1019,16 @@ export class AgentDO extends DurableObject<Env> {
 					this.clients.broadcastMemorySpend();
 				}, 3_000);
 			};
-			this.background = new BackgroundHelpers({ kv: ctx.storage.kv, harness: () => this.harness, root: () => this.root, agentFor: helperAgent, keepAlive: () => this.keepAlive() });
+			this.background = new BackgroundHelpers({
+				kv: ctx.storage.kv,
+				harness: () => this.harness,
+				root: () => this.root,
+				target: (deliverTo) => this.deliveryTarget(deliverTo),
+				// Its report starts a run in the thread: followed like a message the user sent (push, index, compaction).
+				delivered: (deliverTo) => this.submitted(deliverTo as unknown as ConversationId),
+				agentFor: helperAgent,
+				keepAlive: () => this.keepAlive(),
+			});
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
@@ -1037,20 +1056,42 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				notice: (conversationId, message) => this.clients.broadcastNotice(message, conversationId),
 			});
-			this.reminders = new Reminders({ kv: ctx.storage.kv, root: () => this.root, timeZone, alarmBy: (at) => this.alarmBy(at) });
+			this.reminders = new Reminders({
+				kv: ctx.storage.kv,
+				root: () => this.root,
+				target: (deliverTo) => this.deliveryTarget(deliverTo),
+				// The main chat's reminder is pushed by its watcher (`notifyFrom`); a thread's only here, whether or not it has
+				// one. Push only: Telegram is the main chat's. Bounded, as a ticker's push is: a stalled endpoint gives up.
+				delivered: async (reminder) => {
+					let timer: ReturnType<typeof setTimeout> | undefined;
+					const late = new Promise<never>((_resolve, reject) => {
+						timer = setTimeout(() => reject(new Error(`took over ${PUSH_MS / 1000} s`)), PUSH_MS);
+					});
+					const push = this.push.notify({ title: "Reminder", body: reminder.text, tag: `c${reminder.deliverTo}:reminder-${reminder.id}`, url: this.conversationUrl(reminder.deliverTo as unknown as ConversationId) });
+					await Promise.race([push, late]).finally(() => clearTimeout(timer));
+				},
+				timeZone,
+				alarmBy: (at) => this.alarmBy(at),
+			});
 			const loader = env.LOADER;
 			this.tickers = new Tickers({
 				kv: ctx.storage.kv,
 				root: () => this.root,
+				target: (deliverTo) => this.deliveryTarget(deliverTo),
+				gone: (deliverTo) => !this.conversations.isThread(deliverTo),
 				extract: async ({ id, extract, hosts }) =>
 					loader === undefined
 						? { ok: false, error: "Dynamic Workers (the LOADER binding) are not set up", logs: [] }
 						: runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init)), { tickerId: id, own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS) }),
 				alarmBy: (at) => this.alarmBy(at),
 				changed: () => this.clients.broadcastTickers(),
-				notify: (message) => this.notify(message),
+				// A thread's ticker pushes open the thread, and only by push: Telegram is the main chat's.
+				notify: async (message, deliverTo) => {
+					if (deliverTo === undefined) return await this.notify(message);
+					if (this.conversations.isThread(deliverTo)) await this.push.notify({ ...message, url: this.conversationUrl(deliverTo as unknown as ConversationId) });
+				},
 			});
-			this.clients.tickers = () => this.tickers.cards();
+			this.clients.tickers = (conversationId) => this.tickers.cards(deliverToOf(conversationId));
 			this.clients.stopTicker = (id) => this.tickers.stop(id, true);
 			this.captures = new Captures({
 				kv: ctx.storage.kv,
@@ -1284,9 +1325,9 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
-			// The sidebar's Background list: what each running helper was asked, where, and since when.
+			// The sidebar's Background list: what each running helper was asked, where, since when, and which thread it reports to.
 			if (request.method === "GET" && url.pathname === "/helpers") {
-				return Response.json({ runs: this.background.running().map(({ id, title, task, machine, startedAt }) => ({ id, title, task, machine, startedAt })) });
+				return Response.json({ runs: this.background.running().map(({ id, title, task, machine, startedAt, deliverTo }) => ({ id, title, task, machine, startedAt, ...(deliverTo === undefined ? {} : { deliverTo }) })) });
 			}
 			if (url.pathname === "/github-ci") {
 				if (request.method === "GET") return Response.json({ repositories: this.approvals.ciRepositories() });
@@ -1818,6 +1859,10 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
 		this.approvals.cancel(descendants(this.ctx.storage, id).map(String));
 		this.clients.broadcastApprovals(this.pendingWithProposals());
+		// What it set goes with it (docs/threads.md §16.3); its background helpers' conversations hold its words, and are purged too.
+		this.reminders.cancelFor(id);
+		this.tickers.stopFor(id);
+		for (const helper of await this.background.cancelFor(id)) this.conversations.queuePurge(helper as unknown as number);
 		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
 		await this.alarmForDeadlines();
 	}
@@ -1910,21 +1955,48 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private applyPendingPurges(): void {
 		try {
+			// A thread's background helpers' conversations go with it, those done long since too (a delete queues them;
+			// this also covers one cut short between hiding the thread and queuing them).
+			const pending = this.ctx.storage.kv.get<number[]>(PURGE_PENDING_KEY) ?? [];
+			const helpers = pending.flatMap((id) => helpersOf(this.ctx.storage.kv, id)).filter((id) => !pending.includes(id));
+			if (helpers.length > 0) this.ctx.storage.kv.put(PURGE_PENDING_KEY, [...pending, ...new Set(helpers)]);
 			const { purged } = applyPendingPurges(this.ctx.storage, {
-				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id)],
+				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), helperThreadKey(id)],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
+					// A background helper reporting into a purged thread.
+					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
 				],
 			});
 			if (purged.length === 0) return;
-			this.ctx.storage.kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+			// Reminders, tickers and their lines for a purged thread (its delete cancelled them; these are what a race left).
+			const kv = this.ctx.storage.kv;
+			const gone = new Set(purged);
+			for (const key of [REMINDERS_KEY, TICKERS_KEY, TICKER_LINES_KEY]) {
+				const list = kv.get<{ deliverTo?: number }[]>(key);
+				const kept = list?.filter((record) => record.deliverTo === undefined || !gone.has(record.deliverTo));
+				if (list !== undefined && kept !== undefined && kept.length < list.length) kv.put(key, kept);
+			}
+			kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
 			cleanupSessionResources();
 		} catch (error) {
 			console.error(`purge: ${String(error)}`);
 		}
+	}
+
+	/** Which of the user's chats a conversation is, for the tools that deliver into the chat that used them (src/conversations/deliver.ts). */
+	private chatOf(conversationId: ConversationId): ChatKind | undefined {
+		if (conversationId === ROOT_CONVERSATION_ID) return "main";
+		const kind = this.conversations.live(conversationId as unknown as number)?.kind;
+		return kind === "thread" || kind === "temp" ? kind : undefined;
+	}
+
+	/** The thread a reminder, ticker or background helper delivers into; none for one deleted since (docs/threads.md §16.3). */
+	private async deliveryTarget(deliverTo: number): Promise<Conversation | undefined> {
+		return this.conversations.isThread(deliverTo) ? await this.harness.conversation(deliverTo as unknown as ConversationId, context) : undefined;
 	}
 
 	/** The sidebar's rows (the `summaries` frame): the main chat's, then the user's threads'. Never a temporary chat's. */
@@ -3382,7 +3454,8 @@ export class AgentDO extends DurableObject<Env> {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
 				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
 				if (text) this.lastAnswer.set(conversationId, text);
-			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === REMINDER_KIND)) {
+			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || (event.entry.kind === REMINDER_KIND && main))) {
+				// A thread's reminder is pushed where it is fired (Reminders' `delivered`), by push alone: Telegram is the main chat's.
 				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });

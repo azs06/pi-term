@@ -3,16 +3,18 @@ import type { Conversation } from "@earendil-works/pi-durable";
 import { localTime, zonedTime } from "../jobs/schedule.ts";
 
 /**
- * One-off reminders: at a set time, the reminder's text goes into the main chat as a card (and so to the user's
- * devices by push). No model runs when it fires, so a reminder costs nothing and needs no confirmation.
+ * One-off reminders: at a set time, the reminder's text goes into the chat that set it as a card (and so to the user's
+ * devices by push). No model runs when it fires, so a reminder costs nothing and needs no confirmation. One set in a
+ * thread keeps its id as `deliverTo` (src/conversations/deliver.ts); one without is the main chat's, as every reminder
+ * from before threads had them is.
  */
 
 const context = BACKGROUND_CONTEXT;
 
-/** The entry kind of a reminder in the main chat; memory reads it as pi-term's own words (src/memory/log.ts). */
+/** The entry kind of a reminder in a chat; the main chat's memory reads it as pi-term's own words (src/memory/log.ts). */
 export const REMINDER_KIND = "pt.reminder";
 
-export type Reminder = { readonly id: string; readonly text: string; readonly at: number; readonly createdAt: number };
+export type Reminder = { readonly id: string; readonly text: string; readonly at: number; readonly createdAt: number; readonly deliverTo?: number };
 export type ReminderData = { readonly reminderId: string; readonly text: string; readonly at: number };
 
 export const MAX_REMINDERS = 100;
@@ -20,11 +22,16 @@ export const MAX_REMINDER_CHARS = 500;
 /** How far ahead a reminder may be set. */
 const MAX_AHEAD_MS = 400 * 24 * 3600_000;
 
-const KEY = "reminders";
+export const REMINDERS_KEY = "reminders";
+const KEY = REMINDERS_KEY;
 
 export type ReminderDeps = {
 	readonly kv: SyncKvStorage;
 	readonly root: () => Conversation;
+	/** A thread to deliver into, or undefined for one deleted since (its reminder is dropped). */
+	readonly target?: (deliverTo: number) => Promise<Conversation | undefined>;
+	/** A reminder's card was written into a thread: tell the user (the main chat's push comes from its own watcher). */
+	readonly delivered?: (reminder: Reminder) => Promise<void>;
 	readonly timeZone: string;
 	readonly alarmBy: (at: number) => Promise<void>;
 	readonly now?: () => number;
@@ -64,7 +71,8 @@ export class Reminders {
 		return `${reminder.id}: ${localTime(reminder.at, this.deps.timeZone)} "${reminder.text}"`;
 	}
 
-	async add(text: string, at: number): Promise<Reminder> {
+	/** `deliverTo`: the thread setting it; none for the main chat. */
+	async add(text: string, at: number, deliverTo?: number): Promise<Reminder> {
 		const trimmed = text.trim();
 		if (trimmed === "") throw new Error("a reminder needs text");
 		if (trimmed.length > MAX_REMINDER_CHARS) throw new Error(`a reminder is at most ${MAX_REMINDER_CHARS} characters`);
@@ -75,7 +83,7 @@ export class Reminders {
 		const list = this.list();
 		if (list.length >= MAX_REMINDERS) throw new Error(`at most ${MAX_REMINDERS} reminders are pending`);
 		const id = `r${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-		const reminder: Reminder = { id, text: trimmed, at: Math.max(at, now), createdAt: now };
+		const reminder: Reminder = { id, text: trimmed, at: Math.max(at, now), createdAt: now, ...(deliverTo === undefined ? {} : { deliverTo }) };
 		this.save([...list, reminder]);
 		await this.deps.alarmBy(reminder.at);
 		return reminder;
@@ -88,16 +96,32 @@ export class Reminders {
 		return found;
 	}
 
+	/** A thread was deleted: what it set goes with it. */
+	cancelFor(deliverTo: number): Reminder[] {
+		const list = this.list();
+		const gone = list.filter((r) => r.deliverTo === deliverTo);
+		if (gone.length > 0) this.save(list.filter((r) => r.deliverTo !== deliverTo));
+		return gone;
+	}
+
 	nextDue(): number | undefined {
 		return this.list()[0]?.at;
 	}
 
-	/** Post every reminder that is due; the request id keeps a retry after a crash from posting one twice. */
+	/**
+	 * Post every reminder that is due, into the chat that set it; the request id keeps a retry after a crash from
+	 * posting one twice. One whose thread was deleted since is dropped.
+	 */
 	async fireDue(): Promise<void> {
 		const now = this.now();
 		for (const reminder of this.list().filter((r) => r.at <= now)) {
 			const data: ReminderData = { reminderId: reminder.id, text: reminder.text, at: reminder.at };
-			await this.deps.root().submit({ type: "write", entry: { kind: REMINDER_KIND, data }, requestId: `reminder:${reminder.id}` }, context);
+			const into = reminder.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(reminder.deliverTo);
+			if (into === undefined) console.warn(`reminder ${reminder.id} dropped: chat ${reminder.deliverTo} is gone`);
+			else await into.submit({ type: "write", entry: { kind: REMINDER_KIND, data }, requestId: `reminder:${reminder.id}` }, context);
+			// The push is started before the reminder is let go (a restart in between pushes it again, under the same tag),
+			// and not waited for: a stalled endpoint must not hold up the alarm's other work.
+			if (into !== undefined && reminder.deliverTo !== undefined) void this.deps.delivered?.(reminder).catch((error: unknown) => console.error(`reminder push: ${String(error)}`));
 			this.save(this.list().filter((r) => r.id !== reminder.id));
 		}
 	}

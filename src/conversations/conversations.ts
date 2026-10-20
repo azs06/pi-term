@@ -475,10 +475,7 @@ export class Conversations {
 		if (this.live(id) === undefined) throw new Error(`unknown conversation ${id}`);
 		const kind = this.live(id)?.kind;
 		this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
-		const kv = this.deps.storage.kv;
-		const pending = kv.get<number[]>(PURGE_PENDING_KEY) ?? [];
-		if (pending.length === 0) kv.put(PURGE_SINCE_KEY, this.now());
-		if (!pending.includes(id)) kv.put(PURGE_PENDING_KEY, [...pending, id]);
+		this.queuePurge(id);
 		if (kind === "thread") this.changed();
 		const harness = this.deps.harness();
 		const live = await harness.snapshot(LiveDoc, id as ConversationId, context);
@@ -487,6 +484,17 @@ export class Conversations {
 			// Not awaited: an abort waits for the run's tools to stop, which can take a while on a machine.
 			void conversation?.abort(context).catch((error: unknown) => console.warn(`deleted chat ${id} not stopped: ${String(error)}`));
 		}
+	}
+
+	/**
+	 * Queue a conversation for the purge: a chat deleted, or a side conversation that goes with one (a background
+	 * helper it started). The purge takes it with everything it owns, once nothing of it is in flight.
+	 */
+	queuePurge(id: number): void {
+		const kv = this.deps.storage.kv;
+		const pending = kv.get<number[]>(PURGE_PENDING_KEY) ?? [];
+		if (pending.length === 0) kv.put(PURGE_SINCE_KEY, this.now());
+		if (!pending.includes(id)) kv.put(PURGE_PENDING_KEY, [...pending, id]);
 	}
 
 	/** Matches in the user's threads, newest first: `instr` over their words, case-insensitively. */

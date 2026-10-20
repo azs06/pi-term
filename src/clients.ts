@@ -103,8 +103,8 @@ export type ServerToClient =
 	| { readonly type: "approvals"; readonly pending: readonly unknown[] }
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
 	| { readonly type: "memory_spend"; readonly usd: number }
-	/** The live ticker cards (src/ticker/), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
-	| { readonly type: "tickers"; readonly tickers: readonly unknown[]; readonly now: number }
+	/** The live ticker cards (src/ticker/) of the chat shown (`conversationId`), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
+	| { readonly type: "tickers"; readonly conversationId: number; readonly tickers: readonly unknown[]; readonly now: number }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
 	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly requestId?: string }
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
@@ -157,7 +157,7 @@ function fitSnapshot(snapshot: AgentEvent & { type: "snapshot" }): { snapshot: A
 
 export class ClientHub {
 	private readonly streams = new Map<WebSocket, AgentEventStream>();
-	/** Sockets not yet sent what isn't any one conversation's (approvals, tickers, the chat list, notices). */
+	/** Sockets not yet sent what isn't any one conversation's (approvals, the chat list, notices). */
 	private readonly owesGlobals = new Set<WebSocket>();
 	/** Each socket's `open` in progress: a message that names no conversation waits for it, so it goes to the new focus. */
 	private readonly opening = new Map<WebSocket, Promise<void>>();
@@ -282,15 +282,18 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "memory_spend", usd });
 	}
 
-	/** Set by the AgentDO: the live ticker cards, for a client that attaches. */
-	tickers: () => readonly unknown[] = () => [];
+	/** Set by the AgentDO: the live ticker cards pinned in a conversation (each chat shows its own), for a client that attaches. */
+	tickers: (conversationId: ConversationId) => readonly unknown[] = () => [];
 
 	/** Set by the AgentDO: stops a ticker from the app. */
 	stopTicker: (id: string) => Promise<unknown> = async () => undefined;
 
+	/** Every socket gets the cards of the chat it shows. */
 	broadcastTickers(): void {
-		const tickers = this.tickers();
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "tickers", tickers, now: Date.now() });
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			const conversationId = focusOf(socket);
+			send(socket, { type: "tickers", conversationId: conversationId as unknown as number, tickers: this.tickers(conversationId), now: Date.now() });
+		}
 	}
 
 	/** A notice to every client, or only to those watching `conversationId`. */
@@ -530,7 +533,7 @@ export class ClientHub {
 	/**
 	 * Stream the socket's focus to it, from a snapshot; a focus it may no longer watch falls back to the main chat.
 	 * `announce`: say which conversation it is first (`opened`), for a client that asked for one; a fallback always does.
-	 * `globals`: also send what isn't any one conversation's (approvals, tickers, the chat list), as on connecting.
+	 * `globals`: also send what isn't any one conversation's (approvals, the chat list), as on connecting.
 	 */
 	private async attach(socket: WebSocket, options: { announce?: boolean; requestId?: string; globals?: boolean } = {}): Promise<void> {
 		const { requestId, globals = true } = options;
@@ -564,11 +567,12 @@ export class ClientHub {
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
 			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices() });
+			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
+			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
 			if (this.owesGlobals.delete(socket)) {
 				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });
 				send(socket, { type: "memory_spend", usd: this.memorySpend() });
-				send(socket, { type: "tickers", tickers: this.tickers(), now: Date.now() });
 				void this.conversations()
 					.then((list) => send(socket, { type: "conversations", list }))
 					.catch((error: unknown) => console.warn(`conversations not sent: ${String(error)}`));
