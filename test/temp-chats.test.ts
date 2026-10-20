@@ -406,7 +406,7 @@ describe("a temporary chat", () => {
 				return (await conversation.agent(BACKGROUND_CONTEXT)).extensions.map((e: { name: string }) => e.name);
 			});
 
-		// The keep fails after the row became a thread, before its agent was told (a deploy would stop it there too).
+		// The keep fails once its words are indexed, before its agent was told (a deploy would stop it there too).
 		await inside(stub, (instance) => {
 			const harness = instance.harness;
 			const original = harness.conversation;
@@ -420,7 +420,10 @@ describe("a temporary chat", () => {
 		});
 		client.send({ type: "keep", requestId: "k1" });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "k1")).toMatchObject({ message: "stopped partway" });
-		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: true });
+		// Temporary still, as the error tells the page: in no list or search, and its deadline runs.
+		expect(await row(stub, temp)).toMatchObject({ kind: "temp", keeping: true, expiresAt: expect.any(Number) });
+		expect((await call(stub, "/conversations")).body.conversations).toEqual([]);
+		expect((await call(stub, "/conversations?q=bridges")).body.results).toEqual([]);
 		expect(await extensions()).toContain(TEMP_CHAT_EXTENSION);
 
 		titler.setResponses([fauxAssistantMessage("Porto's bridges")]);
@@ -456,7 +459,7 @@ describe("a temporary chat", () => {
 		});
 		client.send({ type: "keep", requestId: "k1" });
 		await client.next((m) => m.type === "error" && m.requestId === "k1");
-		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: true });
+		expect(await row(stub, temp)).toMatchObject({ kind: "temp", keeping: true });
 
 		client.send({ type: "end", conversationId: temp, requestId: "e1" });
 		expect(await client.next((m) => m.type === "ack" && m.requestId === "e1")).toBeDefined();
@@ -465,7 +468,51 @@ describe("a temporary chat", () => {
 		expect(await inside(stub, (instance) => instance.conversations.keepingIds())).toEqual([]);
 	});
 
-	it("finishes a keep cut short at the next start", { timeout: 60_000 }, async () => {
+	it("fails a keep whose indexing fails, leaving it temporary and marked, and finishes it on a retry", async () => {
+		const stub = agent("temp-keep-index-fails");
+		const client = await openClient(stub);
+		client.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
+		const temp = ((await client.next((m) => m.type === "opened" && m.requestId === "t1")) as Opened).conversationId;
+		await client.next((m) => m.type === "snapshot" && m.conversationId === temp);
+		faux.setResponses([fauxAssistantMessage("Coimbra has a university.")]);
+		await ask(stub, temp, "Tell me about Coimbra");
+		await inside(stub, (instance) => {
+			const original = instance.conversations.indexText;
+			instance.conversations.indexText = async () => {
+				instance.conversations.indexText = original;
+				throw new Error("storage hiccup");
+			};
+		});
+		client.send({ type: "keep", requestId: "k1" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "k1")).toMatchObject({ message: "storage hiccup" });
+		expect(await row(stub, temp)).toMatchObject({ kind: "temp", keeping: true, indexedTo: 0 });
+		expect(await inside(stub, (instance) => instance.conversations.keepingIds())).toEqual([temp]);
+
+		client.send({ type: "keep", requestId: "k2" });
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "k2")).toMatchObject({ conversationId: temp });
+		await settle(stub);
+		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: false });
+		expect((await call(stub, "/conversations?q=university")).body.results).toEqual([expect.objectContaining({ conversationId: temp })]);
+	});
+
+	it("finishes a keep cut short at the next start, before its row became a thread", { timeout: 60_000 }, async () => {
+		let stub = agent("temp-keep-restart-temp");
+		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
+		faux.setResponses([fauxAssistantMessage("Faro is sunny.")]);
+		await ask(stub, temp.id, "Tell me about Faro");
+		// The instance stopped right after the keep began.
+		await inside(stub, (instance) => instance.conversations.keep(temp.id));
+		await abortAllDurableObjects();
+		stub = agent("temp-keep-restart-temp");
+		titler.setResponses([fauxAssistantMessage("Sunny Faro")]);
+		await call(stub, "/conversations");
+		await settle(stub);
+		expect(await row(stub, temp.id)).toMatchObject({ kind: "thread", keeping: false, title: "Sunny Faro" });
+		expect((await row(stub, temp.id)).expiresAt).toBeUndefined();
+		expect((await call(stub, "/conversations?q=faro is sunny")).body.results).toEqual([expect.objectContaining({ conversationId: temp.id })]);
+	});
+
+	it("finishes a keep cut short at the next start (a row an older build made a thread first)", { timeout: 60_000 }, async () => {
 		let stub = agent("temp-keep-restart");
 		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
 		faux.setResponses([fauxAssistantMessage("Braga is old.")]);

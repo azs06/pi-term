@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { draftOnOpened, emptyState, focusHash, isFreshChat, keepAnswer, keepReady, leavesTemp, markUnread, parseRoute, previewText, queueEnd, reduce, settleEnd, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
+import { draftOnOpened, dropStaleEnds, emptyState, focusHash, isFreshChat, keepAnswer, keepReady, leavesTemp, markUnread, parseRoute, PENDING_END_MAX_AGE_MS, previewText, queueEnd, readPendingEnds, reduce, settleEnd, storedEnds, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 const user = (id: number) => ({ id, kind: "pi.user", model: [{ role: "user", content: "hi" }] });
@@ -165,10 +165,10 @@ describe("ending a temporary chat", () => {
 		expect(queueEnd(ends, 42, "e2")).toBe(end);
 		expect([...ends.values()]).toEqual([end]);
 		// Other frames, and an error that isn't about the chat being gone, keep it for the next socket.
-		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "other" })).toBe(false);
-		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "storage unavailable" })).toBe(false);
+		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "other" })).toBeUndefined();
+		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "storage unavailable" })).toBeUndefined();
 		expect(ends.has(42)).toBe(true);
-		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "e1" })).toBe(true);
+		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "e1" })).toBe(42);
 		expect(ends.size).toBe(0);
 	});
 
@@ -176,9 +176,49 @@ describe("ending a temporary chat", () => {
 		const ends = new Map();
 		queueEnd(ends, 42, "e1");
 		queueEnd(ends, 43, "e2");
-		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "only a temporary chat can be ended" })).toBe(true);
-		expect(settleEnd(ends, { type: "error", requestId: "e2", message: "unknown conversation" })).toBe(true);
+		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "only a temporary chat can be ended" })).toBe(42);
+		expect(settleEnd(ends, { type: "error", requestId: "e2", message: "unknown conversation" })).toBe(43);
 		expect(ends.size).toBe(0);
+	});
+});
+
+describe("ends kept on this device", () => {
+	const now = 1_000_000_000;
+
+	it("survive a reload: ids and requestIds only, read back as the messages to send", () => {
+		const json = storedEnds(null, now, { add: queueEnd(new Map(), 42, "e1", now - 5) });
+		expect(JSON.parse(json)).toEqual([{ conversationId: 42, requestId: "e1", at: now - 5 }]);
+		expect(readPendingEnds(json, now)).toEqual([{ type: "end", conversationId: 42, requestId: "e1", at: now - 5 }]);
+	});
+
+	it("add to what other tabs kept, keep a chat's first request, and go once settled", () => {
+		let json = storedEnds(null, now, { add: { conversationId: 42, requestId: "e1", at: now } });
+		json = storedEnds(json, now, { add: { conversationId: 43, requestId: "e2", at: now } });
+		json = storedEnds(json, now, { add: { conversationId: 42, requestId: "e3", at: now } });
+		expect(readPendingEnds(json, now).map((end: { conversationId: number; requestId: string }) => [end.conversationId, end.requestId])).toEqual([[42, "e1"], [43, "e2"]]);
+		json = storedEnds(json, now, { remove: 42 });
+		expect(readPendingEnds(json, now).map((end: { conversationId: number }) => end.conversationId)).toEqual([43]);
+		expect(storedEnds(json, now, { remove: 43 })).toBeNull();
+	});
+
+	it("drop ends past a day and a bit, which the server has ended itself", () => {
+		const json = JSON.stringify([
+			{ conversationId: 42, requestId: "old", at: now - PENDING_END_MAX_AGE_MS },
+			{ conversationId: 43, requestId: "new", at: now - PENDING_END_MAX_AGE_MS + 1 },
+		]);
+		expect(readPendingEnds(json, now).map((end: { requestId: string }) => end.requestId)).toEqual(["new"]);
+		expect(storedEnds(json, now, {})).toBe(JSON.stringify([{ conversationId: 43, requestId: "new", at: now - PENDING_END_MAX_AGE_MS + 1 }]));
+		const ends = new Map();
+		queueEnd(ends, 42, "old", now - PENDING_END_MAX_AGE_MS);
+		queueEnd(ends, 43, "new", now - 1);
+		dropStaleEnds(ends, now);
+		expect([...ends.keys()]).toEqual([43]);
+	});
+
+	it("ignore anything malformed", () => {
+		for (const json of [null, "", "not json", "{}", "42", JSON.stringify([null, { conversationId: "42", requestId: "e", at: now }, { conversationId: 42, at: now }, { conversationId: 42, requestId: "e" }])]) {
+			expect(readPendingEnds(json, now), String(json)).toEqual([]);
+		}
 	});
 });
 

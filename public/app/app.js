@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepReady, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, dropStaleEnds, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepReady, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, queueEnd, REACTIONS, readPendingEnds, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, storedEnds, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -525,7 +525,9 @@ function connect() {
 		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
 		for (const requestId of [...heldForChat.keys()]) if (requestId !== pendingOpen?.requestId) returnHeld(requestId);
 		for (const message of outbox.values()) socket.send(JSON.stringify(message));
-		// Temporary chats ended while offline, or whose end went with the old socket: asked again until answered.
+		// Temporary chats ended while offline (in this tab, or in one since reloaded or closed), or whose end went with the
+		// old socket: asked again until answered.
+		recallEnds();
 		for (const end of pendingEnds.values()) socket.send(JSON.stringify(end));
 		render();
 		refreshGitSoon();
@@ -551,13 +553,14 @@ function connect() {
 			if (!accepted) adoptPendingDraft(drafts, message, PENDING_CHAT);
 			// A temporary chat made for an `open` since overtaken (it was left before it came): ended now, not after the
 			// server's grace period.
-			if (!accepted && message.kind === "temp" && message.conversationId !== temp?.id) socket.send(JSON.stringify(queueEnd(pendingEnds, message.conversationId, crypto.randomUUID())));
+			if (!accepted && message.kind === "temp" && message.conversationId !== temp?.id) socket.send(JSON.stringify(askEnd(message.conversationId)));
 			if (!accepted) return;
 		}
 		if (message.type === "snapshot" && inFocus(state, message)) loadedFocus = state.focusId;
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
 		// An end answered, or refused as there is nothing left to end (already gone, or kept): no news to show.
-		if (settleEnd(pendingEnds, message)) return;
+		const settled = settleEnd(pendingEnds, message);
+		if (settled !== undefined) return rememberEnds({ remove: settled });
 		// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
 		const kept = keepAnswer(keeping, message);
 		if (kept !== undefined) return keepAnswered(kept, message);
@@ -4182,8 +4185,52 @@ let temp;
 /**
  * Ends asked for and not yet answered, by the temporary chat's id (state.js queueEnd): sent again on each new socket, so
  * one asked offline still happens, even while another tab shows the chat (which keeps its grace period from starting).
+ * Kept on this device too (ids only), so a reload or a closed tab doesn't drop one, and another tab sends it.
  */
 const pendingEnds = new Map();
+const PENDING_ENDS_KEY = "pi-term.pending-ends";
+
+/** Queue the end of this temporary chat, here and on this device: the message to send. */
+function askEnd(conversationId) {
+	const end = queueEnd(pendingEnds, conversationId, crypto.randomUUID(), Date.now());
+	rememberEnds({ add: end });
+	return end;
+}
+
+/** Write a change to the ends kept on this device (state.js storedEnds), which other tabs write too. */
+function rememberEnds(change) {
+	try {
+		const json = storedEnds(localStorage.getItem(PENDING_ENDS_KEY), Date.now(), change);
+		if (json === null) localStorage.removeItem(PENDING_ENDS_KEY);
+		else localStorage.setItem(PENDING_ENDS_KEY, json);
+	} catch {
+		// Private mode: asked again from this page only.
+	}
+}
+
+/**
+ * Take in the ends kept on this device (asked in a tab since reloaded or closed, or in another), and drop those past a
+ * day, which the server has ended itself. Returns those new to this page.
+ */
+function recallEnds() {
+	dropStaleEnds(pendingEnds, Date.now());
+	let kept = [];
+	try {
+		kept = readPendingEnds(localStorage.getItem(PENDING_ENDS_KEY), Date.now());
+	} catch {
+		// Private mode: this page's own only.
+	}
+	const added = [];
+	for (const end of kept) if (!pendingEnds.has(end.conversationId)) added.push(queueEnd(pendingEnds, end.conversationId, end.requestId, end.at));
+	return added;
+}
+recallEnds();
+// An end asked in another tab (offline there): this one sends it if it is connected, so a tab still showing the chat
+// doesn't keep it going.
+addEventListener("storage", (event) => {
+	if (event.key !== PENDING_ENDS_KEY) return;
+	for (const end of recallEnds()) if (connected) socket.send(JSON.stringify(end));
+});
 /** A keep sent and not yet answered (`{id, requestId, proceed}`): the chat stays temporary on this page until its ack. */
 let keeping;
 
@@ -4255,7 +4302,7 @@ function endTemp() {
 	for (const [requestId, message] of outbox) if (message.conversationId === ended.id) outbox.delete(requestId);
 	// Not the outbox, which those submissions just left: kept apart and sent until answered. Offline, the grace period
 	// would end it, but only once no tab shows it; a replay of one already ended is refused, and that settles it too.
-	const end = queueEnd(pendingEnds, ended.id, crypto.randomUUID());
+	const end = askEnd(ended.id);
 	if (connected) socket.send(JSON.stringify(end));
 }
 

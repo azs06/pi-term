@@ -66,7 +66,7 @@ export type ConversationRow = {
 	readonly expiresAt?: number;
 	/** When the last client showing this temporary chat left: its grace period runs, and nothing said in it extends it. */
 	readonly unwatchedAt?: number;
-	/** Kept as a chat ("Keep it as a chat"), but not every step of that is done yet: a retry or the next start finishes it. */
+	/** Being kept as a chat ("Keep it as a chat"), with steps of that left to do: a retry or the next start finishes it. */
 	readonly keeping: boolean;
 	/** The last entry copied into the search corpus. */
 	readonly indexedTo: number;
@@ -311,21 +311,17 @@ export class Conversations {
 	}
 
 	/**
-	 * "Keep it as a chat": a temporary chat becomes a thread, listed, searchable and titled like any other from now on
-	 * (its words so far are indexed, and it is named from its first message). The row is a thread at once, marked
-	 * `keeping` until the caller has done the rest (`kept`): a keep cut short (a deploy, a failure) is finished by a retry
+	 * "Keep it as a chat", begun: the row is marked `keeping` while the caller does the rest (indexes its words, tells its
+	 * agent), and stays a temporary chat until `kept` makes it a thread, so a keep that fails partway leaves it temporary
+	 * as its error says, with a day more like any shown again. A keep cut short (a deploy, a failure) is finished by a retry
 	 * or the next start. False for one that is neither a temporary chat still going nor a keep left unfinished.
 	 */
-	async keep(id: number): Promise<boolean> {
-		const flipped = this.sql("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, unwatched_at = NULL, keeping = 1 WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", id).rowsWritten > 0;
-		if (!flipped && !this.keeping(id)) return false;
-		const conversation = await this.deps.harness().conversation(id as ConversationId, context);
-		if (conversation !== undefined) await this.indexText(conversation).catch((error: unknown) => console.warn(`chat ${id} not indexed: ${String(error)}`));
-		this.changed();
-		return true;
+	keep(id: number): boolean {
+		const marked = this.sql("UPDATE pt_conversations SET keeping = 1, expires_at = ?, unwatched_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id).rowsWritten > 0;
+		return marked || this.keeping(id);
 	}
 
-	/** Whether this chat's keep was cut short: a thread already, with steps of the keep left to do. */
+	/** Whether this chat's keep was begun and not finished (a temporary chat still, or a thread flipped before the rest by an older build). */
 	keeping(id: number): boolean {
 		return this.live(id)?.keeping === true;
 	}
@@ -335,9 +331,11 @@ export class Conversations {
 		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE keeping = 1 AND deleted_at IS NULL").toArray().map((row) => row.id);
 	}
 
-	/** Every step of this chat's keep is done. */
-	kept(id: number): void {
-		this.sql("UPDATE pt_conversations SET keeping = 0 WHERE id = ?", id);
+	/** Every other step of this chat's keep is done: it is a thread now, listed and searchable. False when it was deleted meanwhile. */
+	kept(id: number): boolean {
+		const flipped = this.sql("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, unwatched_at = NULL, keeping = 0 WHERE id = ? AND keeping = 1 AND deleted_at IS NULL", id).rowsWritten > 0;
+		if (flipped) this.changed();
+		return flipped;
 	}
 
 	/** The ids of every chat the user still has. */
@@ -550,7 +548,8 @@ export class Conversations {
 	async indexText(conversation: Conversation, upTo?: number): Promise<number> {
 		const id = conversation.id as unknown as number;
 		const row = this.live(id);
-		if (row?.kind !== "thread") return 0;
+		// A temporary chat being kept is indexed before it becomes a thread (search shows threads only).
+		if (row?.kind !== "thread" && row?.keeping !== true) return 0;
 		if (upTo !== undefined && upTo <= row.indexedTo) return 0;
 		const query = { ...(row.indexedTo > 0 ? { minEntryId: (row.indexedTo + 1) as EntryId } : {}), ...(upTo === undefined ? {} : { maxEntryId: upTo as EntryId }) };
 		let last = row.indexedTo;

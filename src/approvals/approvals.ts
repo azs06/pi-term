@@ -275,6 +275,8 @@ export class Approvals {
 	 * the conversation whose push it is.
 	 */
 	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "active" | "versions" | "links">, conversationId: string): CiRequest {
+		// A request of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
+		if (this.deps.gone?.(conversationId) === true) return "denied";
 		repo = repo.toLowerCase();
 		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
 		this.prune();

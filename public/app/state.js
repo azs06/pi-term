@@ -917,12 +917,13 @@ export function keepAnswer(keeping, message) {
 }
 
 /**
- * "End and delete" asked of a temporary chat, by its id: its `{type: "end", conversationId, requestId}` is sent (again
- * on each new socket) until the server answers. Ending one twice keeps the first request.
- * @param {Map<number, { type: "end", conversationId: number, requestId: string }>} ends
+ * "End and delete" asked of a temporary chat, by its id: its `{type: "end", conversationId, requestId, at}` is sent
+ * (again on each new socket) until the server answers. Ending one twice keeps the first request.
+ * @param {Map<number, { type: "end", conversationId: number, requestId: string, at?: number }>} ends
+ * @param {number} [at] when it was asked (`PENDING_END_MAX_AGE_MS`)
  */
-export function queueEnd(ends, conversationId, requestId) {
-	if (!ends.has(conversationId)) ends.set(conversationId, { type: "end", conversationId, requestId });
+export function queueEnd(ends, conversationId, requestId, at) {
+	if (!ends.has(conversationId)) ends.set(conversationId, { type: "end", conversationId, requestId, ...(at === undefined ? {} : { at }) });
 	return ends.get(conversationId);
 }
 
@@ -931,18 +932,65 @@ const ENDED_ALREADY = /only a temporary chat|unknown conversation|gone|not found
 
 /**
  * Settle a pending end by the server's answer: its ack, or an error saying there is nothing left to end. Any other
- * error keeps it for the next socket. Returns whether a pending end was settled (its error is no news to the user).
+ * error keeps it for the next socket. Returns the id of the chat whose end was settled (its error is no news to the
+ * user), or undefined.
  * @param {Map<number, { type: "end", conversationId: number, requestId: string }>} ends
+ * @returns {number | undefined}
  */
 export function settleEnd(ends, message) {
-	if (!message.requestId || (message.type !== "ack" && message.type !== "error")) return false;
+	if (!message.requestId || (message.type !== "ack" && message.type !== "error")) return undefined;
 	for (const [id, end] of ends) {
 		if (end.requestId !== message.requestId) continue;
-		if (message.type === "error" && !ENDED_ALREADY.test(message.message ?? "")) return false;
+		if (message.type === "error" && !ENDED_ALREADY.test(message.message ?? "")) return undefined;
 		ends.delete(id);
-		return true;
+		return id;
 	}
-	return false;
+	return undefined;
+}
+
+/**
+ * How long an end asked for is kept on this device: past it, the server has ended the chat itself (no message for a
+ * day, docs/threads.md §7), so there is nothing left to ask.
+ */
+export const PENDING_END_MAX_AGE_MS = 25 * 60 * 60 * 1000;
+
+/**
+ * The ends kept on this device (`storedEnds`), from their JSON: so one asked offline survives a reload or a closed tab,
+ * and is sent by whichever tab connects next. Ids only, never what was said. Anything malformed, and ends older than
+ * `PENDING_END_MAX_AGE_MS`, are dropped.
+ * @returns {{ type: "end", conversationId: number, requestId: string, at: number }[]}
+ */
+export function readPendingEnds(json, now) {
+	let parsed;
+	try {
+		parsed = JSON.parse(json ?? "null");
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	return parsed.flatMap((end) =>
+		end && Number.isSafeInteger(end.conversationId) && typeof end.requestId === "string" && end.requestId !== "" && Number.isFinite(end.at) && now - end.at < PENDING_END_MAX_AGE_MS
+			? [{ type: "end", conversationId: end.conversationId, requestId: end.requestId, at: end.at }]
+			: [],
+	);
+}
+
+/**
+ * The JSON to keep after a change to the ends kept on this device (`json`, which other tabs write too): `add` queued
+ * (the first request for a chat stays), `remove` settled; null when none is left.
+ * @param {{ add?: { conversationId: number, requestId: string, at?: number }, remove?: number }} change
+ * @returns {string | null}
+ */
+export function storedEnds(json, now, { add, remove } = {}) {
+	const ends = new Map(readPendingEnds(json, now).map((end) => [end.conversationId, end]));
+	if (add !== undefined && add.conversationId !== remove) queueEnd(ends, add.conversationId, add.requestId, add.at ?? now);
+	if (remove !== undefined) ends.delete(remove);
+	return ends.size === 0 ? null : JSON.stringify([...ends.values()].map(({ conversationId, requestId, at }) => ({ conversationId, requestId, at })));
+}
+
+/** Drop the ends older than `PENDING_END_MAX_AGE_MS` from those this page holds (one left open offline for a day). */
+export function dropStaleEnds(ends, now) {
+	for (const [id, end] of ends) if (end.at !== undefined && now - end.at >= PENDING_END_MAX_AGE_MS) ends.delete(id);
 }
 
 /**

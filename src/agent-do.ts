@@ -691,7 +691,8 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.summaries = () => this.summaries();
 		this.clients.end = async (id) => {
-			// A keep cut short is still temporary on the page that asked for it (its error said so): End and delete deletes it.
+			// A keep cut short is still temporary (its error said so), or, flipped by an older build, shown so on the page
+			// that asked for it: End and delete deletes it.
 			if (!this.conversations.isTemp(id) && !this.conversations.keeping(id as unknown as number)) throw new Error("only a temporary chat can be ended");
 			await this.endChat(id as unknown as number);
 		};
@@ -1829,24 +1830,27 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * "Keep it as a chat": a temporary chat becomes a thread. Its words so far are indexed, it is named as a new thread
-	 * is, its agent is no longer told it is temporary, and clients showing it are told it is a thread now. Each step can
-	 * be done again, and the row says the keep is unfinished until all are: one cut short (a deploy, a failure) is
-	 * finished by the user's retry, which is acknowledged, or at the next start (`finishKeeps`).
+	 * "Keep it as a chat": a temporary chat becomes a thread. Its words so far are indexed, its agent is no longer told it
+	 * is temporary, and only then is it a thread (listed, searchable), named as a new thread is, with clients showing it
+	 * told so. Until that last step it is a temporary chat still, marked `keeping`, so a keep that fails partway is as
+	 * temporary as its error says. Each step can be done again: one cut short (a deploy, a failure) is finished by the
+	 * user's retry, which is acknowledged, or at the next start (`finishKeeps`).
 	 */
 	private async keepChat(conversationId: ConversationId): Promise<void> {
 		const id = conversationId as unknown as number;
 		if (!this.conversations.isTemp(id) && !this.conversations.keeping(id)) throw new Error("only a temporary chat can be kept");
 		const conversation = await this.harness.conversation(conversationId, context);
-		if (conversation === undefined || !(await this.conversations.keep(id))) throw new Error("only a temporary chat can be kept");
+		if (conversation === undefined || !this.conversations.keep(id)) throw new Error("only a temporary chat can be kept");
+		// Not caught: a chat half indexed would stay so once a thread, so a failure fails the keep, for a retry to finish.
+		await this.conversations.indexText(conversation);
 		// A thread's own list, without the notice (an edit like `{remove}` would apply to the main chat's default list).
 		const current = await conversation.agent(context);
 		if (current.extensions.some((extension) => extension.name === this.tempNotice.name)) {
 			await conversation.configure({ extensions: current.extensions.filter((extension) => extension.name !== this.tempNotice.name) }, context);
 		}
+		// Last: a thread from now on. Ended meanwhile (an `end` between the awaits above), there is nothing left to keep.
+		if (!this.conversations.kept(id)) throw new Error("only a temporary chat can be kept");
 		this.clients.refocus(conversationId);
-		// Done but for the title, which a start cut short would leave as the first message, as a new thread's.
-		this.conversations.kept(id);
 		// Not awaited: the title model's few words come later, as for a new thread.
 		void this.threads.nameKept(conversation);
 	}
