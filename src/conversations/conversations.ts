@@ -19,10 +19,24 @@ const context = BACKGROUND_CONTEXT;
 
 export type ConversationKind = "thread" | "temp";
 
-/** One chat in the sidebar's list (the `conversations` frame, GET /conversations). */
+/** The last thing said in a conversation, for its row in the sidebar (KV `pt.last:<id>`). */
+export type LastMessage = {
+	/** One line, at most `LAST_CHARS`; "Photo" for photos alone. */
+	readonly text: string;
+	readonly at: number;
+	readonly from: "user" | "assistant";
+	/** Its transcript entry: a client keeps the newest it has shown, and a reply past it is unread. */
+	readonly entryId: number;
+};
+
+/**
+ * One conversation in the sidebar: a thread in the `conversations` frame and GET /conversations, or any of the rows of
+ * the `summaries` frame (the main chat's first). Temporary chats are in no list: "temp" is only what POST /conversations
+ * answers for one it made.
+ */
 export type ConversationSummary = {
 	readonly id: number;
-	readonly kind: "thread";
+	readonly kind: "main" | "thread" | "temp";
 	readonly title: string;
 	/** The chat's own model; none until one is set. */
 	readonly model?: ModelRef;
@@ -31,6 +45,8 @@ export type ConversationSummary = {
 	readonly pinned: boolean;
 	/** A run is going. */
 	readonly busy: boolean;
+	/** The last thing said in it; none for a conversation with nothing said yet. */
+	readonly last?: LastMessage;
 };
 
 /** A search match: where in which chat, with the words around it. */
@@ -46,6 +62,12 @@ export type ConversationRow = {
 	readonly updatedAt: number;
 	readonly pinned: boolean;
 	readonly deletedAt?: number;
+	/** A temporary chat's deadline: unwatched past it, it ends. */
+	readonly expiresAt?: number;
+	/** When the last client showing this temporary chat left: its grace period runs, and nothing said in it extends it. */
+	readonly unwatchedAt?: number;
+	/** Being kept as a chat ("Keep it as a chat"), with steps of that left to do: a retry or the next start finishes it. */
+	readonly keeping: boolean;
 	/** The last entry copied into the search corpus. */
 	readonly indexedTo: number;
 	/** The last entry of the last run whose end was handled in full (answer pushed, title, compaction, reconcile). */
@@ -56,9 +78,23 @@ export type ConversationRow = {
 
 /** Ids of deleted chats whose rows a restart removes (docs/threads.md §7, the purge). */
 export const PURGE_PENDING_KEY = "purge-pending";
+/** When the oldest id in `purge-pending` was queued, for the alarm's restart check. */
+export const PURGE_SINCE_KEY = "purge-pending-since";
 
 /** How long a title may be, the user's or one made from the first message. */
 export const TITLE_CHARS = 60;
+
+/** How long a summary's last message may be. */
+export const LAST_CHARS = 140;
+
+/** Where a conversation's last message is kept, for the sidebar. */
+export const LAST_PREFIX = "pt.last:";
+export const lastKey = (id: number) => `${LAST_PREFIX}${id}`;
+
+/** A temporary chat nobody writes in ends after this long (docs/threads.md §7)... */
+export const TEMP_TTL_MS = 24 * 60 * 60 * 1000;
+/** ...and one no client shows any more, after this: a dropped connection that comes back keeps it. */
+export const TEMP_GRACE_MS = 2 * 60 * 1000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS pt_conversations (
@@ -71,6 +107,8 @@ CREATE TABLE IF NOT EXISTS pt_conversations (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	deleted_at INTEGER,
 	expires_at INTEGER,
+	unwatched_at INTEGER,
+	keeping INTEGER NOT NULL DEFAULT 0,
 	indexed_to INTEGER NOT NULL DEFAULT 0,
 	handled_to INTEGER NOT NULL DEFAULT 0,
 	reconciled_to INTEGER NOT NULL DEFAULT 0,
@@ -98,6 +136,9 @@ type Row = {
 	updated_at: number;
 	pinned: number;
 	deleted_at: number | null;
+	expires_at: number | null;
+	unwatched_at: number | null;
+	keeping: number;
 	indexed_to: number;
 	handled_to: number;
 	reconciled_to: number;
@@ -112,6 +153,9 @@ const fromRow = (row: Row): ConversationRow => ({
 	updatedAt: row.updated_at,
 	pinned: row.pinned === 1,
 	...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
+	...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+	...(row.unwatched_at === null ? {} : { unwatchedAt: row.unwatched_at }),
+	keeping: row.keeping === 1,
 	indexedTo: row.indexed_to,
 	handledTo: row.handled_to,
 	reconciledTo: row.reconciled_to,
@@ -129,6 +173,45 @@ export function entryText(entry: EntryRecord): string {
 	if (typeof content === "string") return content.trim();
 	if (!Array.isArray(content)) return "";
 	return content.flatMap((part) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n").trim();
+}
+
+/** A message's words on one line, cut to `LAST_CHARS`. */
+export function lastLine(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= LAST_CHARS ? line : `${line.slice(0, LAST_CHARS - 1).trimEnd()}…`;
+}
+
+/**
+ * Markdown as the words it shows: no fences, headings' and quotes' marks, bullets, emphasis, code ticks, or link
+ * targets (a link shows its text, an image its alt text). A preview is one line, so this need not be exact.
+ */
+export function plainText(markdown: string): string {
+	return markdown
+		.replace(/^\s*(```|~~~).*$/gm, "")
+		.replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+		.replace(/(?<![\w*])([*_])(?=\S)(.+?)(?<=\S)\1(?![\w*])/g, "$2")
+		.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
+		.replace(/`+([^`]+)`+/g, "$1");
+}
+
+/**
+ * What a user or assistant entry shows in the sidebar as the last thing said: the agent's words (not a failed reply's),
+ * or the user's (photos alone say so). None for anything else.
+ */
+export function lastOf(entry: EntryRecord): LastMessage | undefined {
+	if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") return undefined;
+	const message = entry.model?.[0] as { content?: unknown; timestamp?: unknown; stopReason?: unknown } | undefined;
+	if (message === undefined) return undefined;
+	const from = entry.kind === "pi.user" ? "user" : "assistant";
+	if (from === "assistant" && message.stopReason === "error") return undefined;
+	const at = Number(message.timestamp) || Date.now();
+	const entryId = entry.id as unknown as number;
+	const text = lastLine(from === "assistant" ? plainText(entryText(entry)) : entryText(entry));
+	if (text !== "") return { text, at, from, entryId };
+	const photo = from === "user" && Array.isArray(message.content) && message.content.some((part) => part?.type === "image");
+	return photo ? { text: "Photo", at, from, entryId } : undefined;
 }
 
 /** A search hit's words: the match with some of what is around it, on one line. */
@@ -156,10 +239,13 @@ export class Conversations {
 	constructor(private readonly deps: ConversationsDeps) {
 		this.now = deps.now ?? Date.now;
 		deps.storage.sql.exec(SCHEMA);
-		// A table made before handled_to existed (an early build of this branch).
-		if (!deps.storage.sql.exec("SELECT * FROM pt_conversations LIMIT 0").columnNames.includes("handled_to")) {
-			deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
-		}
+		// A table made before these columns existed (an early build of this branch).
+		const columns = deps.storage.sql.exec("SELECT * FROM pt_conversations LIMIT 0").columnNames;
+		if (!columns.includes("handled_to")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
+		if (!columns.includes("unwatched_at")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN unwatched_at INTEGER");
+		if (!columns.includes("keeping")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN keeping INTEGER NOT NULL DEFAULT 0");
+		// A thread an earlier build of this branch made one before the rest of its keep: a thread like any other.
+		deps.storage.sql.exec("UPDATE pt_conversations SET keeping = 0 WHERE keeping = 1 AND kind <> 'temp'");
 	}
 
 	/** Set by the AgentDO: the list changed (a chat was made, renamed, deleted, answered, or started or stopped working). */
@@ -191,6 +277,64 @@ export class Conversations {
 		return this.live(id as number)?.kind === "thread";
 	}
 
+	/** Whether this is a temporary chat still going. */
+	isTemp(id: ConversationId | number): boolean {
+		return this.live(id as number)?.kind === "temp";
+	}
+
+	/** The temporary chats still going. */
+	liveTemps(): ConversationRow[] {
+		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'temp' AND deleted_at IS NULL").toArray().map(fromRow);
+	}
+
+	/** The earliest deadline of a temporary chat still going; none without one. */
+	nextExpiry(): number | undefined {
+		const at = this.sql<{ at: number | null }>("SELECT MIN(expires_at) AS at FROM pt_conversations WHERE kind = 'temp' AND deleted_at IS NULL").one().at;
+		return at ?? undefined;
+	}
+
+	/** A client shows this temporary chat (again): its grace period, if one ran, is over, and it lasts a day more. */
+	refresh(id: number): void {
+		this.sql("UPDATE pt_conversations SET expires_at = ?, unwatched_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id);
+	}
+
+	/** No client shows this temporary chat any more: it ends after the grace period, unless one comes back. */
+	unwatched(id: number): number | undefined {
+		const now = this.now();
+		const at = now + TEMP_GRACE_MS;
+		this.sql(
+			"UPDATE pt_conversations SET expires_at = MIN(COALESCE(expires_at, ?), ?), unwatched_at = COALESCE(unwatched_at, ?) WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL",
+			at,
+			at,
+			now,
+			id,
+		);
+		return this.live(id)?.expiresAt;
+	}
+
+	/**
+	 * "Keep it as a chat", begun: the row is marked `keeping` while the caller does the rest (indexes its words, tells its
+	 * agent), and stays a temporary chat until `kept` makes it a thread, so a keep that fails partway leaves it temporary
+	 * as its error says, with a day more like any shown again. A keep cut short (a deploy, a failure) is finished by a retry
+	 * or the next start. False for one that isn't a temporary chat still going (a keep left unfinished is one).
+	 */
+	keep(id: number): boolean {
+		const marked = this.sql("UPDATE pt_conversations SET keeping = 1, expires_at = ?, unwatched_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id).rowsWritten > 0;
+		return marked;
+	}
+
+	/** The chats whose keep was cut short, for the next start to finish. */
+	keepingIds(): number[] {
+		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE keeping = 1 AND deleted_at IS NULL").toArray().map((row) => row.id);
+	}
+
+	/** Every other step of this chat's keep is done: it is a thread now, listed and searchable. False when it was deleted meanwhile. */
+	kept(id: number): boolean {
+		const flipped = this.sql("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, unwatched_at = NULL, keeping = 0 WHERE id = ? AND keeping = 1 AND deleted_at IS NULL", id).rowsWritten > 0;
+		if (flipped) this.changed();
+		return flipped;
+	}
+
 	/** The ids of every chat the user still has. */
 	liveIds(): number[] {
 		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE deleted_at IS NULL").toArray().map((row) => row.id);
@@ -201,7 +345,7 @@ export class Conversations {
 	 * is made. A crash between the two leaves a conversation nothing lists, as a helper's does.
 	 */
 	async create(kind: ConversationKind, options: { model?: ModelRef; thinkingLevel?: string } = {}): Promise<ConversationSummary> {
-		if (kind !== "thread") throw new Error(kind === "temp" ? "temporary chats are not available yet" : "kind must be thread");
+		if (kind !== "thread" && kind !== "temp") throw new Error("kind must be thread or temp");
 		const main = await this.deps.root().agent(context);
 		const model = options.model ?? main.model;
 		if (model === undefined) throw new Error("no model to start the chat on");
@@ -211,8 +355,9 @@ export class Conversations {
 		const thinkingLevel = options.thinkingLevel ?? (options.model === undefined ? main.thinkingLevel : undefined);
 		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(kind, { provider: model.provider, modelId: model.modelId }, thinkingLevel) }, context);
 		const now = this.now();
-		this.sql("INSERT INTO pt_conversations (id, kind, created_at, updated_at) VALUES (?, ?, ?, ?)", conversation.id, kind, now, now);
-		this.changed();
+		this.sql("INSERT INTO pt_conversations (id, kind, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?)", conversation.id, kind, now, now, kind === "temp" ? now + TEMP_TTL_MS : null);
+		// A temporary chat is in no list: nobody needs telling.
+		if (kind === "thread") this.changed();
 		return this.summary(this.row(conversation.id as unknown as number)!);
 	}
 
@@ -243,20 +388,68 @@ export class Conversations {
 		return { conversations: page, ...(rows.length > limit ? { next: String(offset + limit) } : {}) };
 	}
 
-	/** A row as the list shows it, with the conversation's model and whether it is working. */
-	private async summary(row: ConversationRow): Promise<ConversationSummary> {
+	/** A row as the list shows it, with the conversation's model, whether it is working, and the last thing said in it. */
+	async summary(row: ConversationRow): Promise<ConversationSummary> {
 		const id = row.id as unknown as ConversationId;
 		const [agent, live] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context)]);
+		const last = row.kind === "temp" ? undefined : await this.last(id);
 		return {
 			id: row.id,
-			kind: "thread",
+			kind: row.kind,
 			title: row.title,
 			...(agent?.model === undefined ? {} : { model: { provider: agent.model.provider, modelId: agent.model.modelId } }),
 			...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
 			updatedAt: row.updatedAt,
 			pinned: row.pinned,
 			busy: live?.run !== undefined,
+			...(last === undefined ? {} : { last }),
 		};
+	}
+
+	/** The main chat as the first row of the sidebar: its model, whether it is working, and the last thing said. */
+	async mainSummary(): Promise<ConversationSummary> {
+		const id = ROOT_CONVERSATION_ID;
+		const [agent, live, last] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context), this.last(id)]);
+		return {
+			id: id as unknown as number,
+			kind: "main",
+			title: "",
+			...(agent?.model === undefined ? {} : { model: { provider: agent.model.provider, modelId: agent.model.modelId } }),
+			...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
+			updatedAt: last?.at ?? 0,
+			pinned: true,
+			busy: live?.run !== undefined,
+			...(last === undefined ? {} : { last }),
+		};
+	}
+
+	/**
+	 * The last thing said in a conversation, from KV `pt.last:<id>`. A conversation that has none kept yet (one from
+	 * before it was kept) has its newest entries read once, and what they hold (or that they hold nothing) is kept.
+	 */
+	async last(id: ConversationId): Promise<LastMessage | undefined> {
+		const key = lastKey(id as unknown as number);
+		const kept = this.deps.storage.kv.get<LastMessage | { readonly none: true }>(key);
+		if (kept !== undefined) return "none" in kept ? undefined : kept;
+		const conversation = await this.deps.harness().conversation(id, context);
+		if (conversation === undefined) return undefined;
+		// Newest first.
+		const page = await conversation.entries({}, 50, undefined, context);
+		const found = page.items.map(lastOf).find((last) => last !== undefined);
+		// A message that came while the entries were read was kept meanwhile, and is newer.
+		const now = this.deps.storage.kv.get<LastMessage | { readonly none: true }>(key);
+		if (now !== undefined) return "none" in now ? undefined : now;
+		this.deps.storage.kv.put(key, found ?? { none: true });
+		return found;
+	}
+
+	/** Keep `last` as the conversation's last message, unless a newer one is kept already. True when it was kept. */
+	setLast(id: number, last: LastMessage): boolean {
+		const key = lastKey(id);
+		const kept = this.deps.storage.kv.get<LastMessage | { readonly none: true }>(key);
+		if (kept !== undefined && !("none" in kept) && kept.entryId >= last.entryId) return false;
+		this.deps.storage.kv.put(key, last);
+		return true;
 	}
 
 	/** The user names the chat; a title of theirs is never replaced by a made one. */
@@ -280,11 +473,13 @@ export class Conversations {
 	 */
 	async remove(id: number): Promise<void> {
 		if (this.live(id) === undefined) throw new Error(`unknown conversation ${id}`);
+		const kind = this.live(id)?.kind;
 		this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
 		const kv = this.deps.storage.kv;
 		const pending = kv.get<number[]>(PURGE_PENDING_KEY) ?? [];
+		if (pending.length === 0) kv.put(PURGE_SINCE_KEY, this.now());
 		if (!pending.includes(id)) kv.put(PURGE_PENDING_KEY, [...pending, id]);
-		this.changed();
+		if (kind === "thread") this.changed();
 		const harness = this.deps.harness();
 		const live = await harness.snapshot(LiveDoc, id as ConversationId, context);
 		if (live?.run !== undefined) {
@@ -307,9 +502,33 @@ export class Conversations {
 		return rows.map((row) => ({ conversationId: row.conversation_id, title: row.title, entryId: row.entry_id, snippet: snippetOf(row.text, q), at: row.at }));
 	}
 
-	/** Something happened in the chat (a message, an answer): it moves up the list. */
+	/**
+	 * Something happened in the chat (a message, an answer): it moves up the list, and a temporary chat lasts a day more,
+	 * unless its grace period is running (the user left it: a run ending after that doesn't keep it). Only `unwatched`
+	 * starts a grace period, so one used without a client (over HTTP) is extended however near its deadline is.
+	 */
 	touch(id: number): void {
-		this.sql("UPDATE pt_conversations SET updated_at = ? WHERE id = ?", this.now(), id);
+		const now = this.now();
+		this.sql(
+			"UPDATE pt_conversations SET updated_at = ?, expires_at = CASE WHEN kind = 'temp' AND unwatched_at IS NULL THEN ? ELSE expires_at END WHERE id = ?",
+			now,
+			now + TEMP_TTL_MS,
+			id,
+		);
+	}
+
+	/**
+	 * Whether a temporary chat said something between entries `after` and `upTo`: the agent's words, for the push that
+	 * tells the user it answered (a temporary chat has no search corpus to read them from, and no push shows them).
+	 */
+	async answered(conversation: Conversation, after: number, upTo: number): Promise<boolean> {
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation.entries({ minEntryId: (after + 1) as EntryId, maxEntryId: upTo as EntryId }, 50, cursor, context);
+			if (page.items.some((entry) => entry.kind === "pi.assistant" && lastOf(entry) !== undefined)) return true;
+			cursor = page.next;
+		} while (cursor !== undefined);
+		return false;
 	}
 
 	/** A made title, unless the user has named the chat since. True when it was set. */
@@ -326,7 +545,8 @@ export class Conversations {
 	async indexText(conversation: Conversation, upTo?: number): Promise<number> {
 		const id = conversation.id as unknown as number;
 		const row = this.live(id);
-		if (row?.kind !== "thread") return 0;
+		// A temporary chat being kept is indexed before it becomes a thread (search shows threads only).
+		if (row?.kind !== "thread" && row?.keeping !== true) return 0;
 		if (upTo !== undefined && upTo <= row.indexedTo) return 0;
 		const query = { ...(row.indexedTo > 0 ? { minEntryId: (row.indexedTo + 1) as EntryId } : {}), ...(upTo === undefined ? {} : { maxEntryId: upTo as EntryId }) };
 		let last = row.indexedTo;
@@ -365,7 +585,7 @@ export class Conversations {
 	 */
 	async unhandled(conversation: Conversation): Promise<boolean> {
 		const row = this.live(conversation.id as unknown as number);
-		if (row?.kind !== "thread") return false;
+		if (row === undefined) return false;
 		let cursor: Parameters<Conversation["entries"]>[2];
 		do {
 			const page = await conversation.entries({ minEntryId: (row.handledTo + 1) as EntryId }, 50, cursor, context);

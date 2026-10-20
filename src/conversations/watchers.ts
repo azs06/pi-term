@@ -162,6 +162,8 @@ export class ThreadWatchers {
 				void stream.stop().catch(() => {});
 				if (this.again.delete(id)) void this.watch(id);
 			};
+			// What came before the stream opened, as the message that started this run: the sidebar's last thing said.
+			this.deps.onEvents(conversation.id, [stream.snapshot]);
 			stream.start(async (events) => {
 				this.deps.onEvents(conversation.id, events);
 				if (events.some((event) => event.type === "run_start")) this.deps.conversations.changed();
@@ -218,12 +220,19 @@ export class ThreadWatchers {
 		this.deps.conversations.touch(id);
 		await this.deps.conversations.indexText(conversation, upTo).catch((error: unknown) => console.warn(`thread ${id} not indexed: ${String(error)}`));
 		if (this.deps.conversations.live(id) === undefined) return; // deleted while it was indexed
-		const answer = this.deps.conversations.lastText(id, "assistant", row.handledTo, upTo);
+		// A temporary chat has no search corpus, and its push says only that it answered (`onAnswer` with no words).
+		const temp = row.kind === "temp";
+		const answer = temp
+			? (await this.deps.conversations.answered(conversation, row.handledTo, upTo).catch(() => false))
+				? ""
+				: undefined
+			: this.deps.conversations.lastText(id, "assistant", row.handledTo, upTo);
 		const work: Promise<unknown>[] = [];
 		// Delivered before the run counts as handled, so a restart before the push sends it then.
 		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer));
-		// The first run's end (handled again, after a restart cut it short: named again).
-		if (row.titleAuto && row.handledTo === 0) {
+		// The first run's end (handled again, after a restart cut it short: named again), or the first since a temporary
+		// chat with nothing said was kept. A temporary chat gets no title.
+		if (!temp && row.titleAuto && (row.handledTo === 0 || row.title === "")) {
 			const first = this.deps.conversations.firstText(id, "user");
 			if (first !== undefined && this.deps.conversations.autoTitle(id, first)) work.push(this.nameChat(conversation, first));
 		}
@@ -231,6 +240,21 @@ export class ThreadWatchers {
 		for (const result of await Promise.allSettled(work)) if (result.status === "rejected") console.warn(`thread ${id}: ${String(result.reason)}`);
 		this.deps.conversations.setHandledTo(id, upTo);
 		this.deps.conversations.changed();
+	}
+
+	/**
+	 * A temporary chat kept as a thread: named as a thread is after its first run (its first message at once, then a
+	 * few words from the title model), unless the user named it. Resolves once the name is set.
+	 */
+	nameKept(conversation: Conversation): Promise<void> {
+		const id = conversation.id as unknown as number;
+		const row = this.deps.conversations.live(id);
+		const first = this.deps.conversations.firstText(id, "user");
+		if (row?.kind !== "thread" || !row.titleAuto || first === undefined || !this.deps.conversations.autoTitle(id, first)) return Promise.resolve();
+		this.deps.conversations.changed();
+		const naming = this.nameChat(conversation, first);
+		this.track(naming);
+		return naming.catch(() => {});
 	}
 
 	/** A few words for a new chat from the title model, once its first answer is in; the user's own title stays. */

@@ -119,6 +119,20 @@ it("erases a message and a later reply that quoted it, from the transcript, reco
 	expect(runViews).toBe(0);
 });
 
+it("drops the sidebar's preview of what was forgotten: it is read again from the redacted transcript", async () => {
+	main.setResponses([fauxAssistantMessage(`Saved: "${SECRET}".`)]);
+	const stub = agent("forget-preview");
+	await ask(stub, SECRET);
+	await settledView(stub);
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	const preview = () => inside<{ text: string } | undefined>(real(stub), async (instance) => (await instance.summaries())[0].last);
+	expect((await preview())?.text).toContain("vault");
+	await post(stub, "/memory/forget", { id: 0, n: 1 });
+	await applied(stub, 1);
+	expect(JSON.stringify(await preview())).not.toContain("vault");
+	expect(await inside(real(stub), (_instance, state) => JSON.stringify(state.storage.kv.get("pt.last:1") ?? null))).not.toContain("vault");
+});
+
 it("leaves the user's threads alone: forgetting a main-chat message doesn't touch the same words in a thread", async () => {
 	main.setResponses([fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted in the thread.")]);
 	const stub = agent("forget-threads");

@@ -203,6 +203,8 @@ export type ApprovalDeps = {
 	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
 	/** Whether an unanswered approval in this conversation parks (stays answerable) instead of being denied: the main chat. */
 	readonly parks?: (conversationId: string) => boolean;
+	/** Whether the conversation was deleted (a temporary chat ended): its approvals are never shown, and none is asked. */
+	readonly gone?: (conversationId: string) => boolean;
 	/** A parked approval was approved: start the task again (on `approval.runnerId`), so the agent reruns the call. */
 	readonly resume?: (approval: Approval) => void;
 	/** The machine a shell call of this conversation runs on (chosen now if the run has not chosen yet). */
@@ -246,8 +248,26 @@ export class Approvals {
 
 	pending(): Approval[] {
 		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
-			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a) && !this.orphaned(a))
+			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a) && !this.orphaned(a) && this.deps.gone?.(a.conversationId) !== true)
 			.sort((a, b) => a.at - b.at);
+	}
+
+	/**
+	 * These conversations were deleted (a chat and those under it): their approvals still unanswered go at once, with
+	 * what they would have done, and a call still waiting on one is denied. Decided ones are left to `prune`, and to the
+	 * purge, which removes every record of a purged conversation.
+	 */
+	cancel(conversationIds: readonly string[]): void {
+		const ids = new Set(conversationIds);
+		let cancelled = false;
+		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
+			if (approval.decision !== undefined || !ids.has(approval.conversationId)) continue;
+			this.deps.kv.delete(key);
+			for (const wake of this.waiters.get(approval.id) ?? []) wake("denied");
+			this.waiters.delete(approval.id);
+			cancelled = true;
+		}
+		if (cancelled) this.deps.announce(this.pending());
 	}
 
 	/**
@@ -255,6 +275,8 @@ export class Approvals {
 	 * the conversation whose push it is.
 	 */
 	requestCiRepository(repo: string, review: Pick<CiReview, "workflows" | "trees" | "detail" | "active" | "versions" | "links">, conversationId: string): CiRequest {
+		// A request of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
+		if (this.deps.gone?.(conversationId) === true) return "denied";
 		repo = repo.toLowerCase();
 		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
 		this.prune();
@@ -411,6 +433,8 @@ export class Approvals {
 	async ask(id: string, conversationId: string, what: string, detail: string, context: Context, call: Omit<Asked, "detail"> = {}): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
+			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
+			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
 			const { kind, runnerId, digest, pushTo } = call;
 			if (this.resumed(conversationId, { ...call, detail })) {
@@ -459,10 +483,10 @@ export class Approvals {
 		}
 	}
 
-	/** Drop decided records older than a day, repository approvals nobody answered, and stale or orphaned parked ones. */
+	/** Drop decided records older than a day, repository approvals nobody answered, stale or orphaned parked ones, and a deleted chat's. */
 	prune(): void {
 		for (const [key, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a) || this.stale(a) || this.orphaned(a)) this.deps.kv.delete(key);
+			if ((a.decidedAt !== undefined && this.now() - a.decidedAt > 86_400_000) || this.expired(a) || this.stale(a) || this.orphaned(a) || this.deps.gone?.(a.conversationId) === true) this.deps.kv.delete(key);
 		}
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}

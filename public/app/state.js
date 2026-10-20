@@ -20,9 +20,12 @@
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   focusId: number,
- *   focus: { kind: "main" | "thread", title: string },
- *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean }[],
+ *   focus: { kind: "main" | "thread" | "temp", title: string },
+ *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
+ *   summaries: Summary[],
  * }} State
+ * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
+ * @typedef {{ id: number, kind: "main" | "thread", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -30,7 +33,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -145,6 +148,7 @@ export function reduce(state, message) {
 		next.focusId = state.focusId ?? MAIN_CONVERSATION;
 		next.focus = state.focus ?? next.focus;
 		next.conversations = state.conversations ?? [];
+		next.summaries = state.summaries ?? [];
 		Object.assign(state, next);
 		dropArrived(state);
 		return state;
@@ -162,6 +166,12 @@ export function reduce(state, message) {
 		state.conversations = message.list ?? [];
 		const shown = state.conversations.find((c) => c.id === state.focusId);
 		if (shown) state.focus = { kind: "thread", title: shown.title };
+		return state;
+	}
+	// Every conversation's row in the sidebar, Main's first, with the last thing said (docs/threads.md §4.2): kept live
+	// while another is shown, since the socket streams only the one on screen.
+	if (message.type === "summaries") {
+		state.summaries = message.list ?? [];
 		return state;
 	}
 	if (message.type === "runners") {
@@ -555,15 +565,17 @@ export function tokens(n) {
 
 /**
  * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
- * (`#c/<id>`), an added project's page (`#p/<id>`) or one of the views in the chat's place (`#files`), or a page over it
- * (`#settings`, `#diff?…`). Only the first two say which chat to watch: a project, view or page keeps the chat as it was.
+ * (`#c/<id>`), the temporary chat (`#temp`: its id is held in memory only), an added project's page (`#p/<id>`), one
+ * of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the first three say
+ * which chat to watch: a project, view or page keeps the chat as it was.
  * @param {string} hash `location.hash`, with or without its `#`
  * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
- * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "project", id: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "project", id: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
  */
 export function parseRoute(hash, known = {}) {
 	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
 	if (name === "" || name === "agent" || name === "main") return { kind: "main" };
+	if (name === "temp") return { kind: "temp" };
 	const thread = /^c\/(\d{1,15})$/.exec(name);
 	if (thread) {
 		const id = Number(thread[1]);
@@ -629,6 +641,15 @@ export function projectWhere(project, uploading) {
 }
 
 /**
+ * The hash for the chat on screen: `#temp` for a temporary chat, made or on its way (never its id, so a reload doesn't
+ * find it again and coming back from a view returns to it), else chatHash.
+ * @param {State} state
+ */
+export function focusHash(state) {
+	return state.focus?.kind === "temp" ? "#temp" : chatHash(state.focusId);
+}
+
+/**
  * How going to chat `id` through the URL (goToChat) gets there from `hash`: the main chat's empty hash is pushed
  * (setting "" would leave a bare "#"), another chat's hash is set, and the hash already there is opened directly, as
  * setting it again fires no hashchange (a New chat begun on #c/7 leaves the URL on thread 7).
@@ -687,6 +708,8 @@ export function acceptOpened(message, asked) {
  * @param {{ pendingChat: number, loaded: number | undefined, opening: boolean }} at
  */
 export function isFreshChat(state, at) {
+	// A temporary chat, made or on its way, is never a new chat to stay in: New chat leaves it.
+	if (state.focus?.kind === "temp") return false;
 	if (state.focusId === at.pendingChat) return true;
 	if (state.focusId === MAIN_CONVERSATION || at.opening || at.loaded !== state.focusId) return false;
 	return state.entries.length === 0 && !state.busy && state.focus.title === "";
@@ -935,4 +958,255 @@ export function settleRestore(shown, from, key, error) {
 	if (shown !== from) return false;
 	from.error = error;
 	return true;
+}
+
+/* ---------- Temporary chats (docs/threads.md §7, §17) ---------- */
+
+/**
+ * Whether the temporary chat on screen has had anything said in it: a message or reply, a run, a queued message, or one
+ * sent before the chat was made (`held`). One with nothing in it ends without asking.
+ * @param {State} state
+ * @param {number} [held] messages waiting for the chat to be made
+ */
+export function tempHasMessages(state, held = 0) {
+	if (held > 0 || state.busy || state.inbox.length > 0) return true;
+	return state.entries.some((e) => e.kind === "pi.user" || e.kind === "pi.assistant");
+}
+
+/**
+ * What leaving the temporary chat does: an empty one just ends; one with messages asks "End this temporary chat?". Keep
+ * it as a chat is offered only where a kept chat would show (Settings → Experimental → Multiple chats per agent) and
+ * once the server made it (one still on its way has no id to keep).
+ * @param {{ messages: boolean, threads: boolean, made: boolean }} at
+ * @returns {{ ask: false } | { ask: true, keep: boolean }}
+ */
+export function tempLeave(at) {
+	if (!at.messages) return { ask: false };
+	return { ask: true, keep: at.threads && at.made };
+}
+
+/**
+ * Whether Keep it as a chat can be pressed now: only with the server there to answer. Kept offline, it would only be
+ * queued, and a connection lost past the grace period ends the chat before the keep arrives (docs/threads.md §7).
+ * @param {{ keep: boolean, connected: boolean }} at
+ * @returns {{ enabled: boolean, reason?: string }}
+ */
+export function keepReady(at) {
+	if (!at.keep) return { enabled: false };
+	return at.connected ? { enabled: true } : { enabled: false, reason: "Reconnect to keep this chat" };
+}
+
+/**
+ * The server's answer to a `keep` waiting for one (`{id, requestId}`): "kept" on its ack, "failed" on an error naming
+ * it; undefined for any other frame. Only then is the temporary chat over on this page.
+ * @param {{ id: number, requestId: string } | undefined} keeping
+ * @returns {"kept" | "failed" | undefined}
+ */
+export function keepAnswer(keeping, message) {
+	if (keeping === undefined || message.requestId !== keeping.requestId) return undefined;
+	if (message.type === "ack") return "kept";
+	if (message.type === "error") return "failed";
+	return undefined;
+}
+
+/**
+ * The toast for a keep the server refused (its error's `message`). Refused as not a temporary chat (kept or ended
+ * meanwhile, on another device, say) it isn't one any more; otherwise (its words not indexed, say) it still is.
+ */
+export function keepFailedText(message) {
+	const why = message ?? "the server refused";
+	return /only a temporary chat/i.test(why) ? `Couldn't keep this chat: ${why}.` : `Couldn't keep this chat: ${why}. It's still temporary.`;
+}
+
+/**
+ * "End and delete" asked of a temporary chat, by its id: its `{type: "end", conversationId, requestId, at}` is sent
+ * (again on each new socket) until the server answers. Ending one twice keeps the first request.
+ * @param {Map<number, { type: "end", conversationId: number, requestId: string, at?: number }>} ends
+ * @param {number} [at] when it was asked (the oldest kept on this device go first, `storedEnds`)
+ */
+export function queueEnd(ends, conversationId, requestId, at) {
+	if (!ends.has(conversationId)) ends.set(conversationId, { type: "end", conversationId, requestId, ...(at === undefined ? {} : { at }) });
+	return ends.get(conversationId);
+}
+
+/** Errors meaning the chat is ended already: gone, or not a temporary chat (kept, or never one). */
+const ENDED_ALREADY = /only a temporary chat|unknown conversation|gone|not found/i;
+
+/**
+ * Settle a pending end by the server's answer: its ack, or an error saying there is nothing left to end. Any other
+ * error keeps it for the next socket. Returns the id of the chat whose end was settled (its error is no news to the
+ * user), or undefined.
+ * @param {Map<number, { type: "end", conversationId: number, requestId: string }>} ends
+ * @returns {number | undefined}
+ */
+export function settleEnd(ends, message) {
+	if (!message.requestId || (message.type !== "ack" && message.type !== "error")) return undefined;
+	for (const [id, end] of ends) {
+		if (end.requestId !== message.requestId) continue;
+		if (message.type === "error" && !ENDED_ALREADY.test(message.message ?? "")) return undefined;
+		ends.delete(id);
+		return id;
+	}
+	return undefined;
+}
+
+/**
+ * The ends kept on this device, one key each (`pendingEndKey`), so one asked offline survives a reload or a closed tab
+ * and is sent by whichever tab connects next. One key each, not one list: two tabs offline each adding an end can't
+ * write over the other's. Ids only, never what was said. None goes for its age: another device showing the chat keeps
+ * it going for as long as it does, and once the chat is gone the server answers its end with an error that settles it.
+ */
+export const PENDING_END_PREFIX = "pi-term.pending-end.";
+/** The single list an earlier build kept them in: read once into keys of their own, then removed. */
+export const LEGACY_PENDING_ENDS_KEY = "pi-term.pending-ends";
+
+/** The key an end of this chat is kept under on this device. */
+export function pendingEndKey(conversationId) {
+	return `${PENDING_END_PREFIX}${conversationId}`;
+}
+
+/** One kept end (its key and value) as the message to send, or undefined for anything malformed. */
+function parsePendingEnd(key, value) {
+	if (typeof key !== "string" || !key.startsWith(PENDING_END_PREFIX)) return undefined;
+	const id = key.slice(PENDING_END_PREFIX.length);
+	const conversationId = Number(id);
+	if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || String(conversationId) !== id) return undefined;
+	let end;
+	try {
+		end = JSON.parse(value ?? "null");
+	} catch {
+		return undefined;
+	}
+	if (!end || typeof end.requestId !== "string" || end.requestId === "" || !Number.isFinite(end.at)) return undefined;
+	return { type: "end", conversationId, requestId: end.requestId, at: end.at };
+}
+
+/** The ends in the earlier build's single list (its JSON), anything malformed left out. */
+function legacyEnds(json) {
+	let parsed;
+	try {
+		parsed = JSON.parse(json ?? "null");
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	return parsed.flatMap((end) => {
+		const kept = end && Number.isSafeInteger(end.conversationId) ? parsePendingEnd(pendingEndKey(end.conversationId), JSON.stringify(end)) : undefined;
+		return kept === undefined ? [] : [kept];
+	});
+}
+
+/** Keep an end on this device (`storage`, localStorage): one write of its own key, nothing read. */
+export function storeEnd(storage, { conversationId, requestId, at }) {
+	storage.setItem(pendingEndKey(conversationId), JSON.stringify({ requestId, at }));
+}
+
+/** An end settled: no longer kept on this device. */
+export function forgetEnd(storage, conversationId) {
+	storage.removeItem(pendingEndKey(conversationId));
+}
+
+/**
+ * The ends kept on this device (`storage`, localStorage), oldest first: asked in a tab since reloaded or closed, or in
+ * another. The earlier build's list becomes keys of their own (a chat's end already kept stays) and goes; anything
+ * malformed goes too. None is dropped for age or number: each stays until the server answers it, which it does even
+ * for a chat long gone.
+ * @returns {{ type: "end", conversationId: number, requestId: string, at: number }[]}
+ */
+export function storedEnds(storage) {
+	const legacy = storage.getItem(LEGACY_PENDING_ENDS_KEY);
+	if (legacy !== null) {
+		for (const end of legacyEnds(legacy)) if (storage.getItem(pendingEndKey(end.conversationId)) === null) storeEnd(storage, end);
+		storage.removeItem(LEGACY_PENDING_ENDS_KEY);
+	}
+	// The keys first: removing one while going through them would skip the next.
+	const keys = [];
+	for (let i = 0; i < storage.length; i++) {
+		const key = storage.key(i);
+		if (key?.startsWith(PENDING_END_PREFIX)) keys.push(key);
+	}
+	const ends = [];
+	for (const key of keys) {
+		const end = parsePendingEnd(key, storage.getItem(key));
+		if (end === undefined) storage.removeItem(key);
+		else ends.push(end);
+	}
+	ends.sort((a, b) => a.at - b.at || a.conversationId - b.conversationId);
+	return ends;
+}
+
+/**
+ * What an accepted `opened` does to the composer's draft: nothing when it names the chat shown, or a new chat made for
+ * it ("keep"); a thread gone carries it along ("carry"), as nothing opens that one again; a temporary chat over (ended
+ * elsewhere, or past its grace period while offline) takes it with it ("discard"), so nothing private lands in Main's
+ * composer; otherwise each chat has its own ("swap").
+ * @param {{ focusId: number, focus: { kind: string } }} state
+ * @param {number} pendingId the id a new chat on its way is shown under
+ * @returns {"keep" | "swap" | "carry" | "discard"}
+ */
+export function draftOnOpened(state, message, pendingId) {
+	const id = message.conversationId ?? MAIN_CONVERSATION;
+	if (id === state.focusId) return "keep";
+	if (state.focus.kind === "temp" && message.kind !== "temp") return "discard";
+	if (state.focusId === pendingId && (message.kind === "thread" || message.kind === "temp")) return "keep";
+	return state.focusId > MAIN_CONVERSATION ? "carry" : "swap";
+}
+
+/**
+ * Whether going to `route` leaves the temporary chat: another chat does (Main, a thread); a view or page in the chat's
+ * place (Files, Artifacts, Settings) doesn't, and coming back returns to it.
+ * @param {ReturnType<typeof parseRoute>} route
+ */
+export function leavesTemp(route) {
+	return route.kind === "main" || route.kind === "thread";
+}
+
+/* ---------- Unread, from the summaries frame ---------- */
+
+/**
+ * @typedef {{ seen: number, n: number, counted?: number }} Mark
+ * `seen`: the newest entry id the user had on screen; `n`: replies counted since; `counted`: the last reply counted.
+ */
+
+/**
+ * The replies not yet seen in each conversation, from the newest `summaries` frame (docs/threads.md §4.2). A row is
+ * unread when its last message is the agent's and newer than the one the user saw; each such reply that comes adds
+ * one. The conversation in sight (`inSight`: on screen, the tab visible) is read up to its last message, and so is one
+ * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
+ * device) reads it too. Conversations no longer listed are dropped.
+ * @param {Record<string, Mark>} marks
+ * @param {Summary[]} list
+ * @param {number | undefined} inSight
+ * @returns {Record<string, Mark>}
+ */
+export function markUnread(marks, list, inSight) {
+	/** @type {Record<string, Mark>} */
+	const next = {};
+	for (const row of list) {
+		const mark = marks[row.id];
+		const last = row.last;
+		const newest = last?.entryId ?? 0;
+		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
+		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
+		else if (last.from === "user") next[row.id] = { seen: newest, n: 0 };
+		else next[row.id] = mark.counted === newest ? mark : { seen: mark.seen, n: mark.n + 1, counted: newest };
+	}
+	return next;
+}
+
+/**
+ * How many unread replies a row shows: the count kept, at least one while its last message is an unseen reply (a mark
+ * kept from before a reload has no count).
+ * @param {Mark | undefined} mark
+ * @param {Summary} row
+ */
+export function unreadOf(mark, row) {
+	if (!mark || row.last?.from !== "assistant" || row.last.entryId <= mark.seen) return 0;
+	return Math.max(1, mark.n);
+}
+
+/** A row's preview line: the last thing said, "You: " before the user's own. */
+export function previewText(last) {
+	if (!last?.text) return "";
+	return last.from === "user" ? `You: ${last.text}` : last.text;
 }

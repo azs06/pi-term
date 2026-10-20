@@ -65,6 +65,18 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 	});
 });
 
+it("asks nothing for a deleted chat's repository review: no record, no card", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("ci-approval-gone"));
+	await runInDurableObject(stub, (_instance, state) => {
+		const announced: unknown[] = [];
+		const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: (pending, added) => void announced.push({ pending, added }), gone: (id) => id === "9" });
+		expect(approvals.requestCiRepository("me/repo", review(["a"]), "9")).toBe("denied");
+		expect([...state.storage.kv.list({ prefix: "approval:" })]).toEqual([]);
+		expect(announced).toEqual([]);
+		expect(approvals.requestCiRepository("me/repo", review(["a"]), "1")).toBe("requested");
+	});
+});
+
 it("keeps a push's approval open for a few minutes only", async () => {
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-window"));
 	await runInDurableObject(stub, async (_instance, state) => {
@@ -609,8 +621,10 @@ describe("approvals of other conversations", () => {
 		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
 		// Its card goes with the chat.
 		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toEqual([]);
+		// And its record, with what it would have done: an answer from a client still showing the card finds nothing to start.
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();
 		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
-		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2")?.decision)).toBe("denied");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();
 		expect(await userTexts(stub, gone)).toEqual([]);
 	});
 
