@@ -890,3 +890,49 @@ export function unreadCount(entries, seen) {
 	}
 	return count;
 }
+
+/**
+ * A project's instructions saved: the Save ends the editing (its draft dropped) only when that is still the editing it
+ * was tapped in (`session`, new each time Edit is tapped: Cancel then Edit while it saved starts another) and the text
+ * there is still what was sent (typed on while it saved, on this page or after a visit to another, it is kept). The
+ * text is the draft, or the instructions listed when there is none. Returns whether it ended.
+ * @param {Map<string, number>} editing id → the editing's session
+ * @param {Map<string, string>} drafts id → what is typed
+ * @param {string} id
+ * @param {number} session
+ * @param {string} sent
+ * @param {string} saved the instructions listed now
+ */
+export function endSavedEdit(editing, drafts, id, session, sent, saved) {
+	if (editing.get(id) !== session || (drafts.get(id) ?? saved) !== sent) return false;
+	drafts.delete(id);
+	editing.delete(id);
+	return true;
+}
+
+/**
+ * One opening of a project's Recently deleted: what its last Restore failed with, and the Restores still going (their
+ * buttons stay disabled when it is redrawn). New each time it opens, so a Restore from an earlier opening, or from
+ * another project's, cannot speak in this one.
+ * @param {string} id
+ * @returns {{ id: string, error: string | undefined, restoring: Set<string> }}
+ */
+export function trashSession(id) {
+	return { id, error: undefined, restoring: new Set() };
+}
+
+/**
+ * A Restore done (`error` undefined) or failed, from the opening `from`. Said in the dialog only while that opening is
+ * the one `shown` (undefined once closed); otherwise left alone (a failure still has its notice). Returns whether
+ * it was `shown`'s.
+ * @param {ReturnType<typeof trashSession> | undefined} shown
+ * @param {ReturnType<typeof trashSession>} from
+ * @param {string} key
+ * @param {string} [error]
+ */
+export function settleRestore(shown, from, key, error) {
+	from.restoring.delete(key);
+	if (shown !== from) return false;
+	from.error = error;
+	return true;
+}

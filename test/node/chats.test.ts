@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, sizeLabel, THREADS_FLAG_KEY, threadsFlag, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -448,5 +448,77 @@ describe("unreadCount", () => {
 		const entries = [reply(1, "old"), { id: 2, kind: "pi.user", model: [] }, reply(3, "new"), reply(4, ""), reply(5, "failed", "error"), reply(6, "newer")];
 		expect(unreadCount(entries, 1)).toBe(2);
 		expect(unreadCount(entries, 6)).toBe(0);
+	});
+});
+
+describe("a project's instructions saved", () => {
+	it("ends the editing it was tapped in when the text is still what was sent", () => {
+		const editing = new Map([["a", 1]]);
+		const drafts = new Map([["a", "newer"]]);
+		expect(endSavedEdit(editing, drafts, "a", 1, "newer", "old")).toBe(true);
+		expect(editing.has("a")).toBe(false);
+		expect(drafts.has("a")).toBe(false);
+		// No draft: the text is the instructions listed (already the saved ones).
+		const listed = new Map([["a", 2]]);
+		expect(endSavedEdit(listed, new Map(), "a", 2, "same", "same")).toBe(true);
+	});
+
+	it("keeps a newer draft typed while it saved, after a visit to another project too", () => {
+		// Saved "one", went to B and back (the textarea drawn again, from the draft), typed "one two" before the PUT came back.
+		const editing = new Map([["a", 1]]);
+		const drafts = new Map([["a", "one two"]]);
+		expect(endSavedEdit(editing, drafts, "a", 1, "one", "old")).toBe(false);
+		expect(editing.get("a")).toBe(1);
+		expect(drafts.get("a")).toBe("one two");
+		// Typed back to what was listed before: no draft, and that is not what was sent either.
+		expect(endSavedEdit(editing, new Map(), "a", 1, "one", "old")).toBe(false);
+		expect(editing.get("a")).toBe(1);
+		// Typed back to "old" while "one" saved, and a refresh listed "one" first: the editor's text (kept as the draft
+		// even when it matches the list) is what counts, so the editing stays.
+		expect(endSavedEdit(editing, new Map([["a", "old"]]), "a", 1, "one", "one")).toBe(false);
+		expect(editing.get("a")).toBe(1);
+	});
+
+	it("leaves an editing started after it alone (Cancel then Edit while it saved)", () => {
+		const editing = new Map([["a", 2]]);
+		const drafts = new Map([["a", "one"]]);
+		expect(endSavedEdit(editing, drafts, "a", 1, "one", "old")).toBe(false);
+		expect(editing.get("a")).toBe(2);
+		expect(drafts.get("a")).toBe("one");
+		// Cancelled and not edited again: nothing to end.
+		expect(endSavedEdit(new Map(), new Map(), "a", 1, "one", "one")).toBe(false);
+	});
+});
+
+describe("Recently deleted's Restores", () => {
+	it("says a failure in the opening it came from, while that is the one shown", () => {
+		const shown = trashSession("a");
+		shown.restoring.add("k");
+		expect(settleRestore(shown, shown, "k", "Could not restore x")).toBe(true);
+		expect(shown.error).toBe("Could not restore x");
+		expect(shown.restoring.size).toBe(0);
+		shown.restoring.add("k");
+		expect(settleRestore(shown, shown, "k")).toBe(true);
+		expect(shown.error).toBeUndefined();
+	});
+
+	it("leaves another project's opening, a later one, and a closed dialog alone", () => {
+		// Restore in A, dialog closed, B's Recently deleted opened: A's failure must not reach it.
+		const a = trashSession("a");
+		a.restoring.add("k");
+		const b = trashSession("b");
+		expect(settleRestore(b, a, "k", "Could not restore x")).toBe(false);
+		expect(b.error).toBeUndefined();
+		expect(a.error).toBeUndefined();
+		expect(a.restoring.size).toBe(0);
+		// A opened again: a new opening, not the old one's.
+		const again = trashSession("a");
+		a.restoring.add("k");
+		expect(settleRestore(again, a, "k", "Could not restore x")).toBe(false);
+		expect(again.error).toBeUndefined();
+		// Closed: nothing shown.
+		a.restoring.add("k");
+		expect(settleRestore(undefined, a, "k", "Could not restore x")).toBe(false);
+		expect(a.error).toBeUndefined();
 	});
 });

@@ -2513,7 +2513,7 @@ connectorsUi.form.addEventListener("submit", async (event) => {
  */
 
 // Imported here, next to its use, so this change stays apart from others to the import line above.
-import { projectHash, projectRows, projectWhere } from "./state.js";
+import { endSavedEdit, projectHash, projectRows, projectWhere, settleRestore, trashSession } from "./state.js";
 
 /** Tools whose end may have changed a repo. */
 const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
@@ -2932,8 +2932,9 @@ const projectUi = {
 let projectShown;
 /** The project last asked for afresh because the list didn't have it ({ id, pending }): asked once, then the page is left. */
 let projectAsked;
-/** ids whose instructions are being edited; what is typed is in projectDrafts. */
-const projectEditing = new Set();
+/** id → the editing of its instructions (a session, new each time Edit is tapped); what is typed is in projectDrafts. */
+const projectEditing = new Map();
+let editSessions = 0;
 /** ids whose notes show in full (on this visit to the page). */
 const notesShownAll = new Set();
 /** On a phone: the page's cards unfolded ("files", "notes"). */
@@ -3094,7 +3095,7 @@ function drawInstructions(project) {
 		if (!projectEditing.has(id)) {
 			head.append(
 				textButton(saved ? "Edit" : "Add", () => {
-					projectEditing.add(id);
+					projectEditing.set(id, ++editSessions);
 					renderProjectPage();
 					card.querySelector("textarea")?.focus();
 				}),
@@ -3110,6 +3111,7 @@ function drawInstructions(project) {
 		field.placeholder = "How the agent should work in this project";
 		field.value = projectDrafts.get(id) ?? saved;
 		field.setAttribute("aria-label", `Instructions for ${project.name}`);
+		const session = projectEditing.get(id);
 		const done = () => {
 			projectDrafts.delete(id);
 			projectEditing.delete(id);
@@ -3119,18 +3121,20 @@ function drawInstructions(project) {
 			"Save",
 			async () => {
 				const sent = field.value;
+				// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
+				projectDrafts.set(id, sent);
 				await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
-				// Typed on while it saved: still editing, the newer text kept as the draft (Save follows it once listed).
-				if (field.value === sent) done();
+				// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
+				if (endSavedEdit(projectEditing, projectDrafts, id, session, sent, projects.list.find((p) => p.id === id)?.instructions ?? "")) renderProjectPage();
 			},
 			"primary project-save",
 		);
 		save.disabled = field.value === saved;
 		field.addEventListener("input", () => {
-			const now = shownProject()?.instructions ?? "";
-			if (field.value === now) projectDrafts.delete(id);
-			else projectDrafts.set(id, field.value);
-			save.disabled = field.value === now;
+			// The draft is what the editor holds while it is open, even typed back to the listed text: a Save that ends
+			// then compares with it, never with a list refreshed meanwhile.
+			projectDrafts.set(id, field.value);
+			save.disabled = field.value === (shownProject()?.instructions ?? "");
 		});
 		field.addEventListener("keydown", (event) => event.key === "Escape" && done());
 		const cancel = tag("button", "", "Cancel");
@@ -3288,13 +3292,13 @@ projectUi.trashRow.addEventListener("click", () => openProjectTrash());
 
 /* Recently deleted: a folder's replaced and deleted files, kept 30 days, each to restore. */
 
-/** A Restore's failure, said in the dialog (its notice would be behind it); cleared as it opens and on the next Restore. */
-let trashError;
+/** The dialog's opening (trashSession) while it is open: a Restore's failure is said in it (its notice would be behind it). */
+let trashShown;
 
 function openProjectTrash() {
 	const project = shownProject();
 	if (!project) return;
-	trashError = undefined;
+	trashShown = trashSession(project.id);
 	renderProjectTrash(project);
 	if (!projectUi.trash.open) projectUi.trash.showModal();
 	// Listed afresh on opening: the agent may have deleted something since the page was drawn.
@@ -3305,8 +3309,9 @@ function renderProjectTrash(project) {
 	const { id } = project;
 	const deleted = projectTrash.get(id);
 	projectUi.trashNote.textContent = `Files deleted or overwritten in ${project.name}. Kept 30 days.`;
-	if (trashError) {
-		const said = tag("span", "project-trash-error", trashError);
+	const shown = trashShown?.id === id ? trashShown : undefined;
+	if (shown?.error) {
+		const said = tag("span", "project-trash-error", shown.error);
 		said.setAttribute("role", "alert");
 		projectUi.trashNote.append(said);
 	}
@@ -3320,16 +3325,21 @@ function renderProjectTrash(project) {
 		const what = file.reason === "replaced" ? `older version, replaced ${ago(file.deletedAt)}` : `deleted ${ago(file.deletedAt)}`;
 		text.append(tag("span", "project-file-path", file.path), tag("small", "", `${sizeLabel(file.size)} · ${what}`));
 		const restore = projectButton("Restore", async () => {
-			trashError = undefined;
+			// This opening's: closed, or another opened since (this project's or another's), it no longer speaks there.
+			const from = trashShown?.id === id ? trashShown : trashSession(id);
+			from.error = undefined;
+			from.restoring.add(file.key);
 			try {
 				await api(`/projects/${id}/trash/restore`, { method: "POST", body: JSON.stringify({ key: file.key }) });
+				settleRestore(trashShown, from, file.key);
 			} catch (error) {
-				trashError = `Could not restore ${file.path}: ${error.message ?? String(error)}`;
-				renderProjectTrash(project);
+				if (settleRestore(trashShown, from, file.key, `Could not restore ${file.path}: ${error.message ?? String(error)}`)) renderProjectTrash(project);
 				throw error;
 			}
 		});
 		restore.setAttribute("aria-label", `Restore ${file.path}`);
+		// Redrawn while it restores: still going.
+		if (shown?.restoring.has(file.key)) restore.disabled = true;
 		item.append(text, restore);
 		list.append(item);
 	}
@@ -3337,6 +3347,7 @@ function renderProjectTrash(project) {
 }
 
 projectUi.trashClose.addEventListener("click", () => projectUi.trash.close());
+projectUi.trash.addEventListener("close", () => (trashShown = undefined));
 projectUi.trash.addEventListener("click", (event) => event.target === projectUi.trash && projectUi.trash.close());
 
 /** The top bar's chip: the open project's name; a tap shows its page. */
