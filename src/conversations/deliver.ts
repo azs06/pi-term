@@ -7,11 +7,15 @@ import { type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-du
  * since (a race with the delete) is dropped when it comes due, never sent to the main chat instead: its words would
  * become the main chat's memory, and deleting a thread is how its content goes (§16.1).
  *
+ * An agent's chat is one like a thread's (§18.3): what it sets delivers there, and deleting the agent cancels it.
  * A temporary chat sets none of them: it ends when the user leaves it, and they would outlive it.
  */
 
-/** What a conversation is to these tools: the main chat, a thread, a temporary chat, or none of the user's (a helper's, a job's). */
-export type ChatKind = "main" | "thread" | "temp";
+/**
+ * What a conversation is to these tools: the main chat, a thread, a dedicated agent's chat (docs/threads.md §18.3, its
+ * own like a thread's), a temporary chat, or none of the user's (a helper's, a job's).
+ */
+export type ChatKind = "main" | "thread" | "agent" | "temp";
 export type ChatOf = (conversationId: ConversationId) => ChatKind | undefined;
 
 /** Without the AgentDO's index of chats (tests, a bare extension): the main chat only. */

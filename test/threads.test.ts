@@ -77,7 +77,8 @@ describe("the conversation index", () => {
 		expect((await call(stub, `/conversations/${second.body.id}`, "DELETE")).body).toEqual({ deleted: true });
 		expect((await call(stub, "/conversations")).body.conversations.map((c: { id: number }) => c.id)).toEqual([first.body.id]);
 		expect((await call(stub, `/conversations/${second.body.id}`, "PATCH", { title: "x" })).status).toBe(404);
-		expect((await call(stub, `/conversations/${second.body.id}`, "DELETE")).status).toBe(404);
+		// Deleting it again finishes a delete cut short (test/agents.test.ts), until the purge takes it.
+		expect((await call(stub, `/conversations/${second.body.id}`, "DELETE")).body).toEqual({ deleted: true });
 		expect((await call(stub, `/submit?conversation=${second.body.id}`, "POST", { text: "hi" })).status).toBe(404);
 		// Queued for the purge (docs/threads.md §7); its rows stay until then.
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toEqual([second.body.id]);

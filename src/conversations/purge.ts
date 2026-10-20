@@ -9,7 +9,7 @@ import { PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations.ts";
  * One transaction per chat removes the conversation and everything it owns, followed down through its tasks (inline
  * helpers' conversations) and conversations it owns: their entries, tasks, submissions, documents (conversation- and
  * task-scoped) and their revisions, the conversations' rows, and their ids in `record_ids`; then pi-term's own rows
- * (the index, the search corpus) and KV keyed by them. A chat with work still in flight, or whose purge fails, stays
+ * (the index, the search corpus, a deleted agent's record) and KV keyed by them. A chat with work still in flight, or whose purge fails, stays
  * queued for the next start. Only the restarts asked for it are capped (`purgeTries`), never the queue.
  */
 
@@ -26,6 +26,8 @@ export type PurgeKv = {
 	readonly prefixesFor?: (conversationId: number) => readonly string[];
 	/** KV key prefixes whose keys (and records) belong to a removed conversation: `(record) => conversationId`. */
 	readonly records?: readonly { readonly prefix: string; readonly conversationOf: (record: unknown) => number | undefined }[];
+	/** pi-term tables with rows keyed by a removed conversation in `column` (a deleted agent's record), deleted with it. */
+	readonly rows?: readonly { readonly table: string; readonly column: string }[];
 };
 
 export type PurgeOutcome = { readonly purged: number[]; readonly kept: number[]; readonly rows: number };
@@ -90,6 +92,9 @@ export function purgeConversation(storage: DurableObjectStorage, id: number, kv:
 		}
 		run(`DELETE FROM pt_thread_text WHERE conversation_id IN (${list})`);
 		run(`DELETE FROM pt_conversations WHERE id IN (${list})`);
+		for (const { table, column } of kv.rows ?? []) {
+			if (storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length > 0) run(`DELETE FROM ${table} WHERE ${column} IN (${list})`);
+		}
 		const owned = new Set(ids);
 		for (const each of ids) {
 			for (const key of kv.keysFor(each)) storage.kv.delete(key);

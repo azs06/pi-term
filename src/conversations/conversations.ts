@@ -13,11 +13,14 @@ import { type AgentChange, AgentDoc, type Conversation, type ConversationId, typ
  *
  * Deleting hides a chat at once (the list, search, `open` and approvals stop seeing it) and queues its id in KV
  * `purge-pending`; pi-durable can't delete a conversation, so its rows go at a later restart (docs/threads.md §7).
+ *
+ * A dedicated agent's one ongoing conversation is a row of `kind='agent'` with `agent_id` set (docs/threads.md §18.1);
+ * what the agent is lives in `pt_agents` (src/agents/agents.ts). Its title is the agent's name, never a made one.
  */
 
 const context = BACKGROUND_CONTEXT;
 
-export type ConversationKind = "thread" | "temp";
+export type ConversationKind = "thread" | "temp" | "agent";
 
 /** The last thing said in a conversation, for its row in the sidebar (KV `pt.last:<id>`). */
 export type LastMessage = {
@@ -31,12 +34,12 @@ export type LastMessage = {
 
 /**
  * One conversation in the sidebar: a thread in the `conversations` frame and GET /conversations, or any of the rows of
- * the `summaries` frame (the main chat's first). Temporary chats are in no list: "temp" is only what POST /conversations
- * answers for one it made.
+ * the `summaries` frame (the main chat's first, then threads, then agents). Temporary chats are in no list: "temp" is
+ * only what POST /conversations answers for one it made.
  */
 export type ConversationSummary = {
 	readonly id: number;
-	readonly kind: "main" | "thread" | "temp";
+	readonly kind: "main" | "thread" | "temp" | "agent";
 	readonly title: string;
 	/** The chat's own model; none until one is set. */
 	readonly model?: ModelRef;
@@ -47,7 +50,12 @@ export type ConversationSummary = {
 	readonly busy: boolean;
 	/** The last thing said in it; none for a conversation with nothing said yet. */
 	readonly last?: LastMessage;
+	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
+	readonly agent?: { readonly id: string; readonly name: string; readonly avatar: string; readonly paused: boolean; readonly pausedReason?: string };
 };
+
+/** What `userConversation` says of one of the user's conversations: which kind, and the agent it is or belongs to. */
+export type UserConversation = { readonly kind: "main" | ConversationKind; readonly agentId?: string };
 
 /** A search match: where in which chat, with the words around it. */
 export type SearchHit = { readonly conversationId: number; readonly title: string; readonly entryId: number; readonly snippet: string; readonly at: number };
@@ -74,6 +82,8 @@ export type ConversationRow = {
 	readonly handledTo: number;
 	/** The last entry the usage reconcile read. */
 	readonly reconciledTo: number;
+	/** The agent (`pt_agents.id`) this is the conversation of. */
+	readonly agentId?: string;
 };
 
 /** Ids of deleted chats whose rows a restart removes (docs/threads.md §7, the purge). */
@@ -96,10 +106,10 @@ export const TEMP_TTL_MS = 24 * 60 * 60 * 1000;
 /** ...and one no client shows any more, after this: a dropped connection that comes back keeps it. */
 export const TEMP_GRACE_MS = 2 * 60 * 1000;
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS pt_conversations (
+const TABLE = (name: string) => `
+CREATE TABLE IF NOT EXISTS ${name} (
 	id INTEGER PRIMARY KEY,
-	kind TEXT NOT NULL CHECK (kind IN ('thread','temp')),
+	kind TEXT NOT NULL CHECK (kind IN ('thread','temp','agent')),
 	title TEXT NOT NULL DEFAULT '',
 	title_auto INTEGER NOT NULL DEFAULT 1,
 	created_at INTEGER NOT NULL,
@@ -115,8 +125,13 @@ CREATE TABLE IF NOT EXISTS pt_conversations (
 	forked_from TEXT,
 	agent_id TEXT,
 	runner_id TEXT
-);
-CREATE INDEX IF NOT EXISTS pt_conversations_list ON pt_conversations (kind, deleted_at, pinned DESC, updated_at DESC);
+);`;
+const LIST_INDEX = "CREATE INDEX IF NOT EXISTS pt_conversations_list ON pt_conversations (kind, deleted_at, pinned DESC, updated_at DESC)";
+const COLUMNS = "id, kind, title, title_auto, created_at, updated_at, pinned, deleted_at, expires_at, unwatched_at, keeping, indexed_to, handled_to, reconciled_to, forked_from, agent_id, runner_id";
+
+const SCHEMA = `
+${TABLE("pt_conversations")}
+${LIST_INDEX};
 CREATE TABLE IF NOT EXISTS pt_thread_text (
 	conversation_id INTEGER NOT NULL,
 	entry_id INTEGER NOT NULL,
@@ -142,6 +157,7 @@ type Row = {
 	indexed_to: number;
 	handled_to: number;
 	reconciled_to: number;
+	agent_id: string | null;
 };
 
 const fromRow = (row: Row): ConversationRow => ({
@@ -159,6 +175,7 @@ const fromRow = (row: Row): ConversationRow => ({
 	indexedTo: row.indexed_to,
 	handledTo: row.handled_to,
 	reconciledTo: row.reconciled_to,
+	...(row.agent_id === null ? {} : { agentId: row.agent_id }),
 });
 
 /** One line, at most `TITLE_CHARS`, cut with an ellipsis. */
@@ -223,6 +240,24 @@ function snippetOf(text: string, query: string): string {
 	return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`;
 }
 
+/**
+ * The kind migration (docs/threads.md §18.1): a table made before agents has `CHECK (kind IN ('thread','temp'))`, which
+ * SQLite can't alter, so it is rebuilt with 'agent' allowed, every row copied, and its index made again. One transaction:
+ * one cut short leaves the old table, and the next start does it again. Runs before the harness opens (the constructor).
+ */
+export function allowAgentKind(storage: DurableObjectStorage): void {
+	const table = storage.sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pt_conversations'").toArray()[0];
+	if (table === undefined || table.sql.includes("'agent'")) return;
+	storage.transactionSync(() => {
+		storage.sql.exec("DROP TABLE IF EXISTS pt_conversations_new");
+		storage.sql.exec(TABLE("pt_conversations_new"));
+		storage.sql.exec(`INSERT INTO pt_conversations_new (${COLUMNS}) SELECT ${COLUMNS} FROM pt_conversations`);
+		storage.sql.exec("DROP TABLE pt_conversations");
+		storage.sql.exec("ALTER TABLE pt_conversations_new RENAME TO pt_conversations");
+		storage.sql.exec(LIST_INDEX);
+	});
+}
+
 export type ConversationsDeps = {
 	readonly storage: DurableObjectStorage;
 	readonly harness: () => Harness;
@@ -246,6 +281,7 @@ export class Conversations {
 		if (!columns.includes("keeping")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN keeping INTEGER NOT NULL DEFAULT 0");
 		// A thread an earlier build of this branch made one before the rest of its keep: a thread like any other.
 		deps.storage.sql.exec("UPDATE pt_conversations SET keeping = 0 WHERE keeping = 1 AND kind <> 'temp'");
+		allowAgentKind(deps.storage);
 	}
 
 	/** Set by the AgentDO: the list changed (a chat was made, renamed, deleted, answered, or started or stopped working). */
@@ -272,9 +308,28 @@ export class Conversations {
 		return this.sql("SELECT 1 FROM pt_conversations WHERE id = ?", id).toArray().length > 0;
 	}
 
-	/** Whether this is a normal thread the user still has. */
-	isThread(id: ConversationId | number): boolean {
-		return this.live(id as number)?.kind === "thread";
+	/**
+	 * Whether a conversation is one the user has, and which (docs/threads.md §18.1): the main chat, a live thread, agent
+	 * or temporary chat. None for a helper's or job's conversation, or a deleted chat. Callers ask this, then decide what
+	 * the kind means for them (listed, searchable, parks, a page of its own), so an agent never falls through to a
+	 * helper's treatment.
+	 */
+	userConversation(id: ConversationId | number): UserConversation | undefined {
+		if (id === ROOT_CONVERSATION_ID) return { kind: "main" };
+		const row = this.live(id as number);
+		return row === undefined ? undefined : { kind: row.kind, ...(row.agentId === undefined ? {} : { agentId: row.agentId }) };
+	}
+
+	/** Whether this is a live thread or agent: a chat of the user's that lasts, with a page of its own. */
+	lasting(id: ConversationId | number): boolean {
+		const kind = this.userConversation(id)?.kind;
+		return kind === "thread" || kind === "agent";
+	}
+
+	/** The agent whose conversation this is, deleted or not (its spend stays the agent's). */
+	agentOf(id: ConversationId | number): string | undefined {
+		const row = this.row(id as number);
+		return row?.kind === "agent" ? row.agentId : undefined;
 	}
 
 	/** Whether this is a temporary chat still going. */
@@ -359,6 +414,25 @@ export class Conversations {
 		// A temporary chat is in no list: nobody needs telling.
 		if (kind === "thread") this.changed();
 		return this.summary(this.row(conversation.id as unknown as number)!);
+	}
+
+	/**
+	 * The index row of a new agent's conversation (src/agents/agents.ts makes the conversation, then calls this in the
+	 * transaction that adds its `pt_agents` row). Titled with the agent's name, which no made title replaces.
+	 */
+	insertAgent(conversationId: number, agentId: string, name: string): void {
+		const now = this.now();
+		this.sql("INSERT INTO pt_conversations (id, kind, title, title_auto, created_at, updated_at, agent_id) VALUES (?, 'agent', ?, 0, ?, ?, ?)", conversationId, name, now, now, agentId);
+	}
+
+	/** An agent was renamed: its conversation's title follows (search hits and pushes show it). */
+	retitle(conversationId: number, name: string): void {
+		this.sql("UPDATE pt_conversations SET title = ?, title_auto = 0 WHERE id = ?", name, conversationId);
+	}
+
+	/** The live agents' rows, the most recently active first. */
+	liveAgents(): ConversationRow[] {
+		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'agent' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC").toArray().map(fromRow);
 	}
 
 	/**
@@ -469,14 +543,14 @@ export class Conversations {
 
 	/**
 	 * Delete a chat: hidden at once, its run stopped, and its id queued for the purge, which removes its rows at a later
-	 * restart. Deleting it again changes nothing.
+	 * restart. Deleting it again (a delete cut short, retried) hides nothing more, and queues and stops it again.
 	 */
 	async remove(id: number): Promise<void> {
-		if (this.live(id) === undefined) throw new Error(`unknown conversation ${id}`);
-		const kind = this.live(id)?.kind;
-		this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
+		const row = this.row(id);
+		if (row === undefined) throw new Error(`unknown conversation ${id}`);
+		if (row.deletedAt === undefined) this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
 		this.queuePurge(id);
-		if (kind === "thread") this.changed();
+		if (row.deletedAt === undefined && (row.kind === "thread" || row.kind === "agent")) this.changed();
 		const harness = this.deps.harness();
 		const live = await harness.snapshot(LiveDoc, id as ConversationId, context);
 		if (live?.run !== undefined) {
@@ -497,13 +571,13 @@ export class Conversations {
 		if (!pending.includes(id)) kv.put(PURGE_PENDING_KEY, [...pending, id]);
 	}
 
-	/** Matches in the user's threads, newest first: `instr` over their words, case-insensitively. */
+	/** Matches in the user's threads and agents' chats, newest first: `instr` over their words, case-insensitively. */
 	search(query: string, limit = 20): SearchHit[] {
 		const q = query.trim();
 		if (q === "") return [];
 		const rows = this.sql<{ conversation_id: number; title: string; entry_id: number; text: string; at: number }>(
 			`SELECT t.conversation_id, c.title, t.entry_id, t.text, t.at FROM pt_thread_text t JOIN pt_conversations c ON c.id = t.conversation_id
-			 WHERE c.kind = 'thread' AND c.deleted_at IS NULL AND instr(lower(t.text), lower(?)) > 0 ORDER BY t.at DESC, t.entry_id DESC LIMIT ?`,
+			 WHERE c.kind IN ('thread','agent') AND c.deleted_at IS NULL AND instr(lower(t.text), lower(?)) > 0 ORDER BY t.at DESC, t.entry_id DESC LIMIT ?`,
 			q,
 			Math.max(1, Math.min(100, Math.floor(limit) || 20)),
 		).toArray();
@@ -547,14 +621,14 @@ export class Conversations {
 	}
 
 	/**
-	 * Copy a thread's new user and assistant words into the search corpus, from the entry after the last one copied up
+	 * Copy a thread's or agent's new user and assistant words into the search corpus, from the entry after the last one copied up
 	 * to `upTo` (a run's last entry; all of them without it). Returns how many were added.
 	 */
 	async indexText(conversation: Conversation, upTo?: number): Promise<number> {
 		const id = conversation.id as unknown as number;
 		const row = this.live(id);
-		// A temporary chat being kept is indexed before it becomes a thread (search shows threads only).
-		if (row?.kind !== "thread" && row?.keeping !== true) return 0;
+		// A temporary chat being kept is indexed before it becomes a thread (search shows threads and agents only).
+		if (row?.kind !== "thread" && row?.kind !== "agent" && row?.keeping !== true) return 0;
 		if (upTo !== undefined && upTo <= row.indexedTo) return 0;
 		const query = { ...(row.indexedTo > 0 ? { minEntryId: (row.indexedTo + 1) as EntryId } : {}), ...(upTo === undefined ? {} : { maxEntryId: upTo as EntryId }) };
 		let last = row.indexedTo;

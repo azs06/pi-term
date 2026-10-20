@@ -1,0 +1,514 @@
+import type { ModelRef } from "@earendil-works/pi-durable";
+
+/**
+ * Dedicated agents (docs/threads.md §18): a named, long-lived conversation with its own purpose, model, tools and
+ * limits. `pt_agents` holds what an agent is; its one ongoing conversation is a `pt_conversations` row of
+ * `kind='agent'` with `agent_id` set (src/conversations/conversations.ts). Main is an agent to the user too, but on the
+ * server it stays the root conversation with no row here; "main" is its id wherever agents are named.
+ *
+ * Every edit bumps `rev`; `applied_rev` is the rev last configured onto the conversation, so a restart configures
+ * again any agent whose edit was cut short (`AgentDO.reapplyAgents`). Deleting sets `deleted_at` and queues the
+ * conversation for the purge, which removes this row with it (src/conversations/purge.ts).
+ *
+ * Stored here for later PRs, unused so far: `brief`/`brief_at`/`notes` (PR 8), `when_mac_sleeps` (PR 6),
+ * `share_user_md` (PR 8), `connectors` (the per-agent allowlist, PR 10), and `daily_usd`/`runs_per_day`, which
+ * `AgentCaps` enforces (PR 6).
+ */
+
+/**
+ * What the New agent form offers (§18.3): the thread set's extensions, by name. A deployment may lack some (no
+ * browser binding, approvals off); those are refused when chosen and left out when applied. Files and shell
+ * (`coding-tools`) brings what runs on a machine with it (attachments, screenshots, the machine's prompt); usage,
+ * approvals, reactions, standing instructions and skills are every agent's and never offered. Memory, projects,
+ * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered.
+ */
+export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "reminders", "ticker"] as const;
+export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
+
+/** Hard ceilings on an agent's limits, whoever sets them (§18.2). */
+export const AGENT_MAX_DAILY_USD = 5;
+export const AGENT_MAX_RUNS = 200;
+/** The form's defaults (§18.15, 7). */
+export const AGENT_DEFAULT_DAILY_USD = 0.5;
+export const AGENT_DEFAULT_RUNS = 24;
+
+export const AGENT_NAME_CHARS = 60;
+export const AGENT_PURPOSE_CHARS = 2_000;
+
+const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export type AgentStatus = "active" | "paused";
+export type PausedReason = "user" | "main" | "cap" | "failures";
+
+export type AgentRecord = {
+	readonly id: string;
+	readonly conversationId: number;
+	readonly name: string;
+	readonly avatar: string;
+	readonly purpose: string;
+	readonly brief: string;
+	readonly briefAt?: number;
+	readonly notes: string;
+	readonly model: ModelRef;
+	readonly thinkingLevel?: string;
+	readonly whenMacSleeps: "fallback" | "wait";
+	readonly shareUserMd: boolean;
+	readonly extensions: readonly string[];
+	/** An allowlist inside the extensions; none for all of their tools. */
+	readonly tools?: readonly string[];
+	/** MCP server names; none for none. */
+	readonly connectors?: readonly string[];
+	readonly dailyUsd: number;
+	readonly runsPerDay: number;
+	readonly status: AgentStatus;
+	readonly pausedReason?: PausedReason;
+	readonly createdBy: "user" | "main";
+	readonly rev: number;
+	readonly appliedRev: number;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly deletedAt?: number;
+};
+
+/** What POST /agents, `create-agent` and PATCH /agents/<id> may set (a PATCH, any of them). */
+export type AgentInput = {
+	readonly name?: unknown;
+	readonly avatar?: unknown;
+	readonly purpose?: unknown;
+	readonly model?: unknown;
+	readonly thinkingLevel?: unknown;
+	readonly whenMacSleeps?: unknown;
+	readonly shareUserMd?: unknown;
+	readonly extensions?: unknown;
+	readonly tools?: unknown;
+	readonly connectors?: unknown;
+	readonly dailyUsd?: unknown;
+	readonly runsPerDay?: unknown;
+	/** PATCH only: pause or resume. */
+	readonly paused?: unknown;
+	/** Not yet: a schedule is a job row targeting the agent (PR 12). */
+	readonly schedule?: unknown;
+	/** Not yet: the brief request to Main (PR 8). */
+	readonly briefFromMain?: unknown;
+};
+
+/** The fields an input sets, checked; the rest of a record is the store's. */
+export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
+	readonly thinkingLevel: string | undefined;
+	readonly tools: readonly string[] | undefined;
+	readonly connectors: readonly string[] | undefined;
+	readonly pausedReason: PausedReason | undefined;
+};
+
+/** What a deployment offers an agent, for validation. */
+export type AgentChoices = {
+	/** Whether the registry has this model. */
+	readonly hasModel: (model: ModelRef) => boolean;
+	/** The `AGENT_EXTENSIONS` this deployment has installed. */
+	readonly extensions: ReadonlySet<string>;
+	/** The tools an offered extension brings, by name. */
+	readonly toolsOf: (extension: string) => readonly string[];
+	/** The configured MCP servers' names. */
+	readonly connectors: () => readonly string[];
+	/** Whether another live agent has this name (any case). */
+	readonly nameTaken: (name: string) => boolean;
+};
+
+/** An input the server refuses, with why: a 400. */
+export class AgentInputError extends Error {}
+
+const fail = (message: string): never => {
+	throw new AgentInputError(message);
+};
+
+const list = (value: unknown, what: string): string[] => {
+	if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) fail(`${what} must be a list of names`);
+	return [...new Set(value as string[])];
+};
+
+/** "provider/modelId" as stored, and back. */
+export const modelKey = (model: ModelRef) => `${model.provider}/${model.modelId}`;
+export function modelOf(key: string): ModelRef {
+	const at = key.indexOf("/");
+	return { provider: key.slice(0, at), modelId: key.slice(at + 1) };
+}
+
+/** One emoji or up to two letters: at most two characters as a person sees them. */
+function avatarOf(value: unknown): string {
+	if (typeof value !== "string") return fail("avatar must be text");
+	const avatar = value.trim();
+	const shown = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length;
+	if (shown > 2 || avatar.length > 16) fail("avatar must be one emoji or two letters");
+	return avatar;
+}
+
+/**
+ * Check an input against what the deployment offers (§18.2): the model against the registry, the extensions against
+ * `AGENT_EXTENSIONS` (and what is installed), the tools against those extensions, the connectors against the servers
+ * configured, and the limits against the hard ceilings. `current`: the record a PATCH changes; without it every
+ * required field must be given. Nothing in the input is trusted beyond these checks.
+ */
+export function checkAgent(input: AgentInput, choices: AgentChoices, current?: AgentRecord): AgentFields {
+	if (input === null || typeof input !== "object") fail("expected an object");
+	if (input.schedule !== undefined && input.schedule !== null) fail("an agent's schedule can't be set yet");
+	if (input.briefFromMain !== undefined && input.briefFromMain !== false) fail("a brief from Main can't be asked for yet");
+	if (current === undefined && input.paused !== undefined) fail("a new agent can't be paused");
+	const given = <K extends keyof AgentInput>(key: K) => input[key] !== undefined;
+
+	let name = current?.name;
+	if (given("name") || current === undefined) {
+		const line = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim() : "";
+		if (line === "") fail("an agent needs a name");
+		if (line.length > AGENT_NAME_CHARS) fail(`a name can be at most ${AGENT_NAME_CHARS} characters`);
+		if (line.toLowerCase() === "main") fail("Main is taken: it is the main chat");
+		if (line.toLowerCase() !== current?.name.toLowerCase() && choices.nameTaken(line)) fail(`there is already an agent named ${line}`);
+		name = line;
+	}
+
+	let purpose = current?.purpose;
+	if (given("purpose") || current === undefined) {
+		const text = typeof input.purpose === "string" ? input.purpose.trim() : "";
+		if (text === "") fail("say what the agent is for (purpose)");
+		if (text.length > AGENT_PURPOSE_CHARS) fail(`a purpose can be at most ${AGENT_PURPOSE_CHARS} characters`);
+		purpose = text;
+	}
+
+	let model = current?.model;
+	if (given("model") || current === undefined) {
+		const asked = input.model as { provider?: unknown; modelId?: unknown } | undefined;
+		if (asked === null || typeof asked !== "object" || typeof asked.provider !== "string" || typeof asked.modelId !== "string") fail("model must be {provider, modelId}");
+		const ref = { provider: asked!.provider as string, modelId: asked!.modelId as string };
+		if (ref.provider.includes("/") || !choices.hasModel(ref)) fail(`model ${modelKey(ref)} is not available`);
+		model = ref;
+	}
+
+	let thinkingLevel = current?.thinkingLevel;
+	if (input.thinkingLevel === null) thinkingLevel = undefined;
+	else if (given("thinkingLevel")) {
+		if (!THINKING.includes(input.thinkingLevel as string)) fail("unknown thinking level");
+		thinkingLevel = input.thinkingLevel as string;
+	}
+
+	let extensions = current?.extensions;
+	if (given("extensions") || current === undefined) {
+		const names = list(input.extensions ?? fail("choose the agent's tools (extensions)"), "extensions");
+		for (const each of names) {
+			if (!(AGENT_EXTENSIONS as readonly string[]).includes(each)) fail(`unknown extension ${each}`);
+			if (!choices.extensions.has(each)) fail(`${each} isn't set up on this deployment`);
+		}
+		extensions = names;
+	}
+
+	let tools = current?.tools;
+	if (input.tools === null) tools = undefined;
+	else if (given("tools")) tools = list(input.tools, "tools");
+	// Checked against the extensions as they now are, so dropping an extension can't leave its tools allowed. Only when
+	// either is given: a stored name a deploy renamed is harmless (applying matches real tools) and mustn't block an edit.
+	if (tools !== undefined && (given("tools") || given("extensions"))) {
+		const offered = new Set(extensions!.flatMap((each) => choices.toolsOf(each)));
+		for (const each of tools) if (!offered.has(each)) fail(`tool ${each} isn't in the chosen extensions`);
+	}
+
+	let connectors = current?.connectors;
+	if (input.connectors === null) connectors = undefined;
+	else if (given("connectors")) {
+		const names = list(input.connectors, "connectors");
+		const configured = new Set(choices.connectors());
+		for (const each of names) if (!configured.has(each)) fail(`unknown connector ${each}`);
+		connectors = names;
+	}
+
+	let dailyUsd = current?.dailyUsd ?? AGENT_DEFAULT_DAILY_USD;
+	if (given("dailyUsd")) {
+		if (typeof input.dailyUsd !== "number" || !Number.isFinite(input.dailyUsd) || input.dailyUsd < 0) fail("dailyUsd must be a number of dollars");
+		if ((input.dailyUsd as number) > AGENT_MAX_DAILY_USD) fail(`dailyUsd can be at most ${AGENT_MAX_DAILY_USD}`);
+		dailyUsd = input.dailyUsd as number;
+	}
+
+	let runsPerDay = current?.runsPerDay ?? AGENT_DEFAULT_RUNS;
+	if (given("runsPerDay")) {
+		if (!Number.isSafeInteger(input.runsPerDay) || (input.runsPerDay as number) < 0) fail("runsPerDay must be a whole number");
+		if ((input.runsPerDay as number) > AGENT_MAX_RUNS) fail(`runsPerDay can be at most ${AGENT_MAX_RUNS}`);
+		runsPerDay = input.runsPerDay as number;
+	}
+
+	let whenMacSleeps = current?.whenMacSleeps ?? "fallback";
+	if (given("whenMacSleeps")) {
+		if (input.whenMacSleeps !== "fallback" && input.whenMacSleeps !== "wait") fail("whenMacSleeps must be fallback or wait");
+		whenMacSleeps = input.whenMacSleeps as "fallback" | "wait";
+	}
+
+	let shareUserMd = current?.shareUserMd ?? true;
+	if (given("shareUserMd")) {
+		if (typeof input.shareUserMd !== "boolean") fail("shareUserMd must be true or false");
+		shareUserMd = input.shareUserMd as boolean;
+	}
+
+	let status = current?.status ?? "active";
+	let pausedReason = current?.pausedReason;
+	if (given("paused")) {
+		if (typeof input.paused !== "boolean") fail("paused must be true or false");
+		// Paused by the user (one already paused keeps its reason); resuming clears whatever paused it.
+		if (input.paused === true && current?.status !== "paused") pausedReason = "user";
+		if (input.paused === false) pausedReason = undefined;
+		status = input.paused === true ? "paused" : "active";
+	}
+
+	return {
+		name: name!,
+		avatar: given("avatar") ? avatarOf(input.avatar) : (current?.avatar ?? ""),
+		purpose: purpose!,
+		model: model!,
+		thinkingLevel,
+		whenMacSleeps,
+		shareUserMd,
+		extensions: extensions!,
+		tools,
+		connectors,
+		dailyUsd,
+		runsPerDay,
+		status,
+		pausedReason,
+	};
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS pt_agents (
+	id TEXT PRIMARY KEY,
+	conversation_id INTEGER NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	avatar TEXT NOT NULL DEFAULT '',
+	purpose TEXT NOT NULL,
+	brief TEXT NOT NULL DEFAULT '',
+	brief_at INTEGER,
+	notes TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL,
+	thinking_level TEXT,
+	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
+	share_user_md INTEGER NOT NULL DEFAULT 1,
+	extensions TEXT NOT NULL,
+	tools TEXT,
+	connectors TEXT,
+	daily_usd REAL NOT NULL,
+	runs_per_day INTEGER NOT NULL,
+	status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),
+	paused_reason TEXT,
+	created_by TEXT NOT NULL CHECK (created_by IN ('user','main')),
+	rev INTEGER NOT NULL DEFAULT 1,
+	applied_rev INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+`;
+
+type Row = {
+	id: string;
+	conversation_id: number;
+	name: string;
+	avatar: string;
+	purpose: string;
+	brief: string;
+	brief_at: number | null;
+	notes: string;
+	model: string;
+	thinking_level: string | null;
+	when_mac_sleeps: string;
+	share_user_md: number;
+	extensions: string;
+	tools: string | null;
+	connectors: string | null;
+	daily_usd: number;
+	runs_per_day: number;
+	status: AgentStatus;
+	paused_reason: string | null;
+	created_by: "user" | "main";
+	rev: number;
+	applied_rev: number;
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+};
+
+const fromRow = (row: Row): AgentRecord => ({
+	id: row.id,
+	conversationId: row.conversation_id,
+	name: row.name,
+	avatar: row.avatar,
+	purpose: row.purpose,
+	brief: row.brief,
+	...(row.brief_at === null ? {} : { briefAt: row.brief_at }),
+	notes: row.notes,
+	model: modelOf(row.model),
+	...(row.thinking_level === null ? {} : { thinkingLevel: row.thinking_level }),
+	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
+	shareUserMd: row.share_user_md === 1,
+	extensions: JSON.parse(row.extensions) as string[],
+	...(row.tools === null ? {} : { tools: JSON.parse(row.tools) as string[] }),
+	...(row.connectors === null ? {} : { connectors: JSON.parse(row.connectors) as string[] }),
+	dailyUsd: row.daily_usd,
+	runsPerDay: row.runs_per_day,
+	status: row.status,
+	...(row.paused_reason === null ? {} : { pausedReason: row.paused_reason as PausedReason }),
+	createdBy: row.created_by,
+	rev: row.rev,
+	appliedRev: row.applied_rev,
+	createdAt: row.created_at,
+	updatedAt: row.updated_at,
+	...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
+});
+
+/** Where an agent made for a requestId is kept (a client sending its create again gets that agent), and for how long. */
+export const AGENT_REQUESTS_KEY = "agent-requests";
+const AGENT_REQUESTS_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const AGENT_REQUESTS_KEPT = 200;
+type AgentRequests = Record<string, { readonly id: string; readonly at: number }>;
+
+export class Agents {
+	constructor(
+		private readonly storage: DurableObjectStorage,
+		private readonly now: () => number = Date.now,
+	) {
+		storage.sql.exec(SCHEMA);
+	}
+
+	private sql<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]) {
+		return this.storage.sql.exec<T>(query, ...bindings);
+	}
+
+	/** An agent by id, deleted or not. */
+	get(id: string): AgentRecord | undefined {
+		const row = this.sql<Row>("SELECT * FROM pt_agents WHERE id = ?", id).toArray()[0];
+		return row === undefined ? undefined : fromRow(row);
+	}
+
+	/** An agent the user still has. */
+	live(id: string): AgentRecord | undefined {
+		const found = this.get(id);
+		return found?.deletedAt === undefined ? found : undefined;
+	}
+
+	/** Every agent the user still has, oldest first. */
+	list(): AgentRecord[] {
+		return this.sql<Row>("SELECT * FROM pt_agents WHERE deleted_at IS NULL ORDER BY created_at, id").toArray().map(fromRow);
+	}
+
+	nameTaken(name: string): boolean {
+		return this.sql("SELECT 1 FROM pt_agents WHERE deleted_at IS NULL AND lower(name) = lower(?)", name).toArray().length > 0;
+	}
+
+	/** A new short id ("a7k2q"), never "main" nor one in use. */
+	newId(): string {
+		for (;;) {
+			const bytes = crypto.getRandomValues(new Uint8Array(5));
+			const id = `a${[...bytes].map((byte) => (byte % 36).toString(36)).join("").slice(0, 4)}`;
+			if (this.get(id) === undefined) return id;
+		}
+	}
+
+	/** The record a new agent will have, before anything is stored: its conversation is made from it. */
+	draft(id: string, conversationId: number, fields: AgentFields, createdBy: "user" | "main"): AgentRecord {
+		const now = this.now();
+		return {
+			...fields,
+			id,
+			conversationId,
+			brief: "",
+			notes: "",
+			createdBy,
+			rev: 1,
+			appliedRev: 1,
+			createdAt: now,
+			updatedAt: now,
+		} as AgentRecord;
+	}
+
+	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
+	insert(record: AgentRecord): void {
+		this.sql(
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, purpose, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			record.id,
+			record.conversationId,
+			record.name,
+			record.avatar,
+			record.purpose,
+			modelKey(record.model),
+			record.thinkingLevel ?? null,
+			record.whenMacSleeps,
+			record.shareUserMd ? 1 : 0,
+			JSON.stringify(record.extensions),
+			record.tools === undefined ? null : JSON.stringify(record.tools),
+			record.connectors === undefined ? null : JSON.stringify(record.connectors),
+			record.dailyUsd,
+			record.runsPerDay,
+			record.status,
+			record.pausedReason ?? null,
+			record.createdBy,
+			record.rev,
+			record.appliedRev,
+			record.createdAt,
+			record.updatedAt,
+		);
+	}
+
+	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
+	update(id: string, fields: AgentFields): AgentRecord {
+		this.sql(
+			`UPDATE pt_agents SET name = ?, avatar = ?, purpose = ?, model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
+			fields.name,
+			fields.avatar,
+			fields.purpose,
+			modelKey(fields.model),
+			fields.thinkingLevel ?? null,
+			fields.whenMacSleeps,
+			fields.shareUserMd ? 1 : 0,
+			JSON.stringify(fields.extensions),
+			fields.tools === undefined ? null : JSON.stringify(fields.tools),
+			fields.connectors === undefined ? null : JSON.stringify(fields.connectors),
+			fields.dailyUsd,
+			fields.runsPerDay,
+			fields.status,
+			fields.pausedReason ?? null,
+			this.now(),
+			id,
+		);
+		return this.get(id)!;
+	}
+
+	/** Rev `rev` is configured onto the agent's conversation. */
+	applied(id: string, rev: number): void {
+		this.sql("UPDATE pt_agents SET applied_rev = ? WHERE id = ? AND applied_rev < ?", rev, id, rev);
+	}
+
+	/**
+	 * The model was changed on the conversation itself (the model pill, `configure`): the record follows, so the next
+	 * re-apply keeps it. No rev: nothing is left to configure.
+	 */
+	followModel(id: string, model: ModelRef | undefined, thinkingLevel: string | undefined): void {
+		if (model === undefined) return;
+		this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
+	}
+
+	/** Deleted: hidden at once. Its row goes with its conversation in the purge. */
+	markDeleted(id: string): void {
+		this.sql("UPDATE pt_agents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", this.now(), id);
+	}
+
+	/** The agent made for this requestId within the last day, if any. */
+	madeFor(requestId: string): string | undefined {
+		const made = this.storage.kv.get<AgentRequests>(AGENT_REQUESTS_KEY)?.[requestId];
+		return made !== undefined && this.now() - made.at < AGENT_REQUESTS_LIFETIME_MS ? made.id : undefined;
+	}
+
+	/** Keep which agent this requestId made (those past their day go, and the oldest beyond the cap). */
+	rememberRequest(requestId: string, id: string): void {
+		const at = this.now();
+		const kept = Object.entries(this.storage.kv.get<AgentRequests>(AGENT_REQUESTS_KEY) ?? {})
+			.filter(([r, made]) => r !== requestId && at - made.at < AGENT_REQUESTS_LIFETIME_MS)
+			.sort(([, a], [, b]) => a.at - b.at)
+			.slice(-(AGENT_REQUESTS_KEPT - 1));
+		this.storage.kv.put(AGENT_REQUESTS_KEY, Object.fromEntries([...kept, [requestId, { id, at }]]) satisfies AgentRequests);
+	}
+}
