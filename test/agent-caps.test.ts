@@ -645,6 +645,9 @@ describe("review fixes", () => {
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<any>("agent-held:background-report:test-1"))).toMatchObject({ content: "[report 1]" });
 		restore();
 		claude.setResponses([]);
+		// Tried again once its retryAt is due.
+		const due = await inside(stub, (inner) => inner.agentCaps.nextDue());
+		instance.agentCaps.deps.now = () => due;
 		await inside(stub, (inner) => inner.agentCaps.macConnected());
 		await settle(stub);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get("agent-held:background-report:test-1"))).toBeUndefined();
@@ -998,6 +1001,94 @@ describe("review fixes", () => {
 		expect(await deliver(stub, id, 2)).toBe("submitted");
 		await settle(stub);
 		expect(await deliver(stub, id, 3)).toBe("refused");
+	});
+
+	it("doesn't try held work's failed submit again before its retryAt: neither the Mac saying hello again nor a sweep's release of held work", async () => {
+		const stub = agent("caps-fix-held-retry-at");
+		const { id } = await make(stub, { model: CODEX, whenMacSleeps: "wait" });
+		expect(await deliver(stub, id, 1)).toBe("held");
+		const instance = await inside(stub, (inner) => inner);
+		instance.macServes = () => true;
+		let submits = 0;
+		const restore = wrapHarness(instance, (conversation) =>
+			conversation === undefined
+				? undefined
+				: new Proxy(conversation, {
+						get(target, key) {
+							if (key === "submit")
+								return async () => {
+									submits++;
+									throw new Error("storage hiccup");
+								};
+							const value = Reflect.get(target, key, target);
+							return typeof value === "function" ? value.bind(target) : value;
+						},
+					}),
+		);
+		await inside(stub, (inner) => inner.agentCaps.macConnected());
+		expect(submits).toBe(1);
+		const [[, reserved]] = await reservations(stub, id);
+		expect(reserved.retryAt).toBeGreaterThan(Date.now());
+		for (let i = 0; i < 2; i++) {
+			await inside(stub, (inner) => inner.agentCaps.macConnected());
+			await inside(stub, (inner) => inner.agentCaps.sweep());
+		}
+		expect(submits).toBe(1);
+		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(reserved.retryAt);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<any>("agent-held:background-report:test-1"))).toMatchObject({ content: "[report 1]" });
+		// Its Mac wait run out meanwhile: the alarm still waits for the retryAt, not the deadline past (it would come back at once).
+		const held = await inside(stub, (_instance, state) => state.storage.kv.get<any>("agent-held:background-report:test-1"));
+		await inside(stub, (_instance, state) => state.storage.kv.put("agent-held:background-report:test-1", { ...held, heldAt: Date.now() - 7 * 3_600_000 }));
+		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(reserved.retryAt);
+		await inside(stub, (_instance, state) => state.storage.kv.put("agent-held:background-report:test-1", held));
+		// Due: the alarm's sweep submits it, and the held work goes.
+		restore();
+		claude.setResponses([]);
+		instance.agentCaps.deps.now = () => reserved.retryAt;
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		await settle(stub);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get("agent-held:background-report:test-1"))).toBeUndefined();
+		expect((await record(stub, id)).today.runs).toBe(1);
+	});
+
+	/** An unattended run admitted at 23:59 in Dhaka whose second request comes at 00:01, with the new day's runs at `runsToday`. */
+	const pastMidnight = async (name: string, runsPerDay: number, runsToday: number) => {
+		const stub = agent(name);
+		const { id, conversationId } = await make(stub, { runsPerDay });
+		const instance = await inside(stub, (inner) => inner);
+		instance.agentCaps.deps.now = () => Date.parse("2026-10-20T17:59:00Z");
+		const asked: string[] = [];
+		faux.setResponses([
+			async (context: any) => {
+				asked.push(lastUser(context));
+				// Midnight goes by during the run's first answer, and the new day's runs fill meanwhile.
+				instance.agentCaps.deps.now = () => Date.parse("2026-10-20T18:01:00Z");
+				instance.agentCaps.deps.kv.put(`agent-runs:${id}:2026-10-21`, runsToday);
+				return fauxAssistantMessage([fauxToolCall("web_fetch", { url: "https://example.com/a" })], { stopReason: "toolUse" });
+			},
+			(context: any) => {
+				asked.push(lastUser(context));
+				return fauxAssistantMessage("Done.");
+			},
+		]);
+		expect(await deliver(stub, id, 1)).toBe("submitted");
+		await settle(stub);
+		return { stub, id, conversationId, asked };
+	};
+
+	it("doesn't refuse a run already started at its requests after midnight when the new day's runs are full: it runs on", async () => {
+		const { stub, id, conversationId, asked } = await pastMidnight("caps-fix-started-full", 1, 1);
+		expect(asked).toHaveLength(2);
+		expect(fetched).toEqual(["https://example.com/a"]);
+		expect(await notices(stub, conversationId)).toEqual([]);
+		expect(await record(stub, id)).toMatchObject({ status: "active", today: { runs: 1 } });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBeUndefined();
+	});
+
+	it("doesn't count a run already started again at its requests after midnight: the new day's runs stay as they were", async () => {
+		const { stub, id, asked } = await pastMidnight("caps-fix-started-room", 3, 1);
+		expect(asked).toHaveLength(2);
+		expect((await record(stub, id)).today).toMatchObject({ runs: 1 });
 	});
 
 	it("skips held work whose wait is over even when the Mac is back by the time anything looks (a late alarm)", async () => {

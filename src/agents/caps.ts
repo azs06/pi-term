@@ -25,7 +25,8 @@ import type { AgentRecord, Agents } from "./agents.ts";
  * user's messages queued meanwhile get theirs), with one line in the chat, and the `agent-caps` extension's
  * `beforeTool` blocks its tools from then on, and those of the helpers it started, whose spend watch (and, before each
  * request, `beforeRequest`) stops them too. A run is counted on the day it starts: work admitted before midnight that
- * starts after it takes one of the new day's runs, or is refused with a line if they are full. Reaching either limit pauses the
+ * starts after it takes one of the new day's runs, or is refused with a line if they are full; a run that started
+ * before midnight and goes on past it is neither counted again nor refused. Reaching either limit pauses the
  * agent (`paused_reason='cap'`) for the rest of the day; the first look after local midnight resumes it. Three
  * unattended runs failing in a row pause it for `'failures'`, which only the user clears (by resuming it).
  *
@@ -51,7 +52,10 @@ export type AgentNoticeData = { readonly text: string; readonly detail?: string 
 /** Work that would start a run in an agent's chat with nobody asking: the input, and what it is, for the lines about it. */
 export type Unattended = { readonly content: string; readonly requestId: string; readonly what: string };
 
-/** What happened to unattended work: a run was started, it waits for the Mac, or it was written down without a run. */
+/**
+ * What happened to unattended work: a run was started, it waits (for the Mac, or for its failed submit's `retryAt`), or
+ * it was written down without a run.
+ */
 export type Delivered = "submitted" | "held" | "refused";
 
 /** An agent's day so far: what it spent (`cost`, real spend), the runs it started on its own, and whether it is over. */
@@ -61,8 +65,9 @@ export type Today = { readonly usd: number; readonly runs: number; readonly over
  * An unattended run admitted: its input (so a crash before the submit is mended by submitting it), and its submission.
  * `retryAt`: that submit failed (the first, or a mend), and the alarm tries it again then. `seq`: the agent's admission
  * order, strictly increasing (`at` alone ties for work admitted in one millisecond). `day`: the day its run is counted
- * on, moved to the day it starts (`startsToday`). `what`: for the line if it can't. Each is missing on a reservation
- * made before it was.
+ * on, moved to the day it starts (`startsToday`). `started`: its run has made its first request, and was counted on
+ * that day then; a later request (past midnight, or after a restart) is never counted again. `what`: for the line if it
+ * can't. Each is missing on a reservation made before it was.
  */
 type Reservation = {
 	readonly submissionId?: string;
@@ -71,6 +76,7 @@ type Reservation = {
 	readonly retryAt?: number;
 	readonly seq?: number;
 	readonly day?: string;
+	readonly started?: true;
 	readonly what?: string;
 };
 type Held = Unattended & { readonly agentId: string; readonly heldAt: number };
@@ -245,6 +251,10 @@ export class AgentCaps {
 			kv.put(seqKey(agent.id), seq);
 			kv.put(reserveKey, { at: this.now(), seq, day, what: work.what, content: work.content } satisfies Reservation);
 		}
+		// Admitted, and its submit failed: tried again when its retryAt is due (the alarm's), not by an early look (a sweep's
+		// release of held work, the Mac saying hello), as `mended` leaves it. Held work stays held until then.
+		const admitted = kv.get<Reservation>(reserveKey);
+		if (admitted !== undefined && admitted.submissionId === undefined && admitted.retryAt !== undefined && admitted.retryAt > this.now()) return "held";
 		let submission: Awaited<ReturnType<typeof conversation.submit>>;
 		try {
 			// A follow-up: it waits for the user's turn in progress rather than steering it.
@@ -455,7 +465,14 @@ export class AgentCaps {
 
 	/** When a pause for a limit next lifts (local midnight), held work is skipped, or a failed mend is tried again. */
 	nextDue(): number | undefined {
-		const times = Array.from(this.deps.kv.list<Held>({ prefix: HELD_PREFIX }), ([, held]) => held.heldAt + capsTiming.macWaitMs);
+		// Held work already admitted whose submit failed waits for its retryAt (pushed below), not its Mac-wait deadline: that
+		// one, once past, would bring the alarm back at once until the retry.
+		const times: number[] = [];
+		for (const [, held] of this.deps.kv.list<Held>({ prefix: HELD_PREFIX })) {
+			const admitted = this.deps.kv.get<Reservation>(`${reservePrefix(held.agentId)}${held.requestId}`);
+			if (admitted?.submissionId === undefined && admitted?.retryAt !== undefined) continue;
+			times.push(held.heldAt + capsTiming.macWaitMs);
+		}
 		const records = this.deps.agents.list();
 		if (records.some((record) => record.pausedReason === "cap")) times.push(this.nextMidnight());
 		for (const record of records) for (const [, reservation] of this.reservations(record.id)) if (reservation.submissionId === undefined && reservation.retryAt !== undefined) times.push(reservation.retryAt);
@@ -549,14 +566,21 @@ export class AgentCaps {
 	 * was admitted (a follow-up that waited past midnight behind the user's turn, or a reservation submitted again after
 	 * midnight by a mend). Moved to today, each takes one of today's runs. With too few left for all the run answers
 	 * (one run can answer several), none is moved and the whole run is refused, as `deliver` refuses work, rather than
-	 * kept for tomorrow: a line for each has it for the agent's next turn. What it refuses.
+	 * kept for tomorrow: a line for each has it for the agent's next turn. What it refuses. Only at the first request:
+	 * started then (`started`, kept through a restart), a run's later requests, past midnight too, are neither counted
+	 * again nor refused for the runs (its spend is still watched).
 	 */
 	private async startsToday(record: AgentRecord, conversationId: ConversationId, ctx: Context): Promise<{ readonly what: string; readonly content: string; readonly requestId: string }[]> {
 		const kv = this.deps.kv;
 		const inputs = new Set(((await this.deps.harness().snapshot(LiveDoc, conversationId, ctx))?.run?.inputs ?? []).map(String));
 		const today = this.day();
-		const stale = this.reservations(record.id).flatMap(([key, reservation]) => {
-			if (reservation.submissionId === undefined || !inputs.has(reservation.submissionId)) return [];
+		const answered = this.reservations(record.id).filter(([, reservation]) => reservation.submissionId !== undefined && inputs.has(reservation.submissionId));
+		// Started already (an earlier request of this run): counted then.
+		if (answered.some(([, reservation]) => reservation.started === true)) {
+			for (const [key, reservation] of answered) if (reservation.started !== true) kv.put(key, { ...reservation, started: true } satisfies Reservation);
+			return [];
+		}
+		const stale = answered.flatMap(([key, reservation]) => {
 			const requestId = key.slice(reservePrefix(record.id).length);
 			const admittedKey = `${admittedPrefix(record.id)}${requestId}`;
 			return (reservation.day ?? kv.get<string>(admittedKey) ?? this.day(reservation.at)) === today ? [] : [{ key, reservation, requestId, admittedKey }];
@@ -566,10 +590,8 @@ export class AgentCaps {
 			return stale.map(({ reservation, requestId }) => ({ what: reservation.what ?? "work it took on before midnight", content: reservation.content, requestId }));
 		}
 		if (stale.length > 0) kv.put(runsKey(record.id, today), runs + stale.length);
-		for (const { key, reservation, admittedKey } of stale) {
-			kv.put(admittedKey, today);
-			kv.put(key, { ...reservation, day: today } satisfies Reservation);
-		}
+		for (const { admittedKey } of stale) kv.put(admittedKey, today);
+		for (const [key, reservation] of answered) kv.put(key, { ...reservation, day: today, started: true } satisfies Reservation);
 		return [];
 	}
 
