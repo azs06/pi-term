@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepReady, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -525,6 +525,8 @@ function connect() {
 		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
 		for (const requestId of [...heldForChat.keys()]) if (requestId !== pendingOpen?.requestId) returnHeld(requestId);
 		for (const message of outbox.values()) socket.send(JSON.stringify(message));
+		// Temporary chats ended while offline, or whose end went with the old socket: asked again until answered.
+		for (const end of pendingEnds.values()) socket.send(JSON.stringify(end));
 		render();
 		refreshGitSoon();
 	});
@@ -537,20 +539,28 @@ function connect() {
 			// What was sent to a new chat goes to it once made, even if another chat is shown by now.
 			if (heldForChat.has(message.requestId)) releaseHeld(message);
 			// The server shows another chat than the one asked for (a new chat not made, a deleted one): its draft, not
-			// this one's. A new chat made keeps what is being typed.
-			const made = state.focusId === PENDING_CHAT && (message.kind === "thread" || message.kind === "temp");
-			// A thread gone (deleted elsewhere, or found gone) takes nothing with it: what was typed there comes along.
-			const gone = state.focusId > MAIN_CONVERSATION;
-			if (accepted && message.conversationId !== state.focusId && !made) (gone ? carryDraft : swapDraft)(message.conversationId ?? MAIN_CONVERSATION);
+			// this one's. A new chat made keeps what is being typed. A thread gone (deleted elsewhere, or found gone) takes
+			// nothing with it: what was typed there comes along. A temporary chat over takes its draft with it, never into
+			// Main (state.js draftOnOpened).
+			const draft = accepted ? draftOnOpened(state, message, PENDING_CHAT) : "keep";
+			const to = message.conversationId ?? MAIN_CONVERSATION;
+			if (draft === "swap") swapDraft(to);
+			else if (draft === "carry") carryDraft(to);
+			else if (draft === "discard") discardTempDraft(to);
 			// A new chat left before this came: its draft is the thread's now.
 			if (!accepted) adoptPendingDraft(drafts, message, PENDING_CHAT);
 			// A temporary chat made for an `open` since overtaken (it was left before it came): ended now, not after the
 			// server's grace period.
-			if (!accepted && message.kind === "temp" && message.conversationId !== temp?.id) socket.send(JSON.stringify({ type: "end", conversationId: message.conversationId }));
+			if (!accepted && message.kind === "temp" && message.conversationId !== temp?.id) socket.send(JSON.stringify(queueEnd(pendingEnds, message.conversationId, crypto.randomUUID())));
 			if (!accepted) return;
 		}
 		if (message.type === "snapshot" && inFocus(state, message)) loadedFocus = state.focusId;
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
+		// An end answered, or refused as there is nothing left to end (already gone, or kept): no news to show.
+		if (settleEnd(pendingEnds, message)) return;
+		// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
+		const kept = keepAnswer(keeping, message);
+		if (kept !== undefined) return keepAnswered(kept, message);
 		if (message.type === "error" && message.requestId) {
 			outbox.delete(message.requestId);
 			// A refused reaction comes off the message again.
@@ -574,6 +584,7 @@ function connect() {
 	socket.addEventListener("close", () => {
 		const wasConnected = connected;
 		connected = false;
+		keepCutOff();
 		render();
 		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
 		const retry = !wasConnected && backoff >= 4000 ? start : connect;
@@ -1446,7 +1457,7 @@ function renderTranscript() {
 		$("empty-text").textContent = {
 			main: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.",
 			thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
-			temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within a day.",
+			temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within about a day.",
 		}[kind];
 	}
 }
@@ -3999,6 +4010,13 @@ function carryDraft(id) {
 
 /** Send what waited for a new chat to the thread made for it; one that wasn't made gets its messages back. */
 function releaseHeld(message) {
+	// A temporary chat not made: what was typed for it goes nowhere else (not into New chat, kept in your chats).
+	if (message.requestId === temp?.request && message.kind !== "temp") {
+		const held = heldForChat.get(message.requestId) ?? [];
+		heldForChat.delete(message.requestId);
+		if (held.length > 0) toast("error", "The temporary chat couldn't be made, so your message wasn't sent.");
+		return;
+	}
 	const held = heldForChat.get(message.requestId) ?? [];
 	if (message.kind !== "thread" && message.kind !== "temp") return returnHeld(message.requestId);
 	heldForChat.delete(message.requestId);
@@ -4158,9 +4176,16 @@ function pickerModel() {
  * within it reconnects to it). Going to another chat ends it, asked first when it has messages; a view in the chat's
  * place (Files, Artifacts, Settings) doesn't, and coming back returns to it.
  */
-const tempUi = { toggle: $("temp-toggle"), banner: $("temp-banner"), dialog: $("temp-end"), keep: $("temp-end-keep"), unlisted: $("temp-unlisted") };
+const tempUi = { toggle: $("temp-toggle"), banner: $("temp-banner"), dialog: $("temp-end"), keep: $("temp-end-keep"), keepOffline: $("temp-end-offline"), unlisted: $("temp-unlisted") };
 /** The temporary chat: its `open`'s requestId, its id once made, and the chat it was started from (the toggle goes back there). */
 let temp;
+/**
+ * Ends asked for and not yet answered, by the temporary chat's id (state.js queueEnd): sent again on each new socket, so
+ * one asked offline still happens, even while another tab shows the chat (which keeps its grace period from starting).
+ */
+const pendingEnds = new Map();
+/** A keep sent and not yet answered (`{id, requestId, proceed}`): the chat stays temporary on this page until its ack. */
+let keeping;
 
 function startTemp() {
 	closeDrawer();
@@ -4186,6 +4211,8 @@ tempUi.toggle.addEventListener("click", () => {
  * first, with Keep it as a chat where a kept chat would show (state.js tempLeave). Cancel stays, the URL back on it.
  */
 function leaveTemp(proceed) {
+	// Being kept: its ack goes on to where the keep was asked to go.
+	if (keeping !== undefined) return stayInTemp();
 	const leaving = temp;
 	const choice = tempLeave({ messages: tempHasMessages(state, heldForChat.get(leaving.request)?.length ?? 0), threads: threadsOn, made: leaving.id !== undefined });
 	if (!choice.ask) {
@@ -4194,12 +4221,16 @@ function leaveTemp(proceed) {
 	}
 	if (tempUi.dialog.open) return;
 	tempUi.keep.hidden = !choice.keep;
+	renderKeep();
 	tempUi.dialog.returnValue = "";
 	tempUi.dialog.onclose = () => {
 		const answer = tempUi.dialog.returnValue;
 		if (answer !== "end" && answer !== "keep") return stayInTemp();
 		// Ended meanwhile (on another device, say): nothing left to end or keep, only to go.
-		if (temp === leaving) (answer === "keep" ? keepTemp : endTemp)();
+		if (temp !== leaving) return proceed();
+		// Kept: the chat stays until the server says so (keepAnswered goes on from there).
+		if (answer === "keep") return keepTemp(proceed);
+		endTemp();
 		proceed();
 	};
 	tempUi.dialog.showModal();
@@ -4222,19 +4253,68 @@ function endTemp() {
 	drafts.delete(ended.id);
 	// Messages sent offline would otherwise be replayed into it on reconnect, within its grace period.
 	for (const [requestId, message] of outbox) if (message.conversationId === ended.id) outbox.delete(requestId);
-	// Straight to the socket, not the outbox: offline, the server ends it after its grace period anyway, and a replay of
-	// one already ended would only be refused.
-	if (connected) socket.send(JSON.stringify({ type: "end", conversationId: ended.id }));
+	// Not the outbox, which those submissions just left: kept apart and sent until answered. Offline, the grace period
+	// would end it, but only once no tab shows it; a replay of one already ended is refused, and that settles it too.
+	const end = queueEnd(pendingEnds, ended.id, crypto.randomUUID());
+	if (connected) socket.send(JSON.stringify(end));
 }
 
-/** Keep it as a chat: a thread from now on, in the list under Main; its draft stays with it, as a thread's. */
-function keepTemp() {
-	const kept = temp;
-	temp = undefined;
-	backToTempOrigin(chatHash(kept.id));
-	state.focus = { kind: "thread", title: "" };
-	send({ type: "keep", conversationId: kept.id, requestId: crypto.randomUUID() });
+/**
+ * Keep it as a chat: asked of the server, and only on its ack a thread from now on, in the list under Main (its draft
+ * stays with it, as a thread's), and `proceed` goes on. Refused or cut off, it stays a temporary chat on screen.
+ */
+function keepTemp(proceed) {
+	if (!connected) {
+		stayInTemp();
+		return toast("error", "Reconnect to keep this chat.");
+	}
+	keeping = { id: temp.id, requestId: crypto.randomUUID(), proceed };
+	socket.send(JSON.stringify({ type: "keep", conversationId: keeping.id, requestId: keeping.requestId }));
+	stayInTemp();
+	render();
+}
+
+/** The server's answer to the keep: "kept" ends the temporary chat as a thread; "failed" stays in it, saying why. */
+function keepAnswered(answer, message) {
+	const asked = keeping;
+	keeping = undefined;
+	if (answer === "failed") {
+		stayInTemp();
+		toast("error", `Couldn't keep this chat: ${message.message ?? "the server refused"}. It's still temporary.`);
+		return render();
+	}
+	// Its `opened` as a thread may have come first, and already ended it here.
+	if (temp?.id === asked.id) temp = undefined;
+	backToTempOrigin(chatHash(asked.id));
+	if (state.focusId === asked.id && state.focus.kind === "temp") state.focus = { ...state.focus, kind: "thread" };
 	toast("info", "Kept in your chats.");
+	asked.proceed();
+	render();
+}
+
+/**
+ * The connection went before the keep was answered: whether it was kept is told by the next socket (an `opened` as a
+ * thread, trackTemp). Until then it stays temporary here, and Keep can be asked again once back.
+ */
+function keepCutOff() {
+	if (keeping === undefined) return;
+	keeping = undefined;
+	toast("error", "The connection dropped before the chat was kept. Try again once you're back online.");
+}
+
+/**
+ * A temporary chat over while it was shown (ended elsewhere, or past its grace period while offline): its draft, and
+ * anything waiting to be sent to it, go with it. None of it goes to the chat shown instead (Main, where memory applies).
+ */
+function discardTempDraft(id) {
+	els.input.value = "";
+	photos = [];
+	attachments = [];
+	const was = state.focusId;
+	swapDraft(id);
+	drafts.delete(was);
+	for (const [requestId, message] of outbox) if (message.conversationId === was) outbox.delete(requestId);
+	if (temp !== undefined) heldForChat.delete(temp.request);
 }
 
 /**
@@ -4252,6 +4332,8 @@ function backToTempOrigin(hash) {
  * connection lost past its grace period).
  */
 function trackTemp(message) {
+	// Kept as asked: the keep's ack ends it here (keepAnswered), whichever comes first.
+	if (keeping !== undefined && message.kind === "thread" && message.conversationId === keeping.id) return;
 	if (message.kind === "temp") {
 		temp = { from: MAIN_CONVERSATION, ...temp, id: message.conversationId };
 		return;
@@ -4270,6 +4352,15 @@ function renderTemp() {
 	tempUi.banner.hidden = !on;
 	// With the threads listed, say why it isn't among them.
 	tempUi.unlisted.hidden = !on || !threadsOn;
+	if (tempUi.dialog.open) renderKeep();
+}
+
+/** Keep it as a chat, while offered: pressed only with the server there to answer (state.js keepReady), else why not. */
+function renderKeep() {
+	const ready = keepReady({ keep: !tempUi.keep.hidden, connected });
+	tempUi.keep.disabled = !tempUi.keep.hidden && !ready.enabled;
+	tempUi.keepOffline.hidden = tempUi.keep.hidden || ready.enabled;
+	tempUi.keepOffline.textContent = ready.reason ?? "";
 }
 
 /*

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, focusHash, isFreshChat, leavesTemp, markUnread, parseRoute, previewText, reduce, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
+import { draftOnOpened, emptyState, focusHash, isFreshChat, keepAnswer, keepReady, leavesTemp, markUnread, parseRoute, previewText, queueEnd, reduce, settleEnd, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 const user = (id: number) => ({ id, kind: "pi.user", model: [{ role: "user", content: "hi" }] });
@@ -135,5 +135,73 @@ describe("unread", () => {
 		marks = markUnread(marks, [row(1, last(9, "assistant")), row(8, last(20, "assistant"))], undefined);
 		expect(Object.keys(marks).sort()).toEqual(["1", "8"]);
 		expect(unreadOf(marks[8], row(8, last(20, "assistant")))).toBe(0);
+	});
+});
+
+describe("keeping a temporary chat", () => {
+	it("is pressed only with the server there to answer, and says why not offline", () => {
+		expect(keepReady({ keep: true, connected: true })).toEqual({ enabled: true });
+		expect(keepReady({ keep: true, connected: false })).toEqual({ enabled: false, reason: "Reconnect to keep this chat" });
+		expect(keepReady({ keep: false, connected: true })).toEqual({ enabled: false });
+	});
+
+	it("is kept only on the server's ack, and stays temporary on its error", () => {
+		const keeping = { id: 42, requestId: "k1" };
+		// Nothing yet: other frames, other requests, the chat's `opened` as a thread (refocus) settle nothing.
+		expect(keepAnswer(keeping, { type: "ack", conversationId: 42, requestId: "other" })).toBeUndefined();
+		expect(keepAnswer(keeping, { type: "opened", conversationId: 42, kind: "thread", title: "" })).toBeUndefined();
+		expect(keepAnswer(undefined, { type: "ack", conversationId: 42, requestId: "k1" })).toBeUndefined();
+		expect(keepAnswer(keeping, { type: "ack", conversationId: 42, requestId: "k1" })).toBe("kept");
+		expect(keepAnswer(keeping, { type: "error", requestId: "k1", message: "only a temporary chat can be kept" })).toBe("failed");
+	});
+});
+
+describe("ending a temporary chat", () => {
+	it("is asked once per chat, and kept until the server answers", () => {
+		const ends = new Map();
+		const end = queueEnd(ends, 42, "e1");
+		expect(end).toEqual({ type: "end", conversationId: 42, requestId: "e1" });
+		// Asked again (offline twice, say): still the one request.
+		expect(queueEnd(ends, 42, "e2")).toBe(end);
+		expect([...ends.values()]).toEqual([end]);
+		// Other frames, and an error that isn't about the chat being gone, keep it for the next socket.
+		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "other" })).toBe(false);
+		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "storage unavailable" })).toBe(false);
+		expect(ends.has(42)).toBe(true);
+		expect(settleEnd(ends, { type: "ack", conversationId: 42, requestId: "e1" })).toBe(true);
+		expect(ends.size).toBe(0);
+	});
+
+	it("is settled by an error saying there is nothing left to end", () => {
+		const ends = new Map();
+		queueEnd(ends, 42, "e1");
+		queueEnd(ends, 43, "e2");
+		expect(settleEnd(ends, { type: "error", requestId: "e1", message: "only a temporary chat can be ended" })).toBe(true);
+		expect(settleEnd(ends, { type: "error", requestId: "e2", message: "unknown conversation" })).toBe(true);
+		expect(ends.size).toBe(0);
+	});
+});
+
+describe("the draft when the server shows another chat", () => {
+	const PENDING = 0;
+	const at = (focusId: number, kind: string) => ({ focusId, focus: { kind, title: "" } });
+
+	it("discards a temporary chat's draft when it ended meanwhile, instead of carrying it into Main", () => {
+		// Offline past the grace period: on reconnecting the server shows Main.
+		expect(draftOnOpened(at(42, "temp"), { type: "opened", kind: "main", title: "" }, PENDING)).toBe("discard");
+		expect(draftOnOpened(at(42, "temp"), { type: "opened", conversationId: 1, kind: "main", title: "" }, PENDING)).toBe("discard");
+		// One still on its way, not made.
+		expect(draftOnOpened(at(PENDING, "temp"), { type: "opened", conversationId: 1, kind: "main", title: "" }, PENDING)).toBe("discard");
+	});
+
+	it("keeps it for the temporary chat made, or kept as a thread", () => {
+		expect(draftOnOpened(at(PENDING, "temp"), { type: "opened", conversationId: 42, kind: "temp", title: "" }, PENDING)).toBe("keep");
+		expect(draftOnOpened(at(42, "temp"), { type: "opened", conversationId: 42, kind: "thread", title: "" }, PENDING)).toBe("keep");
+	});
+
+	it("still carries a deleted thread's draft along, and swaps otherwise", () => {
+		expect(draftOnOpened(at(7, "thread"), { type: "opened", conversationId: 1, kind: "main", title: "" }, PENDING)).toBe("carry");
+		expect(draftOnOpened(at(PENDING, "thread"), { type: "opened", conversationId: 9, kind: "thread", title: "" }, PENDING)).toBe("keep");
+		expect(draftOnOpened(at(PENDING, "thread"), { type: "opened", conversationId: 1, kind: "main", title: "" }, PENDING)).toBe("swap");
 	});
 });

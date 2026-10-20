@@ -92,7 +92,7 @@ import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
 import { type ConversationKind, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
-import { applyPendingPurges, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
+import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders } from "./reminders/reminders.ts";
@@ -543,8 +543,10 @@ const MAX_FORGET_TRIES = 3;
 
 /** A queued purge asks for a restart once its oldest chat has waited this long, and no client is connected... */
 const PURGE_AFTER_MS = 12 * 60 * 60_000;
-/** ...and looks again this often while one is. */
+/** ...and looks again this often while one is... */
 const PURGE_RECHECK_MS = 60 * 60_000;
+/** ...until the oldest has waited this long: then it restarts with clients connected (they reconnect), once idle. */
+const PURGE_FORCE_MS = 24 * 60 * 60_000;
 
 /** How long a proposed forget can be confirmed. */
 const PROPOSAL_TTL_MS = 60 * 60_000;
@@ -689,7 +691,8 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.summaries = () => this.summaries();
 		this.clients.end = async (id) => {
-			if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be ended");
+			// A keep cut short is still temporary on the page that asked for it (its error said so): End and delete deletes it.
+			if (!this.conversations.isTemp(id) && !this.conversations.keeping(id as unknown as number)) throw new Error("only a temporary chat can be ended");
 			await this.endChat(id as unknown as number);
 		};
 		this.clients.keep = (id) => this.keepChat(id);
@@ -763,6 +766,7 @@ export class AgentDO extends DurableObject<Env> {
 					return element && { link: element.link, label: element.label, url: BrowserTab.lastUrl(ctx.storage.kv) };
 				},
 				parks: (conversationId) => this.parks(Number(conversationId) as ConversationId),
+				gone: (conversationId) => this.conversations.row(Number(conversationId))?.deletedAt !== undefined,
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
@@ -1067,6 +1071,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.reattach();
 			// Temporary chats no client came back to (the instance before stopped with them open): the grace period starts now.
 			for (const temp of this.conversations.liveTemps()) if (!this.clients.focused(temp.id as unknown as ConversationId)) this.conversations.unwatched(temp.id);
+			await this.finishKeeps();
 			void this.watchForMemory()
 				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
 				.finally(() => this.threads.release());
@@ -1365,7 +1370,7 @@ export class AgentDO extends DurableObject<Env> {
 				// "Keep it as a chat": a temporary chat becomes a thread (first, so a title given with it is the user's).
 				if (body.kind !== undefined) {
 					if (body.kind !== "thread") return fail("kind can only become thread");
-					if (this.conversations.isTemp(id)) await this.keepChat(id as unknown as ConversationId);
+					if (this.conversations.isTemp(id) || this.conversations.keeping(id)) await this.keepChat(id as unknown as ConversationId);
 				}
 				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
 				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
@@ -1804,12 +1809,14 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Delete a chat (DELETE /conversations/<id>), or end a temporary one (`end`, or its grace period or day without use
 	 * running out): hidden at once and queued for the purge. Clients showing it show the main chat (told it was deleted,
-	 * unless it was a temporary chat, which ending deletes), and its parked approvals' cards go.
+	 * unless it was a temporary chat, which ending deletes), and its approvals' cards go: parked ones, and those its run
+	 * (or a helper's under it) still waits on, which are dropped with what they would have done.
 	 */
 	private async endChat(id: number): Promise<void> {
-		const temp = this.conversations.isTemp(id);
+		const temp = this.conversations.isTemp(id) || this.conversations.keeping(id);
 		await this.conversations.remove(id);
 		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
+		this.approvals.cancel(descendants(this.ctx.storage, id).map(String));
 		this.clients.broadcastApprovals(this.pendingWithProposals());
 		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
 		await this.alarmForDeadlines();
@@ -1823,19 +1830,32 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * "Keep it as a chat": a temporary chat becomes a thread. Its words so far are indexed, it is named as a new thread
-	 * is, its agent is no longer told it is temporary, and clients showing it are told it is a thread now.
+	 * is, its agent is no longer told it is temporary, and clients showing it are told it is a thread now. Each step can
+	 * be done again, and the row says the keep is unfinished until all are: one cut short (a deploy, a failure) is
+	 * finished by the user's retry, which is acknowledged, or at the next start (`finishKeeps`).
 	 */
 	private async keepChat(conversationId: ConversationId): Promise<void> {
 		const id = conversationId as unknown as number;
-		if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be kept");
+		if (!this.conversations.isTemp(id) && !this.conversations.keeping(id)) throw new Error("only a temporary chat can be kept");
 		const conversation = await this.harness.conversation(conversationId, context);
 		if (conversation === undefined || !(await this.conversations.keep(id))) throw new Error("only a temporary chat can be kept");
 		// A thread's own list, without the notice (an edit like `{remove}` would apply to the main chat's default list).
 		const current = await conversation.agent(context);
-		await conversation.configure({ extensions: current.extensions.filter((extension) => extension.name !== this.tempNotice.name) }, context);
+		if (current.extensions.some((extension) => extension.name === this.tempNotice.name)) {
+			await conversation.configure({ extensions: current.extensions.filter((extension) => extension.name !== this.tempNotice.name) }, context);
+		}
 		this.clients.refocus(conversationId);
+		// Done but for the title, which a start cut short would leave as the first message, as a new thread's.
+		this.conversations.kept(id);
 		// Not awaited: the title model's few words come later, as for a new thread.
 		void this.threads.nameKept(conversation);
+	}
+
+	/** At startup: keeps the instance before stopped partway through are finished. */
+	private async finishKeeps(): Promise<void> {
+		for (const id of this.conversations.keepingIds()) {
+			await this.keepChat(id as unknown as ConversationId).catch((error: unknown) => console.warn(`keeping chat ${id} not finished: ${String(error)}`));
+		}
 	}
 
 	/**
@@ -1859,19 +1879,25 @@ export class AgentDO extends DurableObject<Env> {
 		if ((kv.get<number[]>(PURGE_PENDING_KEY) ?? []).length === 0 || (kv.get<number>(PURGE_TRIES_KEY) ?? 0) >= MAX_PURGE_TRIES) return undefined;
 		const since = kv.get<number>(PURGE_SINCE_KEY) ?? Date.now();
 		if (!kv.get(PURGE_SINCE_KEY)) kv.put(PURGE_SINCE_KEY, since);
-		return Math.max(since + PURGE_AFTER_MS, (kv.get<number>(PURGE_CHECKED_KEY) ?? 0) + PURGE_RECHECK_MS);
+		const due = Math.max(since + PURGE_AFTER_MS, (kv.get<number>(PURGE_CHECKED_KEY) ?? 0) + PURGE_RECHECK_MS);
+		// The day's end, not an hour after it, while it is still to come (once gone by, the hourly looks go on).
+		return since + PURGE_FORCE_MS > Date.now() ? Math.min(due, since + PURGE_FORCE_MS) : due;
 	}
 
 	/**
 	 * From the alarm: deleted chats wait for a restart to be purged, and deploys restart the object often. When the
-	 * oldest has waited half a day, no client is connected and nothing is in flight, restart for them: one restart for
-	 * however many are queued, never one per chat.
+	 * oldest has waited half a day, no client is connected and nothing is in flight, restart for them; once it has waited
+	 * a day, restart even with clients connected (they reconnect), so an app left open never holds a purge back. Either
+	 * way once nothing is in flight, and one restart for however many are queued, never one per chat.
 	 */
 	private checkPurge(): void {
 		const due = this.purgeDue();
-		if (due === undefined || due > Date.now()) return;
-		this.ctx.storage.kv.put(PURGE_CHECKED_KEY, Date.now());
-		if (this.ctx.getWebSockets(CLIENT_TAG).length > 0 || workInFlight(this.ctx.storage)) return;
+		const kv = this.ctx.storage.kv;
+		// Past the day, every alarm looks, whenever it last did.
+		const overdue = due !== undefined && Date.now() - (kv.get<number>(PURGE_SINCE_KEY) ?? Date.now()) >= PURGE_FORCE_MS;
+		if (due === undefined || (due > Date.now() && !overdue)) return;
+		kv.put(PURGE_CHECKED_KEY, Date.now());
+		if ((!overdue && this.ctx.getWebSockets(CLIENT_TAG).length > 0) || workInFlight(this.ctx.storage)) return;
 		this.restartWhenIdle();
 	}
 
@@ -1884,7 +1910,11 @@ export class AgentDO extends DurableObject<Env> {
 			const { purged } = applyPendingPurges(this.ctx.storage, {
 				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id)],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
-				records: [{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId }],
+				records: [
+					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
+					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
+					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
+				],
 			});
 			if (purged.length === 0) return;
 			this.ctx.storage.kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);

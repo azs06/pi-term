@@ -4391,6 +4391,13 @@ body:not([data-tab="agent"]) .temp-banner {
 .temp-end .chat-delete-actions {
 	flex-wrap: wrap;
 }
+/* Keep it as a chat, offline: why it can't be pressed. */
+.temp-end .temp-end-offline {
+	margin: 8px 0 0;
+	color: var(--muted);
+	font-size: 13px;
+	text-align: right;
+}
 @media (max-width: 480px) {
 	.temp-end .chat-delete-actions {
 		flex-direction: column-reverse;

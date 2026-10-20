@@ -893,6 +893,76 @@ export function tempLeave(at) {
 }
 
 /**
+ * Whether Keep it as a chat can be pressed now: only with the server there to answer. Kept offline, it would only be
+ * queued, and a connection lost past the grace period ends the chat before the keep arrives (docs/threads.md §7).
+ * @param {{ keep: boolean, connected: boolean }} at
+ * @returns {{ enabled: boolean, reason?: string }}
+ */
+export function keepReady(at) {
+	if (!at.keep) return { enabled: false };
+	return at.connected ? { enabled: true } : { enabled: false, reason: "Reconnect to keep this chat" };
+}
+
+/**
+ * The server's answer to a `keep` waiting for one (`{id, requestId}`): "kept" on its ack, "failed" on an error naming
+ * it; undefined for any other frame. Only then is the temporary chat over on this page.
+ * @param {{ id: number, requestId: string } | undefined} keeping
+ * @returns {"kept" | "failed" | undefined}
+ */
+export function keepAnswer(keeping, message) {
+	if (keeping === undefined || message.requestId !== keeping.requestId) return undefined;
+	if (message.type === "ack") return "kept";
+	if (message.type === "error") return "failed";
+	return undefined;
+}
+
+/**
+ * "End and delete" asked of a temporary chat, by its id: its `{type: "end", conversationId, requestId}` is sent (again
+ * on each new socket) until the server answers. Ending one twice keeps the first request.
+ * @param {Map<number, { type: "end", conversationId: number, requestId: string }>} ends
+ */
+export function queueEnd(ends, conversationId, requestId) {
+	if (!ends.has(conversationId)) ends.set(conversationId, { type: "end", conversationId, requestId });
+	return ends.get(conversationId);
+}
+
+/** Errors meaning the chat is ended already: gone, or not a temporary chat (kept, or never one). */
+const ENDED_ALREADY = /only a temporary chat|unknown conversation|gone|not found/i;
+
+/**
+ * Settle a pending end by the server's answer: its ack, or an error saying there is nothing left to end. Any other
+ * error keeps it for the next socket. Returns whether a pending end was settled (its error is no news to the user).
+ * @param {Map<number, { type: "end", conversationId: number, requestId: string }>} ends
+ */
+export function settleEnd(ends, message) {
+	if (!message.requestId || (message.type !== "ack" && message.type !== "error")) return false;
+	for (const [id, end] of ends) {
+		if (end.requestId !== message.requestId) continue;
+		if (message.type === "error" && !ENDED_ALREADY.test(message.message ?? "")) return false;
+		ends.delete(id);
+		return true;
+	}
+	return false;
+}
+
+/**
+ * What an accepted `opened` does to the composer's draft: nothing when it names the chat shown, or a new chat made for
+ * it ("keep"); a thread gone carries it along ("carry"), as nothing opens that one again; a temporary chat over (ended
+ * elsewhere, or past its grace period while offline) takes it with it ("discard"), so nothing private lands in Main's
+ * composer; otherwise each chat has its own ("swap").
+ * @param {{ focusId: number, focus: { kind: string } }} state
+ * @param {number} pendingId the id a new chat on its way is shown under
+ * @returns {"keep" | "swap" | "carry" | "discard"}
+ */
+export function draftOnOpened(state, message, pendingId) {
+	const id = message.conversationId ?? MAIN_CONVERSATION;
+	if (id === state.focusId) return "keep";
+	if (state.focus.kind === "temp" && message.kind !== "temp") return "discard";
+	if (state.focusId === pendingId && (message.kind === "thread" || message.kind === "temp")) return "keep";
+	return state.focusId > MAIN_CONVERSATION ? "carry" : "swap";
+}
+
+/**
  * Whether going to `route` leaves the temporary chat: another chat does (Main, a thread); a view or page in the chat's
  * place (Files, Artifacts, Settings) doesn't, and coming back returns to it.
  * @param {ReturnType<typeof parseRoute>} route

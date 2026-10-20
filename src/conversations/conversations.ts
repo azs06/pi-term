@@ -64,6 +64,10 @@ export type ConversationRow = {
 	readonly deletedAt?: number;
 	/** A temporary chat's deadline: unwatched past it, it ends. */
 	readonly expiresAt?: number;
+	/** When the last client showing this temporary chat left: its grace period runs, and nothing said in it extends it. */
+	readonly unwatchedAt?: number;
+	/** Kept as a chat ("Keep it as a chat"), but not every step of that is done yet: a retry or the next start finishes it. */
+	readonly keeping: boolean;
 	/** The last entry copied into the search corpus. */
 	readonly indexedTo: number;
 	/** The last entry of the last run whose end was handled in full (answer pushed, title, compaction, reconcile). */
@@ -103,6 +107,8 @@ CREATE TABLE IF NOT EXISTS pt_conversations (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	deleted_at INTEGER,
 	expires_at INTEGER,
+	unwatched_at INTEGER,
+	keeping INTEGER NOT NULL DEFAULT 0,
 	indexed_to INTEGER NOT NULL DEFAULT 0,
 	handled_to INTEGER NOT NULL DEFAULT 0,
 	reconciled_to INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +137,8 @@ type Row = {
 	pinned: number;
 	deleted_at: number | null;
 	expires_at: number | null;
+	unwatched_at: number | null;
+	keeping: number;
 	indexed_to: number;
 	handled_to: number;
 	reconciled_to: number;
@@ -146,6 +154,8 @@ const fromRow = (row: Row): ConversationRow => ({
 	pinned: row.pinned === 1,
 	...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
 	...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+	...(row.unwatched_at === null ? {} : { unwatchedAt: row.unwatched_at }),
+	keeping: row.keeping === 1,
 	indexedTo: row.indexed_to,
 	handledTo: row.handled_to,
 	reconciledTo: row.reconciled_to,
@@ -229,10 +239,11 @@ export class Conversations {
 	constructor(private readonly deps: ConversationsDeps) {
 		this.now = deps.now ?? Date.now;
 		deps.storage.sql.exec(SCHEMA);
-		// A table made before handled_to existed (an early build of this branch).
-		if (!deps.storage.sql.exec("SELECT * FROM pt_conversations LIMIT 0").columnNames.includes("handled_to")) {
-			deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
-		}
+		// A table made before these columns existed (an early build of this branch).
+		const columns = deps.storage.sql.exec("SELECT * FROM pt_conversations LIMIT 0").columnNames;
+		if (!columns.includes("handled_to")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
+		if (!columns.includes("unwatched_at")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN unwatched_at INTEGER");
+		if (!columns.includes("keeping")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN keeping INTEGER NOT NULL DEFAULT 0");
 	}
 
 	/** Set by the AgentDO: the list changed (a chat was made, renamed, deleted, answered, or started or stopped working). */
@@ -280,29 +291,53 @@ export class Conversations {
 		return at ?? undefined;
 	}
 
-	/** A temporary chat a client shows, or one written in: it lasts a day more without either. */
+	/** A client shows this temporary chat (again): its grace period, if one ran, is over, and it lasts a day more. */
 	refresh(id: number): void {
-		this.sql("UPDATE pt_conversations SET expires_at = ? WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id);
+		this.sql("UPDATE pt_conversations SET expires_at = ?, unwatched_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id);
 	}
 
 	/** No client shows this temporary chat any more: it ends after the grace period, unless one comes back. */
 	unwatched(id: number): number | undefined {
-		const at = this.now() + TEMP_GRACE_MS;
-		this.sql("UPDATE pt_conversations SET expires_at = MIN(COALESCE(expires_at, ?), ?) WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", at, at, id);
+		const now = this.now();
+		const at = now + TEMP_GRACE_MS;
+		this.sql(
+			"UPDATE pt_conversations SET expires_at = MIN(COALESCE(expires_at, ?), ?), unwatched_at = COALESCE(unwatched_at, ?) WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL",
+			at,
+			at,
+			now,
+			id,
+		);
 		return this.live(id)?.expiresAt;
 	}
 
 	/**
 	 * "Keep it as a chat": a temporary chat becomes a thread, listed, searchable and titled like any other from now on
-	 * (its words so far are indexed, and it is named from its first message). False for one that isn't a temporary chat
-	 * still going.
+	 * (its words so far are indexed, and it is named from its first message). The row is a thread at once, marked
+	 * `keeping` until the caller has done the rest (`kept`): a keep cut short (a deploy, a failure) is finished by a retry
+	 * or the next start. False for one that is neither a temporary chat still going nor a keep left unfinished.
 	 */
 	async keep(id: number): Promise<boolean> {
-		if (this.sql("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", id).rowsWritten === 0) return false;
+		const flipped = this.sql("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, unwatched_at = NULL, keeping = 1 WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", id).rowsWritten > 0;
+		if (!flipped && !this.keeping(id)) return false;
 		const conversation = await this.deps.harness().conversation(id as ConversationId, context);
 		if (conversation !== undefined) await this.indexText(conversation).catch((error: unknown) => console.warn(`chat ${id} not indexed: ${String(error)}`));
 		this.changed();
 		return true;
+	}
+
+	/** Whether this chat's keep was cut short: a thread already, with steps of the keep left to do. */
+	keeping(id: number): boolean {
+		return this.live(id)?.keeping === true;
+	}
+
+	/** The chats whose keep was cut short, for the next start to finish. */
+	keepingIds(): number[] {
+		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE keeping = 1 AND deleted_at IS NULL").toArray().map((row) => row.id);
+	}
+
+	/** Every step of this chat's keep is done. */
+	kept(id: number): void {
+		this.sql("UPDATE pt_conversations SET keeping = 0 WHERE id = ?", id);
 	}
 
 	/** The ids of every chat the user still has. */
@@ -474,14 +509,14 @@ export class Conversations {
 
 	/**
 	 * Something happened in the chat (a message, an answer): it moves up the list, and a temporary chat lasts a day more,
-	 * unless its grace period is running (the user left it: a run ending after that doesn't keep it).
+	 * unless its grace period is running (the user left it: a run ending after that doesn't keep it). Only `unwatched`
+	 * starts a grace period, so one used without a client (over HTTP) is extended however near its deadline is.
 	 */
 	touch(id: number): void {
 		const now = this.now();
 		this.sql(
-			"UPDATE pt_conversations SET updated_at = ?, expires_at = CASE WHEN kind = 'temp' AND (expires_at IS NULL OR expires_at > ?) THEN ? ELSE expires_at END WHERE id = ?",
+			"UPDATE pt_conversations SET updated_at = ?, expires_at = CASE WHEN kind = 'temp' AND unwatched_at IS NULL THEN ? ELSE expires_at END WHERE id = ?",
 			now,
-			now + TEMP_GRACE_MS,
 			now + TEMP_TTL_MS,
 			id,
 		);

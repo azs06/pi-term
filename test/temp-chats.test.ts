@@ -194,6 +194,7 @@ describe("a temporary chat", () => {
 		// The connection drops: the grace period starts, and the alarm is set for its end.
 		first.socket.close(1001, "gone");
 		await until(async () => (await row(stub, temp)).expiresAt <= Date.now() + TEMP_GRACE_MS, "the grace period starts");
+		expect((await row(stub, temp)).unwatchedAt).toEqual(expect.any(Number));
 		const alarm = await inside(stub, (_instance, state) => state.storage.getAlarm());
 		expect(alarm).toBeLessThanOrEqual(Date.now() + TEMP_GRACE_MS);
 
@@ -202,6 +203,7 @@ describe("a temporary chat", () => {
 		expect(await back.next((m) => m.type === "opened")).toMatchObject({ conversationId: temp, kind: "temp" });
 		await back.next((m) => m.type === "snapshot" && m.conversationId === temp);
 		expect((await row(stub, temp)).expiresAt).toBeGreaterThan(Date.now() + TEMP_TTL_MS - 60_000);
+		expect((await row(stub, temp)).unwatchedAt).toBeUndefined();
 
 		// A deadline gone by while a client shows it ends nothing: it is in use.
 		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, temp));
@@ -344,6 +346,146 @@ describe("a temporary chat", () => {
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toEqual([ended]);
 	});
 
+	it("lasts a day more for a message in the last minutes of its day when no client left it (used over HTTP)", async () => {
+		const stub = agent("temp-late-message");
+		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
+		// Nearly a day without a message: under two minutes left, though no grace period runs.
+		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() + 60_000, temp.id));
+		faux.setResponses([fauxAssistantMessage("Still here.")]);
+		await ask(stub, temp.id, "one more thing");
+		const after = await row(stub, temp.id);
+		expect(after.unwatchedAt).toBeUndefined();
+		expect(after.expiresAt).toBeGreaterThan(Date.now() + TEMP_TTL_MS - 60_000);
+	});
+
+	it("drops the approvals it waits on when it ends: the cards go at once, with what they would do, and the call is denied", async () => {
+		const stub = agent("temp-end-approval");
+		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "approvals");
+		await inside(stub, (instance, state) => {
+			// The main chat's, unanswered, and a grant the user gave: neither is the temporary chat's.
+			state.storage.kv.put("approval:main-1", { id: "main-1", what: "Push", detail: "git push origin main", conversationId: "1", at: Date.now() });
+			state.storage.kv.put("approval-grant:push", { kind: "push", at: Date.now() });
+			instance.waiting = instance.approvals.ask("temp-1", String(temp.id), "Push", "git push origin secret-plans", BACKGROUND_CONTEXT);
+		});
+		expect(await inside(stub, (instance) => instance.approvals.pending().map((a: { id: string }) => a.id))).toEqual(["main-1", "temp-1"]);
+
+		const mark = client.received.length;
+		expect((await call(stub, `/conversations/${temp.id}`, "DELETE")).status).toBe(200);
+		const outcome = await inside(stub, async (instance, state) => ({
+			answer: await Promise.race([instance.waiting, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 200))]),
+			pending: instance.approvals.pending().map((a: { id: string }) => a.id),
+			record: state.storage.kv.get("approval:temp-1"),
+			grant: state.storage.kv.get("approval-grant:push"),
+		}));
+		expect(outcome).toMatchObject({ answer: "denied", pending: ["main-1"], record: undefined, grant: { kind: "push" } });
+		const frame = await client.next((m) => m.type === "approvals", mark);
+		expect(JSON.stringify(frame)).not.toContain("secret-plans");
+
+		// A call its run makes before its abort lands asks nobody and keeps nothing; one recorded anyway is never shown.
+		const late = await inside(stub, async (instance, state) => {
+			const answer = await instance.approvals.ask("temp-2", String(temp.id), "Push", "git push origin more-plans", BACKGROUND_CONTEXT);
+			state.storage.kv.put("approval:temp-3", { id: "temp-3", what: "Push", detail: "git push origin late", conversationId: String(temp.id), at: Date.now() });
+			return { answer, record: state.storage.kv.get("approval:temp-2"), pending: instance.approvals.pending().map((a: { id: string }) => a.id) };
+		});
+		expect(late).toEqual({ answer: "denied", record: undefined, pending: ["main-1"] });
+	});
+
+	it("finishes a keep cut short when the user tries again: acknowledged, not refused as a thread", async () => {
+		const stub = agent("temp-keep-retry");
+		const client = await openClient(stub);
+		client.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
+		const temp = ((await client.next((m) => m.type === "opened" && m.requestId === "t1")) as Opened).conversationId;
+		await client.next((m) => m.type === "snapshot" && m.conversationId === temp);
+		faux.setResponses([fauxAssistantMessage("Porto has bridges.")]);
+		await ask(stub, temp, "Tell me about Porto");
+		const extensions = () =>
+			inside(stub, async (instance) => {
+				const conversation = await instance.harness.conversation(temp, BACKGROUND_CONTEXT);
+				return (await conversation.agent(BACKGROUND_CONTEXT)).extensions.map((e: { name: string }) => e.name);
+			});
+
+		// The keep fails after the row became a thread, before its agent was told (a deploy would stop it there too).
+		await inside(stub, (instance) => {
+			const harness = instance.harness;
+			const original = harness.conversation;
+			harness.conversation = async (...args: unknown[]) => {
+				harness.conversation = original;
+				const conversation = await original.apply(harness, args);
+				return new Proxy(conversation, {
+					get: (target, key) => (key === "configure" ? async () => { throw new Error("stopped partway"); } : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
+				});
+			};
+		});
+		client.send({ type: "keep", requestId: "k1" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "k1")).toMatchObject({ message: "stopped partway" });
+		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: true });
+		expect(await extensions()).toContain(TEMP_CHAT_EXTENSION);
+
+		titler.setResponses([fauxAssistantMessage("Porto's bridges")]);
+		client.send({ type: "keep", requestId: "k2" });
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "k2")).toMatchObject({ conversationId: temp });
+		await settle(stub);
+		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: false, title: "Porto's bridges" });
+		expect(await extensions()).not.toContain(TEMP_CHAT_EXTENSION);
+		expect((await call(stub, "/conversations?q=bridges")).body.results).toEqual([expect.objectContaining({ conversationId: temp })]);
+		// Done, it is a thread like any other: keeping it again is refused.
+		client.send({ type: "keep", requestId: "k3" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "k3")).toMatchObject({ message: "only a temporary chat can be kept" });
+	});
+
+	it("ends a keep cut short when the user ends it instead: the page that asked still shows it as temporary", async () => {
+		const stub = agent("temp-keep-then-end");
+		const client = await openClient(stub);
+		client.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
+		const temp = ((await client.next((m) => m.type === "opened" && m.requestId === "t1")) as Opened).conversationId;
+		await client.next((m) => m.type === "snapshot" && m.conversationId === temp);
+		faux.setResponses([fauxAssistantMessage("Porto has bridges.")]);
+		await ask(stub, temp, "Tell me about Porto");
+		await inside(stub, (instance) => {
+			const harness = instance.harness;
+			const original = harness.conversation;
+			harness.conversation = async (...args: unknown[]) => {
+				harness.conversation = original;
+				const conversation = await original.apply(harness, args);
+				return new Proxy(conversation, {
+					get: (target, key) => (key === "configure" ? async () => { throw new Error("stopped partway"); } : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
+				});
+			};
+		});
+		client.send({ type: "keep", requestId: "k1" });
+		await client.next((m) => m.type === "error" && m.requestId === "k1");
+		expect(await row(stub, temp)).toMatchObject({ kind: "thread", keeping: true });
+
+		client.send({ type: "end", conversationId: temp, requestId: "e1" });
+		expect(await client.next((m) => m.type === "ack" && m.requestId === "e1")).toBeDefined();
+		expect((await row(stub, temp))?.deletedAt).toBeDefined();
+		await settle(stub);
+		expect(await inside(stub, (instance) => instance.conversations.keepingIds())).toEqual([]);
+	});
+
+	it("finishes a keep cut short at the next start", { timeout: 60_000 }, async () => {
+		let stub = agent("temp-keep-restart");
+		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
+		faux.setResponses([fauxAssistantMessage("Braga is old.")]);
+		await ask(stub, temp.id, "Tell me about Braga");
+		// The instance stopped right after the row became a thread.
+		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, keeping = 1 WHERE id = ?", temp.id));
+		await abortAllDurableObjects();
+		stub = agent("temp-keep-restart");
+		titler.setResponses([fauxAssistantMessage("Old Braga")]);
+		await call(stub, "/conversations");
+		await settle(stub);
+		expect(await row(stub, temp.id)).toMatchObject({ kind: "thread", keeping: false, title: "Old Braga" });
+		const names = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(temp.id, BACKGROUND_CONTEXT);
+			return (await conversation.agent(BACKGROUND_CONTEXT)).extensions.map((e: { name: string }) => e.name);
+		});
+		expect(names).not.toContain(TEMP_CHAT_EXTENSION);
+		expect((await call(stub, "/conversations?q=braga is old")).body.results).toEqual([expect.objectContaining({ conversationId: temp.id })]);
+	});
+
 	it("arms the alarm for its deadline when made, and for the purge's restart check when ended, on an object with none set", async () => {
 		const stub = agent("temp-alarm-armed");
 		await call(stub, "/conversations");
@@ -389,6 +531,13 @@ describe("the purge", () => {
 			kv.put(`approval-resume:${thread.id}:a2`, { until: Date.now() + 1000 });
 			kv.put("helper-run:h1", { id: "h1", conversationId: 777_777 });
 			kv.put("helper-run:h2", { id: "h2", conversationId: thread.id });
+			// Approvals answered already (ending leaves those to the purge), of the chat, of a conversation it owned, and of
+			// another chat; and a grant, which is no chat's.
+			const decided = { what: "Push", detail: "git push", at: Date.now(), decision: "denied", decidedAt: Date.now() };
+			kv.put("approval:p1", { ...decided, id: "p1", conversationId: String(temp.id) });
+			kv.put("approval:p2", { ...decided, id: "p2", conversationId: "777777" });
+			kv.put("approval:p3", { ...decided, id: "p3", conversationId: String(thread.id) });
+			kv.put("approval-grant:push", { kind: "push", at: Date.now() });
 		});
 
 		// An inline helper's conversation, owned by one of the temporary chat's tasks, with an entry of its own.
@@ -448,9 +597,11 @@ describe("the purge", () => {
 			pin: state.storage.kv.get(`pinned-runner:${temp.id}`),
 			resumes: Array.from(state.storage.kv.list({ prefix: "approval-resume:" }), ([key]) => key),
 			helpers: Array.from(state.storage.kv.list({ prefix: "helper-run:" }), ([key]) => key),
+			approvals: Array.from(state.storage.kv.list({ prefix: "approval:" }), ([key]) => key),
+			grant: state.storage.kv.get("approval-grant:push"),
 			reset: state.storage.kv.get("forget-reset-runners"),
 		}));
-		expect(kv).toMatchObject({ pending: undefined, since: undefined, pin: undefined, resumes: [`approval-resume:${thread.id}:a2`], reset: expect.any(Array) });
+		expect(kv).toMatchObject({ pending: undefined, since: undefined, pin: undefined, resumes: [`approval-resume:${thread.id}:a2`], approvals: ["approval:p3"], grant: { kind: "push" }, reset: expect.any(Array) });
 		expect(kv.helpers).not.toContain("helper-run:h1");
 	});
 
@@ -489,7 +640,7 @@ describe("the purge", () => {
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeUndefined();
 	});
 
-	it("restarts for the purge from the alarm once the oldest chat waited half a day, no client is connected and nothing is in flight", async () => {
+	it("restarts for the purge from the alarm once the oldest chat waited half a day and no client is connected, or a day with one, when nothing is in flight", async () => {
 		const stub = agent("purge-alarm");
 		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
 		await call(stub, `/conversations/${temp.id}`, "DELETE");
@@ -513,12 +664,34 @@ describe("the purge", () => {
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeGreaterThan(Date.now() + 50 * 60_000);
 
-		client.socket.close(1000, "bye");
-		await until(async () => inside(stub, (_instance, state) => state.getWebSockets("client").length === 0), "the client is gone");
-		await inside(stub, (_instance, state) => state.storage.kv.delete("purge-checked"));
+		// Never closed (an app left open), but once the oldest has waited a day the alarm comes for it then...
+		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 23.5 * 3_600_000));
+		expect(await inside(stub, (instance) => instance.purgeDue())).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
+		// ...and restarts with the client connected, once nothing is in flight anywhere.
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 25 * 3_600_000);
+			state.storage.kv.delete("purge-checked");
+			state.storage.sql.exec("INSERT INTO submissions (id, conversation_id, request_id, status, record) VALUES (?, 1, NULL, 'queued', '{}')", 999_999);
+		});
+		await inside(stub, (instance) => instance.alarmBy(Date.now()));
+		await runDurableObjectAlarm(stub);
+		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
+		// The look just made doesn't put the next off an hour, past the day.
+		await inside(stub, (_instance, state) => state.storage.sql.exec("DELETE FROM submissions WHERE id = ?", 999_999));
 		await inside(stub, (instance) => instance.alarmBy(Date.now()));
 		await runDurableObjectAlarm(stub);
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(1);
+
+		// Within the day, a client connected holds it back; none, and it restarts.
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 13 * 3_600_000);
+			state.storage.kv.delete("purge-checked");
+		});
+		client.socket.close(1000, "bye");
+		await until(async () => inside(stub, (_instance, state) => state.getWebSockets("client").length === 0), "the client is gone");
+		await inside(stub, (instance) => instance.alarmBy(Date.now()));
+		await runDurableObjectAlarm(stub);
+		expect(await inside(stub, (instance) => instance.restarts)).toBe(2);
 	});
 });
 

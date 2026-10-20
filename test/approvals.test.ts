@@ -609,8 +609,10 @@ describe("approvals of other conversations", () => {
 		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
 		// Its card goes with the chat.
 		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toEqual([]);
+		// And its record, with what it would have done: an answer from a client still showing the card finds nothing to start.
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();
 		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
-		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2")?.decision)).toBe("denied");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();
 		expect(await userTexts(stub, gone)).toEqual([]);
 	});
 
