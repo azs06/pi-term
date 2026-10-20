@@ -543,14 +543,14 @@ export class Conversations {
 
 	/**
 	 * Delete a chat: hidden at once, its run stopped, and its id queued for the purge, which removes its rows at a later
-	 * restart. Deleting it again changes nothing.
+	 * restart. Deleting it again (a delete cut short, retried) hides nothing more, and queues and stops it again.
 	 */
 	async remove(id: number): Promise<void> {
-		if (this.live(id) === undefined) throw new Error(`unknown conversation ${id}`);
-		const kind = this.live(id)?.kind;
-		this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
+		const row = this.row(id);
+		if (row === undefined) throw new Error(`unknown conversation ${id}`);
+		if (row.deletedAt === undefined) this.sql("UPDATE pt_conversations SET deleted_at = ? WHERE id = ?", this.now(), id);
 		this.queuePurge(id);
-		if (kind === "thread" || kind === "agent") this.changed();
+		if (row.deletedAt === undefined && (row.kind === "thread" || row.kind === "agent")) this.changed();
 		const harness = this.deps.harness();
 		const live = await harness.snapshot(LiveDoc, id as ConversationId, context);
 		if (live?.run !== undefined) {

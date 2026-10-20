@@ -866,6 +866,9 @@ export class AgentDO extends DurableObject<Env> {
 			const helperAgent = (withMachine: boolean): AgentChange => ({
 				model: jobModel,
 				thinkingLevel: "low",
+				// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
+				// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
+				tools: null,
 				extensions: [
 					...(withMachine ? [CodingTools] : []),
 					webTools,
@@ -1150,8 +1153,10 @@ export class AgentDO extends DurableObject<Env> {
 			// Threads that were working when the instance before stopped, or whose run ended before it handled the end:
 			// followed before anything resumes the harness's tasks, so no run ends unseen. The ends they hold are handled
 			// once the main chat's watcher is attached too (a compaction resumes every task, the main chat's with them).
-			// Agents whose last edit wasn't configured onto their conversation, or whose extensions or model this deploy
-			// no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
+			// Deleted chats' work left running (a crash between hiding one and stopping its run) is stopped first, so none
+			// of it resumes. Agents whose last edit wasn't configured onto their conversation, or whose extensions or model
+			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
+			await this.stopDeleted();
 			await this.reapplyAgents();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
@@ -1453,9 +1458,11 @@ export class AgentDO extends DurableObject<Env> {
 				return fail("not found", 404);
 			}
 			const id = Number(rest.slice(1));
-			if (!Number.isSafeInteger(id) || id <= 0 || this.conversations.live(id) === undefined) return fail("unknown conversation", 404);
+			// A deleted thread can be deleted again until the purge takes it: a retry finishes a delete cut short.
+			const deletable = request.method === "DELETE" && Number.isSafeInteger(id) && id > 0 && this.conversations.row(id)?.kind === "thread";
+			if (!Number.isSafeInteger(id) || id <= 0 || (this.conversations.live(id) === undefined && !deletable)) return fail("unknown conversation", 404);
 			// An agent's chat is renamed and deleted with its record, so the two never part.
-			const agentId = this.conversations.live(id)?.agentId;
+			const agentId = this.conversations.row(id)?.agentId;
 			if (agentId !== undefined) return fail(`that is agent ${agentId}'s chat: change it at /agents/${agentId}`);
 			if (request.method === "PATCH") {
 				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown };
@@ -1500,13 +1507,14 @@ export class AgentDO extends DurableObject<Env> {
 				return fail("not found", 404);
 			}
 			const id = decodeURIComponent(rest.slice(1));
-			if (this.agents.live(id) === undefined) return fail(this.agents.get(id) === undefined ? "unknown agent" : `agent ${id} was deleted`, 404);
-			if (request.method === "GET") return Response.json(this.agents.live(id));
-			if (request.method === "PATCH") return Response.json(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput));
-			if (request.method === "DELETE") {
+			// Deleted again until the purge takes it: a retry finishes a delete cut short.
+			if (request.method === "DELETE" && this.agents.get(id) !== undefined) {
 				await this.deleteAgent(id);
 				return Response.json({ deleted: true });
 			}
+			if (this.agents.live(id) === undefined) return fail(this.agents.get(id) === undefined ? "unknown agent" : `agent ${id} was deleted`, 404);
+			if (request.method === "GET") return Response.json(this.agents.live(id));
+			if (request.method === "PATCH") return Response.json(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput));
 			return fail("not found", 404);
 		} catch (error) {
 			return fail(error);
@@ -1613,13 +1621,15 @@ export class AgentDO extends DurableObject<Env> {
 	 * Delete an agent (only the user can, docs/threads.md §18.8): hidden at once, then its conversation goes as a deleted
 	 * thread's does (`endChat`): its run stopped, clients showing it moved to the main chat, its approvals cancelled, the
 	 * reminders, tickers and background helpers it set cancelled (`deliverTo`), and the conversation queued for the purge,
-	 * which removes its record too. Its jobs (PR 12) and standing grants (PR 10) don't exist yet.
+	 * which removes its record too. Its jobs (PR 12) and standing grants (PR 10) don't exist yet. A delete cut short (a
+	 * crash once it was hidden) is finished by the user's retry: each step can be done again, until the purge takes the
+	 * record, and the next start stops what its conversation was running (`stopDeleted`).
 	 */
 	private async deleteAgent(id: string): Promise<void> {
-		const record = this.agents.live(id);
+		const record = this.agents.get(id);
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
-		if (this.conversations.live(record.conversationId) !== undefined) await this.endChat(record.conversationId);
+		if (this.conversations.has(record.conversationId)) await this.endChat(record.conversationId);
 	}
 
 	/**
@@ -2128,6 +2138,31 @@ export class AgentDO extends DurableObject<Env> {
 		for (const helper of await this.background.cancelFor(id)) this.conversations.queuePurge(helper as unknown as number);
 		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
 		await this.alarmForDeadlines();
+	}
+
+	/**
+	 * At startup, before anything resumes the harness's tasks: the deleted chats the purge kept (busy) have their work
+	 * stopped, so none of it runs again. A delete hides a chat and queues it in one step, and stops its run only after an
+	 * await, so a crash in between leaves its tasks unmarked; the purge keeps a busy chat, and resuming would run them.
+	 * Each task under them (their helpers' too, background ones included) is marked aborted and each queued input
+	 * withdrawn, without starting the scheduler (`Conversation.abort()` would); once resumed they end, and the next
+	 * start purges them.
+	 */
+	private async stopDeleted(): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		const pending = kv.get<number[]>(PURGE_PENDING_KEY) ?? [];
+		if (pending.length === 0) return;
+		const chats = [...pending, ...pending.flatMap((id) => helpersOf(kv, id))];
+		const reached = new Set(chats.flatMap((id) => descendants(this.ctx.storage, id)));
+		const { tasks, submissions } = await this.harness.inspect(context);
+		for (const { record } of tasks) {
+			if (record.abortRequested || !reached.has(record.conversationId as unknown as number)) continue;
+			await this.harness.abortTask(record.id, context).catch((error: unknown) => console.warn(`deleted chat's task ${record.id} not stopped: ${String(error)}`));
+		}
+		for (const submission of submissions) {
+			if (submission.status !== "queued" || !reached.has(submission.conversationId as unknown as number)) continue;
+			await this.harness.abortSubmission(submission.id, context).catch((error: unknown) => console.warn(`deleted chat's input ${submission.id} not withdrawn: ${String(error)}`));
+		}
 	}
 
 	/** Arm the alarm for the next deadline (a temporary chat's end, the purge's restart check, a job's time). */

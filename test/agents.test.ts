@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AgentDoc } from "@earendil-works/pi-durable";
+import { AgentDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { DEFAULT_RUNNER, setAgentDepsFactory } from "../src/agent-do.ts";
 import { AGENT_EXTENSIONS, AGENT_REQUESTS_KEY } from "../src/agents/agents.ts";
 import type { ServerToClient } from "../src/clients.ts";
@@ -393,6 +393,106 @@ describe("delete", () => {
 	});
 });
 
+/** A run left going in `cid`: its model call never answers (the instance stops with it in flight). */
+async function hangIn(stub: DurableObjectStub, cid: number) {
+	faux.setResponses([() => new Promise(() => {})]);
+	expect((await call(stub, `/submit?conversation=${cid}`, "POST", { text: "Go on." })).status).toBe(200);
+	for (let i = 0; i < 100 && faux.state.callCount === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(faux.state.callCount).toBeGreaterThan(0);
+}
+
+/** The instance stops between hiding a chat and stopping its run: the delete's read of the run fails, as a crash there would. */
+const crashBeforeAbort = (stub: DurableObjectStub, cid: number) =>
+	inside(stub, (instance) => {
+		const snapshot = instance.harness.snapshot.bind(instance.harness);
+		instance.harness.snapshot = async (doc: unknown, id: number, ...rest: unknown[]) => {
+			if (doc === LiveDoc && id === cid) throw new Error("stopped here");
+			return await snapshot(doc, id, ...rest);
+		};
+	});
+
+/** The tasks of `cid` not yet ended, and whether each is marked aborted. */
+const liveTasks = (stub: DurableObjectStub, cid: number) =>
+	inside(stub, (_instance, state) => state.storage.sql.exec("SELECT abort_requested AS marked FROM tasks WHERE conversation_id = ? AND status != 'terminal'", cid).toArray().map((row: any) => row.marked));
+
+/** After the restart: count the model calls, which none should be. */
+function countCalls() {
+	let calls = 0;
+	faux.setResponses(Array.from({ length: 5 }, () => () => {
+		calls++;
+		return fauxAssistantMessage("Still here.");
+	}));
+	return () => calls;
+}
+
+describe("a delete cut short", () => {
+	it("stops a deleted agent's run at the next start, before anything resumes it, and a retried DELETE finishes the cascade", { timeout: 60_000 }, async () => {
+		let stub = agent("agents-delete-crash");
+		const made = (await call(stub, "/agents", "POST", scout)).body;
+		const cid = made.conversationId;
+		await inside(stub, (instance) => instance.reminders.add("Scout's reminder", Date.now() + 3_600_000, cid));
+		await hangIn(stub, cid);
+		await crashBeforeAbort(stub, cid);
+		expect((await call(stub, `/agents/${made.id}`, "DELETE")).status).toBe(500);
+		// Hidden and queued, its run not marked: what a crash at that point leaves.
+		expect(await inside(stub, (instance, state) => ({ deleted: instance.agents.get(made.id).deletedAt > 0, queued: (state.storage.kv.get(PURGE_PENDING_KEY) as number[]).includes(cid) }))).toEqual({ deleted: true, queued: true });
+		expect(await liveTasks(stub, cid)).toContain(0);
+
+		await abortAllDurableObjects();
+		const calls = countCalls();
+		stub = agent("agents-delete-crash");
+		await settle(stub);
+		expect(calls()).toBe(0);
+		expect(await liveTasks(stub, cid)).toEqual([]);
+		// What the delete didn't get to (its reminder), the retry does: not a 404 while the record is there.
+		expect(await inside(stub, (instance) => instance.reminders.list().map((r: any) => r.text))).toEqual(["Scout's reminder"]);
+		expect((await call(stub, `/agents/${made.id}`, "DELETE")).status).toBe(200);
+		expect(await inside(stub, (instance) => instance.reminders.list())).toEqual([]);
+		expect((await call(stub, `/agents/${made.id}`)).status).toBe(404);
+
+		await abortAllDurableObjects();
+		stub = agent("agents-delete-crash");
+		await settle(stub);
+		expect(calls()).toBe(0);
+		const after = await inside(stub, (_instance, state) => ({
+			agentRow: state.storage.sql.exec("SELECT id FROM pt_agents WHERE id = ?", made.id).toArray(),
+			indexRow: state.storage.sql.exec("SELECT id FROM pt_conversations WHERE id = ?", cid).toArray(),
+			tasks: state.storage.sql.exec("SELECT COUNT(*) AS n FROM tasks WHERE conversation_id = ?", cid).one().n,
+			purge: state.storage.kv.get(PURGE_PENDING_KEY),
+		}));
+		expect(after).toEqual({ agentRow: [], indexRow: [], tasks: 0, purge: undefined });
+		// Purged: now it is unknown.
+		expect((await call(stub, `/agents/${made.id}`, "DELETE")).status).toBe(404);
+	});
+
+	it("does the same for a thread", { timeout: 60_000 }, async () => {
+		let stub = agent("agents-delete-crash-thread");
+		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body;
+		await inside(stub, (instance) => instance.reminders.add("Thread's reminder", Date.now() + 3_600_000, thread.id));
+		await hangIn(stub, thread.id);
+		await crashBeforeAbort(stub, thread.id);
+		expect((await call(stub, `/conversations/${thread.id}`, "DELETE")).status).toBe(400);
+		expect(await liveTasks(stub, thread.id)).toContain(0);
+
+		await abortAllDurableObjects();
+		const calls = countCalls();
+		stub = agent("agents-delete-crash-thread");
+		await settle(stub);
+		expect(calls()).toBe(0);
+		expect(await liveTasks(stub, thread.id)).toEqual([]);
+		expect((await call(stub, `/conversations/${thread.id}`, "DELETE")).status).toBe(200);
+		expect(await inside(stub, (instance) => instance.reminders.list())).toEqual([]);
+		expect((await call(stub, `/conversations/${thread.id}`, "PATCH", { title: "Back?" })).status).toBe(404);
+
+		await abortAllDurableObjects();
+		stub = agent("agents-delete-crash-thread");
+		await settle(stub);
+		expect(calls()).toBe(0);
+		expect(await inside(stub, (_instance, state) => ({ row: state.storage.sql.exec("SELECT id FROM pt_conversations WHERE id = ?", thread.id).toArray(), purge: state.storage.kv.get(PURGE_PENDING_KEY) }))).toEqual({ row: [], purge: undefined });
+		expect((await call(stub, `/conversations/${thread.id}`, "DELETE")).status).toBe(404);
+	});
+});
+
 describe("usage", () => {
 	it("counts an agent's calls as the agent's, by id, apart from threads and the main chat", async () => {
 		const stub = agent("agents-usage");
@@ -517,6 +617,25 @@ describe("review fixes", () => {
 		expect(results).toHaveLength(1);
 		expect(results[0]).toMatch(/^error: Background helpers can't be started in an agent's chat yet/);
 		expect(await inside(stub, (instance) => instance.background.running())).toEqual([]);
+	});
+
+	it("gives a helper the agent waits for its own tools, not the agent's allowlist", async () => {
+		const stub = agent("agents-helper-tools");
+		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "helpers"], tools: ["helper"] })).body;
+		let offered: string[] = [];
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("helper", { task: "Look around.", title: "look" })], { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
+		// The helper runs on the job model.
+		titler.setResponses([
+			(context) => {
+				// A request's tools come in its system messages: those added, less those removed since.
+				const system = (context.messages as any[]).filter((m) => m.role === "system");
+				const removed = new Set(system.flatMap((m) => (m.toolsRemoved ?? []).map((t: any) => t.name ?? t)));
+				offered = system.flatMap((m) => (m.toolsAdded ?? []).map((t: any) => t.name)).filter((name) => !removed.has(name));
+				return fauxAssistantMessage("Nothing much.");
+			},
+		]);
+		await ask(stub, made.conversationId, "look around");
+		expect(offered).toEqual(expect.arrayContaining(["web_search", "web_fetch"]));
 	});
 
 	it("checks a model or thinking level set on an agent's chat (/configure, WS configure) as an edit is, before writing either", async () => {
