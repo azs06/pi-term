@@ -565,12 +565,12 @@ export function tokens(n) {
 
 /**
  * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
- * (`#c/<id>`), the temporary chat (`#temp`: its id is held in memory only), one of the views in the chat's place
- * (`#files`), or a page over it (`#settings`, `#diff?…`). Only the first three say which chat to watch: a view or page
- * keeps the chat as it was.
+ * (`#c/<id>`), the temporary chat (`#temp`: its id is held in memory only), an added project's page (`#p/<id>`), one
+ * of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the first three say
+ * which chat to watch: a project, view or page keeps the chat as it was.
  * @param {string} hash `location.hash`, with or without its `#`
  * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
- * @returns {{ kind: "main" } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "project", id: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
  */
 export function parseRoute(hash, known = {}) {
 	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
@@ -583,6 +583,11 @@ export function parseRoute(hash, known = {}) {
 		if (Number.isSafeInteger(id) && id > MAIN_CONVERSATION) return { kind: "thread", id };
 		if (id === MAIN_CONVERSATION) return { kind: "main" };
 	}
+	// A project's id has the server's shape (src/projects/projects.ts PROJECT_ID); whether it still exists is the app's to find.
+	const project = /^p\/([A-Za-z0-9_-]{16})$/.exec(name);
+	if (project) return { kind: "project", id: project[1] };
+	// A project's link cut short or mangled: the main chat, and the URL says so.
+	if (name.startsWith("p/")) return { kind: "main", fallback: true };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
 	return { kind: "unknown", name };
@@ -591,6 +596,48 @@ export function parseRoute(hash, known = {}) {
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
 export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
+}
+
+/** The hash that shows an added project's page. */
+export function projectHash(id) {
+	return `#p/${id}`;
+}
+
+/** A file's size: KB under a megabyte (at least 1 KB for any bytes at all; an empty folder is 0 KB), else MB. */
+export function sizeLabel(bytes) {
+	if (!bytes) return "0 KB";
+	return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * How long ago, in a sentence ("updated 3h ago"): "just now" under a minute, then minutes, hours, days.
+ * @param {number} at
+ * @param {number} [now]
+ */
+export function ago(at, now = Date.now()) {
+	const minutes = Math.max(0, Math.round((now - at) / 60_000));
+	if (minutes < 1) return "just now";
+	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
+}
+
+/** Where a project's copy on the cloud machine stands, in words. */
+export function machineWords(machine) {
+	if (machine?.state === "ready") return "on the cloud machine";
+	if (machine?.state === "syncing") return "syncing…";
+	if (machine?.state === "failed") return `sync failed: ${machine.error ?? "unknown error"}`;
+	return "not on the cloud machine yet";
+}
+
+/**
+ * The line under a project page's name: its kind, where it lives (a GitHub project's repo at its clone's path), and
+ * its copy on the cloud machine, or how an upload into it is going.
+ * @param {{ kind: string, path: string, repo?: string, machine?: { state: string, error?: string | null } }} project
+ * @param {string} [uploading] "Uploading 2 of 5…", while files go up
+ */
+export function projectWhere(project, uploading) {
+	const kind = project.kind === "github" ? "GitHub" : "Folder";
+	const where = project.repo ? `${project.repo} at ${project.path}` : project.path;
+	return [kind, where, uploading ?? machineWords(project.machine)].join(" · ");
 }
 
 /**
@@ -865,6 +912,52 @@ export function unreadCount(entries, seen) {
 		if (message?.stopReason !== "error" && (message?.content ?? []).some((b) => b.type === "text" && b.text?.trim())) count += 1;
 	}
 	return count;
+}
+
+/**
+ * A project's instructions saved: the Save ends the editing (its draft dropped) only when that is still the editing it
+ * was tapped in (`session`, new each time Edit is tapped: Cancel then Edit while it saved starts another) and the text
+ * there is still what was sent (typed on while it saved, on this page or after a visit to another, it is kept). The
+ * text is the draft, or the instructions listed when there is none. Returns whether it ended.
+ * @param {Map<string, number>} editing id → the editing's session
+ * @param {Map<string, string>} drafts id → what is typed
+ * @param {string} id
+ * @param {number} session
+ * @param {string} sent
+ * @param {string} saved the instructions listed now
+ */
+export function endSavedEdit(editing, drafts, id, session, sent, saved) {
+	if (editing.get(id) !== session || (drafts.get(id) ?? saved) !== sent) return false;
+	drafts.delete(id);
+	editing.delete(id);
+	return true;
+}
+
+/**
+ * One opening of a project's Recently deleted: what its last Restore failed with, and the Restores still going (their
+ * buttons stay disabled when it is redrawn). New each time it opens, so a Restore from an earlier opening, or from
+ * another project's, cannot speak in this one.
+ * @param {string} id
+ * @returns {{ id: string, error: string | undefined, restoring: Set<string> }}
+ */
+export function trashSession(id) {
+	return { id, error: undefined, restoring: new Set() };
+}
+
+/**
+ * A Restore done (`error` undefined) or failed, from the opening `from`. Said in the dialog only while that opening is
+ * the one `shown` (undefined once closed); otherwise left alone (a failure still has its notice). Returns whether
+ * it was `shown`'s.
+ * @param {ReturnType<typeof trashSession> | undefined} shown
+ * @param {ReturnType<typeof trashSession>} from
+ * @param {string} key
+ * @param {string} [error]
+ */
+export function settleRestore(shown, from, key, error) {
+	from.restoring.delete(key);
+	if (shown !== from) return false;
+	from.error = error;
+	return true;
 }
 
 /* ---------- Temporary chats (docs/threads.md §7, §17) ---------- */
