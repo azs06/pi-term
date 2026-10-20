@@ -1,14 +1,16 @@
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, ROOT_CONVERSATION_ID, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord";
 import { Type } from "typebox";
+import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
 
 /**
  * Helpers (subagents): the main agent hands a self-contained task to a helper, which works in its own conversation on a
  * small model and returns only its final answer. That keeps the main chat's context and memory small (the helper's
  * reading and tool output never enter them), and several helpers called in one turn run at once. Each helper is a
  * child conversation owned by the tool call (pi-durable's subagent pattern): aborting the call aborts it, and a rerun
- * after a crash finds the same child and submission. Spend and time are capped per helper.
+ * after a crash finds the same child and submission. Spend and time are capped per helper. The main chat and threads
+ * have helpers; a background helper reports into the chat that started it, and never into a temporary chat's.
  */
 
 export const HELPER_CAP_USD = 0.2;
@@ -26,7 +28,9 @@ export type HelperDeps = {
 	/** The helper's model and extensions, with or without the machine. */
 	readonly agentFor: (machine: boolean) => AgentChange;
 	/** Helpers that run in the background (src/helpers/background.ts). */
-	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean): Promise<{ id: string }> };
+	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<{ id: string }> };
+	/** Which of the user's chats a conversation is; helpers work in all of them. */
+	readonly chatOf?: ChatOf;
 };
 
 function text(value: string, isError = false) {
@@ -68,13 +72,16 @@ export function helpersExtension(deps: HelperDeps) {
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Helpers are only available in the main chat.", true);
+			const chat = (deps.chatOf ?? mainChatOnly)(api.conversationId);
+			if (chat === undefined) return text("Helpers are only available in the user's chats.", true);
 			const machine = args.machine === true;
 			if (args.background === true) {
+				// Its answer would come after the chat is gone, and its own conversation would outlive it: wait for it instead.
+				if (chat === "temp") return text("Background helpers can't be started in a temporary chat: it is deleted when the user leaves it, and the helper would report after. Call the helper without background and wait for its answer.", true);
 				const background = deps.background?.();
 				if (background === undefined) return text("Background helpers aren't available here.", true);
 				try {
-					const run = await background.start(String(api.taskId), args.title ?? args.task.slice(0, 60), args.task, machine);
+					const run = await background.start(String(api.taskId), args.title ?? args.task.slice(0, 60), args.task, machine, deliverToOf(api.conversationId));
 					return text(`Started background helper ${run.id}. Its answer will come into this chat as a message when it's done (at most ${HELPER_CAP_USD.toFixed(2)} dollars). Carry on meanwhile; tell the user it's running.`);
 				} catch (error) {
 					return text(error instanceof Error ? error.message : String(error), true);

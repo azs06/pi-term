@@ -187,8 +187,10 @@ export function reduce(state, message) {
 		state.approvals = message.pending ?? [];
 		return state;
 	}
-	// Live ticker cards (src/ticker/); the skew turns the server's times into this device's clock.
+	// Live ticker cards (src/ticker/) of the chat shown; the skew turns the server's times into this device's clock.
+	// Another chat's (in flight from before a switch) would pin its cards here.
 	if (message.type === "tickers") {
+		if (!inFocus(state, message)) return state;
 		state.tickers = message.tickers ?? [];
 		state.tickerSkew = typeof message.now === "number" ? Date.now() - message.now : 0;
 		return state;
@@ -801,8 +803,8 @@ export function groupChats(list, now = Date.now()) {
 
 /**
  * Forget the conversation shown, before another's snapshot arrives: its transcript, live reply, tools, queue, spend,
- * and reactions not yet recorded. What isn't any one conversation's (machines, models offered, approvals, tickers, the
- * chat list, notices) stays, and so does the model until the snapshot says the next one's (the picker doesn't blank).
+ * ticker cards (each chat has its own; the server sends the next one's), and reactions not yet recorded. What isn't any
+ * one conversation's (machines, models offered, approvals, the chat list, notices) stays, and so does the model until the snapshot says the next one's (the picker doesn't blank).
  * @param {State} state
  */
 export function resetConversation(state) {
@@ -812,6 +814,7 @@ export function resetConversation(state) {
 	state.busy = false;
 	state.inbox = [];
 	state.usage = { models: {}, tools: {} };
+	state.tickers = [];
 	state.pendingReactions = [];
 	return state;
 }

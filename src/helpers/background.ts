@@ -3,10 +3,12 @@ import { type AgentChange, type Conversation, type ConversationId, type Harness,
 import { HELPER_CAP_USD } from "./extension.ts";
 
 /**
- * Background helpers: a helper the main agent doesn't wait for. It works in an ownerless side conversation (like a
- * scheduled job's), so the chat goes on; when it finishes, its answer comes into the main chat as a follow-up message,
- * which the agent then answers. Runs are kept in storage and followed again after a restart; the request ids keep the
- * task and the report from being sent twice. Capped like foreground helpers, with more time.
+ * Background helpers: a helper the agent doesn't wait for. It works in an ownerless side conversation (like a
+ * scheduled job's), so the chat goes on; when it finishes, its answer comes into the chat that started it (the main
+ * chat, or a thread: `deliverTo`, src/conversations/deliver.ts) as a follow-up message, which the agent then answers.
+ * Runs are kept in storage and followed again after a restart; the request ids keep the task and the report from being
+ * sent twice. Capped like foreground helpers, with more time. Deleting the thread stops its helpers, and their answers
+ * are dropped.
  */
 
 const context = BACKGROUND_CONTEXT;
@@ -14,6 +16,18 @@ const context = BACKGROUND_CONTEXT;
 export const backgroundTiming = { runMs: 20 * 60_000 };
 export const MAX_BACKGROUND = 3;
 const runKey = (id: string) => `helper-run:${id}`;
+/**
+ * A thread's background helper's conversation, by its id: the thread it reports to. Kept after the run is done (its
+ * conversation holds the task, what it read, and its answer) until the purge takes the conversation, so deleting the
+ * thread takes its helpers' conversations too, however long ago they reported.
+ */
+export const HELPER_THREAD_PREFIX = "helper-thread:";
+export const helperThreadKey = (conversationId: number) => `${HELPER_THREAD_PREFIX}${conversationId}`;
+
+/** The conversations of the background helpers a thread started, done or not. */
+export function helpersOf(kv: SyncKvStorage, deliverTo: number): number[] {
+	return Array.from(kv.list<number>({ prefix: HELPER_THREAD_PREFIX }), ([key, of]) => (of === deliverTo ? Number(key.slice(HELPER_THREAD_PREFIX.length)) : undefined)).filter((id) => id !== undefined);
+}
 
 export type BackgroundRun = {
 	readonly id: string;
@@ -22,12 +36,18 @@ export type BackgroundRun = {
 	readonly machine: boolean;
 	readonly conversationId: ConversationId;
 	readonly startedAt: number;
+	/** The thread that started it; none for the main chat (and every run from before threads had helpers). */
+	readonly deliverTo?: number;
 };
 
 export type BackgroundDeps = {
 	readonly kv: SyncKvStorage;
 	readonly harness: () => Harness;
 	readonly root: () => Conversation;
+	/** A thread to report into, or undefined for one deleted since (the answer is dropped). */
+	readonly target?: (deliverTo: number) => Promise<Conversation | undefined>;
+	/** A report went into a thread: its run needs following (push, index), as a message the user sent does. */
+	readonly delivered?: (deliverTo: number) => Promise<void>;
 	readonly agentFor: (machine: boolean) => AgentChange;
 	/** Keep the object awake while runs are going (its alarm). */
 	readonly keepAlive: () => Promise<void>;
@@ -63,16 +83,30 @@ export class BackgroundHelpers {
 	}
 
 	/** Start one; resolves once its task is submitted. `id` is the starting tool call's, so a rerun finds the same run. */
-	async start(id: string, title: string, task: string, machine: boolean): Promise<BackgroundRun> {
+	async start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<BackgroundRun> {
 		const existing = this.deps.kv.get<BackgroundRun>(runKey(id));
 		if (existing !== undefined) return existing;
 		if (this.running().length >= MAX_BACKGROUND) throw new Error(`at most ${MAX_BACKGROUND} background helpers run at once; wait for one to report`);
 		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
-		const run: BackgroundRun = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now() };
+		const run: BackgroundRun = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
+		if (deliverTo !== undefined) this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
 		this.deps.kv.put(runKey(id), run);
 		await this.deps.keepAlive();
 		void this.follow(run);
 		return run;
+	}
+
+	/**
+	 * A thread was deleted: its helpers still running stop, and each one's follower then finds the thread gone and drops
+	 * the answer. Returns the conversations of all it started, done or not, which hold the thread's words, for the purge.
+	 */
+	async cancelFor(deliverTo: number): Promise<ConversationId[]> {
+		for (const run of this.running().filter((each) => each.deliverTo === deliverTo)) {
+			const conversation = await this.deps.harness().conversation(run.conversationId, context);
+			// Not awaited: an abort waits for the helper's tools to stop.
+			void conversation?.abort(context).catch((error: unknown) => console.warn(`background helper ${run.id} not stopped: ${String(error)}`));
+		}
+		return helpersOf(this.deps.kv, deliverTo) as unknown as ConversationId[];
 	}
 
 	async reattach(): Promise<void> {
@@ -85,7 +119,8 @@ export class BackgroundHelpers {
 		const followed = (async () => {
 			const harness = this.deps.harness();
 			const conversation = await harness.conversation(run.conversationId, context);
-			if (conversation === undefined) {
+			// Its thread deleted before it got going (a restart in between): nothing would read the answer.
+			if (conversation === undefined || (run.deliverTo !== undefined && (await this.deps.target?.(run.deliverTo)) === undefined)) {
 				this.deps.kv.delete(runKey(run.id));
 				return;
 			}
@@ -116,8 +151,11 @@ export class BackgroundHelpers {
 			const outcome = stopped ? `was stopped: ${stopped}` : failure ? `failed: ${failure}` : answer ? "finished" : "finished without an answer";
 			const report = [`[Background helper "${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// A follow-up, so it waits for any run in progress rather than steering it.
-			await this.deps.root().submit({ type: "input", content: report, requestId: `background-report:${run.id}`, whenBusy: "followUp" }, context);
+			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
+			if (into === undefined) console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
+			else await into.submit({ type: "input", content: report, requestId: `background-report:${run.id}`, whenBusy: "followUp" }, context);
 			this.deps.kv.delete(runKey(run.id));
+			if (into !== undefined && run.deliverTo !== undefined) await this.deps.delivered?.(run.deliverTo).catch((error: unknown) => console.warn(`background helper ${run.id}: ${String(error)}`));
 			await this.deps.keepAlive();
 		})()
 			.catch((error) => console.error(`background helper ${run.id}: ${String(error)}`))

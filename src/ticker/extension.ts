@@ -1,5 +1,6 @@
-import { defineExtension, defineTool, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { type ChatOf, deliversTo, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
 import { parseLocal } from "../reminders/reminders.ts";
 import { hostsOf, MAX_FETCHES } from "./isolate.ts";
 import { DEFAULT_INTERVAL_SEC, EXTRACT_CHARS, MAX_ACTIVE, MAX_FAILURES, MAX_INTERVAL_SEC, MAX_RUN_MS, MAX_URLS, MIN_INTERVAL_SEC, type Ticker, type Tickers } from "./tickers.ts";
@@ -7,6 +8,7 @@ import { DEFAULT_INTERVAL_SEC, EXTRACT_CHARS, MAX_ACTIVE, MAX_FAILURES, MAX_INTE
 /**
  * The agent's side of live tickers: start one with an extract script, then the Durable Object keeps the card current
  * on its own. Start and update only read (GETs to the hosts the ticker names), so like web_fetch they need no approval.
+ * A ticker is pinned in the chat that started it (the main chat or a thread), and each chat sees and changes only its own.
  */
 
 const Parameters = Type.Object({
@@ -40,21 +42,25 @@ const withLogs = (value: string, logs: readonly string[]) => (logs.length === 0 
 const stateText = (ticker: Ticker) => JSON.stringify(ticker.state ?? null, null, 2);
 
 /** `own`: the Worker's own hosts (ownHosts in src/ticker/isolate.ts), which a ticker may not declare. */
-export function tickerExtension(tickers: () => Tickers, timeZone: string, own: readonly string[] = [], now: () => number = Date.now) {
+export function tickerExtension(tickers: () => Tickers, timeZone: string, own: readonly string[] = [], now: () => number = Date.now, chatOf: ChatOf = mainChatOnly) {
 	const ticker = defineTool({
 		name: "ticker",
 		description: DESCRIPTION,
 		parameters: Parameters,
 		async execute(args, api) {
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Tickers are only available in the main chat.", true);
+			const chat = chatOf(api.conversationId);
+			if (chat === "temp") return text("Tickers can't be started in a temporary chat: it is deleted when the user leaves it, and the ticker would outlive it. Tell the user to ask from the main chat or a kept chat.", true);
+			if (chat === undefined) return text("Tickers are only available in the user's chats.", true);
 			const all = tickers();
+			// Only this chat's: another chat's ticker isn't this one's to change, or to know of.
+			const mine = (id: string | undefined) => (id === undefined ? undefined : all.list().find((t) => t.id === id && deliversTo(t, api.conversationId)));
 			try {
 				if (args.action === "list") {
-					const list = all.list();
+					const list = all.list().filter((t) => deliversTo(t, api.conversationId));
 					return text(list.length === 0 ? "No tickers." : list.map((t) => all.describe(t)).join("\n"));
 				}
 				if (args.action === "stop") {
-					const gone = args.id === undefined ? undefined : await all.stop(args.id);
+					const gone = mine(args.id) === undefined ? undefined : await all.stop(args.id as string);
 					return gone === undefined ? text(`There is no ticker ${args.id ?? "(no id given)"}.`, true) : text(`Stopped and unpinned ${gone.title}.`);
 				}
 				let until: number | undefined;
@@ -67,13 +73,14 @@ export function tickerExtension(tickers: () => Tickers, timeZone: string, own: r
 				const input = { title: args.title, urls: args.urls, hosts, extract: args.extract, intervalSec: args.interval_sec, until, notify: args.notify };
 				if (args.action === "start") {
 					if (args.title === undefined || args.urls === undefined || hosts === undefined || args.extract === undefined) return text("start needs title, urls and extract", true);
-					const started = await all.start({ ...input, title: args.title, urls: args.urls, hosts, extract: args.extract });
+					const started = await all.start({ ...input, title: args.title, urls: args.urls, hosts, extract: args.extract, deliverTo: deliverToOf(api.conversationId) });
 					if (started.ticker === undefined) return text(withLogs(`The script failed, so the ticker did not start: ${started.error}`, started.logs), true);
 					const t = started.ticker;
 					const where = t.ended === undefined ? `It is pinned above the chat and updates every ${t.intervalSec}s.` : "Its state says done, so it shows as Final and does not poll.";
 					return text(withLogs(`Started ${t.id} (${t.title}). ${where}${t.notify ? " Big events and the result go to the user's phone." : ""} First state:\n${stateText(t)}`, started.logs));
 				}
 				if (args.id === undefined) return text("update needs id", true);
+				if (mine(args.id) === undefined) return text(`There is no ticker ${args.id}.`, true);
 				const updated = await all.update(args.id, input);
 				if (updated.ticker === undefined) return text(withLogs(`The script failed, so nothing changed: ${updated.error}`, updated.logs), true);
 				return text(withLogs(`Updated: ${all.describe(updated.ticker)}. State:\n${stateText(updated.ticker)}`, updated.logs));

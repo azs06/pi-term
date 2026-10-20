@@ -12,11 +12,15 @@ import { freshEvents, type TickerEvent, type TickerState } from "./state.ts";
  * A ticker ends when its state says "done", at its `until`, after MAX_RUN_MS, or on its MAX_FAILURES-th failure in a
  * row; its card stays (as Final, or Stopped) for KEEP_ENDED_MS, then goes. Ending writes one line into the chat, so
  * memory has the result; with `notify`, big events and the end reach the user's phone too.
+ *
+ * A ticker belongs to the chat that started it: its card is pinned there, its line is written there, and its pushes
+ * open it. One started in a thread keeps its id as `deliverTo` (src/conversations/deliver.ts); one without is the main
+ * chat's, as every ticker from before threads had them is. Deleting the thread stops its tickers.
  */
 
 const context = BACKGROUND_CONTEXT;
 
-/** The entry kind of a ticker's end in the main chat; memory reads it as pi-term's own words (src/memory/log.ts). */
+/** The entry kind of a ticker's end in a chat; the main chat's memory reads it as pi-term's own words (src/memory/log.ts). */
 export const TICKER_KIND = "pt.ticker";
 export type TickerEntryData = { readonly tickerId: string; readonly title: string; readonly text: string; readonly at: number };
 
@@ -60,6 +64,8 @@ export type Ticker = {
 	/** Event keys already seen, so each big event is pushed once. */
 	readonly seen: readonly string[];
 	readonly ended?: { readonly at: number; readonly reason: EndReason };
+	/** The thread that started it; none for the main chat. */
+	readonly deliverTo?: number;
 };
 
 /** What the app draws (public/app/ticker.js). */
@@ -83,18 +89,25 @@ export type TickerCard = {
 export type TickerDeps = {
 	readonly kv: SyncKvStorage;
 	readonly root: () => Conversation;
+	/** A thread to write into, or undefined for one deleted since (the line is dropped). */
+	readonly target?: (deliverTo: number) => Promise<Conversation | undefined>;
+	/** Whether a thread was deleted since: its tickers stop at the next poll, unannounced. */
+	readonly gone?: (deliverTo: number) => boolean;
 	/** One run of the ticker's script (src/ticker/isolate.ts); never throws. */
 	readonly extract: (ticker: Pick<Ticker, "id" | "extract" | "hosts">) => Promise<ExtractResult>;
 	readonly alarmBy: (at: number) => Promise<void>;
 	/** The cards changed: tell the app. */
 	readonly changed: () => void;
-	readonly notify: (message: PushMessage) => Promise<void>;
+	/** A push about a ticker; `deliverTo`, its thread (the push opens it), none for the main chat. */
+	readonly notify: (message: PushMessage, deliverTo?: number) => Promise<void>;
 	readonly now?: () => number;
 };
 
-const KEY = "tickers";
+export const TICKERS_KEY = "tickers";
+const KEY = TICKERS_KEY;
 /** Memory lines not written yet (see Tickers.flushLines). */
-const LINES_KEY = "ticker-lines";
+export const TICKER_LINES_KEY = "ticker-lines";
+const LINES_KEY = TICKER_LINES_KEY;
 /** Tries a memory line gets before it is given up on; between them it waits LINE_RETRY_MS, doubling, at most an hour. */
 export const LINE_TRIES = 8;
 const LINE_RETRY_MS = 60_000;
@@ -102,7 +115,7 @@ const LINE_RETRY_MS = 60_000;
 export const PUSH_MS = 15_000;
 
 /** A ticker's line for memory, kept until the chat has it: an end must not be lost to one failed write. */
-type PendingLine = { readonly requestId: string; readonly data: TickerEntryData; readonly tries: number; readonly nextAt: number };
+type PendingLine = { readonly requestId: string; readonly data: TickerEntryData; readonly tries: number; readonly nextAt: number; readonly deliverTo?: number };
 
 const oneLine = (text: string, max: number) => {
 	const flat = text.replace(/\s+/g, " ").trim();
@@ -175,6 +188,8 @@ export type TickerInput = {
 	readonly intervalSec?: number;
 	readonly until?: number;
 	readonly notify?: boolean;
+	/** start: the thread starting it; none for the main chat. */
+	readonly deliverTo?: number;
 };
 
 export class Tickers {
@@ -198,8 +213,11 @@ export class Tickers {
 		return this.list().find((t) => t.id === id);
 	}
 
-	cards(): TickerCard[] {
-		return this.list().map(card);
+	/** The cards pinned in one chat: a thread's (`deliverTo`), or the main chat's. */
+	cards(deliverTo?: number): TickerCard[] {
+		return this.list()
+			.filter((t) => t.deliverTo === deliverTo)
+			.map(card);
 	}
 
 	private save(list: readonly Ticker[]): void {
@@ -266,6 +284,7 @@ export class Tickers {
 			failures: 0,
 			nextAt: now,
 			seen: [],
+			...(input.deliverTo === undefined ? {} : { deliverTo: input.deliverTo }),
 		};
 		const first = await this.firstRun(draft);
 		if (!first.ok) return { error: first.error, logs: first.logs };
@@ -348,11 +367,25 @@ export class Tickers {
 		return ticker;
 	}
 
-	/** Poll every ticker that is due, end those whose time is up, and drop ended cards whose time is over. */
+	/** A thread was deleted: its tickers go, cards and all, with no line (there is no chat to write it in). */
+	stopFor(deliverTo: number): Ticker[] {
+		const list = this.list();
+		const gone = list.filter((t) => t.deliverTo === deliverTo);
+		if (gone.length === 0) return gone;
+		this.save(list.filter((t) => t.deliverTo !== deliverTo));
+		this.saveLines(this.lines().filter((line) => line.deliverTo !== deliverTo));
+		this.deps.changed();
+		return gone;
+	}
+
+	/**
+	 * Poll every ticker that is due, end those whose time is up, and drop ended cards whose time is over, and the
+	 * tickers of a thread deleted since.
+	 */
 	async pollDue(): Promise<void> {
 		const now = this.now();
 		const stored = this.deps.kv.get<Ticker[]>(KEY) ?? [];
-		const list = this.list();
+		const list = this.list().filter((t) => t.deliverTo === undefined || this.deps.gone?.(t.deliverTo) !== true);
 		let changed = list.length !== stored.length;
 		if (changed) this.save(list);
 		const outcomes: PollOutcome[] = [];
@@ -382,17 +415,17 @@ export class Tickers {
 	 */
 	private async settle(outcomes: readonly PollOutcome[]): Promise<void> {
 		for (const outcome of outcomes) if (outcome.memory !== undefined) this.queueLine(outcome.ticker, outcome.memory);
-		for (const outcome of outcomes) for (const message of outcome.pushes) this.deliver(message);
+		for (const outcome of outcomes) for (const message of outcome.pushes) this.deliver(message, outcome.ticker.deliverTo);
 		await this.flushLines();
 	}
 
 	/** Send a push beside the caller, never in its way: a stalled endpoint must not hold up the alarm's other work. */
-	private deliver(message: PushMessage): void {
+	private deliver(message: PushMessage, deliverTo: number | undefined): void {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<never>((_resolve, reject) => {
 			timer = setTimeout(() => reject(new Error(`took over ${PUSH_MS / 1000} s`)), PUSH_MS);
 		});
-		void Promise.race([this.deps.notify(message), late])
+		void Promise.race([this.deps.notify(message, deliverTo), late])
 			.catch((error: unknown) => console.error(`ticker push: ${String(error)}`))
 			.finally(() => clearTimeout(timer));
 	}
@@ -411,18 +444,22 @@ export class Tickers {
 		const now = this.now();
 		const requestId = `ticker:${ticker.id}:${ticker.startedAt}:${ticker.rev}:end`;
 		const data: TickerEntryData = { tickerId: ticker.id, title: ticker.title, text, at: now };
-		this.saveLines([...this.lines().filter((line) => line.requestId !== requestId), { requestId, data, tries: 0, nextAt: now }]);
+		const line: PendingLine = { requestId, data, tries: 0, nextAt: now, ...(ticker.deliverTo === undefined ? {} : { deliverTo: ticker.deliverTo }) };
+		this.saveLines([...this.lines().filter((each) => each.requestId !== requestId), line]);
 	}
 
 	/**
-	 * Write the due memory lines: each a passive line in the main chat (no run), so later turns know how it went. One
-	 * that fails waits longer each time and has the alarm wake for it; after LINE_TRIES it is given up on.
+	 * Write the due memory lines: each a passive line in the ticker's chat (no run), so later turns know how it went. One
+	 * that fails waits longer each time and has the alarm wake for it; after LINE_TRIES it is given up on. One whose
+	 * thread was deleted since is dropped.
 	 */
 	private async flushLines(): Promise<void> {
 		const now = this.now();
 		for (const line of this.lines().filter((each) => each.nextAt <= now)) {
 			try {
-				await this.deps.root().submit({ type: "write", entry: { kind: TICKER_KIND, data: line.data }, requestId: line.requestId }, context);
+				const into = line.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(line.deliverTo);
+				if (into === undefined) console.warn(`ticker line dropped: chat ${line.deliverTo} is gone`);
+				else await into.submit({ type: "write", entry: { kind: TICKER_KIND, data: line.data }, requestId: line.requestId }, context);
 				this.saveLines(this.lines().filter((each) => each.requestId !== line.requestId));
 			} catch (error) {
 				const tries = line.tries + 1;
