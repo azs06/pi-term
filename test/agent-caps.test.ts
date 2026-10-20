@@ -513,13 +513,14 @@ describe("review fixes", () => {
 	});
 
 	/** An unattended run that hands a task to a helper, whose first answer takes the agent over its limit and asks for a page. */
-	const helperOverLimit = async (stub: DurableObjectStub, id: string) => {
+	const helperOverLimit = async (stub: DurableObjectStub, id: string, asked: string[] = []) => {
 		const instance = await inside(stub, (inner) => inner);
 		const helperSaw: string[] = [];
 		let helped = 0;
 		cheap.setResponses(
 			Array.from({ length: 6 }, () => async (context: any) => {
 				if (JSON.stringify(context).includes("You name chats")) return fauxAssistantMessage("A title");
+				asked.push(lastUser(context));
 				if (helped++ === 0) {
 					instance.usage.record({ at: Date.now(), source: "side", model: "cheap/small", input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 1, agentId: id, id: "helper-over" });
 					return fauxAssistantMessage([fauxToolCall("web_fetch", { url: "https://example.com/" })], { stopReason: "toolUse" });
@@ -553,9 +554,10 @@ describe("review fixes", () => {
 	it("blocks the tools of a helper an unattended run started over the limit, not those of one the user's turn started", async () => {
 		const stub = agent("caps-fix-helper-block");
 		const { id, conversationId } = await make(stub);
-		// Only the tool block: the stop is the test above.
+		// Only the tool block: the stops are the tests above and below.
 		await inside(stub, (inner) => {
 			inner.agentCaps.helperStop = async () => undefined;
+			inner.agentCaps.stopsBefore = async () => undefined;
 		});
 		const helperSaw = await helperOverLimit(stub, id);
 		expect(helperSaw).toEqual([expect.stringMatching(/Tool call blocked: Reddit scout, which this work is for, reached its \$0\.50 daily limit/)]);
@@ -804,6 +806,10 @@ describe("review fixes", () => {
 				return fauxAssistantMessage("Got it.");
 			},
 		]);
+		// The alarm, when it is due.
+		await inside(stub, (inner) => {
+			inner.agentCaps.deps.now = () => due;
+		});
 		await inside(stub, (inner) => inner.agentCaps.sweep());
 		await settle(stub);
 		expect(seen).toEqual([expect.stringContaining("[report 1]")]);
@@ -837,6 +843,161 @@ describe("review fixes", () => {
 		expect(await reservations(stub, id)).toEqual([]);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBe(1);
 		expect(await record(stub, id)).toMatchObject({ status: "active" });
+	});
+
+	it("stops a helper an unattended run started before its next request once the agent is over, when its spend watch didn't see it (a restart)", async () => {
+		const stub = agent("caps-fix-helper-request");
+		const { id } = await make(stub);
+		// No spend watch: only the tool block (on its first answer's call) and the stop before its next request are left.
+		await inside(stub, (inner) => {
+			inner.agentCaps.helperStop = async () => undefined;
+		});
+		const asked: string[] = [];
+		const helperSaw = await helperOverLimit(stub, id, asked);
+		// Its first request alone reached the model: the one after its blocked tool was never made.
+		expect(asked).toHaveLength(1);
+		expect(helperSaw).toEqual([]);
+		expect(fetched).toEqual([]);
+		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "cap" });
+	});
+
+	it("tries the first submit of admitted work again from the alarm when it fails, not only a mend's", async () => {
+		const stub = agent("caps-fix-first-submit");
+		const { id } = await make(stub);
+		const instance = await inside(stub, (inner) => inner);
+		const restore = failingSubmits(instance);
+		await expect(deliver(stub, id, 1)).rejects.toThrow("storage hiccup");
+		const due = await inside(stub, (inner) => inner.agentCaps.nextDue());
+		expect(due).toBeGreaterThan(Date.now());
+		expect(due).toBeLessThanOrEqual(Date.now() + 61_000);
+		restore();
+		const seen: string[] = [];
+		faux.setResponses([
+			(context) => {
+				seen.push(lastUser(context));
+				return fauxAssistantMessage("Got it.");
+			},
+		]);
+		await inside(stub, (inner) => {
+			inner.agentCaps.deps.now = () => due;
+		});
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		await settle(stub);
+		expect(seen).toEqual([expect.stringContaining("[report 1]")]);
+		expect(await reservations(stub, id)).toEqual([]);
+		expect((await record(stub, id)).today.runs).toBe(1);
+	});
+
+	it("doesn't try a failed submit again before its retryAt: the sweeps before it leave it, and the alarm's deadline, alone", async () => {
+		const stub = agent("caps-fix-retry-at");
+		const { id } = await make(stub);
+		const instance = await inside(stub, (inner) => inner);
+		const retryAt = Date.now() + 60_000;
+		await inside(stub, (_instance, state) => state.storage.kv.put(`agent-run:${id}:background-report:test-1`, { at: Date.now(), content: "[report 1]", retryAt }));
+		let submits = 0;
+		const restore = wrapHarness(instance, (conversation) =>
+			conversation === undefined
+				? undefined
+				: new Proxy(conversation, {
+						get(target, key) {
+							if (key === "submit")
+								return async () => {
+									submits++;
+									throw new Error("storage hiccup");
+								};
+							const value = Reflect.get(target, key, target);
+							return typeof value === "function" ? value.bind(target) : value;
+						},
+					}),
+		);
+		for (let i = 0; i < 3; i++) await inside(stub, (inner) => inner.agentCaps.sweep());
+		expect(submits).toBe(0);
+		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(retryAt);
+		// Due: tried once, and put off a minute from then.
+		await inside(stub, (inner) => {
+			inner.agentCaps.deps.now = () => retryAt;
+		});
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		expect(submits).toBe(1);
+		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(retryAt + 60_000);
+		restore();
+	});
+
+	it("settles runs admitted in one millisecond in the order they were admitted (seq), not their keys'", async () => {
+		const stub = agent("caps-fix-settle-seq");
+		const { id } = await make(stub);
+		const instance = await inside(stub, (inner) => inner);
+		// One millisecond for all four: their `at`s tie.
+		const at = Date.now();
+		instance.agentCaps.deps.now = () => at;
+		instance.agentCaps.onEvents = async () => {};
+		instance.agentCaps.sweep = async () => {};
+		const failed = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "the provider fell over" });
+		// Their keys sort 1, 2, 3, 4: answered, failed, failed, failed.
+		for (const [n, answer] of [
+			[2, failed()],
+			[3, failed()],
+			[1, fauxAssistantMessage("Done.")],
+			[4, failed()],
+		] as const) {
+			faux.setResponses([answer]);
+			expect(await deliver(stub, id, n)).toBe("submitted");
+			await settle(stub);
+		}
+		expect((await reservations(stub, id)).map(([, reservation]) => reservation.at)).toEqual([at, at, at, at]);
+		delete instance.agentCaps.sweep;
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		expect(await reservations(stub, id)).toEqual([]);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBe(1);
+		expect(await record(stub, id)).toMatchObject({ status: "active" });
+	});
+
+	it("counts work on the day its run starts: one admitted before midnight and submitted after it doesn't run past today's runs_per_day", async () => {
+		const stub = agent("caps-fix-run-day");
+		const { id, conversationId } = await make(stub, { runsPerDay: 1 });
+		// 00:01 on 21 October in Dhaka; the work was admitted, and counted, at 23:59 on the 20th, and its submit failed.
+		const now = Date.parse("2026-10-20T18:01:00Z");
+		await inside(stub, (inner, state) => {
+			inner.agentCaps.deps.now = () => now;
+			state.storage.kv.put(`agent-runs:${id}:2026-10-20`, 1);
+			state.storage.kv.put(`agent-admitted:${id}:background-report:test-1`, "2026-10-20");
+			state.storage.kv.put(`agent-run:${id}:background-report:test-1`, { at: Date.parse("2026-10-20T17:59:00Z"), content: "[report 1]" });
+		});
+		const seen: string[] = [];
+		faux.setResponses(
+			Array.from({ length: 2 }, () => (context: any) => {
+				seen.push(lastUser(context));
+				return fauxAssistantMessage("Got it.");
+			}),
+		);
+		// Today's one run, then the mend: its run would be a second today.
+		expect(await deliver(stub, id, 2)).toBe("submitted");
+		await settle(stub);
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		await settle(stub);
+		await until(async () => (await notices(stub, conversationId)).length > 0);
+		expect(seen).toEqual([expect.stringContaining("[report 2]")]);
+		expect(await notices(stub, conversationId)).toEqual(["Reddit scout reached its 1 runs for today, so work it took on before midnight came in without starting a run."]);
+		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "cap", today: { runs: 1 } });
+		await until(async () => (await reservations(stub, id)).length === 0);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBeUndefined();
+	});
+
+	it("charges a run that starts after midnight to its new day, when there's room: today's runs count it", async () => {
+		const stub = agent("caps-fix-run-day-room");
+		const { id } = await make(stub, { runsPerDay: 2 });
+		const now = Date.parse("2026-10-20T18:01:00Z");
+		await inside(stub, (inner, state) => {
+			inner.agentCaps.deps.now = () => now;
+			state.storage.kv.put(`agent-run:${id}:background-report:test-1`, { at: Date.parse("2026-10-20T17:59:00Z"), content: "[report 1]" });
+		});
+		faux.setResponses([fauxAssistantMessage("Got it.")]);
+		await inside(stub, (inner) => inner.agentCaps.sweep());
+		await settle(stub);
+		expect((await record(stub, id)).today).toMatchObject({ runs: 1 });
+		expect(await deliver(stub, id, 2)).toBe("submitted");
+		await settle(stub);
+		expect(await deliver(stub, id, 3)).toBe("refused");
 	});
 
 	it("skips held work whose wait is over even when the Mac is back by the time anything looks (a late alarm)", async () => {

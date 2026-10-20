@@ -23,7 +23,9 @@ import type { AgentRecord, Agents } from "./agents.ts";
  * During an unattended run, a `message_end` that takes the day's spend over `daily_usd` (or a request made over it,
  * in a run a restart resumed) aborts it (that run alone: the
  * user's messages queued meanwhile get theirs), with one line in the chat, and the `agent-caps` extension's
- * `beforeTool` blocks its tools from then on, and those of the helpers it started, whose spend watch stops them too. Reaching either limit pauses the
+ * `beforeTool` blocks its tools from then on, and those of the helpers it started, whose spend watch (and, before each
+ * request, `beforeRequest`) stops them too. A run is counted on the day it starts: work admitted before midnight that
+ * starts after it takes one of the new day's runs, or is refused with a line if they are full. Reaching either limit pauses the
  * agent (`paused_reason='cap'`) for the rest of the day; the first look after local midnight resumes it. Three
  * unattended runs failing in a row pause it for `'failures'`, which only the user clears (by resuming it).
  *
@@ -57,13 +59,26 @@ export type Today = { readonly usd: number; readonly runs: number; readonly over
 
 /**
  * An unattended run admitted: its input (so a crash before the submit is mended by submitting it), and its submission.
- * `retryAt`: that mend failed, and the alarm tries it again then.
+ * `retryAt`: that submit failed (the first, or a mend), and the alarm tries it again then. `seq`: the agent's admission
+ * order, strictly increasing (`at` alone ties for work admitted in one millisecond). `day`: the day its run is counted
+ * on, moved to the day it starts (`startsToday`). `what`: for the line if it can't. Each is missing on a reservation
+ * made before it was.
  */
-type Reservation = { readonly submissionId?: string; readonly at: number; readonly content: string; readonly retryAt?: number };
+type Reservation = {
+	readonly submissionId?: string;
+	readonly at: number;
+	readonly content: string;
+	readonly retryAt?: number;
+	readonly seq?: number;
+	readonly day?: string;
+	readonly what?: string;
+};
 type Held = Unattended & { readonly agentId: string; readonly heldAt: number };
 
 const runsKey = (agentId: string, day: string) => `agent-runs:${agentId}:${day}`;
 const reservePrefix = (agentId: string) => `agent-run:${agentId}:`;
+/** The last admission's `seq`. */
+const seqKey = (agentId: string) => `agent-run-seq:${agentId}`;
 /** Work admitted (counted) on a day, by its requestId: a replay of it is the same run, counted once, settled or not. */
 const admittedPrefix = (agentId: string) => `agent-admitted:${agentId}:`;
 const HELD_PREFIX = "agent-held:";
@@ -226,10 +241,19 @@ export class AgentCaps {
 			for (const [key, admitted] of kv.list<string>({ prefix: admittedPrefix(agent.id) })) if (admitted < yesterday) kv.delete(key);
 			kv.put(runsKey(agent.id, day), (kv.get<number>(runsKey(agent.id, day)) ?? 0) + 1);
 			kv.put(`${admittedPrefix(agent.id)}${work.requestId}`, day);
-			kv.put(reserveKey, { at: this.now(), content: work.content } satisfies Reservation);
+			const seq = (kv.get<number>(seqKey(agent.id)) ?? 0) + 1;
+			kv.put(seqKey(agent.id), seq);
+			kv.put(reserveKey, { at: this.now(), seq, day, what: work.what, content: work.content } satisfies Reservation);
 		}
-		// A follow-up: it waits for the user's turn in progress rather than steering it.
-		const submission = await conversation.submit({ type: "input", content: work.content, requestId: work.requestId, whenBusy: "followUp" }, context);
+		let submission: Awaited<ReturnType<typeof conversation.submit>>;
+		try {
+			// A follow-up: it waits for the user's turn in progress rather than steering it.
+			submission = await conversation.submit({ type: "input", content: work.content, requestId: work.requestId, whenBusy: "followUp" }, context);
+		} catch (error) {
+			// Admitted: the alarm tries it again, as a failed mend, or nothing might look until the next work comes in.
+			await this.retryLater(agent.id, reserveKey);
+			throw error;
+		}
 		const reserved = kv.get<Reservation>(reserveKey);
 		if (reserved !== undefined && reserved.submissionId === undefined) kv.put(reserveKey, { ...reserved, submissionId: String(submission.id) } satisfies Reservation);
 		// Held work goes only once it is submitted: a failed submit leaves it for the next look.
@@ -252,10 +276,13 @@ export class AgentCaps {
 
 	/**
 	 * The unattended runs in flight for an agent, by the submission each answers, in the order they were admitted (which
-	 * is the order they run, as follow-ups): settled in it, the failures in a row are counted as they happened.
+	 * is the order they run, as follow-ups): settled in it, the failures in a row are counted as they happened. By `seq`;
+	 * one made before `seq` was goes first (it was admitted before any that has one), and those by `at`, then key.
 	 */
 	private reservations(agentId: string): [key: string, reservation: Reservation][] {
-		return Array.from(this.deps.kv.list<Reservation>({ prefix: reservePrefix(agentId) })).sort(([, a], [, b]) => a.at - b.at);
+		return Array.from(this.deps.kv.list<Reservation>({ prefix: reservePrefix(agentId) })).sort(
+			([aKey, a], [bKey, b]) => (a.seq ?? 0) - (b.seq ?? 0) || a.at - b.at || (aKey < bKey ? -1 : aKey > bKey ? 1 : 0),
+		);
 	}
 
 	/** Whether the run the conversation is in answers only unattended work (none of the user's inputs). */
@@ -316,22 +343,30 @@ export class AgentCaps {
 	}
 
 	/**
-	 * A reservation with its submission: recorded already, or mended (`submitted`). A mend that fails (a storage hiccup)
-	 * is tried again by the alarm (`retryAt`), so the work and its reserve aren't left until something else wakes us.
+	 * A reservation with its submission: recorded already, or mended (`submitted`). A submit that fails (a storage
+	 * hiccup) is tried again by the alarm (`retryAt`), so the work and its reserve aren't left until something else wakes
+	 * us, and not before then: each look trying it early would push the alarm on, round after round.
 	 */
 	private async mended(agentId: string, key: string, reservation: Reservation): Promise<Reservation | undefined> {
 		if (reservation.submissionId !== undefined) return reservation;
+		if (reservation.retryAt !== undefined && reservation.retryAt > this.now()) return undefined;
 		try {
 			return await this.submitted(agentId, key, reservation);
 		} catch (error) {
 			console.warn(`agent ${agentId}: run not submitted: ${String(error)}`);
+			await this.retryLater(agentId, key);
 			const now = this.deps.kv.get<Reservation>(key);
-			if (now === undefined || now.submissionId !== undefined) return now;
-			const retryAt = this.now() + MEND_RETRY_MS;
-			this.deps.kv.put(key, { ...now, retryAt } satisfies Reservation);
-			await this.deps.alarmBy(retryAt);
-			return undefined;
+			return now?.submissionId === undefined ? undefined : now;
 		}
+	}
+
+	/** A reservation's submit failed: the alarm tries it again in a minute (`nextDue`), unless it was submitted meanwhile. */
+	private async retryLater(agentId: string, key: string): Promise<void> {
+		const now = this.deps.kv.get<Reservation>(key);
+		if (now === undefined || now.submissionId !== undefined) return;
+		const retryAt = this.now() + MEND_RETRY_MS;
+		this.deps.kv.put(key, { ...now, retryAt } satisfies Reservation);
+		await this.deps.alarmBy(retryAt);
 	}
 
 	/**
@@ -431,6 +466,7 @@ export class AgentCaps {
 	forget(agentId: string): void {
 		const kv = this.deps.kv;
 		for (const prefix of [`agent-runs:${agentId}:`, reservePrefix(agentId), admittedPrefix(agentId)]) for (const [key] of kv.list({ prefix })) kv.delete(key);
+		kv.delete(seqKey(agentId));
 		for (const [key, held] of kv.list<Held>({ prefix: HELD_PREFIX })) if (held.agentId === agentId) kv.delete(key);
 		kv.delete(failuresKey(agentId));
 		kv.delete(capDayKey(agentId));
@@ -481,6 +517,86 @@ export class AgentCaps {
 	}
 
 	/**
+	 * Before each request of an agent's or a helper's: why its task is stopped before the request is made, or undefined.
+	 * A helper an agent's unattended run started, once that agent is over its daily limit (its spend watch acts only
+	 * after an answer, and its tool block only on a tool: a helper a restart resumed, or one whose sibling just took the
+	 * agent over, would make one more paid request). An agent's unattended run, when its work was counted on a day gone
+	 * by and today's runs are full (`startsToday`).
+	 */
+	private async stopsBefore(api: HookApi, ctx: Context): Promise<string | undefined> {
+		const agentId = this.deps.agentOf(api.conversationId);
+		if (agentId === undefined) {
+			const helping = this.overHelper(api.conversationId);
+			if (helping === undefined) return undefined;
+			await this.capReached(helping);
+			const why = `${helping.name} reached its ${usd(helping.dailyUsd)} daily limit`;
+			return (await this.stopTask(api)) ? why : undefined;
+		}
+		const record = this.deps.agents.live(agentId);
+		if (record === undefined || !(await this.unattendedRun(api.conversationId, ctx))) return undefined;
+		const refused = await this.startsToday(record, api.conversationId, ctx);
+		if (refused.length === 0) return undefined;
+		await this.capReached(record);
+		const why = `${record.name} reached its ${record.runsPerDay} runs for today`;
+		const lines = async () => {
+			for (const each of refused) await this.note(record, `${why}, so ${each.what} came in without starting a run.`, `agent-refused:${each.requestId}`, each.content);
+		};
+		return (await this.stopTask(api, lines)) ? why : undefined;
+	}
+
+	/**
+	 * An unattended run starting (its first request): its work is counted on today, the day it runs, not only the day it
+	 * was admitted (a follow-up that waited past midnight behind the user's turn, or a reservation submitted again after
+	 * midnight by a mend). Moved to today, each takes one of today's runs. With too few left for all the run answers
+	 * (one run can answer several), none is moved and the whole run is refused, as `deliver` refuses work, rather than
+	 * kept for tomorrow: a line for each has it for the agent's next turn. What it refuses.
+	 */
+	private async startsToday(record: AgentRecord, conversationId: ConversationId, ctx: Context): Promise<{ readonly what: string; readonly content: string; readonly requestId: string }[]> {
+		const kv = this.deps.kv;
+		const inputs = new Set(((await this.deps.harness().snapshot(LiveDoc, conversationId, ctx))?.run?.inputs ?? []).map(String));
+		const today = this.day();
+		const stale = this.reservations(record.id).flatMap(([key, reservation]) => {
+			if (reservation.submissionId === undefined || !inputs.has(reservation.submissionId)) return [];
+			const requestId = key.slice(reservePrefix(record.id).length);
+			const admittedKey = `${admittedPrefix(record.id)}${requestId}`;
+			return (reservation.day ?? kv.get<string>(admittedKey) ?? this.day(reservation.at)) === today ? [] : [{ key, reservation, requestId, admittedKey }];
+		});
+		const runs = kv.get<number>(runsKey(record.id, today)) ?? 0;
+		if (record.runsPerDay !== null && stale.length > 0 && runs + stale.length > record.runsPerDay) {
+			return stale.map(({ reservation, requestId }) => ({ what: reservation.what ?? "work it took on before midnight", content: reservation.content, requestId }));
+		}
+		if (stale.length > 0) kv.put(runsKey(record.id, today), runs + stale.length);
+		for (const { key, reservation, admittedKey } of stale) {
+			kv.put(admittedKey, today);
+			kv.put(key, { ...reservation, day: today } satisfies Reservation);
+		}
+		return [];
+	}
+
+	/**
+	 * This request's task stopped before the request goes out: its abort isn't waited for (it joins this invocation, which
+	 * the hook is part of), only its signal, after which the hook's throw ends the invocation without the request.
+	 * `then`, once the task has ended (a line written while it ran would wait for a boundary it never reaches). Whether
+	 * it was signalled; if not, the request goes, and the abort cancels it.
+	 */
+	private async stopTask(api: HookApi, then?: () => Promise<void>): Promise<boolean> {
+		const harness = this.deps.harness();
+		const abort = harness.abortTask(api.taskId, context);
+		void abort
+			.then(async (result) => {
+				if (result === "marked") await harness.waitForTask(api.taskId, context);
+				await then?.();
+			})
+			.catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+		// The task's runtime, which the hook gets as its api.
+		const signal = (api as HookApi & { readonly signal?: AbortSignal }).signal;
+		if (signal === undefined) return false;
+		const signalled = new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+		await Promise.race([signalled, abort.then(() => undefined, () => undefined)]);
+		return signal.aborted;
+	}
+
+	/**
 	 * Before each request of an agent's: an unattended run over the limit is stopped (one a restart resumed after the
 	 * answer that took it over, before its watch saw it: `checkSpend`), and whether it waits for the Mac, by its provider
 	 * session (`relayWaits`).
@@ -523,7 +639,8 @@ export class AgentCaps {
 
 	/**
 	 * Every agent's, and every helper's (a no-op but for one an agent's unattended run started): the tool block over the
-	 * limit, and the relay's wait. Neither can fail a call: a throw would block it.
+	 * limit, the stop before a request (`stopsBefore`), and the relay's wait. None can fail a call by accident: a throw
+	 * would block it, so the only one is the request's stop, once its task is aborted.
 	 */
 	extension() {
 		return defineExtension({
@@ -542,6 +659,12 @@ export class AgentCaps {
 				}),
 				hook(GenerationTask, {
 					beforeRequest: async (_request, api, ctx) => {
+						const stopped = await this.stopsBefore(api, ctx).catch((error: unknown) => {
+							console.warn(`agent caps: ${String(error)}`);
+							return undefined;
+						});
+						// Only once its task is signalled: the throw then ends the invocation (before that, it would be reported, and the request made).
+						if (stopped !== undefined) throw new Error(`Stopped before the request: ${stopped}.`);
 						await this.noteSession(api, ctx).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
 						return undefined;
 					},
