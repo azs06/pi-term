@@ -191,6 +191,7 @@ describe("the New agent form", () => {
 				whenMacSleeps: "fallback",
 				dailyUsd: 1.25,
 				runsPerDay: 24,
+				briefFromMain: true,
 			},
 		});
 		const none = agentPayload(filled({ dailyUsd: "", noDailyLimit: true, runsPerDay: "lots", noRunLimit: true, whenMacSleeps: "wait", shareUserMd: false }));

@@ -1,4 +1,4 @@
-import { defineExtension, section } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, section } from "@earendil-works/pi-durable";
 import { type InstructionsFrame, INSTRUCTIONS_FILE, MAX_INSTRUCTIONS_CHARS, WORKSPACE_FOLDER } from "./runner/protocol.ts";
 
 /**
@@ -35,6 +35,13 @@ export function instructionsText(instructions: Instructions | undefined, workspa
 	].join("\n");
 }
 
-export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`) {
-	return defineExtension({ name: "standing-instructions", sections: [section("standing-instructions", () => instructionsText(kv.get<Instructions>(KEY), workspace()))] });
+/**
+ * `shares`: whether a conversation gets them. A dedicated agent whose "Share my USER.md" switch is off, and the helpers
+ * and readers working for it, don't (docs/threads.md §18.10): their prompt has no such section at all.
+ */
+export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`, shares: (conversationId: ConversationId) => boolean = () => true) {
+	return defineExtension({
+		name: "standing-instructions",
+		sections: [section("standing-instructions", ({ conversationId }) => (shares(conversationId) ? instructionsText(kv.get<Instructions>(KEY), workspace()) : undefined))],
+	});
 }

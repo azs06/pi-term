@@ -14,6 +14,11 @@ import { splitUnbuilt } from "./view.ts";
  * It covers the main chat, its helpers and its jobs (docs/threads.md §16): the user's threads, and the helpers they
  * started, are never searched or rewritten; deleting a thread is how its content goes. It covers their storage. Files are separate: notes (including the standing instructions), shared R2
  * files, and anything a tool wrote on a machine. Text already sent to a model provider cannot be recalled.
+ *
+ * Dedicated agents are in its reach too (§18.10, §18.15 2): an agent's chat, the conversations working for it (helpers,
+ * `ask_main` readers), its search text, and its record's brief and notes. There, only what matches is erased: each
+ * forgotten string where it appears, and a recall or zoom result's line (or a zoom of one message) showing a forgotten
+ * message. An agent's own words around them stay, and no agent entry is forgotten whole.
  */
 
 /** What a forgotten message reads as, everywhere. */
@@ -168,23 +173,94 @@ export type ForgetPlan = {
 	/** Dates of the first and last message forgotten (ms). */
 	readonly first: number;
 	readonly last: number;
+	/** Agents' entries, briefs and notes that hold a copy: only the copy is erased in each. */
+	readonly agentCopies: number;
 };
 
+const hasTable = (storage: DurableObjectStorage, name: string) => storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray().length > 0;
+
+/** These conversations and every one under them (inline helpers, owned by one of their tasks, and so on down). */
+function under(storage: DurableObjectStorage, roots: readonly number[]): Set<number> {
+	const out = new Set<number>();
+	for (const id of roots) {
+		if (out.has(id)) continue;
+		const rows = storage.sql.exec<{ id: number }>(
+			`WITH RECURSIVE tree(id) AS (
+				SELECT ?
+				UNION SELECT c.id FROM conversations c JOIN tasks t ON c.owner_task_id = t.id JOIN tree ON t.conversation_id = tree.id
+				UNION SELECT c.id FROM conversations c JOIN tree ON c.owner_conversation_id = tree.id
+			) SELECT id FROM tree`,
+			id,
+		);
+		for (const row of rows) out.add(row.id);
+	}
+	return out;
+}
+
 /**
- * The conversations a forget leaves alone: the user's threads (`pt_conversations`, deleted ones too, whose rows wait for
- * the purge) and every conversation under them (inline helpers, owned by one of their tasks, and so on down).
+ * The conversations a forget leaves alone: the user's threads and temporary chats (`pt_conversations`, deleted ones too,
+ * whose rows wait for the purge), Main's and not an agent's, and every conversation under them.
  */
 export function threadConversations(storage: DurableObjectStorage): Set<number> {
-	const indexed = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pt_conversations'").toArray().length > 0;
-	if (!indexed) return new Set();
-	const rows = storage.sql.exec<{ id: number }>(
-		`WITH RECURSIVE tree(id) AS (
-			SELECT id FROM pt_conversations
-			UNION SELECT c.id FROM conversations c JOIN tasks t ON c.owner_task_id = t.id JOIN tree ON t.conversation_id = tree.id
-			UNION SELECT c.id FROM conversations c JOIN tree ON c.owner_conversation_id = tree.id
-		) SELECT id FROM tree`,
-	);
-	return new Set(rows.toArray().map((row) => row.id));
+	if (!hasTable(storage, "pt_conversations")) return new Set();
+	const roots = storage.sql.exec<{ id: number }>("SELECT id FROM pt_conversations WHERE kind != 'agent' AND agent_id IS NULL").toArray();
+	return under(storage, roots.map((row) => row.id));
+}
+
+/** Where an agent's helper's or reader's conversation is recorded as its (src/agents/caps.ts `conversationAgentKey`). */
+const CONVERSATION_AGENT_PREFIX = "conversation-agent:";
+
+/**
+ * The agents' conversations, where a forget erases only what matches (docs/threads.md §18.10): each agent's chat (and
+ * a chat an agent owns), deleted ones too, the conversations recorded as working for an agent (its background helpers,
+ * which no task owns), and every conversation under them (inline helpers, `ask_main` readers).
+ */
+export function agentConversations(storage: DurableObjectStorage): Set<number> {
+	if (!hasTable(storage, "pt_conversations")) return new Set();
+	const roots = storage.sql.exec<{ id: number }>("SELECT id FROM pt_conversations WHERE kind = 'agent' OR agent_id IS NOT NULL").toArray().map((row) => row.id);
+	for (const [key] of storage.kv.list({ prefix: CONVERSATION_AGENT_PREFIX })) {
+		const id = Number(key.slice(CONVERSATION_AGENT_PREFIX.length));
+		if (Number.isSafeInteger(id)) roots.push(id);
+	}
+	return under(storage, roots);
+}
+
+type ToolMessage = { toolName?: string; content?: { type?: string; text?: string }[] };
+
+/**
+ * A recall or zoom result in an agent's conversation with what it shows of forgotten messages (`ids`) erased, and the
+ * rest as it was. A line `<a>+<k>|…` shows messages a..a+k-1 (a recall hit, `<id>+1|`, or a zoom's summary lines,
+ * whose summary may keep a fragment of a long message that no forgotten string matches whole), and is blanked when one
+ * of them is forgotten; a one-message zoom (`<id>+0|…`, the message whole, over many lines) is blanked whole. A summary
+ * line over several messages goes whole when any one of them is forgotten, as Main's summary over it does. Undefined
+ * when it shows none of them.
+ */
+export function forgetShown(message: ToolMessage, ids: ReadonlySet<number>): ToolMessage | undefined {
+	if ((message.toolName !== "recall" && message.toolName !== "zoom") || !Array.isArray(message.content)) return undefined;
+	const covers = (start: number, span: number) => {
+		for (let i = start; i < start + Math.max(span, 1); i++) if (ids.has(i)) return true;
+		return false;
+	};
+	let changed = false;
+	const content = message.content.map((block) => {
+		if (block?.type !== "text" || typeof block.text !== "string") return block;
+		if (message.toolName === "zoom") {
+			const one = /^(\d+)\+0\|/.exec(block.text);
+			if (one !== null) {
+				if (!ids.has(Number(one[1])) || block.text === `${one[1]}+0|${FORGOTTEN}`) return block;
+				changed = true;
+				return { ...block, text: `${one[1]}+0|${FORGOTTEN}` };
+			}
+		}
+		const text = block.text.replace(/^(\d+)\+(\d+)\|.*$/gm, (line, start: string, span: string) => {
+			const blank = `${start}+${span}|${FORGOTTEN}`;
+			return Number(span) > 0 && line !== blank && covers(Number(start), Number(span)) ? blank : line;
+		});
+		if (text === block.text) return block;
+		changed = true;
+		return { ...block, text };
+	});
+	return changed ? { ...message, content } : undefined;
 }
 
 /** The conversation each row of a JSON-copy table belongs to (none: not any one conversation's, so in scope). */
@@ -212,9 +288,16 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	const selected = new Set(entries);
 	const repeating = new Set<number>();
 	const threads = threadConversations(storage);
+	// An agent's entries that repeat the text keep the rest of what they say: the text alone is erased there (applyForget).
+	const agents = agentConversations(storage);
+	const copies = new Set<number>();
 	for (const text of strings) {
 		for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", needle(text))) {
 			if (selected.has(row.id) || repeating.has(row.id) || threads.has(row.conversation_id)) continue;
+			if (agents.has(row.conversation_id)) {
+				if (quotes(JSON.parse(row.record), [text])) copies.add(row.id);
+				continue;
+			}
 			if (quotes(JSON.parse(row.record), [text])) repeating.add(row.id);
 			if (repeating.size > MAX_CASCADE) throw new Error(`that text is repeated in more than ${MAX_CASCADE} other messages; forget a narrower stretch, or those first`);
 		}
@@ -223,7 +306,7 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	// its text would miss it.
 	const gone = new Set([...selected, ...repeating]);
 	for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", `"${REACTION_KIND}"`)) {
-		if (threads.has(row.conversation_id)) continue;
+		if (threads.has(row.conversation_id) || agents.has(row.conversation_id)) continue;
 		const record = JSON.parse(row.record) as { kind?: string; data?: { entry?: unknown } };
 		if (record.kind === REACTION_KIND && gone.has(record.data?.entry as number) && !gone.has(row.id)) repeating.add(row.id);
 	}
@@ -232,7 +315,7 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	// too: its words were looking for what is forgotten. (Entries one at a time: a query takes at most 100 bound values.)
 	const forgottenIds = new Set([...selected, ...repeating].flatMap((id) => store.messagesOfEntries([id])));
 	for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", '"toolName":"recall"')) {
-		if (selected.has(row.id) || repeating.has(row.id) || threads.has(row.conversation_id)) continue;
+		if (selected.has(row.id) || repeating.has(row.id) || threads.has(row.conversation_id) || agents.has(row.conversation_id)) continue;
 		const message = (JSON.parse(row.record) as { model?: { toolName?: string; toolCallId?: string; content?: { type?: string; text?: string }[] }[] }).model?.[0];
 		if (message?.toolName !== "recall") continue;
 		const text = (message.content ?? []).map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("\n");
@@ -247,6 +330,9 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 	const all = [...selected, ...repeating];
 	const messages = all.flatMap((id) => store.messagesOfEntries([id])).sort((a, b) => a - b);
 	const dates = messages.map((i) => store.message(i)?.date ?? 0);
+	// What an agent's readers (or the agent) were shown of the forgotten messages, by recall or zoom.
+	const shown = new Set(messages);
+	for (const row of agentShowing(storage, agents)) if (forgetShown(toolMessage(row.record), shown) !== undefined) copies.add(row.id);
 	return {
 		entries,
 		repeating: [...repeating].sort((a, b) => a - b),
@@ -254,7 +340,77 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 		messages,
 		first: dates.length > 0 ? Math.min(...dates) : 0,
 		last: dates.length > 0 ? Math.max(...dates) : 0,
+		agentCopies: copies.size + agentRecords(storage, [...strings]).length,
 	};
+}
+
+const toolMessage = (record: string) => ((JSON.parse(record) as { model?: ToolMessage[] }).model?.[0] ?? {}) as ToolMessage;
+
+/** The recall and zoom results in agents' conversations. */
+function agentShowing(storage: DurableObjectStorage, agents: ReadonlySet<number>): { id: number; record: string }[] {
+	if (agents.size === 0) return [];
+	return storage.sql
+		.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0 OR instr(record, ?) > 0", '"toolName":"recall"', '"toolName":"zoom"')
+		.toArray()
+		.filter((row) => agents.has(row.conversation_id));
+}
+
+/** Agents (deleted ones too, until the purge) whose brief or notes hold one of the strings. */
+function agentRecords(storage: DurableObjectStorage, strings: readonly string[]): { id: string; brief: string; notes: string }[] {
+	if (strings.length === 0 || !hasTable(storage, "pt_agents")) return [];
+	const found = new Map<string, { id: string; brief: string; notes: string }>();
+	for (const text of strings) {
+		for (const row of storage.sql.exec<{ id: string; brief: string; notes: string }>("SELECT id, brief, notes FROM pt_agents WHERE instr(brief, ?) > 0 OR instr(notes, ?) > 0", text, text)) found.set(row.id, row);
+	}
+	return [...found.values()];
+}
+
+/** Plain text with each of `strings` replaced by FORGOTTEN. */
+const scrubText = (text: string, strings: readonly string[]) => strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
+
+/**
+ * The agents' copies (docs/threads.md §18.10): in their conversations' entries, each string erased where it appears and
+ * the recall lines and zooms that showed a forgotten message; in their search text and their records' brief and notes,
+ * each string. Nothing else of theirs changes. Returns how many rows changed.
+ */
+function forgetInAgents(storage: DurableObjectStorage, agents: ReadonlySet<number>, plan: ForgetPlan): number {
+	let rows = 0;
+	if (agents.size > 0) {
+		const changed = new Map<number, string>();
+		for (const text of plan.strings) {
+			for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", needle(text))) {
+				if (!agents.has(row.conversation_id)) continue;
+				const current = changed.get(row.id) ?? row.record;
+				const scrubbed = JSON.stringify(scrub(JSON.parse(current), plan.strings));
+				if (scrubbed !== current) changed.set(row.id, scrubbed);
+			}
+		}
+		const shown = new Set(plan.messages);
+		for (const row of agentShowing(storage, agents)) {
+			const current = changed.get(row.id) ?? row.record;
+			const record = JSON.parse(current) as { model?: ToolMessage[] };
+			const message = record.model?.[0] === undefined ? undefined : forgetShown(record.model[0], shown);
+			if (message !== undefined) changed.set(row.id, JSON.stringify({ ...record, model: [message, ...record.model!.slice(1)] }));
+		}
+		for (const [id, record] of changed) storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", record, id);
+		rows += changed.size;
+		// Search's copy of their words (src/conversations/conversations.ts `indexText`), plain text.
+		if (hasTable(storage, "pt_thread_text")) {
+			const found = new Map<string, { conversation_id: number; entry_id: number; text: string }>();
+			for (const text of plan.strings) {
+				for (const row of storage.sql.exec<{ conversation_id: number; entry_id: number; text: string }>("SELECT conversation_id, entry_id, text FROM pt_thread_text WHERE instr(text, ?) > 0", text)) {
+					if (agents.has(row.conversation_id)) found.set(`${row.conversation_id}:${row.entry_id}`, row);
+				}
+			}
+			for (const row of found.values()) storage.sql.exec("UPDATE pt_thread_text SET text = ? WHERE conversation_id = ? AND entry_id = ?", scrubText(row.text, plan.strings), row.conversation_id, row.entry_id);
+			rows += found.size;
+		}
+	}
+	for (const agent of agentRecords(storage, plan.strings)) {
+		storage.sql.exec("UPDATE pt_agents SET brief = ?, notes = ? WHERE id = ?", scrubText(agent.brief, plan.strings), scrubText(agent.notes, plan.strings), agent.id);
+		rows++;
+	}
+	return rows;
 }
 
 /**
@@ -267,6 +423,7 @@ export function applyForget(storage: DurableObjectStorage, store: MemoryStore, p
 	let rows = 0;
 	storage.transactionSync(() => {
 		const threads = threadConversations(storage);
+		const agents = agentConversations(storage);
 		for (const id of [...plan.entries, ...plan.repeating]) {
 			const record = entryRecord(storage, id);
 			if (record === undefined) continue;
@@ -286,6 +443,7 @@ export function applyForget(storage: DurableObjectStorage, store: MemoryStore, p
 			for (const [rowid, value] of changed) storage.sql.exec(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`, value, rowid);
 			rows += changed.size;
 		}
+		rows += forgetInAgents(storage, agents, plan);
 		store.blankMessages(plan.messages, FORGOTTEN);
 		for (const i of plan.messages) store.unbuildUp(0, i);
 		for (const text of plan.strings) for (const { l, i } of store.nodesQuoting(text)) store.unbuildUp(l, i);

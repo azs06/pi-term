@@ -2294,6 +2294,61 @@ button.project-add:hover {
 	padding: 10px 12px;
 }
 
+/* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
+.ask-card {
+	display: inline-block;
+	max-width: 100%;
+	box-sizing: border-box;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 8px 12px;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.ask-card > summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+	list-style: none;
+	min-width: 0;
+}
+.ask-card > summary::-webkit-details-marker {
+	display: none;
+}
+.ask-card[open] > summary .icon {
+	transform: rotate(90deg);
+}
+.ask-question {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ask-card[open] .ask-question {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.ask-state {
+	flex: none;
+	color: var(--live);
+}
+.item.ask[data-error="true"] .ask-state {
+	color: var(--danger);
+}
+.ask-card .body {
+	margin-top: 8px;
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+.ask-card .body > :first-child {
+	margin-top: 0;
+}
+.ask-card .body > :last-child {
+	margin-bottom: 0;
+}
+
 /* A divider and a burst of tool calls: muted words centered on a rule (Amp's "Worked for…"). */
 .item.divider {
 	display: flex;
@@ -5102,6 +5157,65 @@ body:not([data-tab="agent"]) .agent-more {
 	margin: 0;
 	color: var(--muted);
 }
+/* The brief and notes (Settings.dc.html): a heading with its action on the right, then the text. */
+.agent-memory {
+	padding-top: 14px;
+	border-top: 1px solid var(--rule);
+}
+.agent-memory-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+.agent-memory .agent-actions {
+	padding-top: 4px;
+}
+.link-button {
+	font: var(--type-text);
+	color: var(--text);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	background: transparent;
+	border: 0;
+	padding: 4px 0;
+	min-height: 32px;
+	cursor: pointer;
+}
+.link-button:disabled {
+	color: var(--muted);
+	text-decoration: none;
+	cursor: default;
+}
+/* A long brief, folded to six lines until "Show all". */
+.agent-brief-text {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.agent-brief-text.folded {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 6;
+	line-clamp: 6;
+	overflow: hidden;
+}
+.agent-brief-more {
+	justify-self: start;
+}
+.agent-notes-theirs {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	border-left: 2px solid var(--rule);
+	padding-left: 10px;
+}
+/* Preferences in the summary: what it is, and the switch that changes it at once. */
+.agent-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	cursor: pointer;
+}
 .agent-actions {
 	display: flex;
 	align-items: center;
@@ -5180,7 +5294,8 @@ body:not([data-tab="agent"]) .agent-more {
 		min-width: 44px;
 	}
 	.agent-check,
-	.agent-limits > summary {
+	.agent-limits > summary,
+	.link-button {
 		min-height: 44px;
 	}
 }
