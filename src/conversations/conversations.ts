@@ -244,6 +244,8 @@ export class Conversations {
 		if (!columns.includes("handled_to")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN handled_to INTEGER NOT NULL DEFAULT 0");
 		if (!columns.includes("unwatched_at")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN unwatched_at INTEGER");
 		if (!columns.includes("keeping")) deps.storage.sql.exec("ALTER TABLE pt_conversations ADD COLUMN keeping INTEGER NOT NULL DEFAULT 0");
+		// A thread an earlier build of this branch made one before the rest of its keep: a thread like any other.
+		deps.storage.sql.exec("UPDATE pt_conversations SET keeping = 0 WHERE keeping = 1 AND kind <> 'temp'");
 	}
 
 	/** Set by the AgentDO: the list changed (a chat was made, renamed, deleted, answered, or started or stopped working). */
@@ -314,16 +316,11 @@ export class Conversations {
 	 * "Keep it as a chat", begun: the row is marked `keeping` while the caller does the rest (indexes its words, tells its
 	 * agent), and stays a temporary chat until `kept` makes it a thread, so a keep that fails partway leaves it temporary
 	 * as its error says, with a day more like any shown again. A keep cut short (a deploy, a failure) is finished by a retry
-	 * or the next start. False for one that is neither a temporary chat still going nor a keep left unfinished.
+	 * or the next start. False for one that isn't a temporary chat still going (a keep left unfinished is one).
 	 */
 	keep(id: number): boolean {
 		const marked = this.sql("UPDATE pt_conversations SET keeping = 1, expires_at = ?, unwatched_at = NULL WHERE id = ? AND kind = 'temp' AND deleted_at IS NULL", this.now() + TEMP_TTL_MS, id).rowsWritten > 0;
-		return marked || this.keeping(id);
-	}
-
-	/** Whether this chat's keep was begun and not finished (a temporary chat still, or a thread flipped before the rest by an older build). */
-	keeping(id: number): boolean {
-		return this.live(id)?.keeping === true;
+		return marked;
 	}
 
 	/** The chats whose keep was cut short, for the next start to finish. */

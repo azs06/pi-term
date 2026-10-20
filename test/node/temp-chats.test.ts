@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { draftOnOpened, dropStaleEnds, emptyState, focusHash, isFreshChat, keepAnswer, keepReady, leavesTemp, markUnread, parseRoute, PENDING_END_MAX_AGE_MS, previewText, queueEnd, readPendingEnds, reduce, settleEnd, storedEnds, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
+import { draftOnOpened, emptyState, focusHash, forgetEnd, isFreshChat, keepAnswer, keepFailedText, keepReady, LEGACY_PENDING_ENDS_KEY, leavesTemp, markUnread, parseRoute, pendingEndKey,previewText, queueEnd, reduce, settleEnd, storeEnd, storedEnds, tempHasMessages, tempLeave, unreadOf, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 const user = (id: number) => ({ id, kind: "pi.user", model: [{ role: "user", content: "hi" }] });
@@ -184,41 +184,97 @@ describe("ending a temporary chat", () => {
 
 describe("ends kept on this device", () => {
 	const now = 1_000_000_000;
+	/** localStorage as a tab sees it: one store, shared by every tab on the device. */
+	const fakeStorage = (entries: Record<string, string> = {}) => {
+		const items = new Map(Object.entries(entries));
+		return {
+			items,
+			get length() {
+				return items.size;
+			},
+			key: (i: number) => [...items.keys()][i] ?? null,
+			getItem: (key: string) => items.get(key) ?? null,
+			setItem: (key: string, value: string) => void items.set(key, String(value)),
+			removeItem: (key: string) => void items.delete(key),
+		};
+	};
+	const ids = (ends: { conversationId: number; requestId: string }[]) => ends.map((end) => [end.conversationId, end.requestId]);
 
-	it("survive a reload: ids and requestIds only, read back as the messages to send", () => {
-		const json = storedEnds(null, now, { add: queueEnd(new Map(), 42, "e1", now - 5) });
-		expect(JSON.parse(json)).toEqual([{ conversationId: 42, requestId: "e1", at: now - 5 }]);
-		expect(readPendingEnds(json, now)).toEqual([{ type: "end", conversationId: 42, requestId: "e1", at: now - 5 }]);
+	it("survive a reload: ids and requestIds only, a key each, read back as the messages to send", () => {
+		const storage = fakeStorage({ other: "x" });
+		storeEnd(storage, queueEnd(new Map(), 42, "e1", now - 5));
+		expect(storage.items.get(pendingEndKey(42))).toBe(JSON.stringify({ requestId: "e1", at: now - 5 }));
+		expect(pendingEndKey(42)).toBe("pi-term.pending-end.42");
+		expect(storedEnds(storage)).toEqual([{ type: "end", conversationId: 42, requestId: "e1", at: now - 5 }]);
+		forgetEnd(storage, 42);
+		expect(storedEnds(storage)).toEqual([]);
+		expect([...storage.items.keys()]).toEqual(["other"]);
 	});
 
-	it("add to what other tabs kept, keep a chat's first request, and go once settled", () => {
-		let json = storedEnds(null, now, { add: { conversationId: 42, requestId: "e1", at: now } });
-		json = storedEnds(json, now, { add: { conversationId: 43, requestId: "e2", at: now } });
-		json = storedEnds(json, now, { add: { conversationId: 42, requestId: "e3", at: now } });
-		expect(readPendingEnds(json, now).map((end: { conversationId: number; requestId: string }) => [end.conversationId, end.requestId])).toEqual([[42, "e1"], [43, "e2"]]);
-		json = storedEnds(json, now, { remove: 42 });
-		expect(readPendingEnds(json, now).map((end: { conversationId: number }) => end.conversationId)).toEqual([43]);
-		expect(storedEnds(json, now, { remove: 43 })).toBeNull();
+	it("aren't written over by another tab adding one at the same time", () => {
+		const storage = fakeStorage();
+		// Two tabs, both offline, read what is kept, then each ends a different chat.
+		const [a, b] = [new Map(), new Map()];
+		for (const end of storedEnds(storage)) a.set(end.conversationId, end);
+		for (const end of storedEnds(storage)) b.set(end.conversationId, end);
+		storeEnd(storage, queueEnd(a, 42, "e1", now));
+		storeEnd(storage, queueEnd(b, 43, "e2", now + 1));
+		expect(ids(storedEnds(storage))).toEqual([[42, "e1"], [43, "e2"]]);
 	});
 
-	it("drop ends past a day and a bit, which the server has ended itself", () => {
-		const json = JSON.stringify([
-			{ conversationId: 42, requestId: "old", at: now - PENDING_END_MAX_AGE_MS },
-			{ conversationId: 43, requestId: "new", at: now - PENDING_END_MAX_AGE_MS + 1 },
-		]);
-		expect(readPendingEnds(json, now).map((end: { requestId: string }) => end.requestId)).toEqual(["new"]);
-		expect(storedEnds(json, now, {})).toBe(JSON.stringify([{ conversationId: 43, requestId: "new", at: now - PENDING_END_MAX_AGE_MS + 1 }]));
-		const ends = new Map();
-		queueEnd(ends, 42, "old", now - PENDING_END_MAX_AGE_MS);
-		queueEnd(ends, 43, "new", now - 1);
-		dropStaleEnds(ends, now);
-		expect([...ends.keys()]).toEqual([43]);
+	it("stay however old, until settled: another device can keep the chat going", () => {
+		const storage = fakeStorage();
+		storeEnd(storage, { conversationId: 42, requestId: "old", at: now - 30 * 24 * 60 * 60 * 1000 });
+		storeEnd(storage, { conversationId: 43, requestId: "new", at: now });
+		expect(ids(storedEnds(storage))).toEqual([[42, "old"], [43, "new"]]);
 	});
 
-	it("ignore anything malformed", () => {
-		for (const json of [null, "", "not json", "{}", "42", JSON.stringify([null, { conversationId: "42", requestId: "e", at: now }, { conversationId: 42, at: now }, { conversationId: 42, requestId: "e" }])]) {
-			expect(readPendingEnds(json, now), String(json)).toEqual([]);
-		}
+	it("keep every one, however many, until the server answers", () => {
+		const storage = fakeStorage();
+		for (let i = 0; i < 80; i++) storeEnd(storage, { conversationId: 100 + i, requestId: `e${i}`, at: now - i });
+		expect(storedEnds(storage)).toHaveLength(80);
+		expect(storage.items.has(pendingEndKey(179))).toBe(true);
+	});
+
+	it("take in the earlier single list once, a chat's end already kept staying, and remove it", () => {
+		const storage = fakeStorage({
+			[LEGACY_PENDING_ENDS_KEY]: JSON.stringify([
+				{ conversationId: 42, requestId: "e1", at: now },
+				{ conversationId: 43, requestId: "e2", at: now + 1 },
+				{ conversationId: "44", requestId: "e3", at: now },
+			]),
+			[pendingEndKey(43)]: JSON.stringify({ requestId: "kept", at: now + 2 }),
+		});
+		expect(ids(storedEnds(storage))).toEqual([[42, "e1"], [43, "kept"]]);
+		expect(storage.items.has(LEGACY_PENDING_ENDS_KEY)).toBe(false);
+		expect([...storage.items.keys()].sort()).toEqual([pendingEndKey(42), pendingEndKey(43)]);
+		// Malformed, it goes all the same.
+		const bad = fakeStorage({ [LEGACY_PENDING_ENDS_KEY]: "not json" });
+		expect(storedEnds(bad)).toEqual([]);
+		expect(bad.items.size).toBe(0);
+	});
+
+	it("drop anything malformed", () => {
+		const storage = fakeStorage({
+			[pendingEndKey(42)]: "not json",
+			[pendingEndKey(43)]: JSON.stringify({ requestId: "", at: now }),
+			[pendingEndKey(44)]: JSON.stringify({ requestId: "e" }),
+			"pi-term.pending-end.x": JSON.stringify({ requestId: "e", at: now }),
+			"pi-term.pending-end.07": JSON.stringify({ requestId: "e", at: now }),
+			"pi-term.pending-end.-1": JSON.stringify({ requestId: "e", at: now }),
+			[pendingEndKey(45)]: JSON.stringify({ requestId: "e5", at: now }),
+		});
+		expect(ids(storedEnds(storage))).toEqual([[45, "e5"]]);
+		expect([...storage.items.keys()]).toEqual([pendingEndKey(45)]);
+	});
+});
+
+describe("a keep refused", () => {
+	it("says the chat is still temporary only when the server didn't say it no longer is one", () => {
+		expect(keepFailedText("couldn't index its words")).toBe("Couldn't keep this chat: couldn't index its words. It's still temporary.");
+		expect(keepFailedText(undefined)).toBe("Couldn't keep this chat: the server refused. It's still temporary.");
+		// Kept or ended meanwhile, on another device.
+		expect(keepFailedText("only a temporary chat can be kept")).toBe("Couldn't keep this chat: only a temporary chat can be kept.");
 	});
 });
 

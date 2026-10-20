@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, dropStaleEnds, emptyState, focusHash, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepReady, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, previewText, queueEnd, REACTIONS, readPendingEnds, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, storedEnds, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, MAIN_CONVERSATION, macRunner, markUnread, meter, money, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, storeEnd, storedEnds, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -560,7 +560,7 @@ function connect() {
 		if (message.type === "ack" && message.requestId) outbox.delete(message.requestId);
 		// An end answered, or refused as there is nothing left to end (already gone, or kept): no news to show.
 		const settled = settleEnd(pendingEnds, message);
-		if (settled !== undefined) return rememberEnds({ remove: settled });
+		if (settled !== undefined) return settledEnd(settled);
 		// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
 		const kept = keepAnswer(keeping, message);
 		if (kept !== undefined) return keepAnswered(kept, message);
@@ -4185,38 +4185,36 @@ let temp;
 /**
  * Ends asked for and not yet answered, by the temporary chat's id (state.js queueEnd): sent again on each new socket, so
  * one asked offline still happens, even while another tab shows the chat (which keeps its grace period from starting).
- * Kept on this device too (ids only), so a reload or a closed tab doesn't drop one, and another tab sends it.
+ * Kept on this device too (ids only, a key each: state.js storedEnds), so a reload or a closed tab doesn't drop one, and
+ * another tab sends it. One stays until the server answers it, however long another device keeps the chat going.
  */
 const pendingEnds = new Map();
-const PENDING_ENDS_KEY = "pi-term.pending-ends";
 
 /** Queue the end of this temporary chat, here and on this device: the message to send. */
 function askEnd(conversationId) {
 	const end = queueEnd(pendingEnds, conversationId, crypto.randomUUID(), Date.now());
-	rememberEnds({ add: end });
+	try {
+		storeEnd(localStorage, end);
+	} catch {
+		// Private mode, or storage full: asked again from this page only.
+	}
 	return end;
 }
 
-/** Write a change to the ends kept on this device (state.js storedEnds), which other tabs write too. */
-function rememberEnds(change) {
+/** An end answered: no longer kept on this device. */
+function settledEnd(conversationId) {
 	try {
-		const json = storedEnds(localStorage.getItem(PENDING_ENDS_KEY), Date.now(), change);
-		if (json === null) localStorage.removeItem(PENDING_ENDS_KEY);
-		else localStorage.setItem(PENDING_ENDS_KEY, json);
+		forgetEnd(localStorage, conversationId);
 	} catch {
-		// Private mode: asked again from this page only.
+		// Private mode: nothing was kept.
 	}
 }
 
-/**
- * Take in the ends kept on this device (asked in a tab since reloaded or closed, or in another), and drop those past a
- * day, which the server has ended itself. Returns those new to this page.
- */
+/** Take in the ends kept on this device (asked in a tab since reloaded or closed, or in another). Returns those new to this page. */
 function recallEnds() {
-	dropStaleEnds(pendingEnds, Date.now());
 	let kept = [];
 	try {
-		kept = readPendingEnds(localStorage.getItem(PENDING_ENDS_KEY), Date.now());
+		kept = storedEnds(localStorage);
 	} catch {
 		// Private mode: this page's own only.
 	}
@@ -4228,7 +4226,7 @@ recallEnds();
 // An end asked in another tab (offline there): this one sends it if it is connected, so a tab still showing the chat
 // doesn't keep it going.
 addEventListener("storage", (event) => {
-	if (event.key !== PENDING_ENDS_KEY) return;
+	if (!event.key?.startsWith(PENDING_END_PREFIX)) return;
 	for (const end of recallEnds()) if (connected) socket.send(JSON.stringify(end));
 });
 /** A keep sent and not yet answered (`{id, requestId, proceed}`): the chat stays temporary on this page until its ack. */
@@ -4327,7 +4325,7 @@ function keepAnswered(answer, message) {
 	keeping = undefined;
 	if (answer === "failed") {
 		stayInTemp();
-		toast("error", `Couldn't keep this chat: ${message.message ?? "the server refused"}. It's still temporary.`);
+		toast("error", keepFailedText(message.message));
 		return render();
 	}
 	// Its `opened` as a thread may have come first, and already ended it here.

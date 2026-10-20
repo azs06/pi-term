@@ -691,9 +691,8 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.summaries = () => this.summaries();
 		this.clients.end = async (id) => {
-			// A keep cut short is still temporary (its error said so), or, flipped by an older build, shown so on the page
-			// that asked for it: End and delete deletes it.
-			if (!this.conversations.isTemp(id) && !this.conversations.keeping(id as unknown as number)) throw new Error("only a temporary chat can be ended");
+			// A keep cut short is still temporary (its error said so): End and delete deletes it.
+			if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be ended");
 			await this.endChat(id as unknown as number);
 		};
 		this.clients.keep = (id) => this.keepChat(id);
@@ -1371,7 +1370,7 @@ export class AgentDO extends DurableObject<Env> {
 				// "Keep it as a chat": a temporary chat becomes a thread (first, so a title given with it is the user's).
 				if (body.kind !== undefined) {
 					if (body.kind !== "thread") return fail("kind can only become thread");
-					if (this.conversations.isTemp(id) || this.conversations.keeping(id)) await this.keepChat(id as unknown as ConversationId);
+					if (this.conversations.isTemp(id)) await this.keepChat(id as unknown as ConversationId);
 				}
 				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
 				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
@@ -1814,7 +1813,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * (or a helper's under it) still waits on, which are dropped with what they would have done.
 	 */
 	private async endChat(id: number): Promise<void> {
-		const temp = this.conversations.isTemp(id) || this.conversations.keeping(id);
+		const temp = this.conversations.isTemp(id);
 		await this.conversations.remove(id);
 		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
 		this.approvals.cancel(descendants(this.ctx.storage, id).map(String));
@@ -1838,7 +1837,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async keepChat(conversationId: ConversationId): Promise<void> {
 		const id = conversationId as unknown as number;
-		if (!this.conversations.isTemp(id) && !this.conversations.keeping(id)) throw new Error("only a temporary chat can be kept");
+		if (!this.conversations.isTemp(id)) throw new Error("only a temporary chat can be kept");
 		const conversation = await this.harness.conversation(conversationId, context);
 		if (conversation === undefined || !this.conversations.keep(id)) throw new Error("only a temporary chat can be kept");
 		// Not caught: a chat half indexed would stay so once a thread, so a failure fails the keep, for a retry to finish.

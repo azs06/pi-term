@@ -917,10 +917,19 @@ export function keepAnswer(keeping, message) {
 }
 
 /**
+ * The toast for a keep the server refused (its error's `message`). Refused as not a temporary chat (kept or ended
+ * meanwhile, on another device, say) it isn't one any more; otherwise (its words not indexed, say) it still is.
+ */
+export function keepFailedText(message) {
+	const why = message ?? "the server refused";
+	return /only a temporary chat/i.test(why) ? `Couldn't keep this chat: ${why}.` : `Couldn't keep this chat: ${why}. It's still temporary.`;
+}
+
+/**
  * "End and delete" asked of a temporary chat, by its id: its `{type: "end", conversationId, requestId, at}` is sent
  * (again on each new socket) until the server answers. Ending one twice keeps the first request.
  * @param {Map<number, { type: "end", conversationId: number, requestId: string, at?: number }>} ends
- * @param {number} [at] when it was asked (`PENDING_END_MAX_AGE_MS`)
+ * @param {number} [at] when it was asked (the oldest kept on this device go first, `storedEnds`)
  */
 export function queueEnd(ends, conversationId, requestId, at) {
 	if (!ends.has(conversationId)) ends.set(conversationId, { type: "end", conversationId, requestId, ...(at === undefined ? {} : { at }) });
@@ -949,18 +958,38 @@ export function settleEnd(ends, message) {
 }
 
 /**
- * How long an end asked for is kept on this device: past it, the server has ended the chat itself (no message for a
- * day, docs/threads.md §7), so there is nothing left to ask.
+ * The ends kept on this device, one key each (`pendingEndKey`), so one asked offline survives a reload or a closed tab
+ * and is sent by whichever tab connects next. One key each, not one list: two tabs offline each adding an end can't
+ * write over the other's. Ids only, never what was said. None goes for its age: another device showing the chat keeps
+ * it going for as long as it does, and once the chat is gone the server answers its end with an error that settles it.
  */
-export const PENDING_END_MAX_AGE_MS = 25 * 60 * 60 * 1000;
+export const PENDING_END_PREFIX = "pi-term.pending-end.";
+/** The single list an earlier build kept them in: read once into keys of their own, then removed. */
+export const LEGACY_PENDING_ENDS_KEY = "pi-term.pending-ends";
 
-/**
- * The ends kept on this device (`storedEnds`), from their JSON: so one asked offline survives a reload or a closed tab,
- * and is sent by whichever tab connects next. Ids only, never what was said. Anything malformed, and ends older than
- * `PENDING_END_MAX_AGE_MS`, are dropped.
- * @returns {{ type: "end", conversationId: number, requestId: string, at: number }[]}
- */
-export function readPendingEnds(json, now) {
+/** The key an end of this chat is kept under on this device. */
+export function pendingEndKey(conversationId) {
+	return `${PENDING_END_PREFIX}${conversationId}`;
+}
+
+/** One kept end (its key and value) as the message to send, or undefined for anything malformed. */
+function parsePendingEnd(key, value) {
+	if (typeof key !== "string" || !key.startsWith(PENDING_END_PREFIX)) return undefined;
+	const id = key.slice(PENDING_END_PREFIX.length);
+	const conversationId = Number(id);
+	if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || String(conversationId) !== id) return undefined;
+	let end;
+	try {
+		end = JSON.parse(value ?? "null");
+	} catch {
+		return undefined;
+	}
+	if (!end || typeof end.requestId !== "string" || end.requestId === "" || !Number.isFinite(end.at)) return undefined;
+	return { type: "end", conversationId, requestId: end.requestId, at: end.at };
+}
+
+/** The ends in the earlier build's single list (its JSON), anything malformed left out. */
+function legacyEnds(json) {
 	let parsed;
 	try {
 		parsed = JSON.parse(json ?? "null");
@@ -968,29 +997,49 @@ export function readPendingEnds(json, now) {
 		return [];
 	}
 	if (!Array.isArray(parsed)) return [];
-	return parsed.flatMap((end) =>
-		end && Number.isSafeInteger(end.conversationId) && typeof end.requestId === "string" && end.requestId !== "" && Number.isFinite(end.at) && now - end.at < PENDING_END_MAX_AGE_MS
-			? [{ type: "end", conversationId: end.conversationId, requestId: end.requestId, at: end.at }]
-			: [],
-	);
+	return parsed.flatMap((end) => {
+		const kept = end && Number.isSafeInteger(end.conversationId) ? parsePendingEnd(pendingEndKey(end.conversationId), JSON.stringify(end)) : undefined;
+		return kept === undefined ? [] : [kept];
+	});
+}
+
+/** Keep an end on this device (`storage`, localStorage): one write of its own key, nothing read. */
+export function storeEnd(storage, { conversationId, requestId, at }) {
+	storage.setItem(pendingEndKey(conversationId), JSON.stringify({ requestId, at }));
+}
+
+/** An end settled: no longer kept on this device. */
+export function forgetEnd(storage, conversationId) {
+	storage.removeItem(pendingEndKey(conversationId));
 }
 
 /**
- * The JSON to keep after a change to the ends kept on this device (`json`, which other tabs write too): `add` queued
- * (the first request for a chat stays), `remove` settled; null when none is left.
- * @param {{ add?: { conversationId: number, requestId: string, at?: number }, remove?: number }} change
- * @returns {string | null}
+ * The ends kept on this device (`storage`, localStorage), oldest first: asked in a tab since reloaded or closed, or in
+ * another. The earlier build's list becomes keys of their own (a chat's end already kept stays) and goes; anything
+ * malformed goes too. None is dropped for age or number: each stays until the server answers it, which it does even
+ * for a chat long gone.
+ * @returns {{ type: "end", conversationId: number, requestId: string, at: number }[]}
  */
-export function storedEnds(json, now, { add, remove } = {}) {
-	const ends = new Map(readPendingEnds(json, now).map((end) => [end.conversationId, end]));
-	if (add !== undefined && add.conversationId !== remove) queueEnd(ends, add.conversationId, add.requestId, add.at ?? now);
-	if (remove !== undefined) ends.delete(remove);
-	return ends.size === 0 ? null : JSON.stringify([...ends.values()].map(({ conversationId, requestId, at }) => ({ conversationId, requestId, at })));
-}
-
-/** Drop the ends older than `PENDING_END_MAX_AGE_MS` from those this page holds (one left open offline for a day). */
-export function dropStaleEnds(ends, now) {
-	for (const [id, end] of ends) if (end.at !== undefined && now - end.at >= PENDING_END_MAX_AGE_MS) ends.delete(id);
+export function storedEnds(storage) {
+	const legacy = storage.getItem(LEGACY_PENDING_ENDS_KEY);
+	if (legacy !== null) {
+		for (const end of legacyEnds(legacy)) if (storage.getItem(pendingEndKey(end.conversationId)) === null) storeEnd(storage, end);
+		storage.removeItem(LEGACY_PENDING_ENDS_KEY);
+	}
+	// The keys first: removing one while going through them would skip the next.
+	const keys = [];
+	for (let i = 0; i < storage.length; i++) {
+		const key = storage.key(i);
+		if (key?.startsWith(PENDING_END_PREFIX)) keys.push(key);
+	}
+	const ends = [];
+	for (const key of keys) {
+		const end = parsePendingEnd(key, storage.getItem(key));
+		if (end === undefined) storage.removeItem(key);
+		else ends.push(end);
+	}
+	ends.sort((a, b) => a.at - b.at || a.conversationId - b.conversationId);
+	return ends;
 }
 
 /**

@@ -9,6 +9,8 @@ import type { ServerToClient } from "../src/clients.ts";
 import { PURGE_PENDING_KEY, PURGE_SINCE_KEY, TEMP_GRACE_MS, TEMP_TTL_MS } from "../src/conversations/conversations.ts";
 import { applyPendingPurges, MAX_PURGE_TRIES, PURGE_TRIES_KEY } from "../src/conversations/purge.ts";
 import { TEMP_CHAT_EXTENSION } from "../src/conversations/temp.ts";
+// @ts-expect-error plain JS module shared with the browser
+import { queueEnd, settleEnd } from "../public/app/state.js";
 
 // Temporary chats and the purge (docs/threads.md §7, PR 4), and the sidebar's live rows (the `summaries` frame).
 
@@ -512,25 +514,53 @@ describe("a temporary chat", () => {
 		expect((await call(stub, "/conversations?q=faro is sunny")).body.results).toEqual([expect.objectContaining({ conversationId: temp.id })]);
 	});
 
-	it("finishes a keep cut short at the next start (a row an older build made a thread first)", { timeout: 60_000 }, async () => {
-		let stub = agent("temp-keep-restart");
+	it("treats a row an earlier build made a thread before the rest of its keep as a thread: not ended, not kept, and cleared at the next start", { timeout: 60_000 }, async () => {
+		let stub = agent("temp-keep-legacy-thread");
 		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
 		faux.setResponses([fauxAssistantMessage("Braga is old.")]);
 		await ask(stub, temp.id, "Tell me about Braga");
-		// The instance stopped right after the row became a thread.
 		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET kind = 'thread', expires_at = NULL, keeping = 1 WHERE id = ?", temp.id));
+		// End and delete, sent by a page that still showed it as temporary, is refused (and settles there), not a delete;
+		// a keep is refused as for any thread, so the page doesn't say it is still temporary.
+		const client = await openClient(stub);
+		client.send({ type: "end", conversationId: temp.id, requestId: "e1" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "e1")).toMatchObject({ type: "error", message: "only a temporary chat can be ended" });
+		expect((await row(stub, temp.id))?.deletedAt).toBeUndefined();
+		client.send({ type: "keep", conversationId: temp.id, requestId: "k1" });
+		expect(await client.next((m) => m.type === "error" && m.requestId === "k1")).toMatchObject({ type: "error", message: "only a temporary chat can be kept" });
 		await abortAllDurableObjects();
-		stub = agent("temp-keep-restart");
-		titler.setResponses([fauxAssistantMessage("Old Braga")]);
+		stub = agent("temp-keep-legacy-thread");
 		await call(stub, "/conversations");
 		await settle(stub);
-		expect(await row(stub, temp.id)).toMatchObject({ kind: "thread", keeping: false, title: "Old Braga" });
-		const names = await inside(stub, async (instance) => {
-			const conversation = await instance.harness.conversation(temp.id, BACKGROUND_CONTEXT);
-			return (await conversation.agent(BACKGROUND_CONTEXT)).extensions.map((e: { name: string }) => e.name);
-		});
-		expect(names).not.toContain(TEMP_CHAT_EXTENSION);
-		expect((await call(stub, "/conversations?q=braga is old")).body.results).toEqual([expect.objectContaining({ conversationId: temp.id })]);
+		expect(await row(stub, temp.id)).toMatchObject({ kind: "thread", keeping: false });
+		expect(await inside(stub, (instance) => instance.conversations.keepingIds())).toEqual([]);
+	});
+
+	it("answers an end of a chat already ended, purged, or never made with an error that settles it on the page", { timeout: 60_000 }, async () => {
+		let stub = agent("temp-end-gone");
+		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
+		let client = await openClient(stub);
+		client.send({ type: "end", conversationId: temp.id, requestId: "e1" });
+		await client.next((m) => m.type === "ack" && m.requestId === "e1");
+		// Sent again (the ack went with a dropped socket), before and after the purge, and for an id never made.
+		client.send({ type: "end", conversationId: temp.id, requestId: "e2" });
+		const ended = await client.next((m) => m.type === "error" && m.requestId === "e2");
+		// The purge runs at the next start.
+		await abortAllDurableObjects();
+		stub = agent("temp-end-gone");
+		client = await openClient(stub);
+		expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT id FROM pt_conversations WHERE id = ?", temp.id).toArray())).toEqual([]);
+		client.send({ type: "end", conversationId: temp.id, requestId: "e3" });
+		const purged = await client.next((m) => m.type === "error" && m.requestId === "e3");
+		client.send({ type: "end", conversationId: 9999, requestId: "e4" });
+		const never = await client.next((m) => m.type === "error" && m.requestId === "e4");
+		client.send({ type: "end", conversationId: -1, requestId: "e5" });
+		const malformed = await client.next((m) => m.type === "error" && m.requestId === "e5");
+		for (const [requestId, answer] of [["e2", ended], ["e3", purged], ["e4", never], ["e5", malformed]] as const) {
+			const ends = new Map();
+			queueEnd(ends, temp.id, requestId);
+			expect(settleEnd(ends, answer), JSON.stringify(answer)).toBe(temp.id);
+		}
 	});
 
 	it("arms the alarm for its deadline when made, and for the purge's restart check when ended, on an object with none set", async () => {
