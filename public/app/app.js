@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
+import { acceptOpened, addReaction, adoptPendingDraft, ago, answerPath, chatHash, chatNavigation, chatRoute, dropReaction, dropSavedNote, emptyState, groupChats, heldToDraft, inFocus, isFreshChat, lastMessage, MAIN_CONVERSATION, macRunner, meter, money, parseRoute, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, sizeLabel, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadCount, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -226,6 +226,13 @@ function showTab(name) {
 	artifactsUi.panel.hidden = name !== "artifacts";
 	memoryUi.panel.hidden = name !== "memory";
 	usageUi.panel.hidden = name !== "usage";
+	projectUi.panel.hidden = name !== "project";
+	// Off a project's page, its row is no longer marked; its trash goes with it.
+	if (name !== "project" && projectShown !== undefined) {
+		projectShown = undefined;
+		if (projectUi.trash.open) projectUi.trash.close();
+		markProjectRows();
+	}
 	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
 	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
@@ -237,8 +244,8 @@ function showTab(name) {
 	}
 	document.body.dataset.tab = name;
 	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views. On the
-	// chat, the thread shown (#c/<id>) stays in it.
-	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search + chatHash(state.focusId) : `#${name}`);
+	// chat, the thread shown (#c/<id>) stays in it; on a project's page, its #p/<id>.
+	if (!(readRoute().name in pages)) history.replaceState(null, "", onAgent ? location.pathname + location.search + chatHash(state.focusId) : name === "project" ? projectHash(projectShown) : `#${name}`);
 	// Listed afresh each time: the agent may have written files or set reminders since, and the open folders reopen
 	// as they were.
 	if (name === "files") void loadTree();
@@ -606,10 +613,6 @@ let photos = [];
 /** Other files, uploaded at once to the user's file storage; the message names them for the agent's attachment tool. */
 let attachments = [];
 const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
-
-function sizeLabel(bytes) {
-	return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 async function uploadAttachment(file) {
 	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
@@ -2510,7 +2513,7 @@ connectorsUi.form.addEventListener("submit", async (event) => {
  */
 
 // Imported here, next to its use, so this change stays apart from others to the import line above.
-import { projectRows } from "./state.js";
+import { endSavedEdit, projectHash, projectRows, projectWhere, settleRestore, trashSession } from "./state.js";
 
 /** Tools whose end may have changed a repo. */
 const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
@@ -2547,6 +2550,8 @@ async function refreshGit() {
 		// No /git (offline, or no machine answered) but the added projects loaded: those show with the repos last seen.
 		if (git) renderGit(git);
 		else if (projects.available) renderGit(lastGit ?? { repos: [], github: [] });
+		// A project's page waiting on the list: shown now, or left if this server has none.
+		else renderProjectPage();
 		await refreshSideLists(headers);
 	} catch {
 		// Offline: the bar keeps its last state.
@@ -2561,16 +2566,12 @@ async function refreshGit() {
 
 /** The repos last listed, for the diff view's file list and to draw the bar again without asking. */
 let lastGit;
-/** A redraw held back while a field in the bar has the focus (the user is typing there), done once it's left. */
-let gitRenderPending = false;
 
 function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
 	lastGit = { machine, repos, github };
 	if (diffDialog.open) renderDiffFiles();
 	renderProjectChip();
-	// Rebuilt now, a project's instructions being typed would lose the text cursor.
-	if (gitBar.contains(document.activeElement) && document.activeElement.matches("textarea, input")) return void (gitRenderPending = true);
-	gitRenderPending = false;
+	renderProjectPage();
 	const added = projects.available === true;
 	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
 	const canAdd = added && (projects.github || projects.folders);
@@ -2580,7 +2581,7 @@ function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
 	gitBar.replaceChildren(
 		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
 		// The added projects first, each with its clone and its PRs folded in; then the repos no project has.
-		...projectRows(added ? projects.list : [], repos, github).map((row) => (row.project ? addedProjectRow(row, machine) : row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject))),
+		...projectRows(added ? projects.list : [], repos, github).map((row) => (row.project ? addedProjectRow(row) : row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject))),
 		...(canAdd ? [addProjectRow()] : []),
 	);
 	for (const [path, files] of gitTrees) {
@@ -2589,12 +2590,6 @@ function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
 		gitTrees.delete(path);
 	}
 }
-
-gitBar.addEventListener("focusout", (event) => {
-	if (!gitRenderPending || gitBar.contains(event.relatedTarget)) return;
-	// A moment later: a tap on a button in the bar lands on it before its row is rebuilt.
-	setTimeout(() => gitRenderPending && renderGit(), 300);
-});
 
 /** A repo's state at the row's far edge: its changes, else its open PRs, else clean. */
 function repoState(repo) {
@@ -2682,11 +2677,6 @@ function prStatus(pr) {
 	return ["done", "open"];
 }
 
-function ago(at) {
-	const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
-	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
-}
-
 function pullRequestList(repo, prs) {
 	const all = `https://github.com/${repo}/pulls`;
 	if (!prs.length) return [Object.assign(document.createElement("p"), { className: "project-note", textContent: "No pull requests from the agent yet." })];
@@ -2722,9 +2712,9 @@ function pullRequestList(repo, prs) {
 
 /** User-added projects (GET /projects); available is false when the server has no /projects (an older deploy). */
 let projects = { available: undefined, list: [], open: null, github: false, folders: false, limits: {} };
-/** id → { files, bytes } (or { error }) once a folder row is opened. */
+/** id → { files, bytes } (or { error }), for the folder whose page is shown. */
 const projectFiles = new Map();
-/** id → trash list (or { error }), loaded when "Recently deleted" opens. */
+/** id → trash list (or { error }), for the folder whose page is shown (its count is on the page). */
 const projectTrash = new Map();
 /** id → instructions being edited (kept across refreshes). */
 const projectDrafts = new Map();
@@ -2748,15 +2738,14 @@ async function loadProjects() {
 		projects = { ...projects, available: false, list: [], open: null };
 		projectsCheckedAt = Date.now();
 	}
-	// Open folder rows and their trash are listed afresh (the agent or the cloud machine may have changed them); closed
-	// ones are listed again when they next open.
-	const ids = new Set(projects.list.map((p) => p.id));
-	for (const id of projectFiles.keys()) if (!ids.has(id) || !gitOpen.has(`project:${id}`)) projectFiles.delete(id);
-	for (const id of projectTrash.keys()) if (!projectFiles.has(id) || !gitOpen.has(`trash:${id}`)) projectTrash.delete(id);
-	await Promise.all([...[...projectFiles.keys()].map(fetchProjectFiles), ...[...projectTrash.keys()].map(fetchProjectTrash)]);
+	// The shown page's files and trash are listed afresh (the agent or the cloud machine may have changed them); any
+	// other folder's are forgotten, and listed again when its page next opens.
+	for (const map of [projectFiles, projectTrash]) for (const id of map.keys()) if (id !== projectShown) map.delete(id);
+	const shown = projects.list.find((p) => p.id === projectShown && p.kind === "folder");
+	if (shown) await Promise.all([fetchProjectFiles(shown.id), fetchProjectTrash(shown.id)]);
 }
 
-/** Lists a folder's files (or its trash) once, for a row that opened without them, then draws the bar again. */
+/** Lists a folder's files (or its trash) once, for a page that opened without them, then draws it again. */
 const projectLoading = new Set();
 function loadOnce(map, load, id) {
 	const key = `${map === projectTrash ? "trash" : "files"}:${id}`;
@@ -2786,14 +2775,6 @@ async function fetchProjectTrash(id) {
 
 const projectFileUrl = (id, path) => `/projects/${id}/file?path=${encodeURIComponent(path)}`;
 
-/** Where the cloud machine's copy stands, in words. */
-function machineWords(machine) {
-	if (machine?.state === "ready") return "on the cloud machine";
-	if (machine?.state === "syncing") return "syncing…";
-	if (machine?.state === "failed") return `sync failed: ${machine.error ?? "unknown error"}`;
-	return "not on the cloud machine yet";
-}
-
 function plural(n, word) {
 	return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -2803,166 +2784,48 @@ function limitLabel(bytes) {
 	return bytes >= 1024 ** 3 ? `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB` : sizeLabel(bytes);
 }
 
-/** An added project's row: its actions, where it lives, the user's instructions, the agent's notes, then its repo or files. */
-function addedProjectRow({ project, repo, ghProject }, machine) {
+const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
+/** A repo: GitHub's book with its bookmark. */
+const REPO_ICON = "M5 3.5h10v13H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5ZM3.5 15A1.5 1.5 0 0 1 5 13.5h10M7 3.5v6l1.5-1 1.5 1v-6";
+const FILE_ICON = "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4";
+const DOWNLOAD_ICON = "M10 3.5V13M6 9l4 4 4-4M4 16.5h12";
+const UPLOAD_ICON = "M10 13V3.5M6 7.5l4-4 4 4M4 16.5h12";
+const NEXT_ICON = "M8 5l5 5-5 5";
+
+/** An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge. */
+function addedProjectRow({ project, repo, ghProject }) {
 	const { id } = project;
-	const key = `project:${id}`;
-	const state = project.open
+	const [stateClass, stateText] = project.open
 		? ["project-open", "open"]
 		: project.kind === "github"
 			? repo
 				? repoState(repo)
 				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
 			: ["git-clean", plural(project.files ?? 0, "file")];
-	const details = projectRow(key, project.name, project.kind === "github" ? "GitHub" : "Folder", state, project.repo ? `${project.repo} at ${project.path}` : project.path);
-	if (project.kind === "folder") {
-		// Its files are listed when it opens, and listed afresh with each refresh while it stays open.
-		details.addEventListener("toggle", () => details.open && loadOnce(projectFiles, fetchProjectFiles, id));
-		if (details.open) loadOnce(projectFiles, fetchProjectFiles, id);
-	}
-
-	const actions = tag("div", "project-actions");
-	actions.append(
-		project.open
-			? projectButton("Close", () => api(`/projects/${id}/close`, { method: "POST" }), "ghost")
-			: projectButton("Open", () => api(`/projects/${id}/open`, { method: "POST" }), "primary"),
-	);
-	if (project.kind === "folder") {
-		const upload = tag("button", "ghost", "Upload");
-		upload.type = "button";
-		upload.addEventListener("click", () => {
-			projectFilesInput.dataset.project = id;
-			projectFilesInput.click();
-		});
-		actions.append(upload);
-	}
-	actions.append(projectConfirmingButton("Remove", () => api(`/projects/${id}`, { method: "DELETE" }), "danger"));
-	details.append(actions);
-
-	const where = tag("p", "project-note project-where-line", projectUploads.get(id) ?? `${project.path} · ${machineWords(project.machine)}`);
-	where.dataset.where = id;
-	details.append(where);
-
-	// The user's instructions: sent with every turn while the project is open.
-	const field = tag("textarea", "project-instructions");
-	field.id = `project-instructions-${id}`;
-	field.rows = 3;
-	field.maxLength = projects.limits.instructions ?? 4000;
-	field.placeholder = "How the agent should work in this project";
-	field.value = projectDrafts.get(id) ?? project.instructions ?? "";
-	const label = Object.assign(tag("label", "project-label", "Instructions"), { htmlFor: field.id });
-	const save = projectButton(
-		"Save",
-		async () => {
-			await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: field.value }) });
-			projectDrafts.delete(id);
-		},
-		"ghost",
-	);
-	save.disabled = field.value === (project.instructions ?? "");
-	field.addEventListener("input", () => {
-		if (field.value === (project.instructions ?? "")) projectDrafts.delete(id);
-		else projectDrafts.set(id, field.value);
-		save.disabled = field.value === (project.instructions ?? "");
+	const row = Object.assign(document.createElement("a"), { className: "side-row project-link", href: projectHash(id) });
+	row.dataset.id = id;
+	row.title = `${project.name}: ${project.repo ? `${project.repo} at ${project.path}` : project.path}`;
+	if (id === projectShown) row.setAttribute("aria-current", "page");
+	const icon = tag("span", "git-icon");
+	icon.innerHTML = iconSvg(project.kind === "github" ? REPO_ICON : FOLDER_ICON);
+	row.append(icon, tag("span", "git-name", project.name), tag("span", "project-where", project.kind === "github" ? "GitHub" : "Folder"), tag("span", "git-leader", ""), tag("span", stateClass, stateText));
+	// Through the URL (pushed, so Back returns), as a chat's row; the drawer closes as it does for a view.
+	row.addEventListener("click", (event) => {
+		// A click to open it in another tab or window is the browser's.
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		closeDrawer();
+		goToProject(id);
 	});
-	const saveRow = tag("div", "project-actions");
-	saveRow.append(save);
-	details.append(label, field, saveRow);
-
-	// The agent's notes on it (project_notes): read-only here.
-	details.append(tag("p", "project-label", "Agent's notes"));
-	if (project.notes) {
-		details.append(tag("pre", "project-notes", project.notes));
-		if (project.notesUpdatedAt) details.append(tag("p", "project-note", `updated ${ago(project.notesUpdatedAt)}`));
-	} else {
-		details.append(tag("p", "project-note", "The agent keeps notes here as it works."));
-	}
-
-	if (project.kind === "github") {
-		const context = project.context;
-		details.append(
-			tag(
-				"p",
-				"project-note",
-				!context
-					? "Context is fetched when the project opens."
-					: context.error
-						? `Context could not be read: ${context.error}`
-						: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt)})`,
-			),
-		);
-		if (repo) repoDetails(repo, details);
-		else if (ghProject) details.append(...pullRequestList(project.repo, ghProject.prs));
-	} else {
-		details.append(...folderFiles(project));
-	}
-	return details;
+	return row;
 }
 
-/** A folder's files, each to view, download or delete; how much of the folder's room they take; and its trash. */
-function folderFiles(project) {
-	const { id } = project;
-	const listed = projectFiles.get(id);
-	if (!listed) return [tag("p", "project-note", "Loading files…")];
-	if (listed.error) return [tag("p", "project-note", `Could not list the files: ${listed.error}`)];
-	const files = listed.files ?? [];
-	const by = { user: "you", agent: "agent", machine: "cloud machine" };
-	const list = tag("ul", "project-files");
-	list.setAttribute("aria-label", `Files in ${project.name}`);
-	for (const file of files) {
-		const item = tag("li", "project-file");
-		const name = projectButton(file.path, () => viewProjectFile(id, file.path).then(() => false), "project-file-name");
-		name.title = `View ${file.path}`;
-		const meta = tag("small", "", `${sizeLabel(file.size)} · by ${by[file.by] ?? file.by}`);
-		const text = tag("span", "project-file-text");
-		text.append(name, meta);
-		item.append(
-			text,
-			projectButton("Download", () => downloadProjectFile(id, file.path).then(() => false), "ghost"),
-			projectConfirmingButton("Delete", () => api(projectFileUrl(id, file.path), { method: "DELETE" }), "danger"),
-		);
-		list.append(item);
+/** Marks the row of the project whose page is shown, and only that one. */
+function markProjectRows() {
+	for (const row of gitBar.querySelectorAll("a.project-link")) {
+		if (row.dataset.id === projectShown) row.setAttribute("aria-current", "page");
+		else row.removeAttribute("aria-current");
 	}
-	const out = [files.length ? list : tag("p", "project-note", "No files yet: upload some, or ask the agent to make them.")];
-	const room = projects.limits.folderBytes ? ` of ${limitLabel(projects.limits.folderBytes)}` : "";
-	out.push(tag("p", "project-note", `${plural(files.length, "file")} · ${sizeLabel(listed.bytes ?? 0)}${room}`));
-
-	// Replaced and deleted files, kept 30 days.
-	const trash = tag("details", "project-trash");
-	trash.open = gitOpen.has(`trash:${id}`);
-	trash.append(tag("summary", "", "Recently deleted"));
-	trash.addEventListener("toggle", () => {
-		if (!trash.open) return gitOpen.delete(`trash:${id}`);
-		gitOpen.add(`trash:${id}`);
-		loadOnce(projectTrash, fetchProjectTrash, id);
-	});
-	const deleted = projectTrash.get(id);
-	if (trash.open) loadOnce(projectTrash, fetchProjectTrash, id);
-	if (!deleted) trash.append(tag("p", "project-note", "Loading…"));
-	else if (deleted.error) trash.append(tag("p", "project-note", `Could not list them: ${deleted.error}`));
-	else if (!deleted.length) trash.append(tag("p", "project-note", "Nothing deleted in the last 30 days."));
-	else {
-		const gone = tag("ul", "project-files");
-		for (const file of deleted) {
-			const item = tag("li", "project-file");
-			const text = tag("span", "project-file-text");
-			text.append(tag("span", "project-file-path", file.path), tag("small", "", `${sizeLabel(file.size)} · ${file.reason === "replaced" ? "replaced" : "deleted"} ${ago(file.deletedAt)}`));
-			item.append(
-				text,
-				projectButton(
-					"Restore",
-					async () => {
-						await api(`/projects/${id}/trash/restore`, { method: "POST", body: JSON.stringify({ key: file.key }) });
-					},
-					"ghost",
-				),
-			);
-			gone.append(item);
-		}
-		trash.append(gone);
-	}
-	out.push(trash);
-	return out;
 }
 
 /** "Add project": the sheet with From GitHub and New folder. */
@@ -2978,49 +2841,516 @@ function addProjectRow() {
 	return row;
 }
 
-/** A button in a project's row: it waits while it runs, a failure becomes a notice, then the bar is listed afresh. */
+/** Runs a project's action from its button: it waits while it runs, a failure becomes a notice, then the bar is listed afresh. */
+async function runProjectAction(button, run) {
+	button.disabled = true;
+	try {
+		// false: nothing changed (a download, a view), so no refresh.
+		if ((await run(button)) === false) return;
+	} catch (error) {
+		state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+		render();
+	} finally {
+		button.disabled = false;
+	}
+	await refreshGit();
+}
+
 function projectButton(label, run, className = "") {
 	const button = tag("button", className, label);
 	button.type = "button";
-	button.addEventListener("click", async () => {
-		button.disabled = true;
-		try {
-			// false: nothing changed (a first tap on Remove, a download), so no refresh.
-			if ((await run(button)) === false) return;
-		} catch (error) {
-			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
-			render();
-		} finally {
-			button.disabled = false;
-		}
-		await refreshGit();
-	});
+	button.addEventListener("click", () => runProjectAction(button, run));
 	return button;
 }
 
-/** A project button that acts on a second tap within a few seconds, so a stray tap doesn't. */
-function projectConfirmingButton(label, run, className = "") {
+/**
+ * A ⋯ menu's destructive row (Remove, Delete): the first tap arms it (it turns red and says so), a second within a few
+ * seconds runs it, as an artifact's Delete does.
+ */
+function armedMenuRow(label, armedLabel, run) {
+	const row = artifactMenuRow(TRASH_ICON, label);
+	row.classList.add("danger");
 	let armed;
-	return projectButton(
-		label,
-		async (button) => {
-			if (!armed) {
-				button.textContent = `${label}?`;
-				armed = setTimeout(() => {
-					armed = undefined;
-					button.textContent = label;
-				}, 4000);
-				return false;
-			}
-			clearTimeout(armed);
-			armed = undefined;
+	row.addEventListener("click", async () => {
+		if (!armed) {
+			row.dataset.armed = "true";
+			row.querySelector("span").textContent = armedLabel;
+			armed = setTimeout(() => {
+				armed = undefined;
+				delete row.dataset.armed;
+				row.querySelector("span").textContent = label;
+			}, 4000);
+			return;
+		}
+		clearTimeout(armed);
+		messageMenu.hidePopover();
+		try {
 			await run();
-		},
-		className,
-	);
+		} catch (error) {
+			state.notices.push({ level: "error", text: error.message ?? String(error), at: Date.now() });
+			render();
+		}
+		await refreshGit();
+	});
+	return row;
 }
 
-/** The top bar's chip: the open project's name; a tap shows its row in the sidebar. */
+function openMenu(rows, at) {
+	messageMenu.replaceChildren(...rows);
+	if (!messageMenu.matches(":popover-open")) messageMenu.showPopover();
+	place(at);
+	rows[0].focus();
+}
+
+/*
+ * ---------- An added project's page (#p/<id>), in the chat's place ----------
+ * Its name and where it lives, Open in chat and a ⋯ menu (Upload, Remove); then the user's instructions (read, with an
+ * Edit link) and its files, or a GitHub project's repo and PRs, beside the agent's notes. On a phone it is one column:
+ * Open in chat across it, the instructions, then Files, the notes and Recently deleted as rows that unfold. Each refresh
+ * of the bar (loadProjects) draws it again in place: the scroll stays, and so does an edit in progress.
+ */
+const projectUi = {
+	panel: $("project"),
+	icon: $("project-icon"),
+	name: $("project-name"),
+	where: $("project-where"),
+	open: $("project-open"),
+	more: $("project-more"),
+	barMore: $("bar-project-more"),
+	status: $("project-status"),
+	grid: $("project-grid"),
+	instructions: $("project-instructions"),
+	files: $("project-files"),
+	notes: $("project-notes"),
+	trashRow: $("project-trash-row"),
+	trash: $("project-trash"),
+	trashNote: $("project-trash-note"),
+	trashList: $("project-trash-list"),
+	trashClose: $("project-trash-close"),
+};
+/** The added project whose page is on screen, while one is. */
+let projectShown;
+/** The project last asked for afresh because the list didn't have it ({ id, pending }): asked once, then the page is left. */
+let projectAsked;
+/** id → the editing of its instructions (a session, new each time Edit is tapped); what is typed is in projectDrafts. */
+const projectEditing = new Map();
+let editSessions = 0;
+/** ids whose notes show in full (on this visit to the page). */
+const notesShownAll = new Set();
+/** On a phone: the page's cards unfolded ("files", "notes"). */
+const projectFolds = new Set();
+/** What each card was last drawn from: one drawn from the same is left as it is (its notes' images, a tree's folders). */
+const cardDrawn = new WeakMap();
+
+/** Show a project's page through the URL (pushed, so Back returns): route() shows it. */
+function goToProject(id) {
+	if (location.hash === projectHash(id)) route();
+	else location.hash = projectHash(id);
+}
+
+/** Back to the main chat in the page's place (its project gone, or never known): replaced, so Back doesn't return to it. */
+function leaveProject() {
+	history.replaceState(null, "", location.pathname + location.search);
+	route();
+}
+
+/** Shows the URL's project (route()): a folder's files and trash are listed as it opens. */
+function showProject(id) {
+	if (projectShown !== id) {
+		projectShown = id;
+		projectFolds.clear();
+		notesShownAll.clear();
+		projectUi.panel.scrollTop = 0;
+		for (const card of [projectUi.instructions, projectUi.files, projectUi.notes]) cardDrawn.delete(card);
+		if (projectUi.trash.open) projectUi.trash.close();
+	}
+	if (document.body.dataset.tab !== "project") showTab("project");
+	markProjectRows();
+	renderProjectPage();
+}
+
+const shownProject = () => (projectShown === undefined ? undefined : projects.list.find((p) => p.id === projectShown));
+
+/** Fills a card from `build()`, unless it was last drawn from the same `from`. */
+function drawCard(card, from, build) {
+	const signature = JSON.stringify(from);
+	if (cardDrawn.get(card) === signature) return;
+	cardDrawn.set(card, signature);
+	card.replaceChildren(...build());
+}
+
+/** A card's head: its name, then what sits at its far end (a link, a button, a time). */
+function cardHead(title, ...end) {
+	const head = tag("div", "project-card-head");
+	head.append(tag("h2", "", title), ...end);
+	return head;
+}
+
+/** On a phone, a folded card's row: its name, a summary and a chevron; a tap unfolds the card under it. */
+function foldToggle(fold, title, summary) {
+	const toggle = tag("button", "project-fold-toggle");
+	toggle.type = "button";
+	toggle.setAttribute("aria-expanded", String(projectFolds.has(fold)));
+	toggle.innerHTML = iconSvg(NEXT_ICON);
+	toggle.prepend(tag("span", "project-fold-name", title), tag("span", "project-fold-summary", summary));
+	toggle.addEventListener("click", () => {
+		if (projectFolds.has(fold)) projectFolds.delete(fold);
+		else projectFolds.add(fold);
+		renderProjectPage();
+	});
+	return toggle;
+}
+
+function textButton(label, run) {
+	const button = tag("button", "text-button", label);
+	button.type = "button";
+	button.addEventListener("click", run);
+	return button;
+}
+
+function renderProjectPage() {
+	if (projectShown === undefined) return;
+	const project = shownProject();
+	if (!project) {
+		// Not listed yet (the page was reloaded on it, or it was added elsewhere since the list came): wait for the list,
+		// asked for afresh once. Gone, or no projects on this server: the main chat.
+		const ask = projects.available === true && projectAsked?.id !== projectShown;
+		if (projects.available === undefined || ask || projectAsked?.pending) {
+			projectUi.status.hidden = false;
+			projectUi.status.textContent = "Loading…";
+			projectUi.grid.hidden = true;
+			projectUi.panel.querySelector(".project-head").hidden = true;
+			if (ask) {
+				const asked = (projectAsked = { id: projectShown, pending: true });
+				void loadProjects().finally(() => {
+					asked.pending = false;
+					renderGit();
+				});
+			}
+			return;
+		}
+		return leaveProject();
+	}
+	projectAsked = undefined;
+	const { id } = project;
+	const folder = project.kind === "folder";
+	if (folder) {
+		loadOnce(projectFiles, fetchProjectFiles, id);
+		loadOnce(projectTrash, fetchProjectTrash, id);
+	}
+	const top = projectUi.panel.scrollTop;
+	projectUi.status.hidden = true;
+	projectUi.grid.hidden = false;
+	projectUi.panel.querySelector(".project-head").hidden = false;
+	projectUi.panel.dataset.kind = project.kind;
+	viewTitle.textContent = project.name;
+	projectUi.icon.innerHTML = iconSvg(folder ? FOLDER_ICON : REPO_ICON);
+	projectUi.name.textContent = project.name;
+	projectUi.where.textContent = projectWhere(project, projectUploads.get(id));
+	projectUi.where.title = projectUi.where.textContent;
+	// Open: the dot, and a tap closes it (the chat leaves the project); closed, a tap opens it.
+	projectUi.open.classList.toggle("is-open", project.open);
+	projectUi.open.replaceChildren(...(project.open ? [tag("span", "project-open-dot"), "Open in chat · Close"] : ["Open in chat"]));
+	projectUi.open.title = project.open ? `The chat works in ${project.name}: tap to close it` : `Work in ${project.name} in the chat`;
+	projectUi.open.setAttribute("aria-label", project.open ? `Open in chat. Close ${project.name}` : `Open ${project.name} in chat`);
+
+	drawInstructions(project);
+	// The minute too, so the files' "5m ago" moves on.
+	drawCard(projectUi.files, ["files", id, project, projectFiles.get(id), projectTrash.get(id), projectFolds.has("files"), folder ? null : lastGitFor(project), projects.limits, Math.floor(Date.now() / 60_000)], () =>
+		folder ? folderCard(project) : repoCard(project),
+	);
+	drawNotes(project);
+	const trashed = projectTrash.get(id);
+	projectUi.trashRow.hidden = !folder || !trashed || (Array.isArray(trashed) && !trashed.length);
+	if (folder) {
+		projectUi.trashRow.innerHTML = iconSvg(NEXT_ICON);
+		projectUi.trashRow.prepend(tag("span", "project-fold-name", "Recently deleted"), tag("span", "project-fold-summary", Array.isArray(trashed) ? String(trashed.length) : ""));
+	}
+	if (projectUi.trash.open) renderProjectTrash(project);
+	projectUi.panel.scrollTop = top;
+}
+
+/** The repo and PRs an added GitHub project took in (projectRows), from the bar's last listing. */
+function lastGitFor(project) {
+	const { repos = [], github = [] } = lastGit ?? {};
+	return projectRows(projects.list, repos, github).find((row) => row.project?.id === project.id) ?? {};
+}
+
+/** The user's instructions, read, with Edit; editing, the field with Save and Cancel. Not redrawn while being edited. */
+function drawInstructions(project) {
+	const { id } = project;
+	const card = projectUi.instructions;
+	const saved = project.instructions ?? "";
+	if (projectEditing.has(id)) {
+		const field = card.querySelector("textarea");
+		// Drawn already: left as it is (the text cursor, what is typed), only Save follows the text saved elsewhere.
+		if (field && field.dataset.id === id) {
+			card.querySelector(".project-save").disabled = field.value === saved;
+			return;
+		}
+	}
+	drawCard(card, ["instructions", id, saved, projectEditing.has(id)], () => {
+		const head = cardHead("Instructions");
+		const hint = tag("p", "project-hint", "Sent with every turn while the project is open");
+		if (!projectEditing.has(id)) {
+			head.append(
+				textButton(saved ? "Edit" : "Add", () => {
+					projectEditing.set(id, ++editSessions);
+					renderProjectPage();
+					card.querySelector("textarea")?.focus();
+				}),
+			);
+			const text = saved ? tag("p", "project-instructions-text", saved) : tag("p", "project-hint", "None yet: how the agent should work in this project.");
+			return [head, text, hint];
+		}
+		const field = tag("textarea", "project-instructions");
+		field.id = `project-instructions-${id}`;
+		field.dataset.id = id;
+		field.rows = 5;
+		field.maxLength = projects.limits.instructions ?? 4000;
+		field.placeholder = "How the agent should work in this project";
+		field.value = projectDrafts.get(id) ?? saved;
+		field.setAttribute("aria-label", `Instructions for ${project.name}`);
+		const session = projectEditing.get(id);
+		const done = () => {
+			projectDrafts.delete(id);
+			projectEditing.delete(id);
+			renderProjectPage();
+		};
+		const save = projectButton(
+			"Save",
+			async () => {
+				const sent = field.value;
+				// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
+				projectDrafts.set(id, sent);
+				await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
+				// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
+				if (endSavedEdit(projectEditing, projectDrafts, id, session, sent, projects.list.find((p) => p.id === id)?.instructions ?? "")) renderProjectPage();
+			},
+			"primary project-save",
+		);
+		save.disabled = field.value === saved;
+		field.addEventListener("input", () => {
+			// The draft is what the editor holds while it is open, even typed back to the listed text: a Save that ends
+			// then compares with it, never with a list refreshed meanwhile.
+			projectDrafts.set(id, field.value);
+			save.disabled = field.value === (shownProject()?.instructions ?? "");
+		});
+		field.addEventListener("keydown", (event) => event.key === "Escape" && done());
+		const cancel = tag("button", "", "Cancel");
+		cancel.type = "button";
+		cancel.addEventListener("click", done);
+		const actions = tag("div", "project-edit-actions");
+		actions.append(save, cancel);
+		return [head, field, actions, hint];
+	});
+}
+
+/** A folder's files, each to view, download or delete (its ⋯); how much of the folder's room they take; its trash. */
+function folderCard(project) {
+	const { id } = project;
+	const listed = projectFiles.get(id);
+	const trashed = projectTrash.get(id);
+	const upload = tag("button", "", "Upload");
+	upload.type = "button";
+	upload.addEventListener("click", () => pickProjectFiles(id));
+	const bytes = listed?.bytes ?? project.bytes ?? 0;
+	const count = listed?.files?.length ?? project.files ?? 0;
+	const body = tag("div", "project-card-body");
+	if (!listed) body.append(tag("p", "project-hint", "Loading files…"));
+	else if (listed.error) body.append(tag("p", "project-hint", `Could not list the files: ${listed.error}`));
+	else if (!listed.files?.length) body.append(tag("p", "project-hint", "No files yet: upload some, or ask the agent to make them."));
+	else {
+		const by = { user: "you", agent: "agent", machine: "cloud machine" };
+		const list = tag("ul", "project-files");
+		list.setAttribute("aria-label", `Files in ${project.name}`);
+		for (const file of listed.files) {
+			const item = tag("li", "project-file");
+			const icon = tag("span", "project-file-icon");
+			icon.innerHTML = iconSvg(FILE_ICON);
+			const name = projectButton(file.path, () => viewProjectFile(id, file.path).then(() => false), "project-file-name");
+			name.title = `View ${file.path}`;
+			const text = tag("span", "project-file-text");
+			text.append(name, tag("small", "", [sizeLabel(file.size), `by ${by[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt) : ""].filter(Boolean).join(" · ")));
+			const download = projectButton("", () => downloadProjectFile(id, file.path).then(() => false), "icon-button");
+			download.innerHTML = iconSvg(DOWNLOAD_ICON);
+			download.setAttribute("aria-label", `Download ${file.path}`);
+			download.title = "Download";
+			const more = tag("button", "icon-button project-file-more");
+			more.type = "button";
+			more.innerHTML = iconSvg(MORE_ICON);
+			more.setAttribute("aria-label", `More for ${file.path}`);
+			more.setAttribute("aria-haspopup", "menu");
+			more.title = "Delete";
+			more.addEventListener("click", () =>
+				openMenu([armedMenuRow("Delete", "Tap again to delete", () => api(projectFileUrl(id, file.path), { method: "DELETE" }))], more.getBoundingClientRect()),
+			);
+			item.append(icon, text, download, more);
+			list.append(item);
+		}
+		body.append(list);
+	}
+	const room = projects.limits.folderBytes ? ` of ${limitLabel(projects.limits.folderBytes)}` : "";
+	const foot = tag("div", "project-card-foot");
+	foot.append(tag("span", "", `${plural(count, "file")} · ${sizeLabel(bytes)}${room}`));
+	// Only with something to restore (an error listing it too, to say so).
+	if (trashed && !(Array.isArray(trashed) && !trashed.length)) foot.append(textButton(Array.isArray(trashed) ? `Recently deleted (${trashed.length})` : "Recently deleted", () => openProjectTrash()));
+	body.append(foot);
+	projectUi.files.dataset.open = String(projectFolds.has("files"));
+	return [foldToggle("files", "Files", `${count} · ${sizeLabel(bytes)}`), cardHead("Files", upload), body];
+}
+
+/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the agent's PRs. */
+function repoCard(project) {
+	const { repo, ghProject } = lastGitFor(project);
+	const context = project.context;
+	const body = tag("div", "project-card-body");
+	body.append(
+		tag(
+			"p",
+			"project-note",
+			!context
+				? "Context is fetched when the project opens."
+				: context.error
+					? `Context could not be read: ${context.error}`
+					: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt)})`,
+		),
+	);
+	if (repo) repoDetails(repo, body);
+	else if (ghProject) body.append(...pullRequestList(project.repo, ghProject.prs));
+	else body.append(tag("p", "project-note", "No machine has a clone of it yet, and the agent has no pull requests in it."));
+	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
+	projectUi.files.dataset.open = String(projectFolds.has("files"));
+	return [foldToggle("files", "Repository", summary), cardHead("Repository"), body];
+}
+
+/** The agent's notes (project_notes), as the chat renders a reply (sanitized markdown), cut with Show all when long. */
+function drawNotes(project) {
+	const { id, notes } = project;
+	const all = notesShownAll.has(id);
+	const unfolded = projectFolds.has("notes");
+	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt)}` : "";
+	drawCard(projectUi.notes, ["notes", id, notes, updated, all, unfolded], () => {
+		projectUi.notes.dataset.open = String(unfolded);
+		const body = tag("div", "project-card-body");
+		if (!notes) body.append(tag("p", "project-hint", "The agent keeps notes here as it works."));
+		else {
+			const text = tag("div", "body project-notes");
+			text.innerHTML = markdown(notes);
+			text.classList.toggle("clamped", !all);
+			const more = textButton(all ? "Show less" : "Show all", () => {
+				if (all) notesShownAll.delete(id);
+				else notesShownAll.add(id);
+				renderProjectPage();
+			});
+			more.classList.add("project-notes-more");
+			body.append(text, more);
+		}
+		return [foldToggle("notes", "Agent's notes", updated ? updated.replace("updated ", "") : notes ? "" : "none yet"), cardHead("Agent's notes", tag("span", "project-hint", updated)), body];
+	});
+	// Show all only where something is cut (measured once drawn; a folded card measures when it unfolds).
+	const text = projectUi.notes.querySelector(".project-notes");
+	const more = projectUi.notes.querySelector(".project-notes-more");
+	if (text && more) more.hidden = !all && text.scrollHeight <= text.clientHeight + 1;
+}
+
+function pickProjectFiles(id) {
+	projectFilesInput.dataset.project = id;
+	projectFilesInput.click();
+}
+
+function openProjectMenu(at) {
+	const project = shownProject();
+	if (!project) return;
+	const rows = [];
+	if (project.kind === "folder") {
+		const upload = artifactMenuRow(UPLOAD_ICON, "Upload files");
+		upload.addEventListener("click", () => {
+			messageMenu.hidePopover();
+			pickProjectFiles(project.id);
+		});
+		rows.push(upload);
+	}
+	rows.push(
+		armedMenuRow("Remove project", "Tap again to remove", async () => {
+			await api(`/projects/${project.id}`, { method: "DELETE" });
+			projectDrafts.delete(project.id);
+			projectEditing.delete(project.id);
+			if (projectShown === project.id) leaveProject();
+		}),
+	);
+	openMenu(rows, at.getBoundingClientRect());
+}
+
+projectUi.open.addEventListener("click", () => {
+	const project = shownProject();
+	if (project) void runProjectAction(projectUi.open, () => api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }));
+});
+projectUi.more.addEventListener("click", () => openProjectMenu(projectUi.more));
+projectUi.barMore.addEventListener("click", () => openProjectMenu(projectUi.barMore));
+projectUi.trashRow.addEventListener("click", () => openProjectTrash());
+
+/* Recently deleted: a folder's replaced and deleted files, kept 30 days, each to restore. */
+
+/** The dialog's opening (trashSession) while it is open: a Restore's failure is said in it (its notice would be behind it). */
+let trashShown;
+
+function openProjectTrash() {
+	const project = shownProject();
+	if (!project) return;
+	trashShown = trashSession(project.id);
+	renderProjectTrash(project);
+	if (!projectUi.trash.open) projectUi.trash.showModal();
+	// Listed afresh on opening: the agent may have deleted something since the page was drawn.
+	void fetchProjectTrash(project.id).then(renderProjectPage);
+}
+
+function renderProjectTrash(project) {
+	const { id } = project;
+	const deleted = projectTrash.get(id);
+	projectUi.trashNote.textContent = `Files deleted or overwritten in ${project.name}. Kept 30 days.`;
+	const shown = trashShown?.id === id ? trashShown : undefined;
+	if (shown?.error) {
+		const said = tag("span", "project-trash-error", shown.error);
+		said.setAttribute("role", "alert");
+		projectUi.trashNote.append(said);
+	}
+	if (!deleted) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", "Loading…"));
+	if (deleted.error) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", `Could not list them: ${deleted.error}`));
+	if (!deleted.length) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", "Nothing deleted in the last 30 days."));
+	const list = tag("ul", "project-files");
+	for (const file of deleted) {
+		const item = tag("li", "project-file");
+		const text = tag("span", "project-file-text");
+		const what = file.reason === "replaced" ? `older version, replaced ${ago(file.deletedAt)}` : `deleted ${ago(file.deletedAt)}`;
+		text.append(tag("span", "project-file-path", file.path), tag("small", "", `${sizeLabel(file.size)} · ${what}`));
+		const restore = projectButton("Restore", async () => {
+			// This opening's: closed, or another opened since (this project's or another's), it no longer speaks there.
+			const from = trashShown?.id === id ? trashShown : trashSession(id);
+			from.error = undefined;
+			from.restoring.add(file.key);
+			try {
+				await api(`/projects/${id}/trash/restore`, { method: "POST", body: JSON.stringify({ key: file.key }) });
+				settleRestore(trashShown, from, file.key);
+			} catch (error) {
+				if (settleRestore(trashShown, from, file.key, `Could not restore ${file.path}: ${error.message ?? String(error)}`)) renderProjectTrash(project);
+				throw error;
+			}
+		});
+		restore.setAttribute("aria-label", `Restore ${file.path}`);
+		// Redrawn while it restores: still going.
+		if (shown?.restoring.has(file.key)) restore.disabled = true;
+		item.append(text, restore);
+		list.append(item);
+	}
+	projectUi.trashList.replaceChildren(list);
+}
+
+projectUi.trashClose.addEventListener("click", () => projectUi.trash.close());
+projectUi.trash.addEventListener("close", () => (trashShown = undefined));
+projectUi.trash.addEventListener("click", (event) => event.target === projectUi.trash && projectUi.trash.close());
+
+/** The top bar's chip: the open project's name; a tap shows its page. */
 const projectChip = { button: $("project-chip"), name: $("project-chip-name") };
 
 function renderProjectChip() {
@@ -3031,13 +3361,7 @@ function renderProjectChip() {
 	projectChip.button.title = `This chat works in ${open.name} (${open.path})`;
 }
 
-projectChip.button.addEventListener("click", () => {
-	const key = `project:${projects.open}`;
-	setSidebar(true);
-	gitOpen.add(key);
-	renderGit();
-	[...gitBar.querySelectorAll("details.git-repo")].find((row) => row.dataset.key === key)?.scrollIntoView({ block: "nearest" });
-});
+projectChip.button.addEventListener("click", () => projects.open && goToProject(projects.open));
 
 /* A folder's files: uploaded one at a time from the picker, downloaded and viewed as blobs (a plain link would carry no token before Access). */
 
@@ -3049,12 +3373,10 @@ projectFilesInput.addEventListener("change", async () => {
 	const id = projectFilesInput.dataset.project;
 	if (!id || !files.length) return;
 	const limit = projects.limits.fileBytes ?? MAX_ATTACHMENT_BYTES;
-	gitOpen.add(`project:${id}`);
 	for (const [i, file] of files.entries()) {
-		const progress = `Uploading ${i + 1} of ${files.length}…`;
-		projectUploads.set(id, progress);
-		const where = [...gitBar.querySelectorAll(".project-where-line")].find((p) => p.dataset.where === id);
-		if (where) where.textContent = progress;
+		// On its page, in the line under its name.
+		projectUploads.set(id, `Uploading ${i + 1} of ${files.length}…`);
+		renderProjectPage();
 		try {
 			if (file.size > limit) throw new Error(`${file.name} is over ${sizeLabel(limit)}`);
 			// v1: into the folder's top level, under the file's own name.
@@ -3183,9 +3505,9 @@ function sheetRepoRow(r) {
 		button.textContent = "Adding…";
 		try {
 			const { project } = await api("/projects", { method: "POST", body: JSON.stringify({ kind: "github", repo: r.repo, open: true }) });
-			if (project?.id) gitOpen.add(`project:${project.id}`);
 			projectSheet.dialog.close();
 			await refreshGit();
+			if (project?.id) goToProject(project.id);
 		} catch (error) {
 			projectSheet.note.textContent = error.message;
 			button.disabled = false;
@@ -3221,9 +3543,9 @@ projectSheet.form.addEventListener("submit", async (event) => {
 	submit.disabled = true;
 	try {
 		const { project } = await api("/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name, open: true }) });
-		if (project?.id) gitOpen.add(`project:${project.id}`);
 		projectSheet.dialog.close();
 		await refreshGit();
+		if (project?.id) goToProject(project.id);
 	} catch (error) {
 		projectSheet.error.hidden = false;
 		projectSheet.error.textContent = error.message;
@@ -4522,6 +4844,8 @@ function route() {
 	if (!(name in pages)) pagePushed = false;
 	for (const [key, dialog] of Object.entries(pages)) if (key !== name && dialog.open) dialog.close();
 	if (name in views && document.body.dataset.tab !== name) showTab(name);
+	// An added project's page (#p/<id>): one gone, or never known, shows the main chat (renderProjectPage).
+	if (chat.kind === "project") showProject(chat.id);
 	if (name === "settings" && !settingsUi.dialog.open) openSettings();
 	const repo = params.get("repo");
 	const path = params.get("path");
@@ -4532,7 +4856,10 @@ for (const [key, dialog] of Object.entries(pages)) {
 	dialog.addEventListener("close", () => {
 		if (readRoute().name !== key) return;
 		if (pagePushed) history.back();
-		else history.replaceState(null, "", document.body.dataset.tab && document.body.dataset.tab !== "agent" ? `#${document.body.dataset.tab}` : location.pathname + location.search + chatHash(state.focusId));
+		else {
+			const tab = document.body.dataset.tab;
+			history.replaceState(null, "", tab === "project" && projectShown ? projectHash(projectShown) : tab && tab !== "agent" ? `#${tab}` : location.pathname + location.search + chatHash(state.focusId));
+		}
 		pagePushed = false;
 	});
 }
