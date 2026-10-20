@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, AGENT_COLORS, agentComposerHint, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, agentComposerHint, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -5468,11 +5468,22 @@ agentUi.form.addEventListener("submit", async (event) => {
 	}
 });
 
+/** The chat the user has in sight (nothing covering it), as trackUnread last found it: its row counts no unread. */
+let inSight;
+
 /** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
 function trackUnread() {
 	// Before the first frame nothing is known: no row is unread, and no mark is dropped.
+	inSight = undefined;
 	if (state.summaries.length === 0) return;
-	const inSight = document.body.dataset.tab === "agent" && document.visibilityState === "visible" && loadedFocus === state.focusId ? state.focusId : undefined;
+	inSight = inSightOf({
+		tab: document.body.dataset.tab,
+		visible: document.visibilityState === "visible",
+		loaded: loadedFocus,
+		focusId: state.focusId,
+		dialog: document.querySelector("dialog[open]") !== null,
+		drawer: document.body.dataset.sidebar === "open" && !wide.matches,
+	});
 	// With dedicated agents on, what is unread is the server's (docs/threads.md §18.8): this device says what it showed,
 	// and every device's showing counts.
 	if (agentsOn && connected) {
@@ -5493,6 +5504,10 @@ function trackUnread() {
 	}
 }
 document.addEventListener("visibilitychange", () => scheduleRender());
+// A dialog closing, or the drawer, uncovers the chat: what came while it was covered is read now (`close` doesn't
+// bubble, so it is captured; the sidebar's state is the body's data-sidebar, set by setSidebar).
+document.addEventListener("close", () => scheduleRender(), true);
+new MutationObserver(() => scheduleRender()).observe(document.body, { attributes: true, attributeFilter: ["data-sidebar"] });
 // "now" becomes "1m", and so on.
 setInterval(() => renderChats(), 60_000);
 
@@ -5504,7 +5519,8 @@ function chatSummary(id, fallback) {
 	const row = state.summaries.find((r) => r.id === id) ?? fallback ?? { id, kind: "thread", title: "", updatedAt: 0, pinned: false, busy: false };
 	if (id !== state.focusId || loadedFocus !== id) return { ...row, unread: unreadOf(marks[id], row) };
 	const last = lastMessage(state.entries, state.live);
-	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } }), busy: state.busy, unread: 0 };
+	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.
+	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } }), busy: state.busy, unread: shownUnread(id, inSight, marks[id], row) };
 }
 
 /** One row's unread count, as its badge shows it. */

@@ -1199,6 +1199,8 @@ export function leavesTemp(route) {
  * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
  * device) reads it too. Conversations no longer listed are dropped. With `seen` (dedicated agents on), each row's
  * server marker (`Summary.seen`, the newest entry any device showed) counts too, an agent's absent one as nothing seen.
+ * Without it, agents' rows aren't shown, and aren't tracked: a mark made then would read replies nobody has seen once
+ * they show, so theirs are dropped and the server's marker decides.
  * @param {Record<string, Mark>} marks
  * @param {Summary[]} list
  * @param {number | undefined} inSight
@@ -1209,6 +1211,7 @@ export function markUnread(marks, list, inSight, options = {}) {
 	/** @type {Record<string, Mark>} */
 	const next = {};
 	for (const row of list) {
+		if (!options.seen && row.kind === "agent") continue;
 		const last = row.last;
 		const newest = last?.entryId ?? 0;
 		// The server's seen marker (with dedicated agents on): what any device showed is read here too, and a row met for
@@ -1216,6 +1219,9 @@ export function markUnread(marks, list, inSight, options = {}) {
 		// it counts from zero; a thread's (made before markers) is still read in full when first met.
 		const shared = !options.seen ? undefined : Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
 		let mark = marks[row.id];
+		// A mark past the last message (one kept from a server marker before they were checked) would hide every reply
+		// to come; at the last message it reads the same.
+		if (mark !== undefined && mark.seen > newest) mark = { ...mark, seen: newest };
 		// Past what was counted here, every counted reply was seen; short of it, only the last one is known to be unseen
 		// (a row carries its last message alone), so the count drops to one rather than keeping replies seen elsewhere.
 		if (shared !== undefined && (mark === undefined || shared > mark.seen)) {
@@ -1229,6 +1235,29 @@ export function markUnread(marks, list, inSight, options = {}) {
 		else next[row.id] = mark.counted === newest ? mark : { seen: mark.seen, n: mark.n + 1, counted: newest };
 	}
 	return next;
+}
+
+/**
+ * The conversation the user has in sight, whose replies count as read: the chat tab shown with the page visible and
+ * the transcript loaded, nothing covering it (a modal dialog, or the sidebar as a drawer over it on a narrow screen).
+ * @param {{ tab: string | undefined, visible: boolean, loaded: number | undefined, focusId: number, dialog: boolean, drawer: boolean }} view
+ * @returns {number | undefined}
+ */
+export function inSightOf({ tab, visible, loaded, focusId, dialog, drawer }) {
+	if (tab !== "agent" || !visible || loaded !== focusId || dialog || drawer) return undefined;
+	return focusId;
+}
+
+/**
+ * The unread count of the chat on screen: none while it is in sight, and what its row would show while something covers
+ * it (a dialog, the phone's drawer), so a reply that came meanwhile keeps its badge.
+ * @param {number} id
+ * @param {number | undefined} inSight inSightOf's
+ * @param {Mark | undefined} mark
+ * @param {Summary} row
+ */
+export function shownUnread(id, inSight, mark, row) {
+	return inSight === id ? 0 : unreadOf(mark, row);
 }
 
 /**

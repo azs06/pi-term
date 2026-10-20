@@ -233,7 +233,7 @@ export class ClientHub {
 	}
 
 	/** Set by the AgentDO: keep a conversation's seen marker (the `seen` frame); true when it moved. Throws for one the user doesn't have. */
-	markSeen: (id: number, entryId: number) => boolean = () => false;
+	markSeen: (id: number, entryId: number) => Promise<boolean> = async () => false;
 
 	/** Set by the AgentDO: no socket watches this conversation any more (a temporary chat's grace period starts). */
 	onUnwatched: (id: ConversationId) => void = () => {};
@@ -436,7 +436,7 @@ export class ClientHub {
 			}
 			if (message.type === "seen") {
 				// A marker that moved changes what other devices count as unread: they get the rows again.
-				if (this.markSeen(conversationId, message.entryId)) this.broadcastSummaries();
+				if (await this.markSeen(conversationId, message.entryId)) this.broadcastSummaries();
 				return requestId === undefined ? undefined : send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "create-agent") {

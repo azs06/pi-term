@@ -1211,6 +1211,7 @@ export class AgentDO extends DurableObject<Env> {
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
 			await this.stopDeleted();
 			await this.reapplyAgents();
+			await this.conversations.repairSeen();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();

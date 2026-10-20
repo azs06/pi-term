@@ -16,6 +16,7 @@ import {
 	avatarText,
 	chatRoute,
 	emptyState,
+	inSightOf,
 	markUnread,
 	nextAgentColor,
 	openedFallsBack,
@@ -25,6 +26,7 @@ import {
 	THREADS_FLAG_KEY,
 	threadsFlag,
 	transcript,
+	shownUnread,
 	unreadOf,
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
@@ -299,11 +301,29 @@ describe("unread with the server's seen markers", () => {
 	});
 
 	it("leaves the device's own count alone with the flag off, markers or not", () => {
-		let marks = markUnread({}, [summary(1, 9)], undefined);
-		marks = markUnread(marks, [summary(1, 12, "assistant", 12)], undefined);
-		expect(unreadOf(marks[1], summary(1, 12))).toBe(1);
-		marks = markUnread({}, [summary(1, 12, "assistant", 3)], undefined, { seen: false });
-		expect(unreadOf(marks[1], summary(1, 12))).toBe(0);
+		const thread = (...args: Parameters<typeof summary>) => ({ ...summary(...args), kind: "thread" });
+		let marks = markUnread({}, [thread(1, 9)], undefined);
+		marks = markUnread(marks, [thread(1, 12, "assistant", 12)], undefined);
+		expect(unreadOf(marks[1], thread(1, 12))).toBe(1);
+		marks = markUnread({}, [thread(1, 12, "assistant", 3)], undefined, { seen: false });
+		expect(unreadOf(marks[1], thread(1, 12))).toBe(0);
+	});
+
+	it("tracks no agent row with the flag off, so turning it on counts from the server's marker", () => {
+		// Hidden, an agent's row met for the first time isn't read in full here, and a mark made before is dropped.
+		expect(markUnread({}, [summary(5, 12, "assistant", 9)], undefined)).toEqual({});
+		expect(markUnread({ 5: { seen: 12, n: 0 } }, [summary(5, 12, "assistant", 9)], undefined, { seen: false })).toEqual({});
+		// Turned on: the reply no device showed is unread.
+		const marks = markUnread({}, [summary(5, 12, "assistant", 9)], undefined, { seen: true });
+		expect(unreadOf(marks[5], summary(5, 12))).toBe(1);
+	});
+
+	it("lowers a mark kept past the last message, so the next reply counts", () => {
+		// A mark taken from a marker stored before the server checked them.
+		let marks = markUnread({ 5: { seen: Number.MAX_SAFE_INTEGER, n: 0 } }, [summary(5, 12, "assistant", 12)], undefined, { seen: true });
+		expect(marks[5]).toEqual({ seen: 12, n: 0 });
+		marks = markUnread(marks, [summary(5, 15, "assistant", 12)], undefined, { seen: true });
+		expect(unreadOf(marks[5], summary(5, 15))).toBe(1);
 	});
 
 	it("keeps the threads' counting with a marker behind: each new reply adds one", () => {
@@ -326,6 +346,26 @@ describe("unread with the server's seen markers", () => {
 		// Read through all of them elsewhere: none.
 		marks = markUnread(marks, [summary(3, 16, "assistant", 16)], undefined, { seen: true });
 		expect(unreadOf(marks[3], summary(3, 16))).toBe(0);
+	});
+
+	it("counts the chat as in sight only when nothing covers it", () => {
+		const view = { tab: "agent", visible: true, loaded: 9, focusId: 9, dialog: false, drawer: false };
+		expect(inSightOf(view)).toBe(9);
+		// A modal dialog over it (an agent's settings, say), or the sidebar as a drawer on a phone: not in sight.
+		expect(inSightOf({ ...view, dialog: true })).toBeUndefined();
+		expect(inSightOf({ ...view, drawer: true })).toBeUndefined();
+		// Another tab, the page hidden, or the transcript still loading.
+		expect(inSightOf({ ...view, tab: "files" })).toBeUndefined();
+		expect(inSightOf({ ...view, visible: false })).toBeUndefined();
+		expect(inSightOf({ ...view, loaded: 4 })).toBeUndefined();
+	});
+
+	it("keeps the badge of the chat on screen while something covers it", () => {
+		// A reply (entry 16) came while the drawer covered chat 9: it still counts, and none once the chat is in sight.
+		const row = summary(9, 16, "assistant", 16);
+		const mark = { seen: 12, n: 1 };
+		expect(shownUnread(9, undefined, mark, row)).toBe(1);
+		expect(shownUnread(9, 9, mark, row)).toBe(0);
 	});
 
 	it("says what was shown once per new entry, never for a temporary chat or another chat", () => {
