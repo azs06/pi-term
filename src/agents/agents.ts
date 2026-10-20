@@ -33,6 +33,8 @@ export const AGENT_DEFAULT_DAILY_USD = 0.5;
 export const AGENT_DEFAULT_RUNS = 24;
 
 export const AGENT_NAME_CHARS = 60;
+/** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
+export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
 export const AGENT_PURPOSE_CHARS = 2_000;
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -45,6 +47,8 @@ export type AgentRecord = {
 	readonly conversationId: number;
 	readonly name: string;
 	readonly avatar: string;
+	/** One of `AGENT_COLORS`. */
+	readonly color: string;
 	readonly purpose: string;
 	readonly brief: string;
 	readonly briefAt?: number;
@@ -75,6 +79,7 @@ export type AgentRecord = {
 export type AgentInput = {
 	readonly name?: unknown;
 	readonly avatar?: unknown;
+	readonly color?: unknown;
 	readonly purpose?: unknown;
 	readonly model?: unknown;
 	readonly thinkingLevel?: unknown;
@@ -94,7 +99,7 @@ export type AgentInput = {
 };
 
 /** The fields an input sets, checked; the rest of a record is the store's. */
-export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
+export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
@@ -259,9 +264,16 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		status = input.paused === true ? "paused" : "active";
 	}
 
+	let color = current?.color ?? "";
+	if (given("color")) {
+		if (!(AGENT_COLORS as readonly unknown[]).includes(input.color)) fail(`color must be one of ${AGENT_COLORS.filter(Boolean).join(", ")}`);
+		color = input.color as string;
+	}
+
 	return {
 		name: name!,
 		avatar: given("avatar") ? avatarOf(input.avatar) : (current?.avatar ?? ""),
+		color,
 		purpose: purpose!,
 		model: model!,
 		thinkingLevel,
@@ -283,6 +295,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	conversation_id INTEGER NOT NULL UNIQUE,
 	name TEXT NOT NULL,
 	avatar TEXT NOT NULL DEFAULT '',
+	color TEXT NOT NULL DEFAULT '',
 	purpose TEXT NOT NULL,
 	brief TEXT NOT NULL DEFAULT '',
 	brief_at INTEGER,
@@ -307,7 +320,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -331,6 +344,7 @@ type Row = {
 	conversation_id: number;
 	name: string;
 	avatar: string;
+	color: string;
 	purpose: string;
 	brief: string;
 	brief_at: number | null;
@@ -359,6 +373,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	conversationId: row.conversation_id,
 	name: row.name,
 	avatar: row.avatar,
+	color: row.color,
 	purpose: row.purpose,
 	brief: row.brief,
 	...(row.brief_at === null ? {} : { briefAt: row.brief_at }),
@@ -394,6 +409,9 @@ export class Agents {
 		private readonly now: () => number = Date.now,
 	) {
 		storage.sql.exec(TABLE("pt_agents"));
+		// The avatar's colour (PR 7) came after the table: added to one made before, ahead of the rebuild that copies it.
+		const columns = storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_agents)").toArray();
+		if (!columns.some((column) => column.name === "color")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN color TEXT NOT NULL DEFAULT ''");
 		allowNoLimit(storage);
 	}
 
@@ -451,12 +469,13 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, purpose, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, purpose, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
 			record.avatar,
+			record.color,
 			record.purpose,
 			modelKey(record.model),
 			record.thinkingLevel ?? null,
@@ -480,10 +499,11 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, purpose = ?, model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, purpose = ?, model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
+			fields.color,
 			fields.purpose,
 			modelKey(fields.model),
 			fields.thinkingLevel ?? null,

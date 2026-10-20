@@ -50,7 +50,12 @@ export type ClientToServer =
 	 * Make a dedicated agent (docs/threads.md §18.2), with POST /agents's body: answered by `agent_created`. Sent again
 	 * with the same requestId (a reconnect), it answers with the agent the first one made.
 	 */
-	| ({ readonly type: "create-agent"; readonly requestId?: string } & AgentInput);
+	| ({ readonly type: "create-agent"; readonly requestId?: string } & AgentInput)
+	/**
+	 * The user has had this conversation on screen up to `entryId` (docs/threads.md §18.8): kept as its seen marker, so
+	 * every device counts what is unread alike. Answered by an ack only when it carries a requestId.
+	 */
+	| { readonly type: "seen"; readonly conversationId: number; readonly entryId: number; readonly requestId?: string };
 
 /** What `open` asks for. */
 export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
@@ -217,6 +222,18 @@ export class ClientHub {
 	focused(id: ConversationId, except?: WebSocket): boolean {
 		return this.ctx.getWebSockets(CLIENT_TAG).some((socket) => socket !== except && focusOf(socket) === id);
 	}
+
+	/**
+	 * Whether the user is looking at this conversation now, so a push about it would only repeat what is on screen
+	 * (docs/threads.md §18.8). Focus only for now: an open socket that watches it. Once devices report presence (#125),
+	 * a socket of a device the user isn't at won't count.
+	 */
+	viewing(id: ConversationId): boolean {
+		return this.focused(id);
+	}
+
+	/** Set by the AgentDO: keep a conversation's seen marker (the `seen` frame); true when it moved. Throws for one the user doesn't have. */
+	markSeen: (id: number, entryId: number) => boolean = () => false;
 
 	/** Set by the AgentDO: no socket watches this conversation any more (a temporary chat's grace period starts). */
 	onUnwatched: (id: ConversationId) => void = () => {};
@@ -416,6 +433,11 @@ export class ClientHub {
 			if (message.type === "keep") {
 				await this.keep(target);
 				return send(socket, { type: "ack", conversationId, requestId });
+			}
+			if (message.type === "seen") {
+				// A marker that moved changes what other devices count as unread: they get the rows again.
+				if (this.markSeen(conversationId, message.entryId)) this.broadcastSummaries();
+				return requestId === undefined ? undefined : send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "create-agent") {
 				const { type: _type, requestId: _requestId, ...input } = message;

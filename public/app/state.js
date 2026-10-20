@@ -20,12 +20,14 @@
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   focusId: number,
- *   focus: { kind: "main" | "thread" | "temp", title: string },
+ *   focus: { kind: "main" | "thread" | "temp" | "agent", title: string, agentId?: string },
  *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
  *   summaries: Summary[],
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
- * @typedef {{ id: number, kind: "main" | "thread", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }} Summary
+ * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
+ * @typedef {{ id: string, name: string, avatar: string, color?: string, paused: boolean, pausedReason?: string } & Omit<AgentLimits, "id"> } SummaryAgent
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -158,7 +160,7 @@ export function reduce(state, message) {
 	if (message.type === "opened") {
 		if (message.conversationId !== state.focusId) state.pendingReactions = [];
 		state.focusId = message.conversationId ?? MAIN_CONVERSATION;
-		state.focus = { kind: message.kind ?? "main", title: message.title ?? "" };
+		state.focus = { kind: message.kind ?? "main", title: message.title ?? "", ...(message.agentId === undefined ? {} : { agentId: message.agentId }) };
 		return state;
 	}
 	// The user's threads, as the sidebar lists them.
@@ -172,6 +174,9 @@ export function reduce(state, message) {
 	// while another is shown, since the socket streams only the one on screen.
 	if (message.type === "summaries") {
 		state.summaries = message.list ?? [];
+		// An agent renamed (here or elsewhere): its chat's name follows, as a thread's does from `conversations`.
+		const shown = state.focus?.kind === "agent" ? state.summaries.find((r) => r.id === state.focusId && r.agent) : undefined;
+		if (shown) state.focus = { ...state.focus, title: shown.agent.name };
 		return state;
 	}
 	if (message.type === "runners") {
@@ -339,6 +344,8 @@ export function transcript(state) {
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.ticker") items.push({ kind: "ticker", id: entry.id, title: entry.data?.title ?? "Ticker", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.reminder") items.push({ kind: "job", id: entry.id, title: "Reminder", text: entry.data?.text ?? "", at: entry.data?.at });
+		// A line pi-term wrote into an agent's chat (a stop, a skip, a pause: src/agents/caps.ts), shown as a quiet line.
+		else if (entry.kind === "pt.agent-notice") items.push({ kind: "notice", id: entry.id, text: entry.data?.text ?? "" });
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
@@ -842,8 +849,22 @@ export function threadsFlag(storage) {
  * @param {ReturnType<typeof parseRoute>} route
  * @param {boolean} threads whether the thread UI is on
  */
-export function chatRoute(route, threads) {
-	return route.kind === "thread" && !threads ? { kind: "main", fallback: true } : route;
+export function chatRoute(route, threads, agents = false) {
+	// With dedicated agents on, `#c/<id>` may be an agent's chat (its push, a link): opened, and an `opened` that names
+	// a thread while the thread UI is off goes to the main chat then (openedFallsBack).
+	return route.kind === "thread" && !threads && !agents ? { kind: "main", fallback: true } : route;
+}
+
+/**
+ * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread let
+ * through by dedicated agents' `#c/<id>` (chatRoute) while the thread UI is off, or an agent's chat (its push, a link,
+ * let through by the thread UI's `#c/<id>`) while dedicated agents are off.
+ * @param {{ kind?: string }} message an `opened` frame
+ * @param {{ threads: boolean, agents: boolean }} flags
+ */
+export function openedFallsBack(message, flags) {
+	if (message.kind === "agent") return !flags.agents;
+	return flags.agents && !flags.threads && message.kind === "thread";
 }
 
 /**
@@ -1176,19 +1197,32 @@ export function leavesTemp(route) {
  * unread when its last message is the agent's and newer than the one the user saw; each such reply that comes adds
  * one. The conversation in sight (`inSight`: on screen, the tab visible) is read up to its last message, and so is one
  * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
- * device) reads it too. Conversations no longer listed are dropped.
+ * device) reads it too. Conversations no longer listed are dropped. With `seen` (dedicated agents on), each row's
+ * server marker (`Summary.seen`, the newest entry any device showed) counts too, an agent's absent one as nothing seen.
  * @param {Record<string, Mark>} marks
  * @param {Summary[]} list
  * @param {number | undefined} inSight
+ * @param {{ seen?: boolean }} [options]
  * @returns {Record<string, Mark>}
  */
-export function markUnread(marks, list, inSight) {
+export function markUnread(marks, list, inSight, options = {}) {
 	/** @type {Record<string, Mark>} */
 	const next = {};
 	for (const row of list) {
-		const mark = marks[row.id];
 		const last = row.last;
 		const newest = last?.entryId ?? 0;
+		// The server's seen marker (with dedicated agents on): what any device showed is read here too, and a row met for
+		// the first time is unread from it, not read in full. An agent's row without one was never shown on any device, so
+		// it counts from zero; a thread's (made before markers) is still read in full when first met.
+		const shared = !options.seen ? undefined : Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
+		let mark = marks[row.id];
+		// Past what was counted here, every counted reply was seen; short of it, only the last one is known to be unseen
+		// (a row carries its last message alone), so the count drops to one rather than keeping replies seen elsewhere.
+		if (shared !== undefined && (mark === undefined || shared > mark.seen)) {
+			if (shared >= newest) mark = { seen: shared, n: 0 };
+			else if (mark === undefined || mark.counted === undefined || mark.counted <= shared) mark = { seen: shared, n: 0 };
+			else mark = { seen: shared, n: Math.min(mark.n, 1), counted: mark.counted };
+		}
 		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
 		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
 		else if (last.from === "user") next[row.id] = { seen: newest, n: 0 };
@@ -1212,4 +1246,295 @@ export function unreadOf(mark, row) {
 export function previewText(last) {
 	if (!last?.text) return "";
 	return last.from === "user" ? `You: ${last.text}` : last.text;
+}
+
+/* ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ---------- */
+
+/** Where this device keeps Settings → Experimental → Dedicated agents ("on", or nothing). */
+export const AGENTS_FLAG_KEY = "pi-term.flag.agents";
+
+/**
+ * Whether dedicated agents show on this device: off unless turned on, and off where storage can't be read.
+ * @param {{ getItem(key: string): string | null } | undefined} storage
+ */
+export function agentsFlag(storage) {
+	try {
+		return storage?.getItem(AGENTS_FLAG_KEY) === "on";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
+ * can act on), paused, or over today's limit. None for an agent running as usual.
+ * @param {Summary} row
+ * @param {{ conversationId?: string, decision?: string }[]} approvals the `approvals` frame's cards
+ * @returns {"approval" | "paused" | "over" | undefined}
+ */
+export function agentState(row, approvals = []) {
+	if (approvals.some((a) => a.conversationId === String(row.id) && a.decision === undefined)) return "approval";
+	if (row.agent?.paused) return "paused";
+	if (row.agent?.today?.overLimit) return "over";
+	return undefined;
+}
+
+/**
+ * The sidebar's agent rows under Main: each agent's summary with its state glyph, the most recently active first (its
+ * last message, else when it was made), pinned ones before the rest.
+ * @param {Summary[]} summaries
+ * @param {any[]} [approvals]
+ */
+export function agentRows(summaries, approvals = []) {
+	const active = (row) => row.last?.at ?? row.updatedAt ?? 0;
+	return summaries
+		.filter((row) => row.kind === "agent" && row.agent)
+		.map((row) => ({ ...row, state: agentState(row, approvals) }))
+		.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || active(b) - active(a) || b.id - a.id);
+}
+
+/** "$0.12": an agent's spend, always to the cent (the bar's line is read at a glance). */
+export function dollars(usd) {
+	return `$${(Number.isFinite(usd) ? Math.max(0, usd) : 0).toFixed(2)}`;
+}
+
+/**
+ * The line under an agent's name in the bar: "Paused", else the day's spend against its limit ("$0.12 of $0.50
+ * today"), or with none ("$0.12 today · no limit").
+ * @param {SummaryAgent | undefined} agent
+ */
+export function agentStatusLine(agent) {
+	if (!agent) return "";
+	if (agent.paused) return "Paused";
+	const spent = dollars(agent.today?.usd ?? 0);
+	return agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
+}
+
+/** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */
+export function agentTodayLine(agent) {
+	const usd = agent?.today?.usd ?? 0;
+	const runs = agent?.today?.runs ?? 0;
+	const spend = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)} · no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
+	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"} · no limit` : `${runs} of ${agent.runsPerDay} runs`;
+	return `${spend} · ${ran}`;
+}
+
+/**
+ * What an agent's composer says while nothing is typed: over today's limit, its unattended work waits and only the
+ * user's own messages start a run (docs/threads.md §18.3); paused, the same; else whom the message goes to.
+ * @param {SummaryAgent | undefined} agent
+ * @param {string} name
+ */
+export function agentComposerHint(agent, name) {
+	if (agent?.today?.overLimit) return "Over today's limit · runs only when you send";
+	if (agent?.paused) return "Paused · runs only when you send";
+	return `Message ${name}`;
+}
+
+/** The avatar tile's colours (the server's AGENT_COLORS), "" the plain ink tile. */
+export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"];
+
+/** What the tile shows: the avatar chosen, else the name's first letter. */
+export function avatarText(agent) {
+	const chosen = String(agent?.avatar ?? "").trim();
+	if (chosen) return chosen;
+	const first = [...String(agent?.name ?? "").trim()][0];
+	return first ? first.toUpperCase() : "?";
+}
+
+/** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */
+export const EXTENSION_LABELS = {
+	"coding-tools": "Files & shell",
+	web: "Web",
+	browser: "Browser",
+	connectors: "Connectors",
+	github: "GitHub",
+	"claude-code": "Claude Code",
+	images: "Images",
+	files: "File sharing",
+	artifacts: "Publish",
+	apps: "Apps",
+	helpers: "Helpers",
+	reminders: "Reminders",
+	ticker: "Live tickers",
+};
+
+export function extensionLabel(name) {
+	return EXTENSION_LABELS[name] ?? name;
+}
+
+/** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
+export const AGENT_LIMITS = { name: 60, purpose: 2000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
+
+/**
+ * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
+ * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
+ * the dollar field takes "$0.50" or "0.5".
+ * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[],
+ *   shareUserMd: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string, noRunLimit: boolean }} form
+ * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
+ */
+export function agentPayload(form) {
+	/** @type {Record<string, string>} */
+	const errors = {};
+	const name = String(form.name ?? "").replace(/\s+/g, " ").trim();
+	if (!name) errors.name = "Give it a name.";
+	else if (name.length > AGENT_LIMITS.name) errors.name = `At most ${AGENT_LIMITS.name} characters.`;
+	else if (name.toLowerCase() === "main") errors.name = "Main is taken: it's the main chat.";
+	const avatar = String(form.avatar ?? "").trim();
+	if ([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length > 2 || avatar.length > 16) errors.avatar = "One emoji or two letters.";
+	const purpose = String(form.purpose ?? "").trim();
+	if (!purpose) errors.purpose = "Say what it's for.";
+	else if (purpose.length > AGENT_LIMITS.purpose) errors.purpose = `At most ${AGENT_LIMITS.purpose} characters.`;
+	const at = String(form.model ?? "").indexOf("/");
+	if (at <= 0 || at === form.model.length - 1) errors.model = "Pick a model.";
+	let dailyUsd = null;
+	if (!form.noDailyLimit) {
+		const typed = String(form.dailyUsd ?? "").trim().replace(/^\$/, "");
+		dailyUsd = typed === "" ? Number.NaN : Number(typed);
+		if (!Number.isFinite(dailyUsd) || dailyUsd < 0) errors.dailyUsd = "A number of dollars, like 0.50.";
+		else if (dailyUsd > AGENT_LIMITS.maxDailyUsd) errors.dailyUsd = `At most $${AGENT_LIMITS.maxDailyUsd} a day, or tick No limit.`;
+	}
+	let runsPerDay = null;
+	if (!form.noRunLimit) {
+		const typed = String(form.runsPerDay ?? "").trim();
+		runsPerDay = /^\d+$/.test(typed) ? Number(typed) : Number.NaN;
+		if (!Number.isSafeInteger(runsPerDay)) errors.runsPerDay = "A whole number of runs.";
+		else if (runsPerDay > AGENT_LIMITS.maxRuns) errors.runsPerDay = `At most ${AGENT_LIMITS.maxRuns} a day, or tick No limit.`;
+	}
+	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
+	if (Object.keys(errors).length > 0) return { errors };
+	return {
+		errors,
+		body: {
+			name,
+			avatar,
+			color: form.color ?? "",
+			purpose,
+			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
+			extensions: [...new Set(form.extensions ?? [])],
+			shareUserMd: Boolean(form.shareUserMd),
+			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
+			dailyUsd,
+			runsPerDay,
+		},
+	};
+}
+
+/**
+ * The field a server refusal is about (POST or PATCH /agents' `error`, from checkAgent's wording), so it shows by that
+ * field; "form" for one about none.
+ * @param {string} message
+ */
+export function agentErrorField(message) {
+	const text = String(message ?? "");
+	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
+	if (/purpose|what the agent is for/i.test(text)) return "purpose";
+	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
+	if (/\bmodel\b/i.test(text)) return "model";
+	if (/dailyUsd/.test(text)) return "dailyUsd";
+	if (/runsPerDay/.test(text)) return "runsPerDay";
+	if (/extension|\btools?\b|isn't set up/i.test(text)) return "extensions";
+	if (/whenMacSleeps/.test(text)) return "whenMacSleeps";
+	return "form";
+}
+
+/**
+ * A record (GET /agents/<id>) as the form's fields: its limits as typed, "No limit" ticked for none.
+ * @param {any} record
+ */
+export function agentFormFields(record) {
+	return {
+		name: record?.name ?? "",
+		avatar: record?.avatar ?? "",
+		color: record?.color ?? "",
+		purpose: record?.purpose ?? "",
+		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
+		extensions: [...(record?.extensions ?? [])],
+		shareUserMd: record?.shareUserMd ?? true,
+		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
+		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
+		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
+		noDailyLimit: record !== undefined && record?.dailyUsd === null,
+		runsPerDay: record?.runsPerDay === null || record?.runsPerDay === undefined ? (record ? "" : String(AGENT_LIMITS.runsPerDay)) : String(record.runsPerDay),
+		noRunLimit: record !== undefined && record?.runsPerDay === null,
+	};
+}
+
+/** A dollar limit as the form shows it: "0.50", or every digit it has ("0.125"). */
+function usdField(usd) {
+	return Number(usd.toFixed(2)) === usd ? usd.toFixed(2) : String(usd);
+}
+
+/**
+ * What a save of the settings sheet changes (PATCH /agents/<id>'s body): only the fields that differ from the record the
+ * sheet was opened on, so a save of a rename doesn't put back a model or limit changed since on another device (a field
+ * left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
+ * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused.
+ * @param {any} record the agent as GET /agents/<id> gave it
+ * @param {Record<string, unknown>} body agentPayload's body
+ * @returns {Record<string, unknown>}
+ */
+export function agentChanges(record, body) {
+	/** @type {Record<string, unknown>} */
+	const changes = {};
+	const same = {
+		model: (a, b) => a?.provider === b?.provider && a?.modelId === b?.modelId,
+		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
+	};
+	for (const [key, value] of Object.entries(body)) {
+		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
+		const was = record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
+	}
+	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
+	return changes;
+}
+
+/**
+ * A new agent's tile colour: the first not already on another agent's tile, so each looks its own (as the mockups
+ * have them), then round again by how many there are.
+ * @param {(string | undefined)[]} used the colours of the agents there are
+ */
+export function nextAgentColor(used) {
+	const colors = AGENT_COLORS.filter(Boolean);
+	return colors.find((color) => !used.includes(color)) ?? colors[used.length % colors.length];
+}
+
+/**
+ * A server refusal in the form's words (checkAgent's are an API's: lowercase, no stop), by the field it shows under.
+ * @param {string} message
+ */
+export function agentErrorText(message) {
+	const text = String(message ?? "").trim();
+	if (/^there is already an agent named /i.test(text)) return "There's already an agent with that name.";
+	if (/^Main is taken/i.test(text)) return "Main is taken: it's the main chat.";
+	if (!text) return "Something went wrong.";
+	const line = text[0].toUpperCase() + text.slice(1);
+	return /[.!?]$/.test(line) ? line : `${line}.`;
+}
+
+/**
+ * A row's second line: "Paused" for a paused agent (as the mockups have it: what it last said can wait), else the last
+ * thing said, else that nothing has been.
+ * @param {Summary} row
+ */
+export function agentPreview(row) {
+	if (row.agent?.paused) return "Paused";
+	return previewText(row.last) || "No messages yet";
+}
+
+/**
+ * The seen marker to send for the conversation in sight: its newest entry, once that is past the one sent last (one
+ * frame per new entry, not per render). None for a temporary chat (in no list) or one still loading.
+ * @param {State} state
+ * @param {number | undefined} inSight
+ * @param {Map<number, number>} sent the newest entry sent for each conversation
+ * @returns {{ type: "seen", conversationId: number, entryId: number } | undefined}
+ */
+export function seenToSend(state, inSight, sent) {
+	if (inSight === undefined || state.focus?.kind === "temp" || inSight !== state.focusId) return undefined;
+	const newest = state.entries.at(-1)?.id;
+	if (!Number.isSafeInteger(newest) || newest <= (sent.get(inSight) ?? 0)) return undefined;
+	return { type: "seen", conversationId: inSight, entryId: newest };
 }
