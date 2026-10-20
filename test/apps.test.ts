@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { appsExtension } from "../src/apps/extension.ts";
+import { mainChatOnly } from "../src/conversations/deliver.ts";
 import appsWorker from "../apps/worker.ts";
 import { handleApps, handlePreviewApps, handlePublicApps } from "../src/apps/host.ts";
 import { appsRoute } from "../src/apps/routes.ts";
@@ -201,6 +202,18 @@ describe("hosted apps", () => {
 		expect(result.content[0].text).toContain("not for sharing");
 		expect(await (await handlePreviewApps(new Request(link!), { FILES: bucket() })).text()).toBe("<h1>look</h1>");
 		expect((await run({ action: "preview", name: "missing" })).isError).toBe(true);
+	});
+
+	it("lets a scheduled job list and delete apps, but never share them, and refuses other conversations", async () => {
+		const job = 7 as unknown as ConversationId;
+		const other = 8 as unknown as ConversationId;
+		const tool = (appsExtension(bucket(), "https://apps.example/", true, false, mainChatOnly, (id) => id === job) as any).tools[0];
+		await publishApp(bucket(), "daily-2026-10-20", { "index.html": "<h1>old</h1>" });
+		expect((await tool.execute({ action: "list" }, { conversationId: job })).content[0].text).toContain("daily-2026-10-20");
+		expect((await tool.execute({ action: "share", name: "daily-2026-10-20", version: 1 }, { conversationId: job })).isError).toBe(true);
+		expect((await tool.execute({ action: "unshare", name: "daily-2026-10-20" }, { conversationId: job })).isError).toBe(true);
+		expect((await tool.execute({ action: "list" }, { conversationId: other })).isError).toBe(true);
+		expect((await tool.execute({ action: "delete", name: "daily-2026-10-20" }, { conversationId: job })).content[0].text).toBe("Deleted daily-2026-10-20.");
 	});
 
 	it("deletes every version", async () => {

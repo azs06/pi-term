@@ -1,4 +1,4 @@
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
 import { createPreview, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
@@ -36,8 +36,9 @@ function text(value: string, isError = false) {
 /**
  * `canShare`: only when outward actions wait for the user's approval, since a public link is open to anyone.
  * `canLook`: the browser tool is there, so a preview can be opened and screenshotted.
+ * `isJob`: whether a conversation is a scheduled job's run, which may use the tool but never share or unshare.
  */
-export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = false, canLook = false, chatOf: ChatOf = mainChatOnly) {
+export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = false, canLook = false, chatOf: ChatOf = mainChatOnly, isJob: (conversationId: ConversationId) => boolean = () => false) {
 	const base = appsUrl.replace(/\/$/, "");
 	const minutes = PREVIEW_MS / 60_000;
 	const look = canLook
@@ -52,7 +53,9 @@ export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = fals
 		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, api/sum, never /style.css): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}`,
 		parameters: parameters(canShare),
 		async execute(args, api) {
-			if (chatOf(api.conversationId) === undefined) return text("Apps are only available in the user's chats.", true);
+			const job = isJob(api.conversationId);
+			if (chatOf(api.conversationId) === undefined && !job) return text("Apps are only available in the user's chats and scheduled jobs.", true);
+			if (job && (args.action === "share" || args.action === "unshare")) return text("A scheduled job can't change who can see an app: only the user can make one public or private.", true);
 			try {
 				if (args.action === "list") {
 					const apps = await listApps(bucket);
