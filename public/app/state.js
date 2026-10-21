@@ -334,7 +334,11 @@ export function transcript(state) {
 	const answering = { key: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
-		if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
+		const sent = entry.kind === "pi.user" ? agentMessageFor(userText(message)) : undefined;
+		if (sent !== undefined) {
+			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
+			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
 			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
@@ -412,6 +416,19 @@ function attachReactions(items, byEntry) {
 export function briefRequestFor(text) {
 	const match = /^\[pi-term, not the user: the user asked for (?:a fresh brief for their agent|a brief for their new agent) (.+) \(a[a-z0-9]+\), from /.exec(String(text ?? ""));
 	return match?.[1];
+}
+
+/**
+ * A message from another agent or Main (src/agents/messages.ts `messageHeader`: "[Message from agent <name> (<id>), not
+ * from the user · ref <ref>]" and its words): who sent it, and the words without the header. Undefined for any other
+ * text, and for a header cut short.
+ * @param {string} text
+ * @returns {{ name: string, id: string, text: string } | undefined}
+ */
+export function agentMessageFor(text) {
+	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
+	if (!match) return undefined;
+	return { name: match[1], id: match[2], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
 }
 
 /** How every brief request starts (a sidebar preview cut short still does). */
@@ -547,10 +564,20 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 	if (message.stopReason === "error" && message.errorMessage) items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage });
 }
 
-/** One-line summary of a tool call's arguments. */
-export function toolSummary(name, args) {
+/**
+ * One-line summary of a tool call's arguments. `names`: agents' names by id (the sidebar's rows), for message_agent's
+ * receiver; one not among them keeps its id.
+ * @param {string} name
+ * @param {any} args
+ * @param {Map<string, string>} [names]
+ */
+export function toolSummary(name, args, names) {
 	if (!args || typeof args !== "object") return name;
 	if (name === "bash" && typeof args.command === "string") return args.command;
+	if (name === "message_agent" && typeof args.to === "string") {
+		const to = args.to.trim().toLowerCase() === "main" ? "Main" : (names?.get(args.to.trim()) ?? args.to);
+		return typeof args.text === "string" ? `to ${to}: ${args.text}` : `to ${to}`;
+	}
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
 	if (name === "date" && Number.isInteger(args.id)) return `message ${args.id}`;
 	if (name === "ask_main" && typeof args.question === "string") return args.question;
@@ -994,6 +1021,9 @@ export function lastMessage(entries, live) {
 			if (text.trim()) return { text: oneLine(text, 140), at: message.timestamp, from: "assistant" };
 		} else if (entry.kind === "pi.user" && message) {
 			const text = userText(message);
+			// As the server's summary has it (src/conversations/conversations.ts lastOf): the sender, and its words alone.
+			const sent = agentMessageFor(text);
+			if (sent) return { text: oneLine(sent.text, 140), at: message.timestamp, from: "user", agent: { id: sent.id, name: sent.name } };
 			if (text.trim()) return { text: oneLine(text, 140), at: message.timestamp, from: "user" };
 			if (userImages(message).length) return { text: "Photo", at: message.timestamp, from: "user" };
 		}
@@ -1350,9 +1380,13 @@ export function unreadOf(mark, row) {
 	return Math.max(1, mark.n);
 }
 
-/** A row's preview line: the last thing said, "You: " before the user's own. */
+/** A row's preview line: the last thing said, "You: " before the user's own, "<name>: " before another agent's. */
 export function previewText(last) {
 	if (!last?.text) return "";
+	if (last.agent?.name) return `${last.agent.name}: ${last.text}`;
+	// One the server summed up before it told messages apart: the header is still in its text.
+	const sent = last.from === "user" ? agentMessageFor(last.text) : undefined;
+	if (sent) return `${sent.name}: ${sent.text}`;
 	// pi-term asking Main for an agent's brief is in Main's chat as a user message, but isn't the user's words.
 	if (last.from === "user" && last.text.startsWith(BRIEF_REQUEST_PREFIX)) return briefRequestTitle(last.text);
 	return last.from === "user" ? `You: ${last.text}` : last.text;
