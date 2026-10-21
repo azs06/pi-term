@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { type AgentRow, agentLines, chatLabel, chatTarget, connectPlan, OpenGate, parseArgs, promptFor, resolveAgent } from "../../cli/chat.ts";
+
+const writer: AgentRow = { id: "a1", conversationId: 12, name: "Writer", avatar: "✍️", status: "active", purpose: "Drafts posts", model: { provider: "anthropic", modelId: "claude-sonnet-5-5" }, dailyUsd: 0.5, today: { usd: 0.12, runs: 3 } };
+const scout: AgentRow = { id: "a2", conversationId: 15, name: "Reddit scout", avatar: "🔭", status: "paused", pausedReason: "user" };
+
+describe("pt --chat arguments", () => {
+	it("reads the flag before the command, after attach or send, and as --chat=", () => {
+		expect(parseArgs(["--chat", "Writer"])).toEqual({ command: "attach", args: [], chat: "Writer" });
+		expect(parseArgs(["--chat=12", "send", "hi", "there"])).toEqual({ command: "send", args: ["hi", "there"], chat: "12" });
+		expect(parseArgs(["send", "--chat", "Writer", "hi"])).toEqual({ command: "send", args: ["hi"], chat: "Writer" });
+		expect(parseArgs(["attach", "--chat", "main"])).toEqual({ command: "attach", args: [], chat: "main" });
+		// Only before the message: words after it are the message's.
+		expect(parseArgs(["send", "use", "--chat", "x"])).toEqual({ command: "send", args: ["use", "--chat", "x"] });
+	});
+
+	it("sends a message given with --chat and no command, but never turns a mistyped command into one", () => {
+		expect(parseArgs(["--chat", "Writer", "draft", "the intro"])).toEqual({ command: "send", args: ["draft", "the intro"], chat: "Writer" });
+		expect(parseArgs(["--chat", "Writer", "status"])).toEqual({ command: "status", args: [], chat: "Writer" });
+		expect(parseArgs(["stauts"])).toEqual({ command: "stauts", args: [] });
+		// PI_TERM_CHAT picks the chat, not a message.
+		expect(parseArgs(["stauts"], { PI_TERM_CHAT: "Writer" })).toEqual({ command: "stauts", args: [], chat: "Writer" });
+	});
+
+	it("takes PI_TERM_CHAT when there is no flag, and the flag over it", () => {
+		expect(parseArgs([], { PI_TERM_CHAT: "Writer" })).toEqual({ command: "attach", args: [], chat: "Writer" });
+		expect(parseArgs(["--chat", "main"], { PI_TERM_CHAT: "Writer" }).chat).toBe("main");
+		expect(parseArgs([], { PI_TERM_CHAT: "  " }).chat).toBeUndefined();
+		expect(() => parseArgs(["--chat"])).toThrow(/usage: pt --chat/);
+		expect(() => parseArgs(["--chat="])).toThrow(/usage: pt --chat/);
+	});
+
+	it("reads main, new, temp and an id before a name", () => {
+		expect(chatTarget("main")).toBe("main");
+		expect(chatTarget("MAIN")).toBe("main");
+		expect(chatTarget("1")).toBe("main");
+		expect(chatTarget("new")).toEqual({ new: "thread" });
+		expect(chatTarget("Temp")).toEqual({ new: "temp" });
+		expect(chatTarget("42")).toEqual({ id: 42 });
+		expect(chatTarget(" Reddit scout ")).toEqual({ name: "Reddit scout" });
+		expect(chatTarget("4x")).toEqual({ name: "4x" });
+	});
+
+	it("connects to a chat by id with ?c=, and to a new one with an open", () => {
+		expect(connectPlan("main")).toEqual({ query: "" });
+		expect(connectPlan({ id: 12 })).toEqual({ query: "?c=12" });
+		expect(connectPlan({ new: "temp" })).toEqual({ query: "", open: { new: "temp" } });
+	});
+});
+
+describe("agent names", () => {
+	it("finds a live agent by its name in any case, paused or not", () => {
+		expect(resolveAgent("writer", [writer, scout])).toBe(writer);
+		expect(resolveAgent("  WRITER ", [writer, scout])).toBe(writer);
+		expect(resolveAgent("reddit Scout", [writer, scout])).toBe(scout);
+	});
+
+	it("refuses an unknown name, listing the agents", () => {
+		expect(() => resolveAgent("Writr", [writer, scout])).toThrow('no agent called "Writr". Your agents:\n  ✍️ Writer (active)\n  🔭 Reddit scout (paused by you)');
+		expect(() => resolveAgent("Writer", [])).toThrow("you have no agents");
+		// No prefix matches: a name is the whole name.
+		expect(() => resolveAgent("Writ", [writer])).toThrow(/no agent called "Writ"/);
+		// A deleted one (should GET ever list it) isn't found.
+		expect(() => resolveAgent("Writer", [{ ...writer, deletedAt: 1 }])).toThrow(/you have no agents/);
+	});
+
+	it("refuses a name that more than one agent has, naming their chats", () => {
+		const twin = { ...writer, id: "a3", conversationId: 20, name: "WRITER" };
+		expect(() => resolveAgent("writer", [writer, twin])).toThrow('more than one agent is called "writer"; use its chat\'s id (--chat <id>):\n  Writer: --chat 12\n  WRITER: --chat 20');
+	});
+
+	it("lists agents for /agents, the one shown marked", () => {
+		expect(agentLines([writer, scout], 12)).toEqual([
+			"* ✍️ Writer  ·  active  ·  anthropic/claude-sonnet-5-5  ·  $0.12 of $0.50 · 3 runs today  ·  Drafts posts",
+			"  🔭 Reddit scout  ·  paused by you",
+		]);
+		expect(agentLines([{ ...writer, dailyUsd: null, today: { usd: 0, runs: 1 }, purpose: "x".repeat(80) }])[0]).toContain(`$0.00 · 1 run today  ·  ${"x".repeat(59)}…`);
+		expect(agentLines([])).toEqual(["no agents yet (make one in the app, or ask Main)"]);
+	});
+});
+
+describe("the prompt", () => {
+	it("names the chat a line goes to", () => {
+		expect(promptFor({})).toBe("Main › ");
+		expect(promptFor({ focusId: 1, focus: { kind: "main", title: "" } })).toBe("Main › ");
+		expect(promptFor({ focusId: 12, focus: { kind: "agent", title: "Writer" } })).toBe("Writer › ");
+		expect(promptFor({ focusId: 7, focus: { kind: "thread", title: "Trip plans" } })).toBe("Trip plans › ");
+		expect(chatLabel({ focusId: 7, focus: { kind: "thread", title: "" } })).toBe("Chat 7");
+		expect(chatLabel({ focusId: 9, focus: { kind: "temp", title: "" } })).toBe("Temp chat");
+	});
+});
+
+describe("open before submit", () => {
+	const snapshot = (conversationId: number) => ({ type: "snapshot", conversationId });
+
+	it("is ready only once the agent's chat is announced and its snapshot is in", () => {
+		const gate = new OpenGate({ id: 12 });
+		expect(gate.frame({ type: "summaries" }).step).toBe("wait");
+		expect(gate.frame({ type: "events", conversationId: 12 }).step).toBe("wait");
+		// A snapshot before the chat is announced doesn't count, even one that names it.
+		expect(gate.frame(snapshot(12)).step).toBe("wait");
+		expect(gate.frame({ type: "opened", conversationId: 12, kind: "agent", title: "Writer" }).step).toBe("wait");
+		expect(gate.frame(snapshot(12))).toEqual({ step: "ready", conversationId: 12 });
+		expect(gate.settled).toBe(true);
+	});
+
+	it("fails, with the server's reason, when a chat by id falls back to the main chat", () => {
+		// As src/clients.ts sends it for a `?c=` it can't show: an error, `opened` for the main chat, its snapshot.
+		const gate = new OpenGate({ id: 99 });
+		expect(gate.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" }).step).toBe("wait");
+		expect(gate.frame({ type: "opened", conversationId: 1, kind: "main", title: "" })).toEqual({ step: "fail", reason: "that chat is gone (unknown conversation); showing the main chat" });
+		// The main chat's snapshot after it never makes the gate ready.
+		expect(gate.frame(snapshot(1)).step).toBe("fail");
+		expect(new OpenGate({ id: 99 }).frame({ type: "opened", conversationId: 1, kind: "main", title: "" })).toEqual({ step: "fail", reason: "chat 99 isn't open (the server showed chat 1)" });
+	});
+
+	it("waits past the main chat's snapshot for a new chat's open, matched by its requestId", () => {
+		const gate = new OpenGate({ new: "temp", requestId: "r1" });
+		expect(gate.frame(snapshot(1)).step).toBe("wait");
+		// Another client's open isn't this one's.
+		expect(gate.frame({ type: "opened", conversationId: 30, kind: "temp", requestId: "other" }).step).toBe("wait");
+		expect(gate.frame(snapshot(30)).step).toBe("wait");
+		expect(gate.frame({ type: "opened", conversationId: 31, kind: "temp", requestId: "r1" }).step).toBe("wait");
+		expect(gate.frame(snapshot(31))).toEqual({ step: "ready", conversationId: 31 });
+	});
+
+	it("fails when a new chat's open is refused", () => {
+		const gate = new OpenGate({ new: "thread", requestId: "r1" });
+		expect(gate.frame({ type: "error", requestId: "r1", message: "can't open that chat (no); showing the main chat" })).toEqual({ step: "fail", reason: "can't open that chat (no); showing the main chat" });
+		expect(gate.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" }).step).toBe("fail");
+		expect(new OpenGate({ new: "thread", requestId: "r1" }).frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" }).step).toBe("fail");
+	});
+
+	it("is ready for the main chat at its first snapshot", () => {
+		expect(new OpenGate({ main: true }).frame(snapshot(1))).toEqual({ step: "ready", conversationId: 1 });
+		// An older server names no conversation.
+		expect(new OpenGate({ main: true }).frame({ type: "snapshot" })).toEqual({ step: "ready", conversationId: 1 });
+	});
+});

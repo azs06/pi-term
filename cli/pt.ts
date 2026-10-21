@@ -4,12 +4,16 @@
  *
  *   pt                     attach: print the conversation, stream new activity, type to send
  *   pt send <message>      send one message, stream the run, exit when it finishes
+ *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
+ *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
  *   pt status              connected runners and the current model
  *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac)
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
- * task; /stop aborts; /model <provider/id> switches model; /quit exits.
+ * task; /stop aborts; /model <provider/id> switches model; /agents lists your agents; /agent <name> switches to one's
+ * chat, /main back; /chats lists the chats, /chat <chat> opens one (as --chat takes it); /quit exits. The prompt names
+ * the chat a line goes to.
  *
  * Auth, first match wins: CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET (an Access service token); the service token
  * saved by scripts/setup-access.ts; a `cloudflared access login` session for the URL; the bearer token in
@@ -21,7 +25,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
-import { answerPath, emptyState, macRunner, reduce, toolSummary, transcript } from "../public/app/state.js";
+import { answerPath, emptyState, inFocus, macRunner, reduce, toolSummary, transcript } from "../public/app/state.js";
+import { type AgentRow, agentLines, agentState, chatLabel, chatTarget, connectPlan, MAIN_CHAT, OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { submissionOutcome } from "./outcome.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
@@ -179,9 +184,14 @@ class LivePrinter {
 
 type Session = { socket: WebSocket; state: any; ready: Promise<void> };
 
-function open(onMessage: (message: any, session: Session) => void): Session {
-	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client`, { headers } as never);
+/**
+ * Connect, with `query` choosing the chat to stream first (`?c=<id>`), and `first` sent as soon as the socket is open
+ * (an `open` for a new chat). `ready` once the first snapshot is in, whichever chat's it is.
+ */
+function open(onMessage: (message: any, session: Session) => void, query = "", first?: Record<string, unknown>): Session {
+	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client${query}`, { headers } as never);
 	const session: Session = { socket, state: emptyState(), ready: undefined as never };
+	if (first !== undefined) socket.addEventListener("open", () => sendMessage(session, first));
 	session.ready = new Promise((resolve, reject) => {
 		socket.addEventListener("message", (event) => {
 			const message = JSON.parse(String(event.data));
@@ -199,6 +209,42 @@ function sendMessage(session: Session, message: Record<string, unknown>): void {
 	session.socket.send(JSON.stringify(message));
 }
 
+/* ---------- Chats ---------- */
+
+type Target = "main" | { readonly new: "thread" | "temp" } | { readonly id: number };
+
+async function listAgents(): Promise<AgentRow[]> {
+	return (await api<{ agents: AgentRow[] }>("/agents")).agents;
+}
+
+/** The chat a `--chat` (or `/chat`) value names: an agent's name is looked up in GET /agents. */
+async function targetFor(chat: string | undefined): Promise<{ target: Target; agent?: AgentRow }> {
+	if (chat === undefined) return { target: "main" };
+	const target = chatTarget(chat);
+	if (typeof target === "object" && "name" in target) {
+		const agent = resolveAgent(target.name, await listAgents());
+		return { target: { id: agent.conversationId }, agent };
+	}
+	return { target };
+}
+
+/** The `open` message for a chat. */
+function openMessage(target: Target, requestId: string): Record<string, unknown> {
+	return { type: "open", conversation: target === "main" ? "main" : "new" in target ? { new: target.new } : target.id, requestId };
+}
+
+/** Connect to a chat, with the gate that says when the server streams it. */
+function connect(target: Target, onMessage: (message: any, session: Session, gate: OpenGate) => void): Session {
+	const requestId = crypto.randomUUID();
+	const plan = connectPlan(target);
+	const gate = new OpenGate(target === "main" ? { main: true } : "new" in target ? { new: target.new, requestId } : { id: target.id });
+	return open((message, session) => onMessage(message, session, gate), plan.query, plan.open === undefined ? undefined : openMessage(target, requestId));
+}
+
+function pausedNote(agent: AgentRow | undefined): string | undefined {
+	return agent?.status === "paused" ? `${agent.name} is ${agentState(agent)}; it still answers you here` : undefined;
+}
+
 /* ---------- Commands ---------- */
 
 function statusLine(state: any): string {
@@ -208,68 +254,139 @@ function statusLine(state: any): string {
 	const path = answerPath(state);
 	const why = path.until ? `${path.why}; it answers ${path.until}` : path.why;
 	const model = path.kind === "mac" ? `${path.label} via Mac` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${why})` : path.label;
-	return `${macText} · ${model}${state.busy ? " · working" : ""}`;
+	const chat = chatLabel(state);
+	return `${chat === "Main" ? "" : `${chat} · `}${macText} · ${model}${state.busy ? " · working" : ""}`;
 }
 
-async function attach(): Promise<void> {
+async function attach(chat?: string): Promise<void> {
 	const printer = new LivePrinter();
-	let attached = false;
-	const session = open((message, current) => {
+	const start = await targetFor(chat);
+	const note = pausedNote(start.agent);
+	if (note) console.log(dim(note));
+	/** The chat whose transcript was printed last: a snapshot of another is a switch, of the same one a resync. */
+	let shown: number | undefined;
+	let lastError: string | undefined;
+	let focused!: () => void;
+	/** Lines typed before the chat asked for is streaming wait for it, so they go there. */
+	const settled = new Promise<void>((resolve) => (focused = resolve));
+	const session = connect(start.target, (message, current, gate) => {
 		const state = current.state;
+		if (!gate.settled) {
+			const step = gate.frame(message);
+			if (step.step === "wait") {
+				// On the way to the chat asked for, only errors print: frames before it (the main chat's snapshot and
+				// events, before a new chat opens) are another chat's.
+				if (message.type === "error") {
+					lastError = message.message;
+					printer.line(red(message.message));
+				}
+				return;
+			}
+			focused();
+			// The chat asked for can't be shown: say why (unless the server just did), and go on in the one it shows.
+			if (step.step === "fail" && message.type !== "error" && step.reason !== lastError) printer.line(red(step.reason));
+		}
 		if (message.type === "snapshot") {
-			const items: Item[] = transcript(state);
-			const recent = items.slice(-40);
-			if (!attached) {
-				if (items.length > recent.length) console.log(dim(`… ${items.length - recent.length} earlier items`));
+			const id = message.conversationId ?? state.focusId;
+			if (id !== shown) {
+				const items: Item[] = transcript(state);
+				const recent = items.slice(shown === undefined ? -40 : -20);
+				if (shown !== undefined) printer.line(dim(`\n── ${chatLabel(state)} ──`));
+				if (items.length > recent.length) printer.line(dim(`… ${items.length - recent.length} earlier items`));
 				for (const item of recent) printItem(item);
 				console.log(dim(`\n${statusLine(state)}`));
-				attached = true;
+				shown = id;
 			} else printer.line(dim(`(resynced) ${statusLine(state)}`));
 		} else if (message.type === "events") {
-			for (const event of message.events) current.state = printer.event(current.state, event);
+			if (inFocus(state, message)) for (const event of message.events) current.state = printer.event(current.state, event);
 		} else if (message.type === "runners") {
 			printer.line(dim(statusLine(state)));
 		} else if (message.type === "error") {
+			lastError = message.message;
 			printer.line(red(message.message));
 		} else if (message.type === "notice") {
 			printer.line(amber(message.message));
 		}
-		if (!inputClosed) rl.prompt(true);
+		if (inputClosed) return;
+		rl.setPrompt(promptFor(current.state));
+		// A snapshot follows `opened`, and the prompt with it.
+		if (message.type !== "opened") rl.prompt(true);
 	});
 	let inputClosed = false;
-	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "› " });
-	// Handlers go on before the first snapshot, so input typed (or piped) while connecting is not lost.
-	rl.on("line", async (line) => {
+	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: promptFor({}) });
+	const switchTo = (target: Target, agent?: AgentRow) => {
+		const paused = pausedNote(agent);
+		if (paused) printer.line(dim(paused));
+		sendMessage(session, openMessage(target, crypto.randomUUID()));
+	};
+	// Handlers go on before the first snapshot, so input typed (or piped) while connecting is not lost. Lines are handled
+	// one after another, so a message typed after `/agent Writer` goes to Writer even while its lookup is under way.
+	let handling = Promise.resolve();
+	rl.on("line", (line) => {
+		handling = handling.then(() => handle(line));
+	});
+	const handle = async (line: string) => {
 		const text = line.trim();
 		await session.ready;
-		if (!text) return inputClosed || rl.prompt();
+		await settled;
+		if (!text) {
+			if (!inputClosed) rl.prompt();
+			return;
+		}
 		const [command, ...rest] = text.split(" ");
 		const argument = rest.join(" ");
 		if (command === "/quit" || command === "/exit") return rl.close();
-		if (command === "/stop") sendMessage(session, { type: "abort" });
-		else if (command === "/queue") sendMessage(session, { type: "submit", text: argument, requestId: crypto.randomUUID() });
-		else if (command === "/model") {
-			const [provider, ...id] = argument.split("/");
-			sendMessage(session, { type: "configure", model: { provider, modelId: id.join("/") } });
-		} else if (command === "/status") printer.line(statusLine(session.state));
-		else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID() });
-	});
+		try {
+			if (command === "/stop") sendMessage(session, { type: "abort" });
+			else if (command === "/queue") sendMessage(session, { type: "submit", text: argument, requestId: crypto.randomUUID() });
+			else if (command === "/model") {
+				const [provider, ...id] = argument.split("/");
+				sendMessage(session, { type: "configure", model: { provider, modelId: id.join("/") } });
+			} else if (command === "/status") printer.line(statusLine(session.state));
+			else if (command === "/agents") for (const row of agentLines(await listAgents(), session.state.focusId)) printer.line(row);
+			else if (command === "/agent") {
+				if (!argument.trim()) throw new Error("usage: /agent <name>");
+				const agent = resolveAgent(argument, await listAgents());
+				switchTo({ id: agent.conversationId }, agent);
+			} else if (command === "/main") switchTo("main");
+			else if (command === "/chats") {
+				for (const row of session.state.summaries as { id: number; kind: string; title: string; busy?: boolean; agent?: AgentRow & { paused?: boolean } }[]) {
+					const name = row.kind === "main" ? "Main" : row.agent ? `${row.agent.avatar ? `${row.agent.avatar} ` : ""}${row.agent.name}` : row.title || "(untitled)";
+					const state = [row.kind, row.agent?.paused ? "paused" : undefined, row.busy ? "working" : undefined].filter(Boolean).join(", ");
+					printer.line(`${row.id === session.state.focusId ? "*" : " "} ${String(row.id).padStart(4)}  ${name}  ${dim(state)}`);
+				}
+			} else if (command === "/chat") {
+				if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
+				const { target, agent } = await targetFor(argument);
+				switchTo(target, agent);
+			} else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID() });
+		} catch (error) {
+			printer.line(red(error instanceof Error ? error.message : String(error)));
+			if (!inputClosed) rl.prompt();
+		}
+	};
 	rl.on("close", async () => {
 		inputClosed = true;
 		await session.ready.catch(() => {});
+		// Lines piped in before the end of input are sent first.
+		await handling;
 		session.socket.close();
 		process.exit(0);
 	});
 	await session.ready;
-	rl.prompt();
+	await settled;
+	if (!inputClosed) rl.prompt();
 	session.socket.addEventListener("close", () => {
 		printer.line(red("disconnected"));
 		process.exit(1);
 	});
 }
 
-async function sendOnce(text: string): Promise<void> {
+async function sendOnce(text: string, chat?: string): Promise<void> {
 	const printer = new LivePrinter();
+	const start = await targetFor(chat);
+	const note = pausedNote(start.agent);
+	if (note) console.log(dim(note));
 	const requestId = crypto.randomUUID();
 	// Other clients' runs stream on the same socket; only our submission's final status ends this command. The ack can
 	// arrive after that status, so outcomes are remembered by submission until the ack names ours.
@@ -279,7 +396,22 @@ async function sendOnce(text: string): Promise<void> {
 		if (id === submissionId) process.exit(code);
 		if (submissionId === undefined && !outcomes.has(id)) outcomes.set(id, code);
 	};
-	const session = open((message, current) => {
+	// Submitted only once the server streams the chat asked for (OpenGate), and to that chat by id, so a chat that is
+	// gone, or a fallback to the main chat, sends nothing anywhere.
+	let into: number | undefined;
+	const session = connect(start.target, (message, current, gate) => {
+		if (into === undefined) {
+			const step = gate.frame(message);
+			if (step.step === "fail") {
+				console.error(red(`${step.reason}; nothing was sent`));
+				process.exit(1);
+			}
+			if (step.step === "ready") {
+				into = step.conversationId;
+				sendMessage(current, { type: "submit", text, requestId, ...(into === MAIN_CHAT ? {} : { conversationId: into }) });
+			}
+			return;
+		}
 		if (message.type === "ack" && message.requestId === requestId) {
 			submissionId = message.submissionId;
 			const code = outcomes.get(message.submissionId);
@@ -289,7 +421,7 @@ async function sendOnce(text: string): Promise<void> {
 			console.error(red(message.message));
 			process.exit(1);
 		}
-		if (message.type !== "events") return;
+		if (message.type !== "events" || !inFocus(current.state, message)) return;
 		for (const event of message.events) {
 			current.state = printer.event(current.state, event);
 			const outcome = submissionOutcome(event);
@@ -297,15 +429,14 @@ async function sendOnce(text: string): Promise<void> {
 		}
 	});
 	await session.ready;
-	sendMessage(session, { type: "submit", text, requestId });
 }
 
 async function main(): Promise<void> {
-	const [command = "attach", ...args] = process.argv.slice(2);
-	if (command === "attach") return attach();
+	const { command, args, chat } = parseArgs(process.argv.slice(2), process.env);
+	if (command === "attach") return attach(chat);
 	if (command === "send") {
-		if (args.length === 0) throw new Error("usage: pt send <message>");
-		return sendOnce(args.join(" "));
+		if (args.length === 0) throw new Error("usage: pt [--chat <chat>] send <message>");
+		return sendOnce(args.join(" "), chat);
 	}
 	if (command === "status") {
 		const runners = await api<any[]>("/runners");
