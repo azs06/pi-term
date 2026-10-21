@@ -294,10 +294,12 @@ describe("switching chats while attached", () => {
 			{ text: "approve", stale: true },
 			{ text: "hello", stale: false },
 		]);
-		// With nothing half typed, a move leaves the next line alone.
-		focus.frame({ type: "opened", conversationId: 12, kind: "agent" });
+		// With nothing half typed, a move strands only lines entered before it; the next one goes to the chat shown.
 		const next = focus.ticket();
-		expect(focus.stale(next)).toBe(false);
+		focus.frame(snapshot(12));
+		expect(focus.conversationId).toBe(12);
+		expect(focus.stale(next)).toBe(true);
+		expect(focus.stale(focus.ticket())).toBe(false);
 		rl.close();
 	});
 
