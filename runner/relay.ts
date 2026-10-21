@@ -13,7 +13,8 @@ export const RELAY_RETRY_MS = 30_000;
  * and sent as a `relay` frame when the result differs from what the connection was last told. The file is polled by
  * its stamp, as InstructionsWatch polls USER.md. The check's log lines are kept to checks whose result changed, so a
  * login that stays broken says so once, not every five minutes. A provider whose check failed for a passing reason
- * (RelayStatus `unsure`) keeps the sign-in and models last known for it, and is checked again sooner, backing off.
+ * (RelayStatus `unsure`) keeps the sign-in and models last known for it (`unknown`, for the server to resolve, if
+ * none is known yet), and is checked again sooner, backing off.
  */
 export class RelayWatch {
 	/** The latest result, for a hello sent again (an access change). */
@@ -95,14 +96,15 @@ export class RelayWatch {
 }
 
 /**
- * `result`, with each provider it is unsure of as `last` had it: its sign-in and its models (none, and no sign-in, if
- * it had none, as when the first check can't tell, so the picker treats it as never reported).
+ * `result`, with each provider it is unsure of as `last` had it: its sign-in and its models. With none known since the
+ * runner started (its first check can't tell), the sign-in is `unknown` and there are no models: the server then keeps
+ * what it stored for the provider, so a restart can't erase a failing login (or hide a working one) without a check.
  */
 function keepUnsure(last: RelayStatus, result: RelayStatus): RelayStatus {
 	const unsure = Object.keys(result.unsure ?? {});
 	if (unsure.length === 0) return { models: result.models, signIns: result.signIns };
 	const signIns = { ...result.signIns };
-	for (const provider of unsure) if (last.signIns[provider] !== undefined) signIns[provider] = last.signIns[provider];
+	for (const provider of unsure) signIns[provider] = last.signIns[provider] ?? { state: "unknown" };
 	const kept = last.models.filter((model) => unsure.some((provider) => model.startsWith(`${provider}/`)));
 	return { models: [...result.models, ...kept], signIns };
 }

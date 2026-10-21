@@ -199,7 +199,19 @@ it("keeps a provider's last sign-in through a check that couldn't tell, and retr
 	expect(w.sent).toHaveLength(1);
 });
 
-it("leaves a provider out of the sign-ins when the first check can't tell, as never reported", async () => {
+it("reports a provider as unknown when the first check after a restart can't tell, for the server to keep its last", async () => {
+	await writeFile(authPath, "{}");
 	const w = watch({ models: ["zai/glm-5"], signIns: { zai: { state: "ok" } }, unsure: { openai: "the provider couldn't be reached" } });
-	expect(await w.relay.refresh()).toEqual({ models: ["zai/glm-5"], signIns: { zai: { state: "ok" } } });
+	// Not left out: an empty sign-in would replace the failing one the Worker stored before the restart.
+	w.relay.helloSent(await w.relay.refresh());
+	expect(w.relay.current).toEqual({ models: ["zai/glm-5"], signIns: { zai: { state: "ok" }, openai: { state: "unknown" } } });
+	// Still unsure on the retry: nothing new to send.
+	w.advance(RELAY_RETRY_MS);
+	await w.poll();
+	expect(w.sent).toEqual([]);
+	// A check that can tell replaces it.
+	w.answer(FAILING);
+	w.advance(2 * RELAY_RETRY_MS);
+	await w.poll();
+	expect(w.sent).toEqual([{ type: "relay", ...FAILING }]);
 });

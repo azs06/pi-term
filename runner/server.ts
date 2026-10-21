@@ -17,7 +17,7 @@ import {
 	type ReaderHandle,
 	type ResultFrame,
 	type SignIn,
-	type SignIns,
+	type SignInReports,
 	type ToRunner,
 } from "../src/runner/protocol.ts";
 import { resolve as resolvePath } from "node:path";
@@ -57,9 +57,9 @@ export function modelRuntime(): Promise<Models> {
  * What the relay can offer now: the models, and each provider's sign-in (why the others are left out). `unsure` holds
  * the providers whose check failed for a passing reason (a timeout, the network, pi's auth file locked), by why: their
  * sign-in is not known from this check, so they are in neither `models` nor `signIns`, and RelayWatch keeps what it
- * last knew of them. It is never sent.
+ * last knew of them (`unknown`, if nothing since it started). It is never sent.
  */
-export type RelayStatus = { readonly models: readonly string[]; readonly signIns: SignIns; readonly unsure?: Readonly<Record<string, string>> };
+export type RelayStatus = { readonly models: readonly string[]; readonly signIns: SignInReports; readonly unsure?: Readonly<Record<string, string>> };
 
 /**
  * The `provider/modelId` pairs this runner can relay, and each provider's sign-in. A provider counts only if its

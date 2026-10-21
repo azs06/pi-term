@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import type { FromRunner } from "../src/runner/protocol.ts";
@@ -247,6 +247,54 @@ it("puts the Mac's last reported sign-ins on its relayed choices, updated by its
 	await waitForRunnerGone(stub, hello.hostname);
 	const away = (await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
 	expect(signInOf(away.choices, "openai/gpt-6.1-sol")).toMatchObject({ state: "failing" });
+});
+
+it("keeps the stored sign-in and models of a provider a restarted Mac couldn't check yet", async () => {
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(deepseek.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-sign-ins-restart"));
+	const hello = { type: "hello", runnerId: "mac", hostname: "restart-mac", platform: "darwin", home: "/Users/t", version: "t" } as const;
+	const choices = async () => ((await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>).choices;
+	const signInOf = (list: readonly { value: string; signIn?: unknown }[], value: string) => list.find((c) => c.value === value)?.signIn;
+	const macOf = async () => ((await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; models: string[]; signIns?: unknown }[]).find((runner) => runner.runnerId === "mac");
+	const connect = async (frame: FromRunner) => {
+		const socket = await openRunnerSocket(stub);
+		socket.send(JSON.stringify(frame));
+		await waitForRunner(stub, hello.hostname);
+		return socket;
+	};
+	const restart = async (socket: WebSocket, frame: FromRunner) => {
+		socket.close();
+		await waitForRunnerGone(stub, hello.hostname);
+		return connect(frame);
+	};
+
+	let mac = await connect({ ...hello, models: [], signIns: { openai: { state: "failing", reason: "refresh refused" }, zai: { state: "ok" } } });
+	// Restarted, its first check timed out: openai stays failing, not reported afresh as nothing.
+	mac = await restart(mac, { ...hello, models: [], signIns: { openai: { state: "unknown" }, zai: { state: "ok" } } });
+	expect(signInOf(await choices(), "openai/gpt-6.1-sol")).toEqual({ state: "failing", reason: "refresh refused" });
+	expect(await macOf()).toMatchObject({ signIns: { openai: { state: "failing" }, zai: { state: "ok" } } });
+
+	// A working login, and its models, likewise survive a restart that can't tell, by hello and by relay frame.
+	mac.send(JSON.stringify({ type: "relay", models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect((await macOf())?.models).toEqual(["openai/gpt-6.1-sol"]));
+	mac = await restart(mac, { ...hello, models: [], signIns: { openai: { state: "unknown" } } });
+	expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } });
+	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "unknown" }, zai: { state: "signed-out" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" }, zai: { state: "signed-out" } } }));
+	// A check that can tell replaces it; a provider never reported stays unreported.
+	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "failing", reason: "x" }, kimi: { state: "unknown" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect((await macOf())?.signIns).toEqual({ openai: { state: "failing", reason: "x" } }));
+
+	// A runner too old to report sign-ins still clears them.
+	mac = await restart(mac, { ...hello, models: ["openai/gpt-6.1-sol"] });
+	expect(signInOf(await choices(), "openai/gpt-6.1-sol")).toBeUndefined();
+	mac.close();
 });
 
 it("submits photos with a message, and refuses ones that aren't photos", async () => {
