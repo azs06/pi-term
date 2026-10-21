@@ -51,6 +51,15 @@ describe("a proposed agent's card", () => {
 		]);
 	});
 
+	it("says a proposed schedule in the Runs row, and Edit's form keeps it", () => {
+		const scheduled = { ...proposed, schedule: { every: 120 }, gate: { url: "https://x.dev" }, scheduleText: "Every 2 h, when https://x.dev changes" };
+		expect(agentProposalRows(scheduled, choices)[1]).toEqual({ label: "Runs", text: "Every 2 hours, when https://x.dev changes" });
+		const fields = agentFormFields(scheduled);
+		expect(fields).toMatchObject({ runs: "every", everyCount: "2", everyUnit: "hours", watch: "https://x.dev" });
+		expect(agentPayload(fields).body).toMatchObject({ schedule: { every: 120 }, gate: { url: "https://x.dev" } });
+		expect(agentProposalRows({ ...proposed, schedule: null, gate: null }, choices)[1]).toEqual({ label: "Runs", text: "When you message it" });
+	});
+
 	it("prefills the New agent form (Edit), whose payload keeps Main's choices and asks Main for no brief", () => {
 		const fields = agentFormFields(proposed);
 		expect(fields).toMatchObject({ name: "Inbox manager", model: "anthropic/claude-sonnet-5-5", extensions: ["connectors", "reminders"], dailyUsd: "0.50", runsPerDay: "24", noDailyLimit: false });
@@ -77,6 +86,19 @@ describe("a proposed edit's card", () => {
 			{ label: "Runs a day", before: "24 runs a day", after: "48 runs a day" },
 		]);
 		expect(agentEditRows({ before: { purpose: "Scout" }, after: { purpose: "Scout and post" } })).toEqual([{ label: "What it's for", before: "Scout", after: "Scout and post" }]);
+	});
+
+	it("has one Runs row for a changed schedule or watch, in the words settings uses", () => {
+		// The server's card: a schedule added (with its gate), and the words it adds when either changed.
+		const added = { before: { schedule: null, gate: null, scheduleText: "When you message it" }, after: { schedule: { daily: "08:00", days: [1, 2, 3, 4, 5] }, gate: { url: "https://x.dev" }, scheduleText: "Daily at 08:00 (Mon, Tue, Wed, Thu, Fri), when https://x.dev changes" } };
+		expect(agentEditRows(added)).toEqual([{ label: "Runs", before: "When you message it", after: "Every day at 8:00, Mon–Fri, when https://x.dev changes" }]);
+		// Only the watch changed: the schedule is the one the agent has now.
+		const watch = { before: { gate: null, scheduleText: "Every 2 h" }, after: { gate: { github: "/repos/o/r" }, scheduleText: "Every 2 h, when GitHub /repos/o/r changes" } };
+		expect(agentEditRows(watch, [], { schedule: { every: 120 }, gate: null })).toEqual([{ label: "Runs", before: "Every 2 hours", after: "Every 2 hours, when GitHub /repos/o/r changes" }]);
+		// Without the agent at hand, the server's words.
+		expect(agentEditRows(watch)).toEqual([{ label: "Runs", before: "Every 2 h", after: "Every 2 h, when GitHub /repos/o/r changes" }]);
+		// Other changes keep their rows beside it.
+		expect(agentEditRows({ before: { ...added.before, runsPerDay: 24 }, after: { ...added.after, runsPerDay: 48 } }).map((row: { label: string }) => row.label)).toEqual(["Runs a day", "Runs"]);
 	});
 
 	it("marks the agent's row as waiting on an approval", () => {

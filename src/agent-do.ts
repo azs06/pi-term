@@ -25,6 +25,7 @@ import {
 	ROOT_CONVERSATION_ID,
 	section,
 	type Submission,
+	type SubmissionId,
 	ToolTask,
 	watchEvents,
 } from "@earendil-works/pi-durable";
@@ -32,7 +33,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor, runsInWords, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension } from "./agents/extension.ts";
@@ -87,8 +88,9 @@ import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
-import { describeSchedule, localDay, localTime } from "./jobs/schedule.ts";
-import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
+import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
+import { type Gate, gateProblem } from "./jobs/gate.ts";
+import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
 import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
@@ -106,7 +108,7 @@ import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, 
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
-import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
+import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
@@ -534,6 +536,19 @@ const GITHUB_CI_PREFIX = "github-ci:";
 const draftRequest = (code: string) => `agent-draft:${code.toLowerCase()}`;
 const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
 const pinned = (key: string) => (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : Number(key.slice(PIN_PREFIX.length + 1))) as ConversationId;
+/** The submissions of an agent's runs that asked (`agent_report {push: true}`) for their answer to be pushed (§18.6). */
+const agentPushKey = (conversationId: ConversationId | number) => `agent-push:${conversationId}`;
+const AGENT_PUSHES_KEPT = 50;
+
+/** When an agent runs on its own, as GET /agents and its sidebar row show it (`AgentDO.agentRuns`). */
+type AgentRuns = {
+	readonly schedule: Schedule | null;
+	readonly gate: Gate | null;
+	readonly scheduleText: string;
+	readonly nextAt: number | null;
+	readonly checking: boolean;
+	readonly lastRun: Job["last"] | null;
+};
 
 /** Hands out credentials for the notes repo. The default uses the Artifacts binding; tests use a local fake. */
 export type NotesHub = { credentials(): Promise<{ remote: string; token: string; expiresAt: string }> };
@@ -872,7 +887,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.summaries = () => this.summaries();
 		this.clients.markSeen = (id, entryId) => this.conversations.markSeen(id, entryId);
-		this.clients.createAgent = (input, requestId) => this.createAgent(input, requestId);
+		this.clients.createAgent = async (input, requestId) => this.withToday(await this.createAgent(input, requestId));
 		this.clients.configure = (conversation, change) => this.configureChat(conversation, change);
 		this.clients.end = async (id) => {
 			// A keep cut short is still temporary (its error said so): End and delete deletes it.
@@ -1160,6 +1175,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
 				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
+				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
@@ -1404,6 +1420,21 @@ export class AgentDO extends DurableObject<Env> {
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
 				onProposals: () => this.clients.broadcastApprovals(this.pendingWithProposals()),
+				// An agent's next check, check in flight or last check moved: its sidebar row and bar (coalesced, sent on a change).
+				onAgentChanged: () => this.clients.broadcastSummaries(),
+				// A job targeting an agent (docs/threads.md §18.6): its tick is the agent's unattended work, under its limits.
+				agents: {
+					live: (agentId) => {
+						const record = this.agents.live(agentId);
+						return record === undefined ? undefined : this.agentCaps.current(record);
+					},
+					deliver: async (agentId, work) => {
+						const record = this.agents.live(agentId);
+						return record === undefined ? "refused" : await this.agentCaps.deliver(record, work);
+					},
+					pending: (agentId, requestId) => this.agentCaps.pending(agentId, requestId),
+					failed: (agentId, why) => this.agentCaps.checksFailed(agentId, why),
+				},
 			});
 			this.threads = new ThreadWatchers({
 				harness: () => this.harness,
@@ -1414,8 +1445,14 @@ export class AgentDO extends DurableObject<Env> {
 					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
 					// An agent's run is checked against its daily limit after each answer, and settled at its end.
 					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+					// A scheduled check's run (docs/threads.md §18.6): its spend counted from its start, its outcome from its end.
+					if (this.conversations.agentOf(conversationId) === undefined) return;
+					for (const event of events) {
+						if (event.type === "run_start") void this.jobs.runStarted(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
+						if (event.type === "run_end") void this.jobs.runEnded(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
+					}
 				},
-				onAnswer: (conversationId, text) => this.pushAnswer(conversationId, text),
+				onAnswer: (conversationId, text, run) => this.pushAnswer(conversationId, text, run),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
 					const chat = this.chatSource(conversationId) ?? { source: "thread" as const };
@@ -1832,7 +1869,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
-					return Response.json(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined), { status: 201 });
+					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
 				}
 				return fail("not found", 404);
 			}
@@ -1874,7 +1911,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (this.agents.live(id) === undefined) return fail(this.agents.get(id) === undefined ? "unknown agent" : `agent ${id} was deleted`, 404);
 			if (request.method === "GET") return Response.json(this.withToday(this.agents.live(id)!));
-			if (request.method === "PATCH") return Response.json(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput));
+			if (request.method === "PATCH") return Response.json(this.withToday(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput)));
 			return fail("not found", 404);
 		} catch (error) {
 			return fail(error);
@@ -1892,11 +1929,28 @@ export class AgentDO extends DurableObject<Env> {
 	 * Main was last asked for its brief, while that request is newer than the brief and under `BRIEF_ASK_MS` old
 	 * (settings shows Main is on it, and offers to ask again once Main has let it lapse).
 	 */
-	private withToday(record: AgentRecord): AgentRecord & { readonly today: Today; readonly briefAskedAt?: number } {
+	private withToday(record: AgentRecord): AgentRecord & AgentRuns & { readonly today: Today; readonly briefAskedAt?: number } {
 		const current = this.agentCaps.current(record);
 		const asked = this.ctx.storage.kv.get<number>(briefAskedKey(record.id));
 		const pending = asked !== undefined && asked > (record.briefAt ?? 0) && Date.now() - asked < BRIEF_ASK_MS;
-		return { ...current, today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}) };
+		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}) };
+	}
+
+	/**
+	 * When an agent runs on its own, as GET /agents and its sidebar row show it (docs/threads.md §18.6): the schedule and
+	 * gate (null for none: it runs only when messaged), the same in words, when it is next due, whether a check is in
+	 * flight (queued, held for the Mac or running), and how the last one went.
+	 */
+	private agentRuns(agentId: string): AgentRuns {
+		const job = this.jobs.ofAgent(agentId);
+		return {
+			schedule: job?.schedule ?? null,
+			gate: job?.gate ?? null,
+			scheduleText: runsInWords(this.scheduleOf(agentId)),
+			nextAt: job?.nextAt ?? null,
+			checking: job !== undefined && this.jobs.running(job.id),
+			lastRun: job?.last ?? null,
+		};
 	}
 
 	/** What a conversation's agent is made of (docs/threads.md §18.1), once the extensions are built. */
@@ -2050,6 +2104,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (current.pausedReason === "failures") throw new AgentInputError(`${agent.name} was paused after its runs failed: only the user can resume it, in its settings.`);
 		this.agents.setPause(agent.id, "active", undefined);
 		this.clients.broadcastSummaries();
+		// From the next slot, with no catch-up for the checks its pause skipped.
+		void this.jobs.agentResumed(agent.id).catch((error: unknown) => console.warn(`agent ${agent.id}: ${String(error)}`));
 		return `Resumed ${agent.name}.`;
 	}
 
@@ -2089,7 +2145,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (current === undefined) throw new AgentInputError("unknown agent");
 			const patch = this.narrowedTools(current, changes);
 			checkAgent(patch, this.agentChoices(current.id), current);
-			if (EDIT_FIELDS.every((field) => changes[field] === undefined || narrows(field, changes[field], current))) {
+			const scheduled = this.scheduleOf(current.id);
+			if (EDIT_FIELDS.every((field) => changes[field] === undefined || narrows(field, changes[field], current, scheduled))) {
 				// Kept with the edit, it supersedes an edit card waiting for this agent, which the clients then drop.
 				const applied = await this.writeEdit(current.id, patch, () => {
 					this.drafts.add({ kind: "edit", agentId: current.id, changes }, requestId, { decision: "applied", at: Date.now(), agentId: current.id });
@@ -2215,7 +2272,29 @@ export class AgentDO extends DurableObject<Env> {
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
 			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
+			gateProblem: (gate: Parameters<typeof gateProblem>[0]) => gateProblem(gate, this.github),
+			scheduleOf: (agentId: string) => this.scheduleOf(agentId),
 		};
+	}
+
+	/** When an agent runs on its own: its job's schedule and gate (docs/threads.md §18.6); none, only when messaged. */
+	private scheduleOf(agentId: string): AgentSchedule | undefined {
+		const job = this.jobs.ofAgent(agentId);
+		return job === undefined ? undefined : { schedule: job.schedule, ...(job.gate === undefined ? {} : { gate: job.gate }) };
+	}
+
+	/**
+	 * An agent's schedule as checked (`AgentFields.schedule`), stored as its job (confirmed: the user set it, or approved
+	 * Main's card): replaced, or removed for null. Synchronous, so it goes in one step with the record. When the job is
+	 * next due, for the alarm.
+	 */
+	private storeSchedule(agentId: string, name: string, schedule: AgentSchedule | null | undefined): number | undefined {
+		if (schedule === undefined) return undefined;
+		if (schedule === null) {
+			this.jobs.unscheduleAgent(agentId);
+			return undefined;
+		}
+		return this.jobs.scheduleAgent(agentId, name, schedule.schedule, schedule.gate).nextAt;
 	}
 
 	/**
@@ -2241,14 +2320,18 @@ export class AgentDO extends DurableObject<Env> {
 			// Its conversation id isn't known until it is made: the record's other fields are what the agent is made of.
 			const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.agentChange(this.agents.draft(id, 0, fields, from.createdBy)) }, context);
 			const record = this.agents.draft(id, conversation.id as unknown as number, fields, from.createdBy);
+			let due: number | undefined;
 			this.ctx.storage.transactionSync(() => {
 				this.conversations.insertAgent(record.conversationId, id, record.name);
 				this.agents.insert(record);
+				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
+				due = this.storeSchedule(id, record.name, fields.schedule);
 				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
 				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
 			});
 			this.conversations.changed();
+			if (due !== undefined) await this.alarmBy(due);
 			// "Main writes it a short brief": asked once it is made, and never again for a requestId sent again.
 			if (input.briefFromMain === true) await this.requestBrief(record).catch((error: unknown) => console.error(`agent ${id}: brief not asked for: ${String(error)}`));
 			return this.agents.get(id)!;
@@ -2275,9 +2358,16 @@ export class AgentDO extends DurableObject<Env> {
 	private async writeEdit(id: string, input: AgentInput, stored?: () => void): Promise<AgentRecord> {
 		const current = this.agents.live(id);
 		if (current === undefined) throw new AgentInputError("unknown agent");
-		const record = this.agents.update(id, checkAgent(input, this.agentChoices(id), current));
+		const fields = checkAgent(input, this.agentChoices(id), current);
+		const record = this.agents.update(id, fields);
+		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
+		const due = this.storeSchedule(id, record.name, fields.schedule);
+		if (record.name !== current.name) this.jobs.retitleAgent(id, record.name);
 		stored?.();
 		if (record.name !== current.name) this.conversations.retitle(record.conversationId, record.name);
+		// Resumed: its checks start again from the next slot, with none made up for the ones the pause skipped.
+		if (current.status === "paused" && record.status === "active") await this.jobs.agentResumed(id);
+		else if (due !== undefined) await this.alarmBy(due);
 		// Narrowed: its cards for connectors it may no longer use go now (§18.15, 6), rather than wait to be refused.
 		const connectors = new Set(this.agentConnectors(record));
 		this.approvals.cancelFor(id, (approval) => approval.grant?.key.startsWith("mcp:") === true && !connectors.has(approval.grant.key.split(":")[1]!));
@@ -2309,7 +2399,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * Delete an agent (only the user can, docs/threads.md §18.8): hidden at once, then its conversation goes as a deleted
 	 * thread's does (`endChat`): its run stopped, clients showing it moved to the main chat, its approvals cancelled, the
 	 * reminders, tickers and background helpers it set cancelled (`deliverTo`), and the conversation queued for the purge,
-	 * which removes its record too, and its standing grants revoked. Its jobs (PR 12) don't exist yet. A delete cut short (a
+	 * which removes its record too, its standing grants revoked, and its schedule (its job) removed. A delete cut short (a
 	 * crash once it was hidden) is finished by the user's retry: each step can be done again, until the purge takes the
 	 * record, and the next start stops what its conversation was running (`stopDeleted`).
 	 */
@@ -2317,6 +2407,8 @@ export class AgentDO extends DurableObject<Env> {
 		const record = this.agents.get(id);
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
+		// Its schedule goes with it; a check in flight ends with its chat (its record goes with the purge).
+		this.jobs.unscheduleAgent(id);
 		this.agentCaps.forget(id);
 		this.messages.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
@@ -2360,9 +2452,12 @@ export class AgentDO extends DurableObject<Env> {
 				const stored = await this.harness.snapshot(AgentDoc, current.conversationId as unknown as ConversationId, context);
 				const wanted = this.agentChange(current);
 				const names = (wanted.extensions as readonly Extension[]).map((extension) => extension.name);
+				// A tool added to an extension every agent has (agent_report, PR 12) reaches an agent with an allowlist too.
+				const tools = Array.isArray(wanted.tools) ? (wanted.tools as readonly { readonly name: string }[]).map((tool) => tool.name) : undefined;
 				const differs =
 					!Array.isArray(stored?.extensions) ||
 					stored.extensions.join("\n") !== names.join("\n") ||
+					(tools !== undefined && (!Array.isArray(stored?.tools) || stored.tools.join("\n") !== tools.join("\n"))) ||
 					stored.model?.provider !== current.model.provider ||
 					stored.model?.modelId !== current.model.modelId;
 				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
@@ -3034,7 +3129,18 @@ export class AgentDO extends DurableObject<Env> {
 			const helpers = pending.flatMap((id) => helpersOf(this.ctx.storage.kv, id)).filter((id) => !pending.includes(id));
 			if (helpers.length > 0) this.ctx.storage.kv.put(PURGE_PENDING_KEY, [...pending, ...new Set(helpers)]);
 			const { purged } = applyPendingPurges(this.ctx.storage, {
-				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), seenKey(id), helperThreadKey(id), conversationAgentKey(id), askMainDeadlineKey(id), gitRunKey(id, DEFAULT_RUNNER), gitRunKey(id, CLOUD_RUNNER)],
+				keysFor: (id) => [
+					pinKey(id as ConversationId),
+					lastKey(id),
+					seenKey(id),
+					helperThreadKey(id),
+					conversationAgentKey(id),
+					askMainDeadlineKey(id),
+					gitRunKey(id, DEFAULT_RUNNER),
+					gitRunKey(id, CLOUD_RUNNER),
+					agentPushKey(id),
+					`job-conversation:${id}`,
+				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
@@ -3042,6 +3148,8 @@ export class AgentDO extends DurableObject<Env> {
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
+					// A job's run in progress: a job's own conversation's, or a deleted agent's scheduled check in its chat.
+					{ prefix: "job-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 				],
 				// A deleted agent's record (its purpose, brief and notes) goes with its conversation (docs/threads.md §18.8).
 				rows: [{ table: "pt_agents", column: "conversation_id" }],
@@ -3136,6 +3244,8 @@ export class AgentDO extends DurableObject<Env> {
 				...(agent.briefAt === undefined ? {} : { briefAt: agent.briefAt }),
 				// The composer's "Over today's limit · runs only when you send" (docs/threads.md §18.3), and the day so far.
 				today: this.agentCaps.today(agent),
+				// The top bar's "Runs every 2 h · next 14:00" (§18.8).
+				...this.agentRuns(agent.id),
 			},
 		};
 	}
@@ -3547,7 +3657,10 @@ export class AgentDO extends DurableObject<Env> {
 				const plan = planForget(this.ctx.storage, store, request.from, request.n);
 				const rows = applyForget(this.ctx.storage, store, plan);
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
-				forgetInWork(kv, (text) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text));
+				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
+				forgetInWork(kv, erase);
+				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
+				forgetInJobs(kv, erase);
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,
@@ -3867,6 +3980,10 @@ export class AgentDO extends DurableObject<Env> {
 					runsPerDay: input.runsPerDay === undefined ? AGENT_DEFAULT_RUNS : input.runsPerDay,
 					whenMacSleeps: input.whenMacSleeps ?? "fallback",
 					shareUserMd: input.shareUserMd ?? true,
+					// The Runs row: the schedule and gate as proposed, and in words ("When you message it" with none).
+					schedule: input.schedule ?? null,
+					gate: input.gate ?? null,
+					scheduleText: runsInWords(scheduleIn(input)),
 					brief: draft.brief,
 				};
 				cards.push({ ...card, what: `New agent: ${String(input.name)}`, agent });
@@ -3874,9 +3991,18 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const record = this.agents.live(draft.agentId);
 			if (record === undefined) continue;
-			const fields = Object.keys(draft.changes) as (keyof AgentRecord & keyof AgentInput)[];
-			const before = Object.fromEntries(fields.map((field) => [field, field === "connectors" ? (record.connectors ?? []) : record[field]]));
-			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after: draft.changes } });
+			const fields = Object.keys(draft.changes);
+			const scheduled = this.scheduleOf(record.id);
+			const valueOf = (field: string): unknown =>
+				field === "connectors" ? (record.connectors ?? []) : field === "schedule" ? (scheduled?.schedule ?? null) : field === "gate" ? (scheduled?.gate ?? null) : record[field as keyof AgentRecord];
+			const before: Record<string, unknown> = Object.fromEntries(fields.map((field) => [field, valueOf(field)]));
+			const after: Record<string, unknown> = { ...draft.changes };
+			// A schedule or gate changed reads in words too, before and after, as the Runs row shows it.
+			if (fields.includes("schedule") || fields.includes("gate")) {
+				before.scheduleText = runsInWords(scheduled);
+				after.scheduleText = runsInWords(scheduleIn(draft.changes, scheduled));
+			}
+			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after } });
 		}
 		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing. An agent's names the
 		// agent, as it is now (§18.7): its name, tile and chat, also when a helper working for it asked.
@@ -3912,8 +4038,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (id === undefined) {
 				if (request.method === "GET") return Response.json(this.jobs.status());
 				if (request.method !== "POST") return fail("method not allowed", 405);
-				return Response.json(await this.jobs.save((await request.json()) as JobDraft, "user", () => this.github));
+				// An agent's schedule is set through the agent (PATCH /agents/<id>), never here.
+				return Response.json(await this.jobs.save({ ...((await request.json()) as JobDraft), agentId: undefined }, "user", () => this.github));
 			}
+			if (this.jobs.get(id)?.agentId !== undefined) return fail(`no job ${id}: it is an agent's schedule (PATCH /agents/<id>)`, 404);
 			if (request.method === "DELETE" && action === undefined) return Response.json({ deleted: await this.jobs.remove(id) });
 			if (request.method !== "POST") return fail("method not allowed", 405);
 			const job =
@@ -5091,15 +5219,71 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A thread's or agent's run ended with this answer: pushed unless the user is looking at it already (`viewing`), or it
-	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat.
+	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat. The chat and its agent are
+	 * read again after its answer is classified (which awaits submissions): one deleted meanwhile pushes nothing.
 	 */
-	private async pushAnswer(conversationId: ConversationId, answer: string): Promise<void> {
-		const row = this.conversations.live(conversationId as unknown as number);
-		if (row === undefined || this.clients.viewing(conversationId)) return;
-		// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
-		if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
-		const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
-		await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
+	private async pushAnswer(conversationId: ConversationId, answer: string, run?: AnsweredRun): Promise<void> {
+		// An agent's answer to its scheduled checks alone is pushed only when it asked (`agent_report`, docs/threads.md §18.6).
+		const asked = this.conversations.live(conversationId as unknown as number)?.kind === "agent" && run !== undefined ? await this.pushesAnswer(conversationId, run) : undefined;
+		try {
+			if (asked?.push === false) return;
+			const row = this.conversations.live(conversationId as unknown as number);
+			if (row === undefined || this.clients.viewing(conversationId)) return;
+			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
+			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
+			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
+			if (row.kind === "agent" && agent === undefined) return;
+			await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
+		} finally {
+			// Its marks go once the push is sent (or not wanted): a restart before then finds them, and pushes it then.
+			asked?.done();
+		}
+	}
+
+	/**
+	 * `agent_report {push: true}` in the run going in an agent's chat: its inputs are kept (KV `agent-push:<cid>`, which
+	 * goes with the purge), so its end pushes the answer even if it answered only scheduled checks.
+	 */
+	private async pushWanted(conversationId: ConversationId): Promise<void> {
+		const inputs = ((await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.inputs ?? []).map(String);
+		const kv = this.ctx.storage.kv;
+		const wanted = kv.get<string[]>(agentPushKey(conversationId)) ?? [];
+		kv.put(agentPushKey(conversationId), [...new Set([...wanted, ...inputs])].slice(-AGENT_PUSHES_KEPT));
+	}
+
+	/**
+	 * Whether an agent's run that answered `inputs` pushes its answer: unless every one of them was a scheduled check
+	 * (a `tick:` requestId) and it didn't ask to (`pushWanted`). A run's end found unhandled (after a restart, or behind
+	 * an overflow) has no inputs: what was said to it in the entries its end covers tells instead (only checks, each
+	 * starting with TICK_INPUT_PREFIX), and any mark left is taken as its asking. Its marks are cleared by `done`, which
+	 * the caller calls once the push is sent, so a restart between this and the push still finds them.
+	 */
+	private async pushesAnswer(conversationId: ConversationId, run: AnsweredRun): Promise<{ readonly push: boolean; readonly done: () => void }> {
+		const kv = this.ctx.storage.kv;
+		const wanted = kv.get<string[]>(agentPushKey(conversationId)) ?? [];
+		const keep = () => {};
+		if (run.inputs === undefined) {
+			const said = this.conversations.texts(conversationId as unknown as number, "user", run.after, run.upTo);
+			if (said.length === 0 || said.some((text) => !text.startsWith(TICK_INPUT_PREFIX))) return { push: true, done: keep };
+			if (wanted.length === 0) return { push: false, done: keep };
+			return { push: true, done: () => kv.delete(agentPushKey(conversationId)) };
+		}
+		const inputs = run.inputs;
+		if (inputs.some((input) => wanted.includes(input))) {
+			// Read again when it is cleared: a later run may have marked its own inputs meanwhile.
+			const done = () => {
+				const left = (kv.get<string[]>(agentPushKey(conversationId)) ?? []).filter((input) => !inputs.includes(input));
+				if (left.length > 0) kv.put(agentPushKey(conversationId), left);
+				else kv.delete(agentPushKey(conversationId));
+			};
+			return { push: true, done };
+		}
+		if (inputs.length === 0) return { push: true, done: keep };
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId === undefined || !requestId.startsWith(TICK_PREFIX)) return { push: true, done: keep };
+		}
+		return { push: false, done: keep };
 	}
 
 	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */

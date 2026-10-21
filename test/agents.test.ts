@@ -141,6 +141,59 @@ describe("creating and editing agents", () => {
 		expect((await call(stub, "/agents/nobody", "DELETE")).status).toBe(404);
 	});
 
+	it("takes a schedule and gate checked as a job's are, keeps the gate across an edit of the time, and removes both with null", async () => {
+		const stub = agent("agents-schedule");
+		const refused = async (body: unknown, message: RegExp, path = "/agents", method = "POST") => {
+			const { status, body: answer } = await call(stub, path, method, body);
+			expect(status, JSON.stringify(answer)).toBe(400);
+			expect(answer.error).toMatch(message);
+		};
+		await refused({ ...scout, schedule: { every: 30 } }, /schedule.every \(minutes\) must be a whole number of at least 60 for a schedule without a gate/);
+		await refused({ ...scout, schedule: { every: 5 }, gate: { url: "https://a.example" } }, /at least 15/);
+		await refused({ ...scout, schedule: { every: 60, daily: "09:00" } }, /exactly one of every and daily/);
+		await refused({ ...scout, schedule: { daily: "25:00" } }, /schedule.daily must be a 24-hour time/);
+		await refused({ ...scout, schedule: { daily: "09:00", days: [] } }, /at least one weekday/);
+		await refused({ ...scout, schedule: "hourly" }, /schedule must be/);
+		await refused({ ...scout, gate: { url: "https://a.example" } }, /a gate needs a schedule/);
+		await refused({ ...scout, schedule: { every: 60 }, gate: { url: "file:///etc/passwd" } }, /gate.url must be an http/);
+		await refused({ ...scout, schedule: { every: 60 }, gate: { github: "/repos/a/b" } }, /GitHub access is not set up/);
+		await refused({ ...scout, schedule: { every: 60 }, gate: { url: "https://a.example", github: "/x" } }, /gate must be/);
+		expect((await call(stub, "/agents")).body.agents).toEqual([]);
+
+		const made = (await call(stub, "/agents", "POST", { ...scout, schedule: { daily: "07:30", days: [1, 2, 3, 4, 5] }, gate: { url: "https://a.example/new" } })).body;
+		expect(made).toMatchObject({ schedule: { daily: "07:30", days: [1, 2, 3, 4, 5] }, gate: { url: "https://a.example/new" }, scheduleText: "Daily at 07:30 (Mon, Tue, Wed, Thu, Fri), when https://a.example/new changes", checking: false, lastRun: null });
+		expect(made.nextAt).toBeGreaterThan(Date.now());
+		// One job an agent, confirmed, kept out of /jobs.
+		expect(await inside(stub, (instance) => instance.jobs.list().map((job: any) => ({ agentId: job.agentId, status: job.status, createdBy: job.createdBy })))).toEqual([{ agentId: made.id, status: "active", createdBy: "user" }]);
+		expect((await call(stub, "/jobs")).body.jobs).toEqual([]);
+		// The time changed, the gate kept (daily times, so no check is due, and no page read, while this runs); a gate
+		// removed from a 15-minute schedule is refused; then the gate removed with a slower one.
+		const edited = (await call(stub, `/agents/${made.id}`, "PATCH", { schedule: { daily: "06:00" } })).body;
+		expect(edited).toMatchObject({ schedule: { daily: "06:00" }, gate: { url: "https://a.example/new" } });
+		await refused({ schedule: { every: 15 }, gate: null }, /at least 60/, `/agents/${made.id}`, "PATCH");
+		const slower = await inside(stub, async (instance) => {
+			// Stored as the edit would, without its immediate first check.
+			await instance.editAgent(made.id, { schedule: { daily: "12:00" }, gate: null });
+			const job = instance.jobs.ofAgent(made.id);
+			instance.jobs.scheduleAgent(made.id, "Reddit scout", { every: 120 }, undefined);
+			instance.ctx.storage.kv.put(`job:${job.id}`, { ...instance.jobs.ofAgent(made.id), nextAt: Date.now() + 3_600_000 });
+		});
+		expect(slower).toBeUndefined();
+		expect((await call(stub, `/agents/${made.id}`)).body).toMatchObject({ schedule: { every: 120 }, gate: null, scheduleText: "Every 2 h" });
+		// The list and a summary row show it too.
+		expect((await call(stub, "/agents")).body.agents[0]).toMatchObject({ schedule: { every: 120 }, scheduleText: "Every 2 h" });
+		const row = await inside(stub, (instance) => instance.agentSummary(made.conversationId));
+		expect(row.agent).toMatchObject({ schedule: { every: 120 }, gate: null, scheduleText: "Every 2 h" });
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { schedule: null })).body).toMatchObject({ schedule: null, gate: null, nextAt: null, scheduleText: "When you message it" });
+		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
+		// The schedule tool can't touch an agent's.
+		const again = (await call(stub, `/agents/${made.id}`, "PATCH", { schedule: { daily: "09:00" } })).body;
+		const job = await inside(stub, (instance) => instance.jobs.ofAgent(made.id).id);
+		expect((await call(stub, `/jobs/${job}/pause`, "POST")).status).toBe(404);
+		expect((await call(stub, `/jobs/${job}`, "DELETE")).status).toBe(404);
+		expect(again.schedule).toEqual({ daily: "09:00" });
+	});
+
 	it("refuses unknown models, extensions, tools and connectors, limits over the ceilings, and fields of later PRs", async () => {
 		const stub = agent("agents-validation");
 		const refused = async (body: unknown, message: RegExp) => {

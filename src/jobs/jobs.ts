@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type Conversation, type ConversationId, type Harness, type SubmissionId, type SubmissionRecord, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import { framed } from "../web/extension.ts";
 import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, readGate } from "./gate.ts";
 import { describeSchedule, localDay, localTime, nextRun, type Schedule, scheduleProblem } from "./schedule.ts";
@@ -9,6 +10,13 @@ import { describeSchedule, localDay, localTime, nextRun, type Schedule, schedule
  * chat, whose memory view would make every run expensive), on a cheap model. A gate in front (src/jobs/gate.ts) skips
  * the model when nothing changed. The run ends with a `job_report`; only a report that asks to notify reaches the main
  * chat, as a `pt.job-report` entry. Spend is capped per run and per day.
+ *
+ * A job can instead target a dedicated agent (`agentId`, docs/threads.md §18.6): its schedule and gate are the agent's
+ * "When it runs". Its tick goes into the agent's own conversation, which is never reset (no job conversation is made,
+ * and none is configured): the tick from `input` is delivered as the agent's unattended work (`AgentTicks.deliver`,
+ * src/agents/caps.ts), a follow-up behind the user's turn on the agent's model, under the agent's limits rather than
+ * the jobs' ledger and per-run stop. Its run's end is the agent's thread watcher's to see (`runEnded`, from
+ * `ThreadWatchers`' events); `finished` counts failures from it. Nothing of it is written into the main chat.
  */
 
 const context = BACKGROUND_CONTEXT;
@@ -16,7 +24,8 @@ const context = BACKGROUND_CONTEXT;
 /** Where a job's tools may run: none (web and GitHub only), either machine, or only the Mac. */
 export type Machine = "none" | "any" | "mac";
 
-export type Outcome = "reported" | "quiet" | "no-report" | "failed" | "over-budget" | "timed-out" | "skipped";
+/** `answered`: an agent's tick its run answered (its answer is in the agent's chat, its report). */
+export type Outcome = "reported" | "quiet" | "no-report" | "failed" | "over-budget" | "timed-out" | "skipped" | "answered";
 
 export type Job = {
 	readonly id: string;
@@ -41,6 +50,13 @@ export type Job = {
 	readonly last?: { readonly at: number; readonly outcome: Outcome; readonly cost: number; readonly text?: string };
 	/** A `mac` job that came due while the Mac was asleep: it runs when the Mac connects, or is skipped after MAC_WAIT_MS. */
 	readonly waitingSince?: number;
+	/** The dedicated agent whose scheduled checks this is (one job an agent); its title is the agent's name, its prompt empty. */
+	readonly agentId?: string;
+	/**
+	 * Bumped each time its settings are saved (`store`): a check that read the job before an await goes on only while
+	 * the job is still this revision, so a schedule removed or replaced meanwhile isn't written back, nor ticked.
+	 */
+	readonly revision?: number;
 };
 
 /** What the user or the agent asks for; `id` replaces an existing job's settings. */
@@ -51,6 +67,7 @@ export type JobDraft = {
 	readonly schedule: Schedule;
 	readonly gate?: Gate;
 	readonly machine?: Machine;
+	readonly agentId?: string;
 };
 
 /** A run in progress, stored so a restarted object follows it to the end. */
@@ -65,6 +82,10 @@ type ActiveRun = {
 	readonly submissionId?: string;
 	/** What the gate saw; it becomes the job's baseline once the run finishes well. */
 	readonly reading?: GateReading;
+	/** The gate it was read through: one changed while the run went on starts its baseline again (`baseline`). */
+	readonly gate?: Gate;
+	/** An agent's tick: in the agent's own conversation, followed by its thread watcher (`runEnded`), not by `follow`. */
+	readonly agentId?: string;
 };
 
 type Report = { readonly run: string; readonly notify: boolean; readonly message: string };
@@ -74,6 +95,10 @@ type Proposal = { readonly code: string; readonly draft: JobDraft; readonly at: 
 /** The entry kind of a report in the main chat; memory reads it as pi-term's own words (src/memory/log.ts). */
 export const JOB_REPORT_KIND = "pt.job-report";
 export type JobReportData = { readonly jobId: string; readonly title: string; readonly text: string; readonly at: number };
+
+/** An agent's tick's requestId starts so (`tick:<job>:<n>`), and its input so (shown as pi-term's, not the user's). */
+export const TICK_PREFIX = "tick:";
+export const TICK_INPUT_PREFIX = "[pi-term, not the user: scheduled check";
 
 export const MAX_JOBS = 20;
 export const MAX_FAILURES = 3;
@@ -101,7 +126,23 @@ export type JobsDeps = {
 	readonly alarmBy: (at: number) => Promise<void>;
 	/** Called when the proposals waiting for the user change, so the app can redraw its Approve buttons. */
 	readonly onProposals?: () => void;
+	/** Called when an agent's job changes (next check, a check in flight, its last): its sidebar row and settings show these. */
+	readonly onAgentChanged?: () => void;
+	/** Dedicated agents, for jobs that target one; none, and such a job is dropped when it comes due. */
+	readonly agents?: AgentTicks;
 	readonly now?: () => number;
+};
+
+/** What a job targeting a dedicated agent needs of it (src/agent-do.ts, over `Agents` and `AgentCaps`). */
+export type AgentTicks = {
+	/** The live agent, its pause as it stands now; none once it is deleted. */
+	readonly live: (agentId: string) => { readonly id: string; readonly name: string; readonly conversationId: number; readonly status: "active" | "paused" } | undefined;
+	/** The tick as the agent's unattended work (`AgentCaps.deliver`): a run started, held for the Mac, or refused with a line. */
+	readonly deliver: (agentId: string, work: { readonly content: string; readonly requestId: string; readonly what: string }) => Promise<"submitted" | "held" | "refused">;
+	/** Whether the tick is held for the Mac, or admitted and not yet settled (`AgentCaps.pending`). */
+	readonly pending: (agentId: string, requestId: string) => boolean;
+	/** Its ticks went wrong MAX_FAILURES times in a row: the agent is paused for it, with a line in its chat. */
+	readonly failed: (agentId: string, why: string) => Promise<void>;
 };
 
 const jobKey = (id: string) => `job:${id}`;
@@ -110,6 +151,30 @@ const reportKey = (id: string) => `job-report:${id}`;
 const excerptKey = (id: string) => `job-excerpt:${id}`;
 const conversationKey = (id: ConversationId) => `job-conversation:${id}`;
 const spendKey = (day: string) => `jobs-spend:${day}`;
+
+/**
+ * Forget (src/memory/erase.ts) reaching the copies jobs keep to put in a later run's input, plain jobs' and agents'
+ * alike: the gate's last excerpt (the next change's "Before"), a run's input and reading while it waits or runs, the
+ * report a run filed, and the last report a job's next input repeats. Each has `erase` applied to its text, as the
+ * forgotten strings are erased elsewhere; the copy in a job's or agent's conversation goes with its entries. How many
+ * changed. A gate's hash stays: the next look compares the page as before, only the text shown from it is gone.
+ */
+export function forgetInJobs(kv: SyncKvStorage, erase: (text: string) => string): number {
+	let changed = 0;
+	const put = (key: string, before: unknown, after: unknown) => {
+		if (JSON.stringify(after) === JSON.stringify(before)) return;
+		kv.put(key, after);
+		changed++;
+	};
+	for (const [key, excerpt] of kv.list<string>({ prefix: "job-excerpt:" })) if (typeof excerpt === "string") put(key, excerpt, erase(excerpt));
+	for (const [key, run] of kv.list<ActiveRun>({ prefix: "job-run:" })) {
+		if (run === undefined) continue;
+		put(key, run, { ...run, input: erase(run.input), ...(run.reading === undefined ? {} : { reading: { ...run.reading, excerpt: erase(run.reading.excerpt) } }) });
+	}
+	for (const [key, report] of kv.list<Report>({ prefix: "job-report:" })) if (report !== undefined) put(key, report, { ...report, message: erase(report.message) });
+	for (const [key, job] of kv.list<Job>({ prefix: "job:" })) if (job?.last?.text !== undefined) put(key, job, { ...job, last: { ...job.last, text: erase(job.last.text) } });
+	return changed;
+}
 
 function code(): string {
 	return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
@@ -122,6 +187,8 @@ function money(usd: number): string {
 export class Jobs {
 	/** Runs this instance is following, by job id, each until its outcome is recorded. */
 	private readonly following = new Map<string, Promise<void>>();
+	/** Agents' ticks being handed to `deliver` now, by job id: no submission to find yet, and not refused either. */
+	private readonly delivering = new Set<string>();
 
 	constructor(private readonly deps: JobsDeps) {}
 
@@ -137,9 +204,26 @@ export class Jobs {
 		return this.deps.kv.get<Job>(jobKey(id));
 	}
 
+	/** The jobs the `schedule` tool and `/jobs` manage: not agents' (those are their agents' "When it runs"). */
+	plain(): Job[] {
+		return this.list().filter((job) => job.agentId === undefined);
+	}
+
+	/** The job an agent's schedule is, if it has one. */
+	ofAgent(agentId: string): Job | undefined {
+		return this.list().find((job) => job.agentId === agentId);
+	}
+
 	private put(job: Job): Job {
 		this.deps.kv.put(jobKey(job.id), job);
+		if (job.agentId !== undefined) this.deps.onAgentChanged?.();
 		return job;
+	}
+
+	/** The job as stored now, if it is still the one `job` was read as: not removed, nor its settings saved again since. */
+	private still(job: Job): Job | undefined {
+		const now = this.get(job.id);
+		return now !== undefined && (now.revision ?? 0) === (job.revision ?? 0) ? now : undefined;
 	}
 
 	/** The job a side conversation runs, if it is one. */
@@ -152,9 +236,12 @@ export class Jobs {
 		return this.deps.kv.get<ActiveRun>(runKey(id)) !== undefined;
 	}
 
-	/** Runs in progress, each counted at its full allowance until it finishes, so jobs due together can't pass the cap. */
+	/**
+	 * Runs in progress, each counted at its full allowance until it finishes, so jobs due together can't pass the cap.
+	 * Agents' ticks aren't: they spend against their agent's limits.
+	 */
 	private reserved(): number {
-		return Array.from(this.deps.kv.list({ prefix: "job-run:" })).length * PER_RUN_CAP_USD;
+		return Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" })).filter(([, run]) => run.agentId === undefined).length * PER_RUN_CAP_USD;
 	}
 
 	/** Whether a run is still being followed here: the object must stay awake until its outcome is recorded. */
@@ -180,7 +267,8 @@ export class Jobs {
 	/** Why a draft is refused, or undefined. */
 	problem(draft: JobDraft, github: GateDeps["github"]): string | undefined {
 		if (typeof draft.title !== "string" || draft.title.trim() === "" || draft.title.length > 80) return "title must be 1-80 characters";
-		if (typeof draft.prompt !== "string" || draft.prompt.trim() === "" || draft.prompt.length > 4000) return "prompt must be 1-4000 characters";
+		// An agent's checks have no prompt: the agent knows what it is for.
+		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "" || draft.prompt.length > 4000)) return "prompt must be 1-4000 characters";
 		if (draft.machine !== undefined && !["none", "any", "mac"].includes(draft.machine)) return 'machine must be "none", "any", or "mac"';
 		if (draft.gate !== undefined) {
 			const problem = gateProblem(draft.gate, github());
@@ -188,8 +276,9 @@ export class Jobs {
 		}
 		const problem = scheduleProblem(draft.schedule, draft.gate !== undefined);
 		if (problem !== undefined) return problem;
-		if (draft.id !== undefined && this.get(draft.id) === undefined) return `there is no job ${draft.id}`;
-		if (draft.id === undefined && this.list().length >= MAX_JOBS) return `there are already ${MAX_JOBS} jobs; delete one first`;
+		const existing = draft.id === undefined ? undefined : this.get(draft.id);
+		if (draft.id !== undefined && (existing === undefined || existing.agentId !== draft.agentId)) return `there is no job ${draft.id}`;
+		if (draft.id === undefined && draft.agentId === undefined && this.plain().length >= MAX_JOBS) return `there are already ${MAX_JOBS} jobs; delete one first`;
 		return undefined;
 	}
 
@@ -255,6 +344,13 @@ export class Jobs {
 	async save(draft: JobDraft, by: "user" | "agent", github: GateDeps["github"]): Promise<Job> {
 		const problem = this.problem(draft, github);
 		if (problem !== undefined) throw new Error(problem);
+		const job = this.store(draft, by);
+		await this.deps.alarmBy(job.nextAt);
+		return job;
+	}
+
+	/** `save`'s write, checked already; the caller arms the alarm for `nextAt`. */
+	private store(draft: JobDraft, by: "user" | "agent"): Job {
 		const now = this.now();
 		// An interval job checks at once, so the user sees it work; a daily one waits for its time.
 		const nextAt = "every" in draft.schedule ? now : nextRun(draft.schedule, now, this.deps.timeZone);
@@ -267,6 +363,8 @@ export class Jobs {
 			schedule: draft.schedule,
 			gate: draft.gate,
 			machine: draft.machine ?? "none",
+			...(draft.agentId === undefined ? {} : { agentId: draft.agentId }),
+			revision: (existing?.revision ?? 0) + 1,
 			status: "active",
 			pausedReason: undefined,
 			failures: 0,
@@ -275,8 +373,51 @@ export class Jobs {
 			waitingSince: undefined,
 		});
 		if (!sameGate) this.deps.kv.delete(excerptKey(job.id));
-		await this.deps.alarmBy(nextAt);
 		return job;
+	}
+
+	/**
+	 * An agent's schedule set by the user (the form, settings, or Main's card they approved): confirmed as it is
+	 * stored, replacing the one it had (one job an agent). Checked by the caller (`checkAgent`). Synchronous, so it
+	 * goes in one step with the agent's record; the caller arms the alarm for the job's `nextAt`.
+	 */
+	scheduleAgent(agentId: string, name: string, schedule: Schedule, gate: Gate | undefined): Job {
+		const existing = this.ofAgent(agentId);
+		// The one it has, sent again (a form that sends what it shows): left as it is, so it isn't due at once.
+		if (existing !== undefined && JSON.stringify(existing.schedule) === JSON.stringify(schedule) && JSON.stringify(existing.gate) === JSON.stringify(gate)) return existing;
+		return this.store({ id: existing?.id, title: name, prompt: "", schedule, gate, agentId }, "user");
+	}
+
+	/**
+	 * An agent's schedule removed (it runs only when messaged), or the agent deleted: its job goes. A tick in flight
+	 * isn't stopped (it is the agent's run now); its record goes once the run ends, or with the agent's purge.
+	 */
+	unscheduleAgent(agentId: string): void {
+		for (const job of this.list()) {
+			if (job.agentId !== agentId) continue;
+			this.deps.kv.delete(jobKey(job.id));
+			this.deps.kv.delete(excerptKey(job.id));
+			this.deps.kv.delete(reportKey(job.id));
+			this.deps.onAgentChanged?.();
+		}
+	}
+
+	/** An agent renamed: its job's title follows. */
+	retitleAgent(agentId: string, name: string): void {
+		const job = this.ofAgent(agentId);
+		if (job !== undefined && job.title !== name) this.put({ ...job, title: name });
+	}
+
+	/**
+	 * An agent resumed (by the user or Main, or its limit lifted): its checks start again from the next slot, with no
+	 * catch-up for the ones its pause skipped.
+	 */
+	async agentResumed(agentId: string): Promise<void> {
+		const job = this.ofAgent(agentId);
+		if (job === undefined) return;
+		const nextAt = nextRun(job.schedule, this.now(), this.deps.timeZone);
+		this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
+		await this.deps.alarmBy(nextAt);
 	}
 
 	async pause(id: string, reason?: string): Promise<Job | undefined> {
@@ -288,8 +429,10 @@ export class Jobs {
 		const job = this.get(id);
 		if (job === undefined) return undefined;
 		const nextAt = nextRun(job.schedule, this.now(), this.deps.timeZone);
+		// Stored before the await: a job removed meanwhile isn't written back.
+		const resumed = this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
 		await this.deps.alarmBy(nextAt);
-		return this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
+		return resumed;
 	}
 
 	/** Run an active job now, outside its schedule (still gated and capped). Throws for a paused one. */
@@ -298,8 +441,9 @@ export class Jobs {
 		if (job === undefined) return undefined;
 		if (job.status === "paused") throw new Error(`"${job.title}" is paused; resume it first`);
 		const now = this.now();
+		const due = this.put({ ...job, nextAt: now });
 		await this.deps.alarmBy(now);
-		return this.put({ ...job, nextAt: now });
+		return due;
 	}
 
 	/**
@@ -334,14 +478,27 @@ export class Jobs {
 
 	/** Start every job that is due, after its gate. Never throws: one job's trouble must not hold up the others. */
 	async fireDue(): Promise<void> {
+		// Agents' ticks whose end no watcher saw (a restart, or held work skipped after its wait) are recorded first.
+		await this.settleAgentRuns().catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
 		const now = this.now();
 		const checks: Promise<void>[] = [];
+		// Plain jobs' runs started by this look, each counted at its full allowance; agents' checks and notices aren't.
+		let admitted = 0;
 		const reserved = this.reserved();
 		for (let job of this.list()) {
 			if (job.status !== "active") continue;
+			if (job.agentId !== undefined) {
+				if (job.nextAt > now) continue;
+				job = this.put({ ...job, nextAt: nextRun(job.schedule, now, this.deps.timeZone) });
+				// The last tick is still queued behind the agent's other work, held for the Mac, or running: this one is skipped.
+				if (this.running(job.id)) continue;
+				checks.push(this.check(job.id));
+				continue;
+			}
 			if (job.waitingSince !== undefined) {
 				if (this.deps.macOnline()) {
 					this.put({ ...job, waitingSince: undefined });
+					admitted++;
 					checks.push(this.check(job.id));
 				} else if (now - job.waitingSince >= jobTiming.macWaitMs) {
 					this.put({ ...job, waitingSince: undefined, last: { at: now, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } });
@@ -352,7 +509,7 @@ export class Jobs {
 			if (job.nextAt > now) continue;
 			job = this.put({ ...job, nextAt: nextRun(job.schedule, now, this.deps.timeZone) });
 			if (this.running(job.id)) continue; // the last run is still going; this one is skipped
-			if (this.spentToday() + reserved + checks.length * PER_RUN_CAP_USD >= this.deps.dailyCapUsd) {
+			if (this.spentToday() + reserved + admitted * PER_RUN_CAP_USD >= this.deps.dailyCapUsd) {
 				checks.push(this.capReached());
 				continue;
 			}
@@ -360,6 +517,7 @@ export class Jobs {
 				this.put({ ...job, waitingSince: now });
 				continue;
 			}
+			admitted++;
 			checks.push(this.check(job.id));
 		}
 		await Promise.allSettled(checks);
@@ -382,19 +540,29 @@ export class Jobs {
 	private async check(id: string): Promise<void> {
 		let job = this.get(id);
 		if (job === undefined) return;
+		// A paused agent's checks are skipped before the gate is read: nothing comes of them until it is resumed.
+		const agent = job.agentId === undefined ? undefined : this.deps.agents?.live(job.agentId);
+		if (job.agentId !== undefined && agent?.status === "paused") {
+			this.put({ ...job, last: { at: this.now(), outcome: "skipped", cost: 0, text: `${agent.name} is paused` } });
+			return;
+		}
 		try {
 			let reading: GateReading | undefined;
 			if (job.gate !== undefined) {
 				reading = await readGate(job.gate, this.deps.gate);
+				// Removed, its settings saved again, or paused while the gate was read: this check is the old job's, and ends.
+				const current = this.still(job);
+				if (current === undefined || current.status !== "active") return;
+				job = current;
 				if (reading.hash === job.gateHash) {
 					this.put({ ...job, lastCheckAt: this.now() });
 					return;
 				}
 			}
-			await this.start(job, reading);
+			await (job.agentId === undefined ? this.start(job, reading) : this.tick(job, reading));
 		} catch (error) {
-			job = this.get(id);
-			if (job !== undefined) await this.failed(job, error instanceof Error ? error.message : String(error), 0);
+			const current = this.still(job);
+			if (current !== undefined) await this.failed(current, error instanceof Error ? error.message : String(error), 0);
 		}
 	}
 
@@ -406,19 +574,35 @@ export class Jobs {
 			this.put({ ...job, failures, last });
 			return;
 		}
+		// An agent's: the agent is paused for it, with a line in its own chat, not the main chat (resuming it resumes these).
+		if (job.agentId !== undefined) {
+			this.put({ ...job, failures: 0, last });
+			await this.deps.agents?.failed(job.agentId, why);
+			return;
+		}
 		this.put({ ...job, failures, last, status: "paused", pausedReason: why });
 		await this.post(job, `Paused after ${MAX_FAILURES} runs in a row went wrong (last: ${why}). Resume it once that is fixed.`, `pause:${job.id}:${job.runs}`);
 	}
 
 	/** The run's first message: when it is, what the gate saw before and now, and what was last reported. */
 	private input(job: Job, reading: GateReading | undefined): string {
-		const lines = [`Scheduled run of "${job.title}" at ${localTime(this.now(), this.deps.timeZone)} (${this.deps.timeZone}).`];
+		const at = `${localTime(this.now(), this.deps.timeZone)} (${this.deps.timeZone})`;
+		// An agent's: framed as pi-term's, not the user's; the answer in its chat is the report, so no last report is repeated.
+		const lines =
+			job.agentId === undefined
+				? [`Scheduled run of "${job.title}" at ${at}.`]
+				: [
+						`${TICK_INPUT_PREFIX}, ${at}]`,
+						"This is your scheduled check: do what you're for, then answer in this chat, where the user reads it when they come by (briefly, when there is nothing new). Call agent_report with push true only when something needs their attention now, or with tellMain to pass Main something it should know.",
+					];
 		if (job.gate !== undefined && reading !== undefined) {
 			const source = "url" in job.gate ? job.gate.url : `GitHub ${job.gate.github}`;
 			const before = this.deps.kv.get<string>(excerptKey(job.id));
 			if (job.gateHash === undefined || before === undefined) {
 				lines.push(
-					`This is the first check of ${source}, so there is nothing earlier to compare with: report its current state in a line or two (notify true), so the user sees the watch works. Now:`,
+					job.agentId === undefined
+						? `This is the first check of ${source}, so there is nothing earlier to compare with: report its current state in a line or two (notify true), so the user sees the watch works. Now:`
+						: `This is the first check of ${source} since it was set, so there is nothing earlier to compare with: say in a line or two what it shows now, so the user sees the watch works. Now:`,
 					framed(source, reading.excerpt),
 				);
 			} else {
@@ -426,7 +610,7 @@ export class Jobs {
 			}
 			lines.push("Only the start of each is shown; read more with your tools if you need it.");
 		}
-		if (job.last?.outcome === "reported" && job.last.text) lines.push(`Your last report (${localTime(job.last.at, this.deps.timeZone)}): ${job.last.text}`);
+		if (job.agentId === undefined && job.last?.outcome === "reported" && job.last.text) lines.push(`Your last report (${localTime(job.last.at, this.deps.timeZone)}): ${job.last.text}`);
 		return lines.join("\n\n");
 	}
 
@@ -435,21 +619,29 @@ export class Jobs {
 		let conversation = job.conversationId === undefined ? undefined : await harness.conversation(job.conversationId, context);
 		if (conversation === undefined) {
 			conversation = await harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(job) }, context);
+			// Each await may see the job removed or saved again (`still`): what it was read as isn't written back.
+			const current = this.still(job);
+			if (current === undefined) return;
 			this.deps.kv.put(conversationKey(conversation.id), job.id);
-			job = this.put({ ...job, conversationId: conversation.id });
+			job = this.put({ ...current, conversationId: conversation.id });
 		} else {
 			await conversation.configure(this.deps.agentFor(job), context);
 		}
 		// Every run starts from nothing: the run's input carries what it needs, and the context never grows.
 		await conversation.reset(undefined, context);
+		const usageAtStart = await this.spentBy(conversation.id);
+		const current = this.still(job);
+		if (current === undefined) return;
+		job = current;
 		const run: ActiveRun = {
 			jobId: job.id,
 			conversationId: conversation.id,
 			requestId: `job:${job.id}:${job.runs + 1}`,
 			input: this.input(job, reading),
 			startedAt: this.now(),
-			usageAtStart: await this.spentBy(conversation.id),
+			usageAtStart,
 			reading,
+			gate: job.gate,
 		};
 		this.deps.kv.put(runKey(job.id), run);
 		this.put({ ...job, runs: job.runs + 1 });
@@ -457,10 +649,177 @@ export class Jobs {
 		await this.follow(run, conversation);
 	}
 
-	/** Follow runs a previous instance started, after a restart. */
+	/**
+	 * Follow runs a previous instance started, after a restart. An agent's tick is its thread watcher's to see end
+	 * (`threads.restore` watches a conversation with work in flight); those that ended unseen are recorded now.
+	 */
 	async reattach(): Promise<void> {
-		const runs = Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" }), ([, run]) => run);
+		const runs = Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" }), ([, run]) => run).filter((run) => run.agentId === undefined);
 		await Promise.allSettled(runs.map((run) => this.follow(run)));
+		await this.settleAgentRuns().catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
+	}
+
+	/**
+	 * An agent's tick: the input delivered into the agent's own conversation as its unattended work, with no
+	 * conversation of the job's made, configured or reset. The run's record is kept while the tick waits (behind the
+	 * user's turn, or for the Mac) and runs, so the next tick is skipped meanwhile; refused (paused, or over a limit,
+	 * with the agent's line), it is skipped, not a failure.
+	 */
+	private async tick(job: Job, reading: GateReading | undefined): Promise<void> {
+		const agents = this.deps.agents;
+		const agent = agents?.live(job.agentId!);
+		if (agents === undefined || agent === undefined) {
+			this.unscheduleAgent(job.agentId!);
+			return;
+		}
+		const conversationId = agent.conversationId as unknown as ConversationId;
+		const usageAtStart = await this.spentBy(conversationId);
+		// Its schedule removed or set again (or the agent deleted) while the spend was read: no tick of the old one.
+		const current = this.still(job);
+		if (current === undefined) return;
+		job = current;
+		const run: ActiveRun = {
+			jobId: job.id,
+			agentId: agent.id,
+			conversationId,
+			requestId: `${TICK_PREFIX}${job.id}:${job.runs + 1}`,
+			input: this.input(job, reading),
+			startedAt: this.now(),
+			usageAtStart,
+			reading,
+			gate: job.gate,
+		};
+		this.deps.kv.put(runKey(job.id), run);
+		this.put({ ...job, runs: job.runs + 1 });
+		this.delivering.add(job.id);
+		try {
+			const delivered = await agents.deliver(agent.id, { content: run.input, requestId: run.requestId, what: "a scheduled check" });
+			if (delivered === "refused") await this.finished(job.id, run.requestId, "skipped", 0, `${agent.name} is paused or over its limit`);
+		} finally {
+			this.delivering.delete(job.id);
+		}
+	}
+
+	/** The tick an agent's run answered, by its submission's requestId (`tick:<job>:<n>`), if it is still recorded. */
+	private tickRun(requestId: string | undefined): ActiveRun | undefined {
+		if (requestId === undefined || !requestId.startsWith(TICK_PREFIX)) return undefined;
+		const jobId = requestId.slice(TICK_PREFIX.length, requestId.lastIndexOf(":"));
+		const run = this.deps.kv.get<ActiveRun>(runKey(jobId));
+		return run?.agentId !== undefined && run.requestId === requestId ? run : undefined;
+	}
+
+	/** A submission's requestId and status, or undefined when it can't be read. */
+	private async statusOf(input: SubmissionId | string): Promise<SubmissionRecord | undefined> {
+		return await (await this.deps.harness().submission(input as SubmissionId, context))?.status(context).catch(() => undefined);
+	}
+
+	/**
+	 * A run started in an agent's conversation (its watcher's `run_start`): a tick it answers counts its spend from
+	 * here, not from when it was queued behind the user's turn.
+	 */
+	async runStarted(conversationId: ConversationId, inputs: readonly (SubmissionId | string)[]): Promise<void> {
+		if (!this.agentRuns().some((run) => run.conversationId === conversationId)) return;
+		for (const input of inputs) {
+			const run = this.tickRun((await this.statusOf(input))?.requestId);
+			if (run === undefined) continue;
+			const usageAtStart = await this.spentBy(conversationId);
+			// Its end may have been handled during that read (the run's end and the alarm's sweep don't wait for this):
+			// a tick finished already isn't recorded again.
+			const current = this.tickRun(run.requestId);
+			if (current !== undefined) this.deps.kv.put(runKey(run.jobId), { ...current, usageAtStart } satisfies ActiveRun);
+		}
+	}
+
+	/**
+	 * A run in an agent's conversation ended (its watcher's `run_end`, src/conversations/watchers.ts): each tick it
+	 * answered is finished from how its submission settled. Whether every input it answered was a tick.
+	 */
+	async runEnded(conversationId: ConversationId, inputs: readonly (SubmissionId | string)[]): Promise<boolean> {
+		let ticks = 0;
+		for (const input of inputs) {
+			const status = await this.statusOf(input);
+			if (status?.requestId?.startsWith(TICK_PREFIX)) ticks++;
+			const run = this.tickRun(status?.requestId);
+			if (run === undefined || run.conversationId !== conversationId || status === undefined) continue;
+			const settled = this.settledAs(status);
+			if (settled !== undefined) await this.finished(run.jobId, run.requestId, settled.outcome, (await this.spentBy(conversationId)) - run.usageAtStart, settled.why);
+		}
+		return inputs.length > 0 && ticks === inputs.length;
+	}
+
+	/**
+	 * How a tick's submission settled, as `AgentCaps.settle` reads it: answered; stopped (the user's abort, a limit's,
+	 * a delete) or the Mac the agent waits for asleep, which are skipped, not failures; or failed. Undefined while it is
+	 * still queued or in its run.
+	 */
+	private settledAs(status: SubmissionRecord): { readonly outcome: Outcome; readonly why?: string } | undefined {
+		if (status.type !== "input" || status.status === "queued" || status.status === "placed") return undefined;
+		if (status.status === "done") return { outcome: "answered" };
+		if (status.reason === "aborted") return { outcome: "skipped", why: "it was stopped" };
+		if (JSON.stringify(status.detail ?? "").includes(WAITS_FOR_MAC)) return { outcome: "skipped", why: "the Mac went to sleep" };
+		return { outcome: "failed", why: `the run failed (${status.reason})` };
+	}
+
+	private agentRuns(): ActiveRun[] {
+		return Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" }), ([, run]) => run).filter((run) => run.agentId !== undefined);
+	}
+
+	/**
+	 * Agents' ticks whose end nobody saw: a run that ended while no instance watched, held work the caps skipped after
+	 * its wait, a tick whose agent was deleted. Each is finished from its submission, if it has one; with none, and
+	 * nothing held or admitted for it, it never ran (skipped). One still queued or running is left to its watcher.
+	 */
+	async settleAgentRuns(): Promise<void> {
+		for (const run of this.agentRuns()) {
+			if (this.delivering.has(run.jobId)) continue;
+			const conversation = await this.deps.harness().conversation(run.conversationId, context);
+			const found = conversation === undefined ? undefined : await conversation.commit((tx) => tx.submissionByRequest(run.conversationId, run.requestId), context);
+			if (found !== undefined) {
+				const settled = this.settledAs(found);
+				if (settled !== undefined) await this.finished(run.jobId, run.requestId, settled.outcome, (await this.spentBy(run.conversationId)) - run.usageAtStart, settled.why);
+				continue;
+			}
+			if (conversation !== undefined && this.deps.agents?.pending(run.agentId!, run.requestId) === true) continue;
+			await this.finished(run.jobId, run.requestId, "skipped", 0, conversation === undefined ? "its agent is gone" : "the check didn't start a run");
+		}
+	}
+
+	/**
+	 * An agent's tick ended (the run that answered it, or it never ran): its outcome recorded, failures counted, and
+	 * what the gate saw kept as the baseline once it was answered. Skipped ticks (refused by the agent's pause or
+	 * limits, stopped, the Mac asleep) aren't failures. Nothing goes into the main chat: the answer is in the agent's.
+	 * Once per tick: its record goes first, before anything is awaited, so a second look at once (the watcher's run end
+	 * and the alarm's sweep) finds none and counts nothing. A crash before its outcome is stored loses only `last`.
+	 * `requestId` is the tick's that was looked at: a look that awaited (its spend) while the tick was finished and the
+	 * next one admitted finds that one's record, which isn't its to finish.
+	 */
+	async finished(jobId: string, requestId: string, outcome: Outcome, cost: number, why?: string): Promise<void> {
+		const run = this.deps.kv.get<ActiveRun>(runKey(jobId));
+		if (run?.agentId === undefined || run.requestId !== requestId) return;
+		this.deps.kv.delete(runKey(jobId));
+		const job = this.get(jobId);
+		const at = this.now();
+		const spent = Math.max(0, cost);
+		if (job === undefined) {
+			// Its schedule was removed, or its agent deleted, while it ran.
+		} else if (outcome === "answered") {
+			this.put({ ...job, failures: 0, gateHash: this.baseline(job, run), lastCheckAt: at, last: { at, outcome, cost: spent } });
+		} else if (outcome === "failed") {
+			await this.failed(job, why ?? "the run failed", spent);
+		} else {
+			this.put({ ...job, last: { at, outcome, cost: spent, ...(why === undefined ? {} : { text: why }) } });
+		}
+	}
+
+	/**
+	 * The gate's hash a run that finished well leaves on its job, with the excerpt kept beside it: what its gate saw,
+	 * unless the job's gate was changed while it ran (`store` cleared the baseline, and the new watch starts from its
+	 * own first look, not from text of the old source).
+	 */
+	private baseline(job: Job, run: ActiveRun): string | undefined {
+		if (run.reading === undefined || JSON.stringify(run.gate) !== JSON.stringify(job.gate)) return job.gateHash;
+		this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
+		return run.reading.hash;
 	}
 
 	/** A conversation's spend so far, in dollars. */
@@ -542,11 +901,10 @@ export class Jobs {
 			await this.failed(job, reason, cost, answered ? "no-report" : "failed");
 		} else {
 			// It finished well: what the gate saw is the baseline for the next check.
-			if (run.reading !== undefined) this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
 			this.put({
 				...job,
 				failures: 0,
-				gateHash: run.reading?.hash ?? job.gateHash,
+				gateHash: this.baseline(job, run),
 				lastCheckAt: this.now(),
 				last: { at: this.now(), outcome: mine.notify ? "reported" : "quiet", cost, text: mine.message },
 			});
@@ -593,7 +951,7 @@ export class Jobs {
 			timeZone: this.deps.timeZone,
 			dailyCapUsd: this.deps.dailyCapUsd,
 			spentTodayUsd: this.spentToday(),
-			jobs: this.list().map((job) => ({ ...job, running: this.running(job.id), summary: this.summary(job) })),
+			jobs: this.plain().map((job) => ({ ...job, running: this.running(job.id), summary: this.summary(job) })),
 			proposals: this.proposals().map((p) => ({ code: p.code, at: p.at, summary: this.describe(p.draft) })),
 		};
 	}

@@ -45,6 +45,9 @@ export function cleanTitle(text: string): string {
 	return shortTitle(line.replace(/^(title:\s*)/i, "").replace(/^[#*\s"'“”‘’`]+|[*\s"'“”‘’`]+$/g, "").replace(/[.。]$/, ""));
 }
 
+/** The run whose answer `onAnswer` hands on: its inputs when its end was seen, and the entries its end covers. */
+export type AnsweredRun = { readonly inputs?: readonly string[]; readonly after: number; readonly upTo: number };
+
 export type ThreadWatchersDeps = {
 	readonly harness: () => Harness;
 	readonly conversations: Conversations;
@@ -53,8 +56,12 @@ export type ThreadWatchersDeps = {
 	readonly titleModel: () => ModelRef | undefined;
 	/** Every batch of a thread's events (push notifications of entries). */
 	readonly onEvents: (conversationId: ConversationId, events: readonly AgentEvent[]) => void;
-	/** A run's end was handled: its last answer, for a push. */
-	readonly onAnswer: (conversationId: ConversationId, text: string) => Promise<void>;
+	/**
+	 * A run's end was handled: its last answer, for a push. `run.inputs`: the submissions the run answered, when its
+	 * `run_end` was seen (an end found unhandled after a restart or an overflow has none); `after` and `upTo`: the
+	 * entries the run's end covers, whose words say what it answered when its inputs are unknown.
+	 */
+	readonly onAnswer: (conversationId: ConversationId, text: string, run: AnsweredRun) => Promise<void>;
 	/** Read the thread's transcript for calls the usage hook missed. */
 	readonly reconcile: (conversation: Conversation) => Promise<void>;
 	/** The title call's spend, for the usage ledger. */
@@ -173,7 +180,7 @@ export class ThreadWatchers {
 					else if (event.type === "snapshot") seen = Math.max(seen, lastEntry(event.entries));
 					// Not awaited: the stream goes on (pushes of the next run's entries) while the end is handled.
 					// A snapshot (an overflow) may hide a run's end: one with no run handles what is unhandled.
-					if (event.type === "run_end" || (event.type === "snapshot" && event.run === undefined)) this.track(this.ended(conversation, seen).then(stopIfIdle));
+					if (event.type === "run_end" || (event.type === "snapshot" && event.run === undefined)) this.track(this.ended(conversation, seen, event.type === "run_end" ? event.inputs.map(String) : undefined).then(stopIfIdle));
 				}
 			});
 			this.deps.conversations.changed();
@@ -196,10 +203,10 @@ export class ThreadWatchers {
 		return opened.then(() => undefined);
 	}
 
-	/** One run of the thread ended, at entry `upTo`: handled after any end of it still being handled. */
-	private ended(conversation: Conversation, upTo: number): Promise<void> {
+	/** One run of the thread ended, at entry `upTo`, answering `inputs`: handled after any end of it still being handled. */
+	private ended(conversation: Conversation, upTo: number, inputs?: readonly string[]): Promise<void> {
 		const id = conversation.id as unknown as number;
-		const next = (this.ending.get(id) ?? Promise.resolve()).then(() => this.gate).then(() => this.handleEnd(conversation, upTo));
+		const next = (this.ending.get(id) ?? Promise.resolve()).then(() => this.gate).then(() => this.handleEnd(conversation, upTo, inputs));
 		const settled = next.catch(() => {});
 		this.ending.set(id, settled);
 		void settled.then(() => {
@@ -212,7 +219,7 @@ export class ThreadWatchers {
 	 * The run that ended at entry `upTo`: its words indexed, its answer pushed, then its title, compaction and reconcile,
 	 * and only once those are done (or failed) is it marked handled, so a restart in between handles it again.
 	 */
-	private async handleEnd(conversation: Conversation, upTo: number): Promise<void> {
+	private async handleEnd(conversation: Conversation, upTo: number, inputs?: readonly string[]): Promise<void> {
 		const id = conversation.id as unknown as number;
 		const row = this.deps.conversations.live(id);
 		if (row === undefined) return; // deleted meanwhile: nothing of it is kept or shown
@@ -229,7 +236,7 @@ export class ThreadWatchers {
 			: this.deps.conversations.lastText(id, "assistant", row.handledTo, upTo);
 		const work: Promise<unknown>[] = [];
 		// Delivered before the run counts as handled, so a restart before the push sends it then.
-		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer));
+		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer, { inputs, after: row.handledTo, upTo }));
 		// The first run's end (handled again, after a restart cut it short: named again), or the first since a temporary
 		// chat with nothing said was kept. A temporary chat gets no title.
 		if (!temp && row.titleAuto && (row.handledTo === 0 || row.title === "")) {

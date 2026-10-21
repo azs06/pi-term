@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait, cloudWakeAnswerError, cloudWakeView } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1815,7 +1815,9 @@ function agentProposalCard(approval) {
 	const parts = [head];
 	const grid = el("div", "agent-proposal-grid");
 	if (edit) {
-		for (const row of agentEditRows(edit, state.choices)) {
+		// A gate changed alone reads with the schedule the agent has now.
+		const current = state.summaries.find((r) => r.agent?.id === edit.agentId)?.agent ?? agentRecords.get(edit.agentId);
+		for (const row of agentEditRows(edit, state.choices, current)) {
 			const change = el("span", "agent-proposal-change");
 			change.append(el("s", "agent-proposal-before", row.before), el("span", "agent-proposal-arrow", " → "), el("span", "", row.after));
 			grid.append(el("span", "agent-proposal-label", row.label), change);
@@ -5042,7 +5044,8 @@ agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked)
  * Its chat has its tile, name and day in the bar, the model pill, and a ⋯ menu (Settings, Pause or Resume, Delete).
  * New agent opens the form (NewAgent.dc.html); Settings opens the same fields in a side sheet (Settings.dc.html). On a
  * phone both are bottom sheets. The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the
- * notes the agent keeps (editable). What it runs on its own (a schedule, PR 12) isn't in either yet.
+ * notes the agent keeps (editable). Both have "When it runs": only when messaged, every so many hours or minutes, or
+ * daily at a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
  */
 const agentUi = {
 	rows: $("agent-rows"),
@@ -5137,6 +5140,7 @@ function renderAgents(tab) {
 	renderBarAgent(tab);
 	if (!agentsOn) return;
 	refreshBriefShown();
+	refreshRunsShown();
 	const shown = tab === "agent" ? state.focusId : undefined;
 	const rows = agentRows(state.summaries, state.approvals ?? []).map((row) => ({ ...row, ...chatSummary(row.id, row), state: row.state }));
 	const now = Date.now();
@@ -5568,6 +5572,7 @@ function drawAgentForm() {
 		tools.append(line);
 	}
 	parts.push(tools);
+	parts.push(agentRunsField(sheet, el));
 
 	// Main's proposal comes with its brief, which the agent gets as it is made.
 	if (sheet.proposal) {
@@ -5636,6 +5641,73 @@ function drawAgentForm() {
 	agentUi.form.replaceChildren(...parts);
 }
 
+/**
+ * "When it runs": when you message it (the default: `schedule: null`), every N hours or minutes, or every day at a time
+ * on the days ticked (all at first), and the watch that keeps a check from running when nothing changed. The radios are
+ * one group; picking one draws the fields again, with focus kept on it.
+ */
+function agentRunsField(sheet, el) {
+	const fields = sheet.fields;
+	const group = el("fieldset", "agent-field agent-runs");
+	group.append(el("legend", "agent-field-label", "When it runs"));
+	const choice = (value, label, ...extra) => {
+		const row = el("div", "agent-runs-choice");
+		const radio = Object.assign(document.createElement("input"), { type: "radio", name: "agent-runs", value, checked: fields.runs === value });
+		radio.id = `agent-runs-${value}`;
+		radio.addEventListener("change", () => {
+			fields.runs = value;
+			drawAgentForm();
+			agentUi.form.querySelector(`#agent-runs-${value}`)?.focus();
+		});
+		const text = Object.assign(document.createElement("label"), { htmlFor: radio.id, textContent: label });
+		row.append(radio, text, ...extra);
+		group.append(row);
+	};
+	const off = (value) => fields.runs !== value;
+	const count = agentInput("everyCount", { inputMode: "numeric", maxLength: 5, disabled: off("every"), className: "agent-runs-count" });
+	count.setAttribute("aria-label", "How often");
+	const unit = agentSelect("everyUnit", [
+		["hours", "hours"],
+		["minutes", "minutes"],
+	]);
+	unit.disabled = off("every");
+	unit.setAttribute("aria-label", "Hours or minutes");
+	choice("message", "When you message it");
+	choice("every", "Every", count, unit);
+	const at = agentInput("dailyAt", { type: "time", disabled: off("daily"), className: "agent-runs-time" });
+	at.setAttribute("aria-label", "Time of day");
+	choice("daily", "Every day at", at);
+	if (fields.runs === "daily") {
+		const days = el("div", "agent-days");
+		days.setAttribute("role", "group");
+		days.setAttribute("aria-label", "Days");
+		const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+		DAY_LETTERS.forEach((letter, day) => {
+			const chip = el("button", "agent-chip agent-day", letter);
+			chip.type = "button";
+			chip.setAttribute("aria-label", names[day]);
+			chip.setAttribute("aria-pressed", String(fields.days.includes(day)));
+			chip.addEventListener("click", () => {
+				fields.days = fields.days.includes(day) ? fields.days.filter((each) => each !== day) : [...fields.days, day].sort((a, b) => a - b);
+				chip.setAttribute("aria-pressed", String(fields.days.includes(day)));
+			});
+			days.append(chip);
+		});
+		group.append(days);
+	}
+	if (sheet.errors.schedule) {
+		const line = el("small", "agent-error", sheet.errors.schedule);
+		line.setAttribute("role", "alert");
+		group.append(line);
+	}
+	// The watch: only with a schedule (it is what lets a check run as often as every 15 minutes).
+	if (fields.runs !== "message") {
+		const watch = agentInput("watch", { placeholder: "https://… or /repos/o/r/issues", autocomplete: "off", inputMode: "url", spellcheck: false });
+		group.append(agentField("Only run if this changes (optional)", watch, "gate", "A page, or a GitHub API path. At most every 15 min with a watch, every hour without."));
+	}
+	return group;
+}
+
 /** Settings as the mockup has them (Settings.dc.html): what the agent is, Pause or Resume, Edit, and Delete. */
 function drawAgentSummary(sheet, el) {
 	const record = sheet.record;
@@ -5653,8 +5725,14 @@ function drawAgentSummary(sheet, el) {
 			["Today", agentTodayLine(live)],
 			["When the Mac sleeps", record.whenMacSleeps === "wait" ? "Waits for the Mac" : "Uses the paid model"],
 		];
+		// When it runs, then its next check and how the last went (the live row's: the record's moves only on a read).
+		const runs = agentRunsLine({ ...record, ...live });
+		const runsCell = el("dd", "agent-runs-summary");
+		runsCell.append(el("span", "", runs.text));
+		for (const line of [runs.next, runs.last]) if (line) runsCell.append(el("small", "", line));
+		rows.splice(1, 0, ["When it runs", runsCell]);
 		const grid = el("dl", "agent-summary");
-		for (const [term, value] of rows) grid.append(el("dt", "", term), el("dd", "", value));
+		for (const [term, value] of rows) grid.append(el("dt", "", term), typeof value === "string" ? el("dd", "", value) : value);
 		// Preferences: a switch that saves at once (PATCH {shareUserMd}); off, the agent's prompt has no USER.md.
 		const share = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: record.shareUserMd, disabled: sheet.busy });
 		share.setAttribute("role", "switch");
@@ -5891,6 +5969,22 @@ function refreshBriefShown() {
 		})
 		.catch(() => {})
 		.finally(() => (sheet.reloading = false));
+}
+
+/**
+ * An open settings summary draws its "When it runs" row again when the live row's next check, check in flight or last
+ * check moved (a summaries frame after a scheduled check, with nothing said in the chat).
+ */
+function refreshRunsShown() {
+	const sheet = agentSheet;
+	if (sheet?.mode !== "settings" || !sheet.record || sheet.editing) return;
+	const live = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent;
+	if (live === undefined) return;
+	const shown = JSON.stringify([live.nextAt, live.checking, live.lastRun, live.schedule, live.gate, live.paused]);
+	if (sheet.runsShown === undefined) sheet.runsShown = shown;
+	if (sheet.runsShown === shown) return;
+	sheet.runsShown = shown;
+	drawAgentForm();
 }
 
 /** Back from the fields to the summary (Cancel, or a save done). */

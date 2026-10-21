@@ -2,6 +2,7 @@ import { type Cursor, defineExtension, defineTool, type EntryId, type EntryRecor
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { entryText } from "../conversations/conversations.ts";
+import { MIN_GATED_MINUTES, MIN_UNGATED_MINUTES } from "../jobs/schedule.ts";
 import { AGENT_BRIEF_CHARS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord } from "./agents.ts";
 import { AGENT_NOTICE_KIND, type AgentNoticeData, type Today } from "./caps.ts";
 import { BACKGROUND_REPORT_PREFIX } from "../helpers/background.ts";
@@ -18,7 +19,8 @@ import { AGENT_MESSAGE_CHARS, messageHeader, parseMessage } from "./messages.ts"
  *   Main (§18.5) and comes in as the agent's unattended work, under its limits (src/agents/caps.ts `deliver`), and under
  *   the hop, chain and pair limits of messages between agents (src/agents/messages.ts), so a reply can't loop.
  * - `propose_agent` and `propose_edit` only propose: a draft the user approves on a card (src/agents/drafts.ts). An
- *   edit that only narrows the agent applies at once instead. Delete is not a tool: only the user deletes an agent.
+ *   edit that only narrows the agent applies at once instead (removing its schedule does; adding or changing one
+ *   doesn't). Delete is not a tool: only the user deletes an agent.
  *
  * A call that sends or proposes is keyed by its tool call, so a rerun after a restart finds what the first run did.
  */
@@ -27,8 +29,8 @@ export type AgentsExtensionDeps = {
 	readonly isRoot: (conversationId: ConversationId) => boolean;
 	/** A live agent by id (Main is "main", which has no record). */
 	readonly live: (agentId: string) => AgentRecord | undefined;
-	/** Every live agent, oldest first, with its pause as it stands now and its day so far. */
-	readonly list: () => readonly (AgentRecord & { readonly today: Today })[];
+	/** Every live agent, oldest first, with its pause as it stands now, its day so far, and when it runs, in words. */
+	readonly list: () => readonly (AgentRecord & { readonly today: Today; readonly scheduleText: string })[];
 	/** The drafts waiting for the user's card. */
 	readonly drafts: () => readonly AgentDraft[];
 	/** An agent's chat, newest first, from `maxEntryId` down. */
@@ -106,8 +108,38 @@ const Parameters = Type.Object({
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
 	whenMacSleeps: Type.Optional(Type.Union([Type.Literal("fallback"), Type.Literal("wait")], { description: "propose_agent, propose_edit: with a model relayed through the Mac, use the paid model (fallback) or wait for the Mac" })),
 	shareUserMd: Type.Optional(Type.Boolean({ description: "propose_agent, propose_edit: whether it sees the user's USER.md (default true)" })),
+	schedule: Type.Optional(
+		Type.Union(
+			[
+				Type.Object({
+					every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
+					daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
+					days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
+					watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
+					watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
+				}),
+				Type.Null(),
+			],
+			{
+				description:
+					"propose_agent, propose_edit: when it checks on its own, in its own chat, on its model and under its limits (each check is one of its runs); omitted or null, it works only when the user or you message it. propose_edit: the whole new schedule, or null to remove it",
+			},
+		),
+	),
 });
 type Args = Static<typeof Parameters>;
+
+/** A schedule argument as POST or PATCH /agents takes it (`schedule` and `gate`, null for none), or why it can't be. */
+function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" | "gate"> | string {
+	if (schedule === undefined) return {};
+	if (schedule === null) return { schedule: null };
+	if ((schedule.every_minutes === undefined) === (schedule.daily_at === undefined)) return "schedule needs exactly one of every_minutes and daily_at";
+	if (schedule.watch_url !== undefined && schedule.watch_github !== undefined) return "use at most one of watch_url and watch_github";
+	return {
+		schedule: schedule.every_minutes !== undefined ? { every: schedule.every_minutes } : { daily: schedule.daily_at, ...(schedule.days === undefined ? {} : { days: schedule.days }) },
+		gate: schedule.watch_url !== undefined ? { url: schedule.watch_url } : schedule.watch_github !== undefined ? { github: schedule.watch_github } : null,
+	};
+}
 
 /** The settings an action gives, as POST or PATCH /agents takes them: only those given. */
 function inputOf(args: Args): AgentInput {
@@ -124,6 +156,8 @@ function inputOf(args: Args): AgentInput {
 		runsPerDay: args.runsPerDay,
 		whenMacSleeps: args.whenMacSleeps,
 		shareUserMd: args.shareUserMd,
+		// Checked before (`scheduleInput`): here only a good one.
+		...(typeof scheduleInput(args.schedule) === "string" ? {} : (scheduleInput(args.schedule) as object)),
 	};
 	return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as AgentInput;
 }
@@ -131,14 +165,14 @@ function inputOf(args: Args): AgentInput {
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 /** One agent as `list` shows it. */
-function agentLine(agent: AgentRecord & { readonly today: Today }): string {
+function agentLine(agent: AgentRecord & { readonly today: Today; readonly scheduleText: string }): string {
 	const state = agent.status === "paused" ? `paused (${agent.pausedReason === "main" ? "by you" : agent.pausedReason === "cap" ? "today's limit" : agent.pausedReason === "failures" ? "its runs failed" : "by the user"})` : "active";
 	const spend = agent.dailyUsd === null ? `${money(agent.today.usd)} today, no limit` : `${money(agent.today.usd)} of ${money(agent.dailyUsd)} today`;
 	const runs = agent.runsPerDay === null ? `${agent.today.runs} runs` : `${agent.today.runs} of ${agent.runsPerDay} runs`;
 	const purpose = agent.purpose.replace(/\s+/g, " ");
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
-		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${agent.extensions.join(", ") || "none"}; ${spend}, ${runs}; ${agent.brief.trim() === "" ? "no brief from you" : "has your brief"}`,
+		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${agent.extensions.join(", ") || "none"}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.brief.trim() === "" ? "no brief from you" : "has your brief"}`,
 	].join("\n");
 }
 
@@ -216,8 +250,8 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 			"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
 			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 			`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
-			"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. Agents have no schedule yet: one works when the user or you message it, never on its own, so don't promise it will check or run by itself.",
-			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac or not sharing USER.md applies at once; anything else (a model, purpose, more tools, a higher limit) goes to the user's card.",
+			"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
+			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 			"Only the user can delete an agent.",
 		].join("\n"),
 		parameters: Parameters,
@@ -241,10 +275,12 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					if (brief.length > AGENT_BRIEF_CHARS) return out(`A brief can be at most ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; this one is ${brief.length.toLocaleString("en-US")}.`, true);
 					// Main's messages count as runs: with none a day, Main could never ask it anything.
 					if (args.runsPerDay === 0) return out("runsPerDay 0 would leave it no runs for your messages, which count against it (the user's don't). Give at least 1, or null for no limit.", true);
+					const scheduled = scheduleInput(args.schedule);
+					if (typeof scheduled === "string") return out(`Can't propose that: ${scheduled}.`, true);
 					const draft = deps.propose(inputOf(args), brief, requestId);
 					if (draft.decided !== undefined) return out(`You proposed the agent ${args.name} already, and ${decidedText(draft.decided)}. Nothing more was proposed.`);
 					return out(
-						`Proposed the agent ${args.name}. Nothing is made yet: the user approves, edits or rejects it on the card the app shows (for a day). Tell them in a sentence or two what it would do and why it fits an agent; don't repeat the card's details. It has no schedule: it works when they or you message it, so don't say it will check or run on its own. Outside the app (Telegram, say), tell them to open the app to answer it.`,
+						`Proposed the agent ${args.name}. Nothing is made yet: the user approves, edits or rejects it on the card the app shows (for a day). Tell them in a sentence or two what it would do and why it fits an agent; don't repeat the card's details. ${scheduled.schedule ? "Once approved, it checks on its own on the schedule the card shows, and answers in its own chat." : "It has no schedule: it works when they or you message it, so don't say it will check or run on its own."} Outside the app (Telegram, say), tell them to open the app to answer it.`,
 					);
 				}
 				if (args.agentId === undefined) return out(`${args.action} needs agentId (see list).`, true);
@@ -270,6 +306,8 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 						return out(`Saved the brief for ${agent.name} (${brief.length} characters).`);
 					}
 					case "propose_edit": {
+						const scheduled = scheduleInput(args.schedule);
+						if (typeof scheduled === "string") return out(`Can't propose that: ${scheduled}.`, true);
 						const changes = inputOf(args);
 						if (args.name !== undefined || args.avatar !== undefined) return out("propose_edit can't rename an agent: the user does that in its settings.", true);
 						if (Object.keys(changes).length === 0) return out("propose_edit needs at least one setting to change.", true);

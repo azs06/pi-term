@@ -788,6 +788,13 @@ export class Conversations {
 		).toArray()[0]?.text;
 	}
 
+	/** Everything said in a thread by `role` after entry `after` and up to entry `upTo`, oldest first, from the search corpus. */
+	texts(id: number, role: "user" | "assistant", after: number, upTo: number): string[] {
+		return this.sql<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? AND entry_id > ? AND entry_id <= ? ORDER BY entry_id", id, role, after, upTo)
+			.toArray()
+			.map((row) => row.text);
+	}
+
 	/** A run's end, up to entry `entryId`, was handled in full: a restart doesn't handle it again. */
 	setHandledTo(id: number, entryId: number): void {
 		this.sql("UPDATE pt_conversations SET handled_to = ? WHERE id = ? AND handled_to < ?", entryId, id, entryId);

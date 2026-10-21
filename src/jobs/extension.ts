@@ -71,11 +71,14 @@ export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], 
 		async execute(args, api) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Scheduling is only available in the main chat.", true);
 			const all = jobs();
-			const job = args.id === undefined ? undefined : all.get(args.id);
+			// An agent's schedule is its own ("When it runs"): set in its settings, or with agents propose_edit.
+			const found = args.id === undefined ? undefined : all.get(args.id);
+			if (found?.agentId !== undefined) return text(`${found.id} is the agent ${found.title}'s schedule: change it with agents propose_edit, not here.`, true);
+			const job = found;
 			try {
 				switch (args.action) {
 					case "list": {
-						const list = all.list();
+						const list = all.plain();
 						return text(list.length === 0 ? "No scheduled jobs." : `${list.map((j) => all.summary(j)).join("\n")}\nSpent today: $${all.spentToday().toFixed(4)} of $${dailyCapUsd.toFixed(2)}.`);
 					}
 					case "propose": {

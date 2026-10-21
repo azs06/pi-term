@@ -89,17 +89,20 @@ export function nextRun(schedule: Schedule, after: number, timeZone: string): nu
 	throw new Error("no weekday selected");
 }
 
-/** Why a schedule is refused, or undefined when it is fine. */
-export function scheduleProblem(schedule: Schedule, gated: boolean): string | undefined {
+/**
+ * Why a schedule is refused, or undefined when it is fine. `names`: what the fields are called where it was given (the
+ * `schedule` tool's arguments by default; an agent's form says `every` and `daily`, src/agents/agents.ts).
+ */
+export function scheduleProblem(schedule: Schedule, gated: boolean, names = { every: "every_minutes", daily: "daily_at", ungated: "a job without watch_url or watch_github" }): string | undefined {
 	if ("every" in schedule) {
 		const least = gated ? MIN_GATED_MINUTES : MIN_UNGATED_MINUTES;
 		if (!Number.isInteger(schedule.every) || schedule.every < least) {
-			return `every_minutes must be a whole number of at least ${least}${gated ? "" : " for a job without watch_url or watch_github"}`;
+			return `${names.every} must be a whole number of at least ${least}${gated ? "" : ` for ${names.ungated}`}`;
 		}
-		if (schedule.every > 7 * 24 * 60) return "every_minutes can be at most a week (10080)";
+		if (schedule.every > 7 * 24 * 60) return `${names.every} can be at most a week (10080)`;
 		return undefined;
 	}
-	if (parseTime(schedule.daily) === undefined) return 'daily_at must be a 24-hour time like "09:00"';
+	if (parseTime(schedule.daily) === undefined) return `${names.daily} must be a 24-hour time like "09:00"`;
 	if (schedule.days !== undefined) {
 		if (schedule.days.length === 0) return "days must name at least one weekday";
 		if (schedule.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) return "days are 0 (Sunday) to 6 (Saturday)";

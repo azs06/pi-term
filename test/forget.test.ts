@@ -9,6 +9,8 @@ import { FORGOTTEN } from "../src/memory/erase.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
 let compactorCount = 0;
+/** What a scheduled check's gate reads. */
+let page = "<html><body><p>All green</p></body></html>";
 
 beforeEach(() => {
 	// Every line here is short enough to be its own summary, so the compactor model is never called.
@@ -17,7 +19,12 @@ beforeEach(() => {
 		const models = createModels();
 		models.setProvider(main.provider);
 		models.setProvider(compactor.provider);
-		return { models, model: { provider: "faux", modelId: "main" }, memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100 } };
+		return {
+			models,
+			model: { provider: "faux", modelId: "main" },
+			memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100 },
+			gateFetch: (async () => new Response(page, { headers: { "content-type": "text/html" } })) as unknown as typeof fetch,
+		};
 	});
 });
 
@@ -341,3 +348,45 @@ it("does not sweep in other messages that share only pi-term's tool-result label
 	expect(all).toContain("second done");
 });
 
+
+it("forgets the gate's excerpt a scheduled check kept: the next change's Before no longer shows it", async () => {
+	const stub = agent("forget-job-excerpt");
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	page = `<html><body><h1>Status</h1><p>${SECRET}</p></body></html>`;
+	let tick = "";
+	main.setResponses([
+		fauxAssistantMessage("Noted."),
+		fauxAssistantMessage("It shows the status."),
+		(context) => {
+			tick = JSON.stringify(context.messages);
+			return fauxAssistantMessage("The page changed.");
+		},
+	]);
+	await ask(stub, SECRET);
+	const made = await post(stub, "/agents", { name: "Scout", purpose: "Watch the status page", model: { provider: "faux", modelId: "main" }, extensions: ["web"], schedule: { every: 60 }, gate: { url: "https://status.example.com" } });
+	expect(made.status, JSON.stringify(made.body)).toBe(201);
+	const lastRun = async () => ((await (await stub.fetch(`https://agent/agents/${made.body.id}`)).json()) as { lastRun: { outcome: string } | null; checking: boolean });
+	for (let attempt = 0; attempt < 400 && ((await lastRun()).lastRun === null || (await lastRun()).checking); attempt++) await new Promise((resolve) => setTimeout(resolve, 25));
+	expect((await lastRun()).lastRun).toMatchObject({ outcome: "answered" });
+	const excerpt = () => inside(real(stub), (instance, state) => (state.storage.kv.get(`job-excerpt:${instance.jobs.ofAgent(made.body.id).id}`) as string | undefined) ?? "");
+	expect(await excerpt()).toContain(SECRET);
+	await settledView(stub);
+
+	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
+	await applied(stub, 1);
+	expect(await excerpt()).not.toContain(SECRET);
+	expect(await excerpt()).toContain(FORGOTTEN);
+
+	// The page changes (it no longer has the text): the check's input shows Before, which must not bring it back.
+	page = "<html><body><h1>Status</h1><p>All green</p></body></html>";
+	await inside(real(stub), async (instance, state) => {
+		const job = instance.jobs.ofAgent(made.body.id);
+		state.storage.kv.put(`job:${job.id}`, { ...job, nextAt: Date.now() - 1 });
+		await instance.jobs.fireDue();
+	});
+	for (let attempt = 0; attempt < 400 && tick === ""; attempt++) await new Promise((resolve) => setTimeout(resolve, 25));
+	expect(tick).toContain("changed since the last check. Before:");
+	expect(tick).toContain("All green");
+	expect(tick).not.toContain(SECRET);
+	expect(tick).toContain(FORGOTTEN);
+});
