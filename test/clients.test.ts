@@ -3,13 +3,13 @@ import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import type { FromRunner } from "../src/runner/protocol.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, reduce, transcript } from "../public/app/state.js";
-import { openRunnerSocket } from "./helpers.ts";
+import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }], tokensPerSecond: 60 });
 
@@ -200,6 +200,101 @@ it("offers the short model list this deployment can serve, keeping the current m
 	]);
 	const state = reduce(emptyState(), snapshot);
 	expect(state.choices).toHaveLength(4);
+});
+
+it("puts the Mac's last reported sign-ins on its relayed choices, updated by its re-checks and kept while it is away", async () => {
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(deepseek.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-sign-ins"));
+	const hello = { type: "hello", runnerId: "mac", hostname: "sign-in-mac", platform: "darwin", home: "/Users/t", version: "t" } as const;
+	const signInOf = (choices: readonly { value: string; signIn?: unknown }[], value: string) => choices.find((c) => c.value === value)?.signIn;
+
+	// A Mac too old to report sign-ins: the choices say nothing, as before.
+	const old = await openRunnerSocket(stub);
+	old.send(JSON.stringify({ ...hello, models: ["openai/gpt-6.1-sol"] } satisfies FromRunner));
+	await waitForRunner(stub, hello.hostname);
+	const before = (await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
+	expect(before.choices.every((choice) => choice.signIn === undefined)).toBe(true);
+	old.close();
+	await waitForRunnerGone(stub, hello.hostname);
+
+	const mac = await openRunnerSocket(stub);
+	mac.send(JSON.stringify({ ...hello, models: ["openai/gpt-6.1-sol", "openai/gpt-6-luna"], signIns: { openai: { state: "ok" }, zai: { state: "signed-out" } } } satisfies FromRunner));
+	await waitForRunner(stub, hello.hostname);
+	const client = await openClient(stub);
+	const snapshot = (await client.next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
+	expect(signInOf(snapshot.choices, "openai/gpt-6.1-sol")).toEqual({ state: "ok" });
+	expect(signInOf(snapshot.choices, "deepseek/deepseek-flash")).toBeUndefined(); // not relayed: never has one
+
+	// The Mac's re-check finds the login broken: the models go, the reason comes plain, and without what could be a
+	// token even if a runner left one in.
+	const reason = 'refresh failed: 401 "<b>invalid_grant</b>" Bearer abc123 {"refresh_token":"short-secret"}';
+	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "failing", reason } } } satisfies FromRunner));
+	const update = (await client.next((m) => m.type === "runners" && signInOf(m.choices, "openai/gpt-6.1-sol") !== undefined && (signInOf(m.choices, "openai/gpt-6.1-sol") as { state: string }).state === "failing")) as Extract<ServerToClient, { type: "runners" }>;
+	expect(signInOf(update.choices, "openai/gpt-6-luna")).toEqual({ state: "failing", reason: "refresh failed: 401 binvalid_grant/b Bearer … refresh_token:…" });
+	expect(JSON.stringify(await (await stub.fetch("https://agent/runners")).json())).not.toMatch(/abc123|short-secret/);
+	expect(update.runners.find((runner) => runner.runnerId === "mac")?.models).toEqual([]);
+	const listed = (await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; models: string[]; signIns: unknown }[];
+	expect(listed.find((runner) => runner.runnerId === "mac")).toMatchObject({ models: [], signIns: { openai: { state: "failing" } } });
+
+	// Asleep, the Mac's last word stands.
+	mac.close();
+	await waitForRunnerGone(stub, hello.hostname);
+	const away = (await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
+	expect(signInOf(away.choices, "openai/gpt-6.1-sol")).toMatchObject({ state: "failing" });
+});
+
+it("keeps the stored sign-in and models of a provider a restarted Mac couldn't check yet", async () => {
+	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }] });
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(deepseek.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-sign-ins-restart"));
+	const hello = { type: "hello", runnerId: "mac", hostname: "restart-mac", platform: "darwin", home: "/Users/t", version: "t" } as const;
+	const choices = async () => ((await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>).choices;
+	const signInOf = (list: readonly { value: string; signIn?: unknown }[], value: string) => list.find((c) => c.value === value)?.signIn;
+	const macOf = async () => ((await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; models: string[]; signIns?: unknown }[]).find((runner) => runner.runnerId === "mac");
+	const connect = async (frame: FromRunner) => {
+		const socket = await openRunnerSocket(stub);
+		socket.send(JSON.stringify(frame));
+		await waitForRunner(stub, hello.hostname);
+		return socket;
+	};
+	const restart = async (socket: WebSocket, frame: FromRunner) => {
+		socket.close();
+		await waitForRunnerGone(stub, hello.hostname);
+		return connect(frame);
+	};
+
+	let mac = await connect({ ...hello, models: [], signIns: { openai: { state: "failing", reason: "refresh refused" }, zai: { state: "ok" } } });
+	// Restarted, its first check timed out: openai stays failing, not reported afresh as nothing.
+	mac = await restart(mac, { ...hello, models: [], signIns: { openai: { state: "unknown" }, zai: { state: "ok" } } });
+	expect(signInOf(await choices(), "openai/gpt-6.1-sol")).toEqual({ state: "failing", reason: "refresh refused" });
+	expect(await macOf()).toMatchObject({ signIns: { openai: { state: "failing" }, zai: { state: "ok" } } });
+
+	// A working login, and its models, likewise survive a restart that can't tell, by hello and by relay frame.
+	mac.send(JSON.stringify({ type: "relay", models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect((await macOf())?.models).toEqual(["openai/gpt-6.1-sol"]));
+	mac = await restart(mac, { ...hello, models: [], signIns: { openai: { state: "unknown" } } });
+	expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } });
+	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "unknown" }, zai: { state: "signed-out" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" }, zai: { state: "signed-out" } } }));
+	// A check that can tell replaces it; a provider never reported stays unreported.
+	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "failing", reason: "x" }, kimi: { state: "unknown" } } } satisfies FromRunner));
+	await vi.waitFor(async () => expect((await macOf())?.signIns).toEqual({ openai: { state: "failing", reason: "x" } }));
+
+	// A runner too old to report sign-ins still clears them.
+	mac = await restart(mac, { ...hello, models: ["openai/gpt-6.1-sol"] });
+	expect(signInOf(await choices(), "openai/gpt-6.1-sol")).toBeUndefined();
+	mac.close();
 });
 
 it("submits photos with a message, and refuses ones that aren't photos", async () => {

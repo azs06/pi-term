@@ -206,7 +206,8 @@ function statusLine(state: any): string {
 	const macText = mac?.online ? `Mac online (${mac.hostname})` : "Mac asleep";
 	// Who answers now: the chosen model (on the Mac, for a relayed one), or a fallback while the Mac can't run it.
 	const path = answerPath(state);
-	const model = path.kind === "mac" ? `${path.label} via Mac` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${path.why})` : path.label;
+	const why = path.until ? `${path.why}; it answers ${path.until}` : path.why;
+	const model = path.kind === "mac" ? `${path.label} via Mac` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${why})` : path.label;
 	return `${macText} · ${model}${state.busy ? " · working" : ""}`;
 }
 
@@ -309,7 +310,10 @@ async function main(): Promise<void> {
 	if (command === "status") {
 		const runners = await api<any[]>("/runners");
 		for (const runner of runners) {
-			console.log(`${runner.runnerId}  ${runner.hostname}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models`);
+			// A relayed provider whose pi sign-in there is broken relays nothing until it is signed in again.
+			const broken = Object.entries((runner.signIns ?? {}) as Record<string, { state: string; reason?: string }>).filter(([, signIn]) => signIn.state !== "ok");
+			const signIns = broken.map(([provider, signIn]) => `  ${provider} ${signIn.state}${signIn.reason ? ` (${signIn.reason})` : ""}`).join("");
+			console.log(`${runner.runnerId}  ${runner.hostname}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
 		}
 		if (runners.length === 0) console.log("no runners connected");
 		return;

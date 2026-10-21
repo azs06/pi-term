@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1521,12 +1521,12 @@ function renderStatus() {
 	document.body.dataset.mac = macState;
 
 	const current = state.agent?.model ? `${state.agent.model.provider}/${state.agent.model.modelId}` : "";
-	// The server's short list; the current model stays selectable even when it isn't on it.
-	const choices = [...state.choices];
-	if (current && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: current.slice(current.indexOf("/") + 1), viaMac: false });
+	// The server's short list, without models whose sign-in on the Mac is broken; the current model stays selectable
+	// even when it isn't on it, or is one of those.
+	const choices = pickerChoices(state.choices, current);
 	// Who answers the chosen model now: through the Mac, or a fallback while it can't (it changes as the Mac comes and goes).
 	const path = answerPath(state);
-	const signature = `${choices.map((choice) => `${choice.value}:${(choice.fallbacks ?? []).join(",")}`).join("|")}#${current}#${path.kind}:${path.why ?? ""}`;
+	const signature = pickerSignature(choices, current, path);
 	if (els.model.dataset.signature !== signature) {
 		els.model.replaceChildren(
 			...choices.map((choice) => {
@@ -1536,7 +1536,7 @@ function renderStatus() {
 				if (choice.value === current && path.kind === "fallback") {
 					// Short, for a phone's top bar; who stands in is in the title and on the answers.
 					option.textContent = `${choice.label} · ${path.state}`;
-					option.title = `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers until it can run there`;
+					option.title = `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers ${path.until ?? "until it can run there"}${path.reason ? ` (the Mac said: ${path.reason})` : ""}`;
 				} else {
 					option.textContent = choice.viaMac ? `${choice.label} · via Mac` : choice.label;
 					option.title = choice.viaMac ? `${choice.value}: your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers` : choice.value;
@@ -1567,9 +1567,12 @@ function renderComposer() {
 	const temporary = state.focus.kind === "temp";
 	// An agent's chat: over today's limit or paused, it runs only when the user sends (docs/threads.md §18.3), said above the input.
 	const agent = shownAgent();
-	const hint = agent && !busy ? agentComposerHint(agent.agent, agent.title) : "";
-	els.composerHint.hidden = !hint || hint === `Message ${agent.title}`;
-	els.composerHint.textContent = els.composerHint.hidden ? "" : hint;
+	const agentHint = agent && !busy ? agentComposerHint(agent.agent, agent.title) : "";
+	// A broken sign-in on the Mac keeping the chosen model off it, and how to bring it back: the picker's tooltip says
+	// it too, but a phone can't hover.
+	const hint = [agentHint === `Message ${agent?.title}` ? "" : agentHint, connected ? pathNote(answerPath(state)) : ""].filter(Boolean).join(" ");
+	els.composerHint.hidden = !hint;
+	els.composerHint.textContent = hint;
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
 	// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 	els.composer.classList.toggle("composer-temp", temporary);
@@ -2030,6 +2033,7 @@ function spendRow(label, amount) {
 function render() {
 	renderTranscript();
 	renderStatus();
+	refreshAgentModels();
 	renderComposer();
 	renderMeter();
 	renderNotices();
@@ -5237,7 +5241,9 @@ async function openAgentSheet(mode, id, proposal) {
 		agentSheet = { mode, id, record: agentRecords.get(id), fields: agentFormFields(agentRecords.get(id)), errors: {}, busy: true, picking: false, limits: true, editing: false };
 	} else {
 		const fields = agentFormFields(undefined);
-		fields.model = pickerModel() ? els.model.value : (state.choices[0]?.value ?? "");
+		// The picker's model, unless its sign-in on the Mac is broken (kept there as the current one): then the first offered.
+		const picked = pickerModel() ? els.model.value : "";
+		fields.model = picked && !pickerChoices(state.choices, picked).find((choice) => choice.value === picked)?.expired ? picked : (pickerChoices(state.choices, "")[0]?.value ?? "");
 		// A start: the web, which most agents watch. Anything else is a tap away.
 		fields.extensions = ["web"];
 		// A tile of its own: a colour no other agent has yet (the plain one is a tap away).
@@ -5315,22 +5321,48 @@ function agentInput(key, attributes = {}) {
 	return input;
 }
 
-/** A select bound to a field of the sheet's. */
+/** A select bound to a field of the sheet's; an option may have a title (`[value, label, title]`). */
 function agentSelect(key, options) {
 	const select = document.createElement("select");
-	select.append(...options.map(([value, label]) => Object.assign(document.createElement("option"), { value, textContent: label })));
+	select.dataset.field = key;
+	fillSelect(select, options);
 	select.value = agentSheet.fields[key];
 	select.addEventListener("change", () => (agentSheet.fields[key] = select.value));
 	return select;
 }
 
-/** The models offered (the picker's list), the agent's own kept when it isn't on it. */
+function fillSelect(select, options) {
+	select.replaceChildren(...options.map(([value, label, title]) => Object.assign(document.createElement("option"), { value, textContent: label, ...(title && { title }) })));
+}
+
+/** The models offered (the picker's list), the agent's own kept when it isn't on it or its sign-in on the Mac is broken. */
 function agentModels() {
-	const choices = state.choices.map((choice) => [choice.value, choice.viaMac ? `${choice.label} · via Mac` : choice.label]);
 	const current = agentSheet.fields.model;
-	if (current && !choices.some(([value]) => value === current)) choices.push([current, current.slice(current.indexOf("/") + 1)]);
+	const options = modelOptions(state.choices, current);
+	// The agent's saved model stays offered while another is picked, so the pick can be taken back.
+	const saved = agentSheet.record?.model ? `${agentSheet.record.model.provider}/${agentSheet.record.model.modelId}` : "";
+	if (saved && !options.some((option) => option.value === saved)) options.push(...modelOptions(state.choices, saved).filter((option) => option.value === saved));
+	const choices = options.map(({ value, label, title }) => [value, label, title]);
 	if (!current) choices.unshift(["", "Pick a model"]);
 	return choices;
+}
+
+/**
+ * The open sheet's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does:
+ * the form's select gets the new options, its pick and every other field kept as typed; the settings summary, whose
+ * model line says "sign-in expired", is drawn again.
+ */
+function refreshAgentModels() {
+	const sheet = agentSheet;
+	if (!sheet) return;
+	const signature = JSON.stringify(agentModels());
+	if (sheet.models === signature) return;
+	sheet.models = signature;
+	if (sheet.mode === "settings" && !sheet.editing) return drawAgentForm();
+	const select = agentUi.form.querySelector('select[data-field="model"]');
+	if (!select) return;
+	fillSelect(select, agentModels());
+	select.value = sheet.fields.model;
 }
 
 /** One of a limit's two fields (a day's dollars, runs a day), with its "No limit" box, which sends null. */
@@ -5355,6 +5387,8 @@ function drawAgentForm() {
 	if (!sheet) return;
 	const settings = sheet.mode === "settings";
 	const fields = sheet.fields;
+	// What refreshAgentModels measures a runners update against.
+	sheet.models = JSON.stringify(agentModels());
 	agentUi.sheet.dataset.mode = sheet.mode;
 	agentUi.sheetTitle.textContent = settings ? (sheet.record?.name ?? "Agent") : sheet.proposal ? "New agent from Main" : "New agent";
 	// The summary's tile is in the head; the fields have their own (the colour and letter picker), so only one shows.
@@ -5551,7 +5585,7 @@ function drawAgentSummary(sheet, el) {
 		const live = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent ?? record;
 		const model = record.model ? `${record.model.provider}/${record.model.modelId}` : "";
 		const rows = [
-			["Model", state.choices.find((choice) => choice.value === model)?.label ?? record.model?.modelId ?? ""],
+			["Model", modelName(state.choices, model) || (record.model?.modelId ?? "")],
 			["Tools", record.extensions.length > 0 ? record.extensions.map(extensionLabel).join(", ") : "None"],
 			...(record.extensions.includes("connectors") ? [["Connectors", record.connectors?.length ? record.connectors.join(", ") : "None given"]] : []),
 			["Today", agentTodayLine(live)],

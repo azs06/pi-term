@@ -8,7 +8,8 @@
  * Runner → DO: `hello` (right after connecting, and again when its access config changes), `output` (streamed shell
  * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
  * credentials), `notes-report` (the outcome of a notes sync), `notes-flushed` (whether every local note is pushed),
- * `instructions` (the user's standing instructions file), and `skills` (the user's skills, name and description each).
+ * `instructions` (the user's standing instructions file), `skills` (the user's skills, name and description each), and
+ * `relay` (the relayed models and their providers' sign-ins, when a re-check finds they changed).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -66,6 +67,11 @@ export type RunnerHello = {
 	readonly version: string;
 	/** Models this runner can relay, as `provider/modelId`, from its own pi configuration. */
 	readonly models?: readonly string[];
+	/**
+	 * Whether each relayed provider's pi sign-in works, by provider id. Absent from a runner too old to say. As sent, a
+	 * provider may be `unknown`; the server resolves that against what it stored, so a stored hello never holds one.
+	 */
+	readonly signIns?: SignInReports;
 	/** The folders this runner lets the agent use, from its access config. Informational: the runner enforces it. */
 	readonly access?: {
 		/** `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. */
@@ -81,6 +87,39 @@ export type RunnerHello = {
 };
 
 export type GitIdentity = { readonly name: string; readonly email: string };
+
+/**
+ * A relayed provider's sign-in in pi on the runner: `ok`, `signed-out` (no credential), or `failing` (it is there but
+ * can't be used, e.g. an OAuth refresh refused), with a short reason that never holds a token.
+ */
+export type SignIn = { readonly state: "ok" | "signed-out" | "failing"; readonly reason?: string };
+export type SignIns = Readonly<Record<string, SignIn>>;
+
+/**
+ * A sign-in as a runner reports it: also `unknown`, when its checks since it started couldn't tell (a timeout, the
+ * network, pi's auth file locked). The server keeps the sign-in and models it last stored for that provider, so a
+ * restart into a passing failure neither erases a failing login nor drops a working one.
+ */
+export type SignInReport = SignIn | { readonly state: "unknown" };
+export type SignInReports = Readonly<Record<string, SignInReport>>;
+
+/**
+ * A sign-in's reason with anything that could be a secret cut out, whatever its length: what follows "Bearer", the
+ * value of any key that names a token, secret, password, or code, and long runs of token characters. The runner builds
+ * reasons from fixed words already; the server runs this again on what a runner sends.
+ */
+export function scrubSecrets(text: string): string {
+	return text
+		.replace(/\bbearer\s+\S+/gi, "Bearer …")
+		.replace(/([\w-]*(?:token|secret|password|passwd|api[_-]?key|code|jwt)[\w-]*["']?\s*[:=]\s*)("[^"]*"?|'[^']*'?|[^\s,;})]+)/gi, "$1…")
+		.replace(/[A-Za-z0-9._~+/=-]{24,}/g, "…");
+}
+
+/**
+ * The relay's re-check (pi's auth file changed, or a timer) found other models or sign-ins than the runner last sent:
+ * both, whole, replacing the hello's. A server too old to know it ignores it.
+ */
+export type RelayFrame = { readonly type: "relay"; readonly models: readonly string[]; readonly signIns: SignInReports };
 
 /** Credentials for the notes repo (an Artifacts repo), kept in memory only. `sync` asks for a sync now. */
 export type NotesFrame = {
@@ -198,7 +237,7 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
 export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame | ResetSessionsFrame;
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };

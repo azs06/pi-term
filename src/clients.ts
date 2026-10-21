@@ -5,6 +5,7 @@ import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
+import type { SignIn } from "./runner/protocol.ts";
 
 /**
  * Live clients (web app, `pt` CLI) on hibernatable WebSockets. Each socket gets its own pi-durable event stream:
@@ -93,6 +94,11 @@ export type ModelChoice = {
 	readonly viaMac: boolean;
 	/** For a model via the Mac: the models that answer instead, in order, while the Mac can't (their labels). */
 	readonly fallbacks?: readonly string[];
+	/**
+	 * For a model via the Mac: its provider's sign-in in pi there, as the Mac last reported it (kept while it sleeps).
+	 * Absent until a Mac new enough to say has connected. The app hides a choice whose sign-in isn't `ok`.
+	 */
+	readonly signIn?: SignIn;
 };
 
 export type ServerToClient =

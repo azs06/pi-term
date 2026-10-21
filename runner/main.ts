@@ -27,7 +27,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
-import { RunnerServer, relayableModels, setShellEnv } from "./server.ts";
+import { RelayWatch } from "./relay.ts";
+import { RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 
 const VERSION = "0.1.0";
 const HEARTBEAT_MS = 25_000;
@@ -73,6 +74,18 @@ const media = new MediaSync(
 const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media);
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
+// pi's own auth file (PI_CODING_AGENT_DIR, else ~/.pi/agent): only its stamp is read here, never its contents.
+const authPath = join(process.env.PI_CODING_AGENT_DIR ? expandHome(process.env.PI_CODING_AGENT_DIR) : join(homedir(), ".pi/agent"), "auth.json");
+const relay = new RelayWatch(
+	authPath,
+	(say) =>
+		relayStatus(relayProviders, say).catch((error) => {
+			// pi's runtime didn't load: that says nothing of the logins, so each keeps what was last known of it.
+			say(`could not list relay models: ${String(error)}`);
+			return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
+		}),
+	log,
+);
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {
@@ -155,6 +168,7 @@ function connect(): void {
 		if (heartbeat !== undefined) clearInterval(heartbeat);
 		server.close();
 		notes.disconnected();
+		relay.disconnected();
 		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
 		setTimeout(connect, delay);
 	};
@@ -178,24 +192,27 @@ function connect(): void {
 		clearTimeout(connectTimer);
 		backoff = BACKOFF_MIN_MS;
 		lastPong = Date.now();
-		const models = await relayableModels(relayProviders, log).catch((error) => {
-			log(`could not list relay models: ${String(error)}`);
-			return [];
-		});
+		const listed = await relay.refresh();
 		if (ended || socket.readyState !== WebSocket.OPEN) return; // closed while listing; a retry is already scheduled
-		const hello = (summary: AccessSummary): RunnerHello => ({
-			type: "hello",
-			runnerId,
-			hostname: process.env.PI_TERM_HOSTNAME ?? hostname(),
-			platform: platform(),
-			home: homedir(),
-			version: VERSION,
-			models,
-			access: summary,
-			defaultCwd: defaultCwd(summary),
-			workspace: notesDir,
-			git,
-		});
+		const hello = (summary: AccessSummary): RunnerHello => {
+			// The latest relay check, which a hello sent again (an access change) carries too.
+			const { models, signIns } = relay.current;
+			relay.helloSent(relay.current);
+			return {
+				type: "hello",
+				runnerId,
+				hostname: process.env.PI_TERM_HOSTNAME ?? hostname(),
+				platform: platform(),
+				home: homedir(),
+				version: VERSION,
+				models,
+				signIns,
+				access: summary,
+				defaultCwd: defaultCwd(summary),
+				workspace: notesDir,
+				git,
+			};
+		};
 		notes.connected();
 		send(hello(access.summary));
 		instructions.reset();
@@ -207,7 +224,7 @@ function connect(): void {
 			logAccess(summary);
 			send(hello(summary));
 		};
-		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${models.length} models)`);
+		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${listed.models.length} models)`);
 		heartbeat = setInterval(() => {
 			if (Date.now() - lastPong > DEAD_AFTER_MS) {
 				abandon("heartbeat lost");
@@ -261,5 +278,7 @@ setInterval(() => access.policy(), 30_000).unref();
 setInterval(() => {
 	instructions.check(sendCurrent);
 	skills.check(sendCurrent);
+	// A login with `pi` (or a broken one) reaches the picker without a restart; at least every five minutes regardless.
+	void relay.poll(sendCurrent);
 }, 15_000).unref();
 connect();
