@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { type AgentRow, agentLines, chatLabel, chatTarget, connectPlan, OpenGate, parseArgs, promptFor, resolveAgent } from "../../cli/chat.ts";
+import { type AgentRow, agentLines, ChatFocus, chatLabel, chatTarget, connectPlan, gateFor, OpenGate, parseArgs, promptFor, resolveAgent } from "../../cli/chat.ts";
+import { LivePrinter } from "../../cli/printer.ts";
+// @ts-expect-error plain JS module shared with the browser
+import { emptyState, reduce } from "../../public/app/state.js";
 
 const writer: AgentRow = { id: "a1", conversationId: 12, name: "Writer", avatar: "✍️", status: "active", purpose: "Drafts posts", model: { provider: "anthropic", modelId: "claude-sonnet-5-5" }, dailyUsd: 0.5, today: { usd: 0.12, runs: 3 } };
 const scout: AgentRow = { id: "a2", conversationId: 15, name: "Reddit scout", avatar: "🔭", status: "paused", pausedReason: "user" };
@@ -137,5 +140,148 @@ describe("open before submit", () => {
 		expect(new OpenGate({ main: true }).frame(snapshot(1))).toEqual({ step: "ready", conversationId: 1 });
 		// An older server names no conversation.
 		expect(new OpenGate({ main: true }).frame({ type: "snapshot" })).toEqual({ step: "ready", conversationId: 1 });
+	});
+});
+
+describe("switching chats while attached", () => {
+	const snapshot = (conversationId: number) => ({ type: "snapshot", conversationId });
+	/** Connected to Writer (12) by `?c=`, its snapshot in. */
+	const inWriter = () => {
+		const focus = new ChatFocus(gateFor({ id: 12 }, "r0", false));
+		focus.frame({ type: "opened", conversationId: 12, kind: "agent" });
+		focus.frame(snapshot(12));
+		return focus;
+	};
+	const settles = async (promise: Promise<void>) => {
+		let done = false;
+		void promise.then(() => (done = true));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		return done;
+	};
+
+	it("holds lines until the chat switched to is streaming, then sends them there", async () => {
+		const focus = inWriter();
+		expect(focus.conversationId).toBe(12);
+		const ticket = focus.ticket();
+		const switched = focus.open(gateFor({ id: 15 }, "r1", true));
+		expect(focus.conversationId).toBeUndefined();
+		// The last chat's frames, and another `open`'s `opened`, don't end the wait.
+		expect(focus.frame(snapshot(12))?.step).toBe("wait");
+		expect(focus.frame({ type: "opened", conversationId: 15, kind: "agent", requestId: "other" })?.step).toBe("wait");
+		expect(focus.frame(snapshot(15))?.step).toBe("wait");
+		expect(await settles(switched)).toBe(false);
+		expect(focus.frame({ type: "opened", conversationId: 15, kind: "agent", requestId: "r1" })?.step).toBe("wait");
+		expect(focus.frame(snapshot(15))).toEqual({ step: "ready", conversationId: 15 });
+		expect(await settles(switched)).toBe(true);
+		expect(focus.conversationId).toBe(15);
+		// A line typed while the switch was under way is for the chat switched to.
+		expect(focus.stale(ticket)).toBe(false);
+	});
+
+	it("doesn't send lines queued behind a switch that failed, which would land in Main", async () => {
+		// `/chat 999`, then "yes": the server says why, shows the main chat, and "yes" must not confirm Main's proposal.
+		const focus = inWriter();
+		const queued = focus.ticket();
+		const switched = focus.open(gateFor({ id: 999 }, "r1", true));
+		expect(focus.frame({ type: "error", requestId: "r1", message: "can't open that chat (unknown conversation); showing the main chat" })).toEqual({ step: "fail", reason: "can't open that chat (unknown conversation); showing the main chat" });
+		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })).toBeUndefined();
+		expect(await settles(switched)).toBe(false);
+		focus.frame(snapshot(1));
+		expect(await settles(switched)).toBe(true);
+		expect(focus.conversationId).toBe(1);
+		expect(focus.stale(queued)).toBe(true);
+		// A line typed after the failure goes to the main chat the prompt now names.
+		expect(focus.stale(focus.ticket())).toBe(false);
+	});
+
+	it("waits for the main chat's own `opened` on /main, not the snapshot of it any frame brings", async () => {
+		const focus = inWriter();
+		const switched = focus.open(gateFor("main", "r1", true));
+		expect(focus.frame(snapshot(1))?.step).toBe("wait");
+		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })?.step).toBe("wait");
+		expect(focus.frame(snapshot(1))).toEqual({ step: "ready", conversationId: 1 });
+		expect(await settles(switched)).toBe(true);
+	});
+
+	it("fails a switch to a chat deleted as it opens, and a new chat the server won't make", () => {
+		const focus = inWriter();
+		const ticket = focus.ticket();
+		focus.open(gateFor({ id: 15 }, "r1", true));
+		// As src/clients.ts attach sends it: the chat is gone between `open` and its stream.
+		expect(focus.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" })?.step).toBe("wait");
+		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })).toEqual({ step: "fail", reason: "that chat is gone (unknown conversation); showing the main chat" });
+		focus.frame(snapshot(1));
+		expect(focus.stale(ticket)).toBe(true);
+		const next = focus.ticket();
+		focus.open(gateFor({ new: "temp" }, "r2", true));
+		expect(focus.frame({ type: "error", requestId: "r2", message: "can't open that chat (no); showing the main chat" })?.step).toBe("fail");
+		expect(focus.stale(next)).toBe(true);
+	});
+
+	it("doesn't send lines typed before the server moved the socket off a deleted chat", () => {
+		const focus = inWriter();
+		const typed = focus.ticket();
+		// Writer is deleted while shown: an error, `opened` for the main chat (no requestId) and its snapshot.
+		expect(focus.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" })).toBeUndefined();
+		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main" })).toBeUndefined();
+		expect(focus.conversationId).toBe(12);
+		focus.frame(snapshot(1));
+		expect(focus.conversationId).toBe(1);
+		expect(focus.stale(typed)).toBe(true);
+		// A resync of the chat shown moves nothing.
+		const now = focus.ticket();
+		focus.frame(snapshot(1));
+		expect(focus.stale(now)).toBe(false);
+	});
+});
+
+describe("the live printer", () => {
+	const plain = (text: string) => text;
+	const printer = () => {
+		let printed = "";
+		return { printed: () => printed, printer: new LivePrinter({ write: (text) => (printed += text), dim: plain, amber: plain, red: plain }) };
+	};
+	const snapshot = (conversationId: number, live?: string) => ({
+		type: "snapshot",
+		conversationId,
+		snapshot: { type: "snapshot", entries: [], ...(live === undefined ? {} : { generation: { message: { role: "assistant", content: [{ type: "text", text: live }] } } }) },
+		truncated: 0,
+		runners: [],
+		choices: [],
+	});
+	const start = { type: "message_start", message: { role: "assistant", content: [] } };
+	const block = { type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }] };
+	const delta = (text: string) => ({ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta: text }] });
+	const opened = (state: any, conversationId: number) => reduce(state, { type: "opened", conversationId, kind: conversationId === 1 ? "main" : "agent", title: "" });
+
+	it("prints the next chat's answer whole after a switch made while the last one streamed", () => {
+		const { printed, printer: live } = printer();
+		let state = reduce(emptyState(), snapshot(1));
+		live.shown(state);
+		for (const event of [start, block, delta("m".repeat(100))]) state = live.event(state, event);
+		// Switched to Writer before Main's answer ended.
+		state = reduce(opened(state, 12), snapshot(12));
+		live.shown(state);
+		const before = printed().length;
+		for (const event of [start, block, delta("Writer's short answer")]) state = live.event(state, event);
+		expect(printed().slice(before)).toBe("\nWriter's short answer");
+	});
+
+	it("counts the live answer a snapshot printed, so only what streams after it prints", () => {
+		const { printed, printer: live } = printer();
+		let state = reduce(opened(emptyState(), 12), snapshot(12, "Half an"));
+		live.shown(state);
+		state = live.event(state, delta(" answer"));
+		expect(printed()).toBe(" answer");
+	});
+
+	it("prints what streamed during a resync's gap", () => {
+		const { printed, printer: live } = printer();
+		let state = reduce(emptyState(), snapshot(1));
+		live.shown(state);
+		for (const event of [start, block, delta("Hello")]) state = live.event(state, event);
+		state = reduce(state, snapshot(1, "Hello there"));
+		live.resynced(state);
+		expect(printed()).toBe("\nHello there");
 	});
 });

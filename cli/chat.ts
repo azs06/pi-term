@@ -171,32 +171,36 @@ export type GateStep = { readonly step: "wait" } | { readonly step: "ready"; rea
 /**
  * Holds a message back until the server streams the chat asked for, so `pt --chat Writer "…"` never lands in another.
  * The server announces the chat it streams with `opened`, then sends its snapshot. Asked for by id (`?c=`), one it
- * can't show (deleted, not the user's) is an `error` and then `opened` for the main chat; a new chat's `open` that
- * fails is an `error` with that open's requestId. Ready only once `opened` names the chat asked for and its snapshot
- * has come; the main chat's snapshot, sent first on connecting, never counts for another chat.
+ * can't show (deleted, not the user's) is an `error` and then `opened` for the main chat; an `open` that fails is an
+ * `error` with that open's requestId. Ready only once `opened` names the chat asked for and its snapshot has come; the
+ * main chat's snapshot, sent first on connecting, never counts for another chat. An `open` sent on a socket already
+ * streaming (a switch) has a requestId, and only the `opened` carrying it counts, even for the main chat.
  */
+type Want = { readonly main: true } | { readonly id: number; readonly requestId?: string } | { readonly new: "thread" | "temp"; readonly requestId: string };
+
 export class OpenGate {
 	private matched: number | undefined;
 	private error: string | undefined;
 	private done: GateStep | undefined;
-	private readonly want: { readonly main: true } | { readonly id: number } | { readonly new: "thread" | "temp"; readonly requestId: string };
+	private readonly want: Want;
 
-	constructor(want: { readonly main: true } | { readonly id: number } | { readonly new: "thread" | "temp"; readonly requestId: string }) {
+	constructor(want: Want) {
 		this.want = want;
 	}
 
 	frame(message: { readonly type: string; readonly conversationId?: number; readonly requestId?: string; readonly kind?: string; readonly title?: string; readonly message?: string }): GateStep {
 		if (this.done !== undefined) return this.done;
 		const want = this.want;
+		const requestId = "requestId" in want ? want.requestId : undefined;
 		if (message.type === "error") {
-			if ("new" in want && message.requestId === want.requestId) return this.settle({ step: "fail", reason: message.message ?? "can't open that chat" });
+			if (requestId !== undefined && message.requestId === requestId) return this.settle({ step: "fail", reason: message.message ?? "can't open that chat" });
 			if (message.requestId === undefined) this.error = message.message;
 			return { step: "wait" };
 		}
 		if (message.type === "opened") {
 			if ("main" in want) return { step: "wait" };
+			if (requestId !== undefined && message.requestId !== requestId) return { step: "wait" };
 			if ("new" in want) {
-				if (message.requestId !== want.requestId) return { step: "wait" };
 				if (message.kind !== want.new) return this.settle({ step: "fail", reason: this.error ?? `the server opened a ${message.kind ?? "main"} chat, not a new ${want.new === "temp" ? "temporary chat" : "thread"}` });
 				this.matched = message.conversationId;
 				return { step: "wait" };
@@ -221,5 +225,93 @@ export class OpenGate {
 	private settle(step: GateStep): GateStep {
 		this.done = step;
 		return step;
+	}
+}
+
+/** The gate for a chat: on connecting (`switching` false), or for an `open` sent on a socket already streaming one. */
+export function gateFor(target: "main" | { readonly new: "thread" | "temp" } | { readonly id: number }, requestId: string, switching: boolean): OpenGate {
+	if (target === "main") return new OpenGate(switching ? { id: MAIN_CHAT, requestId } : { main: true });
+	if ("new" in target) return new OpenGate({ new: target.new, requestId });
+	return new OpenGate(switching ? { id: target.id, requestId } : { id: target.id });
+}
+
+/**
+ * Which chat an attached `pt`'s lines go to. A switch (`open`) holds every line after it until the chat asked for is
+ * streaming, or the one the server shows instead is, so a line never goes out with the last chat's state (busy or not)
+ * and names the chat it is sent to. Each line takes a ticket as it is typed; when the chat moves without being asked
+ * (a switch that failed, the chat deleted under it), lines typed before are stale and not sent: what was meant for
+ * Writer never reaches Main, where a "yes" could confirm a proposal.
+ */
+export class ChatFocus {
+	private gate: OpenGate;
+	private into: number | undefined;
+	private moves = 0;
+	private wake: () => void = () => {};
+	private pending: Promise<void>;
+
+	constructor(gate: OpenGate) {
+		this.gate = gate;
+		this.pending = this.hold();
+	}
+
+	/** The chat lines go to, as the server last said it streams; none while a switch is under way. */
+	get conversationId(): number | undefined {
+		return this.into;
+	}
+
+	/** Settles once there is a chat to send to (`conversationId`). */
+	get ready(): Promise<void> {
+		return this.pending;
+	}
+
+	/** A line's ticket, taken as it is typed. */
+	ticket(): number {
+		return this.moves;
+	}
+
+	/** A line typed with this ticket was meant for a chat that is no longer the one shown. */
+	stale(ticket: number): boolean {
+		return ticket !== this.moves;
+	}
+
+	/** A switch: lines wait for `gate`. */
+	open(gate: OpenGate): Promise<void> {
+		this.gate = gate;
+		this.into = undefined;
+		this.pending = this.hold();
+		return this.pending;
+	}
+
+	/** Read one frame: the gate's step while a switch is under way (to print why one failed), else nothing. */
+	frame(message: { readonly type: string; readonly conversationId?: number; readonly requestId?: string; readonly kind?: string; readonly message?: string }): GateStep | undefined {
+		if (this.into === undefined) {
+			if (!this.gate.settled) {
+				const step = this.gate.frame(message);
+				if (step.step === "ready") this.focus(step.conversationId);
+				else if (step.step === "fail") this.moves++;
+				return step;
+			}
+			// Failed: the next snapshot is of the chat the server shows instead (the main chat).
+			if (message.type === "snapshot") this.focus(message.conversationId ?? MAIN_CHAT);
+			return undefined;
+		}
+		if (message.type === "snapshot") {
+			const id = message.conversationId ?? MAIN_CHAT;
+			// The server moved this socket on its own (the chat it showed is gone).
+			if (id !== this.into) {
+				this.moves++;
+				this.into = id;
+			}
+		}
+		return undefined;
+	}
+
+	private focus(id: number): void {
+		this.into = id;
+		this.wake();
+	}
+
+	private hold(): Promise<void> {
+		return new Promise((resolve) => (this.wake = resolve));
 	}
 }

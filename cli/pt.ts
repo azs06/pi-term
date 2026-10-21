@@ -26,8 +26,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, macRunner, reduce, toolSummary, transcript } from "../public/app/state.js";
-import { type AgentRow, agentLines, agentState, chatLabel, chatTarget, connectPlan, MAIN_CHAT, OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
+import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { submissionOutcome } from "./outcome.ts";
+import { LivePrinter } from "./printer.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
@@ -38,6 +39,7 @@ const dim = style("2");
 const bold = style("1");
 const amber = style("33");
 const red = style("31");
+const terminal = { write: (text: string) => void process.stdout.write(text), dim, amber, red };
 
 function authHeaders(): Record<string, string> {
 	const { CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: secret } = process.env;
@@ -89,95 +91,6 @@ function printItem(item: Item): void {
 	} else if (item.kind === "divider") console.log(dim(`\n── ${item.text} ──`));
 	else if (item.kind === "error") console.log(red(`\n${item.text}`));
 	if (item.reactions?.length) console.log(dim(item.reactions.map((r) => `${r.emoji} ${[r.user && "you", r.agent && "agent"].filter(Boolean).join(", ")}`).join("  ")));
-}
-
-/**
- * Prints live activity append-only. It applies each event to the shared reducer and prints only what is new since the
- * last event (the unprinted tail of an answer, a tool's new output), so streamed deltas, whole messages committed at
- * once, and replaced tool output all print correctly. Nothing is redrawn; scrollback stays a faithful log.
- */
-class LivePrinter {
-	private midLine = false;
-	/** Characters of the live answer already printed, per content block. */
-	private printedText = new Map<number, number>();
-	private printedOutput = new Map<string, number>();
-
-	write(text: string): void {
-		if (!text) return;
-		process.stdout.write(text);
-		this.midLine = !text.endsWith("\n");
-	}
-
-	line(text: string): void {
-		if (this.midLine) process.stdout.write("\n");
-		console.log(text);
-		this.midLine = false;
-	}
-
-	private flushText(message: any): void {
-		(message?.content ?? []).forEach((block: any, index: number) => {
-			if (block?.type !== "text" || typeof block.text !== "string") return;
-			const printed = this.printedText.get(index) ?? 0;
-			if (printed === 0 && block.text) this.write(this.midLine ? "\n\n" : "\n");
-			this.write(block.text.slice(printed));
-			this.printedText.set(index, block.text.length);
-		});
-	}
-
-	private flushOutput(callId: string, output: string): void {
-		const printed = this.printedOutput.get(callId) ?? 0;
-		const fresh = output.length >= printed ? output.slice(printed) : output; // replaced wholesale: print it again
-		if (fresh) this.write(dim(fresh.replace(/^(?=.)/gm, "│   ")));
-		this.printedOutput.set(callId, output.length);
-	}
-
-	/** Apply one event to `state` and print what it adds. Returns the new state. */
-	event(state: any, event: any): any {
-		const next = reduce(state, { type: "events", events: [event] });
-		switch (event.type) {
-			case "message_update":
-				this.flushText(next.live);
-				break;
-			case "message_end": {
-				const message = event.entry?.model?.[0];
-				if (event.entry?.kind === "pi.assistant") {
-					this.flushText(message);
-					this.printedText.clear();
-					if (message?.stopReason === "error" && message.errorMessage) this.line(red(message.errorMessage));
-				}
-				break;
-			}
-			case "tool_execution_start":
-				this.line(`${dim("│")} ${amber(event.toolName)} ${toolSummary(event.toolName, event.args)}`);
-				break;
-			case "tool_execution_update": {
-				const tool = next.tools.get(event.toolCallId);
-				if (tool) this.flushOutput(event.toolCallId, tool.output);
-				break;
-			}
-			case "tool_execution_end": {
-				const result = event.entry?.model?.[0];
-				if (!this.printedOutput.has(event.toolCallId) && result) {
-					const text = (result.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-					this.flushOutput(event.toolCallId, text.split("\n").slice(-8).join("\n"));
-				}
-				if (this.midLine) this.write("\n");
-				if (result?.isError) this.line(red("│   (failed)"));
-				this.printedOutput.delete(event.toolCallId);
-				break;
-			}
-			case "run_end":
-				this.line("");
-				break;
-			case "auto_retry_start":
-				this.line(dim(`(retrying: ${event.errorMessage})`));
-				break;
-			case "submission":
-				if (event.record?.status === "unanswered") this.line(red(event.record.detail ?? `not answered (${event.record.reason})`));
-				break;
-		}
-		return next;
-	}
 }
 
 /* ---------- Connection ---------- */
@@ -234,11 +147,11 @@ function openMessage(target: Target, requestId: string): Record<string, unknown>
 }
 
 /** Connect to a chat, with the gate that says when the server streams it. */
-function connect(target: Target, onMessage: (message: any, session: Session, gate: OpenGate) => void): Session {
+function connect(target: Target, onMessage: (message: any, session: Session, gate: OpenGate) => void): { session: Session; gate: OpenGate } {
 	const requestId = crypto.randomUUID();
 	const plan = connectPlan(target);
-	const gate = new OpenGate(target === "main" ? { main: true } : "new" in target ? { new: target.new, requestId } : { id: target.id });
-	return open((message, session) => onMessage(message, session, gate), plan.query, plan.open === undefined ? undefined : openMessage(target, requestId));
+	const gate = gateFor(target, requestId, false);
+	return { session: open((message, session) => onMessage(message, session, gate), plan.query, plan.open === undefined ? undefined : openMessage(target, requestId)), gate };
 }
 
 function pausedNote(agent: AgentRow | undefined): string | undefined {
@@ -259,33 +172,29 @@ function statusLine(state: any): string {
 }
 
 async function attach(chat?: string): Promise<void> {
-	const printer = new LivePrinter();
+	const printer = new LivePrinter(terminal);
 	const start = await targetFor(chat);
 	const note = pausedNote(start.agent);
 	if (note) console.log(dim(note));
 	/** The chat whose transcript was printed last: a snapshot of another is a switch, of the same one a resync. */
 	let shown: number | undefined;
 	let lastError: string | undefined;
-	let focused!: () => void;
-	/** Lines typed before the chat asked for is streaming wait for it, so they go there. */
-	const settled = new Promise<void>((resolve) => (focused = resolve));
-	const session = connect(start.target, (message, current, gate) => {
+	/** Which chat lines go to; made just below, before the socket's first frame can come. */
+	let focus!: ChatFocus;
+	const { session, gate } = connect(start.target, (message, current) => {
 		const state = current.state;
-		if (!gate.settled) {
-			const step = gate.frame(message);
-			if (step.step === "wait") {
-				// On the way to the chat asked for, only errors print: frames before it (the main chat's snapshot and
-				// events, before a new chat opens) are another chat's.
-				if (message.type === "error") {
-					lastError = message.message;
-					printer.line(red(message.message));
-				}
-				return;
+		const step = focus.frame(message);
+		if (step?.step === "wait") {
+			// On the way to the chat asked for, only errors print: frames before it (the main chat's snapshot and events,
+			// before a new chat opens; the last chat's, while a switch is under way) are another chat's.
+			if (message.type === "error") {
+				lastError = message.message;
+				printer.line(red(message.message));
 			}
-			focused();
-			// The chat asked for can't be shown: say why (unless the server just did), and go on in the one it shows.
-			if (step.step === "fail" && message.type !== "error" && step.reason !== lastError) printer.line(red(step.reason));
+			return;
 		}
+		// The chat asked for can't be shown: say why (unless the server just did), and go on in the one it shows.
+		if (step?.step === "fail" && message.type !== "error" && step.reason !== lastError) printer.line(red(step.reason));
 		if (message.type === "snapshot") {
 			const id = message.conversationId ?? state.focusId;
 			if (id !== shown) {
@@ -295,8 +204,13 @@ async function attach(chat?: string): Promise<void> {
 				if (items.length > recent.length) printer.line(dim(`… ${items.length - recent.length} earlier items`));
 				for (const item of recent) printItem(item);
 				console.log(dim(`\n${statusLine(state)}`));
+				// What the printer counted of the last chat's live answer isn't this one's.
+				printer.shown(state);
 				shown = id;
-			} else printer.line(dim(`(resynced) ${statusLine(state)}`));
+			} else {
+				printer.resynced(state);
+				printer.line(dim(`(resynced) ${statusLine(state)}`));
+			}
 		} else if (message.type === "events") {
 			if (inFocus(state, message)) for (const event of message.events) current.state = printer.event(current.state, event);
 		} else if (message.type === "runners") {
@@ -312,23 +226,34 @@ async function attach(chat?: string): Promise<void> {
 		// A snapshot follows `opened`, and the prompt with it.
 		if (message.type !== "opened") rl.prompt(true);
 	});
+	focus = new ChatFocus(gate);
 	let inputClosed = false;
 	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: promptFor({}) });
-	const switchTo = (target: Target, agent?: AgentRow) => {
+	/** Switch chats, and wait until the server streams the one asked for (or says why not and shows another). */
+	const switchTo = async (target: Target, agent?: AgentRow) => {
 		const paused = pausedNote(agent);
 		if (paused) printer.line(dim(paused));
-		sendMessage(session, openMessage(target, crypto.randomUUID()));
+		const requestId = crypto.randomUUID();
+		lastError = undefined;
+		const switched = focus.open(gateFor(target, requestId, true));
+		sendMessage(session, openMessage(target, requestId));
+		await switched;
 	};
+	/** What names the chat a message is for, so one sent as the server moves this socket elsewhere goes nowhere. */
+	const into = () => (focus.conversationId === MAIN_CHAT ? {} : { conversationId: focus.conversationId });
 	// Handlers go on before the first snapshot, so input typed (or piped) while connecting is not lost. Lines are handled
-	// one after another, so a message typed after `/agent Writer` goes to Writer even while its lookup is under way.
+	// one after another, and each waits for a switch before it, so a message typed after `/agent Writer` goes to Writer
+	// even while its lookup and open are under way. Each line takes a ticket as it is typed: one typed before the chat
+	// moved unasked (a switch that failed, the chat deleted) was meant for another chat and is not sent.
 	let handling = Promise.resolve();
 	rl.on("line", (line) => {
-		handling = handling.then(() => handle(line));
+		const ticket = focus.ticket();
+		handling = handling.then(() => handle(line, ticket));
 	});
-	const handle = async (line: string) => {
+	const handle = async (line: string, ticket: number) => {
 		const text = line.trim();
 		await session.ready;
-		await settled;
+		await focus.ready;
 		if (!text) {
 			if (!inputClosed) rl.prompt();
 			return;
@@ -336,19 +261,24 @@ async function attach(chat?: string): Promise<void> {
 		const [command, ...rest] = text.split(" ");
 		const argument = rest.join(" ");
 		if (command === "/quit" || command === "/exit") return rl.close();
+		if (focus.stale(ticket)) {
+			printer.line(red(`not sent, as it was typed for another chat: ${text}`));
+			if (!inputClosed) rl.prompt();
+			return;
+		}
 		try {
-			if (command === "/stop") sendMessage(session, { type: "abort" });
-			else if (command === "/queue") sendMessage(session, { type: "submit", text: argument, requestId: crypto.randomUUID() });
+			if (command === "/stop") sendMessage(session, { type: "abort", ...into() });
+			else if (command === "/queue") sendMessage(session, { type: "submit", text: argument, requestId: crypto.randomUUID(), ...into() });
 			else if (command === "/model") {
 				const [provider, ...id] = argument.split("/");
-				sendMessage(session, { type: "configure", model: { provider, modelId: id.join("/") } });
+				sendMessage(session, { type: "configure", model: { provider, modelId: id.join("/") }, ...into() });
 			} else if (command === "/status") printer.line(statusLine(session.state));
 			else if (command === "/agents") for (const row of agentLines(await listAgents(), session.state.focusId)) printer.line(row);
 			else if (command === "/agent") {
 				if (!argument.trim()) throw new Error("usage: /agent <name>");
 				const agent = resolveAgent(argument, await listAgents());
-				switchTo({ id: agent.conversationId }, agent);
-			} else if (command === "/main") switchTo("main");
+				await switchTo({ id: agent.conversationId }, agent);
+			} else if (command === "/main") await switchTo("main");
 			else if (command === "/chats") {
 				for (const row of session.state.summaries as { id: number; kind: string; title: string; busy?: boolean; agent?: AgentRow & { paused?: boolean } }[]) {
 					const name = row.kind === "main" ? "Main" : row.agent ? `${row.agent.avatar ? `${row.agent.avatar} ` : ""}${row.agent.name}` : row.title || "(untitled)";
@@ -358,8 +288,8 @@ async function attach(chat?: string): Promise<void> {
 			} else if (command === "/chat") {
 				if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
 				const { target, agent } = await targetFor(argument);
-				switchTo(target, agent);
-			} else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID() });
+				await switchTo(target, agent);
+			} else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID(), ...into() });
 		} catch (error) {
 			printer.line(red(error instanceof Error ? error.message : String(error)));
 			if (!inputClosed) rl.prompt();
@@ -374,7 +304,7 @@ async function attach(chat?: string): Promise<void> {
 		process.exit(0);
 	});
 	await session.ready;
-	await settled;
+	await focus.ready;
 	if (!inputClosed) rl.prompt();
 	session.socket.addEventListener("close", () => {
 		printer.line(red("disconnected"));
@@ -383,7 +313,7 @@ async function attach(chat?: string): Promise<void> {
 }
 
 async function sendOnce(text: string, chat?: string): Promise<void> {
-	const printer = new LivePrinter();
+	const printer = new LivePrinter(terminal);
 	const start = await targetFor(chat);
 	const note = pausedNote(start.agent);
 	if (note) console.log(dim(note));
@@ -399,7 +329,7 @@ async function sendOnce(text: string, chat?: string): Promise<void> {
 	// Submitted only once the server streams the chat asked for (OpenGate), and to that chat by id, so a chat that is
 	// gone, or a fallback to the main chat, sends nothing anywhere.
 	let into: number | undefined;
-	const session = connect(start.target, (message, current, gate) => {
+	const { session } = connect(start.target, (message, current, gate) => {
 		if (into === undefined) {
 			const step = gate.frame(message);
 			if (step.step === "fail") {
