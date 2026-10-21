@@ -37,6 +37,15 @@ export const AGENT_DEFAULT_RUNS = 24;
 export const AGENT_NAME_CHARS = 60;
 /** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
+
+/**
+ * A new agent's tile colour, as the New agent form picks it (public/app/state.js `nextAgentColor`): the first no other
+ * agent has, then round again by how many there are.
+ */
+export function nextAgentColor(used: readonly string[]): string {
+	const colors = AGENT_COLORS.filter(Boolean);
+	return colors.find((color) => !used.includes(color)) ?? colors[used.length % colors.length];
+}
 export const AGENT_PURPOSE_CHARS = 2_000;
 /** Main's brief for an agent, and the agent's own notes, at most (docs/threads.md §18.4). */
 export const AGENT_BRIEF_CHARS = 4_000;

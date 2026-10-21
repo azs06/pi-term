@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import {
+	agentEditRows,
+	agentFormFields,
+	agentPayload,
+	agentProposalRows,
+	agentState,
+	agentStatusLine,
+	cardWait,
+	// @ts-expect-error plain JS module shared with the browser
+} from "../../public/app/state.js";
+
+// Main's proposal cards (docs/threads.md §18.2, §18.9, PR 9): a new agent's rows as the mockup has them
+// (Proposal.dc.html), an edit's diff, the form prefilled from a proposal, and the row and bar saying Main's part.
+
+const choices = [{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5" }];
+const proposed = {
+	name: "Inbox manager",
+	avatar: "I",
+	color: "blue",
+	purpose: "Sort new mail; draft replies, never send.",
+	model: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
+	extensions: ["connectors", "reminders"],
+	connectors: ["gmail"],
+	dailyUsd: 0.5,
+	runsPerDay: 24,
+	whenMacSleeps: "fallback",
+	shareUserMd: true,
+	brief: "Replies to investors within a day.",
+};
+
+describe("a proposed agent's card", () => {
+	it("has the mockup's rows: Model, Runs, Tools as chips, Limits and Preferences", () => {
+		expect(agentProposalRows(proposed, choices)).toEqual([
+			{ label: "Model", text: "Claude Sonnet 5.5" },
+			{ label: "Runs", text: "When you message it" },
+			{ label: "Tools", chips: ["Connectors", "Reminders", "gmail"] },
+			{ label: "Limits", text: "$0.50 a day · 24 runs a day" },
+			{ label: "Preferences", text: "Shares your USER.md" },
+		]);
+	});
+
+	it("says no limit, no tools, waiting for the Mac, an unshared USER.md, and a model the picker lacks by its id", () => {
+		const rows = agentProposalRows({ ...proposed, model: { provider: "x", modelId: "y-1" }, extensions: [], connectors: [], dailyUsd: null, runsPerDay: 1, whenMacSleeps: "wait", shareUserMd: false }, choices);
+		expect(rows).toEqual([
+			{ label: "Model", text: "y-1" },
+			{ label: "Runs", text: "When you message it" },
+			{ label: "Tools", text: "None" },
+			{ label: "Limits", text: "No spend limit · 1 run a day · waits for the Mac" },
+			{ label: "Preferences", text: "Doesn't share your USER.md" },
+		]);
+	});
+
+	it("prefills the New agent form (Edit), whose payload keeps Main's choices and asks Main for no brief", () => {
+		const fields = agentFormFields(proposed);
+		expect(fields).toMatchObject({ name: "Inbox manager", model: "anthropic/claude-sonnet-5-5", extensions: ["connectors", "reminders"], dailyUsd: "0.50", runsPerDay: "24", noDailyLimit: false });
+		expect(fields.briefFromMain).toBeUndefined();
+		const { body } = agentPayload(fields);
+		expect(body).toMatchObject({ name: "Inbox manager", color: "blue", dailyUsd: 0.5, runsPerDay: 24 });
+		expect(body).not.toHaveProperty("briefFromMain");
+	});
+});
+
+describe("a proposed edit's card", () => {
+	it("is a diff of the settings it changes, in the card's words", () => {
+		const edit = {
+			agentId: "a1",
+			name: "Reddit scout",
+			before: { dailyUsd: 0.5, extensions: ["web"], connectors: [], model: { provider: "anthropic", modelId: "claude-sonnet-5-5" }, runsPerDay: 24 },
+			after: { dailyUsd: null, extensions: ["web", "browser"], connectors: ["gmail"], model: { provider: "x", modelId: "y" }, runsPerDay: 48 },
+		};
+		expect(agentEditRows(edit, choices)).toEqual([
+			{ label: "A day, at most", before: "$0.50 a day", after: "No spend limit" },
+			{ label: "Tools", before: "Web", after: "Web, Browser" },
+			{ label: "Connectors", before: "None", after: "gmail" },
+			{ label: "Model", before: "Claude Sonnet 5.5", after: "y" },
+			{ label: "Runs a day", before: "24 runs a day", after: "48 runs a day" },
+		]);
+		expect(agentEditRows({ before: { purpose: "Scout" }, after: { purpose: "Scout and post" } })).toEqual([{ label: "What it's for", before: "Scout", after: "Scout and post" }]);
+	});
+
+	it("marks the agent's row as waiting on an approval", () => {
+		const row = { id: 7, kind: "agent", title: "Reddit scout", updatedAt: 1, pinned: false, busy: false, agent: { id: "a1", name: "Reddit scout", avatar: "", paused: false } };
+		expect(agentState(row, [{ id: "agent:abc", kind: "agent", edit: { agentId: "a1" } }])).toBe("approval");
+		expect(agentState(row, [{ id: "agent:def", kind: "agent", agent: proposed }])).toBeUndefined();
+	});
+});
+
+it("says when Main paused an agent", () => {
+	expect(agentStatusLine({ id: "a1", name: "x", avatar: "", paused: true, pausedReason: "main" })).toBe("Paused by Main");
+	expect(agentStatusLine({ id: "a1", name: "x", avatar: "", paused: true, pausedReason: "user" })).toBe("Paused");
+});
+
+it("times a proposal card's day from now, so one opened late in its day doesn't wait another day", () => {
+	const at = Date.UTC(2026, 9, 20, 8);
+	const card = { at, expiresAt: at + 24 * 3_600_000 };
+	expect(cardWait(card, at + 23 * 3_600_000)).toBe(3_600_000);
+	expect(cardWait(card, at + 25 * 3_600_000)).toBe(0);
+});
