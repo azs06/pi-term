@@ -21,7 +21,9 @@ import type { AgentRecord } from "./agents.ts";
  * is refused past `AGENT_MAX_HOPS` hops, past `AGENT_MAX_CHAIN_MESSAGES` in its chain, or past `AGENT_MAX_PAIR_PER_HOUR`
  * from one agent to another in an hour, with a refusal that says why so the model stops rather than retries. A
  * background helper a run starts takes the run's place along with it (`carry`): its report, keyed by the report's
- * requestId, is as far along as the message the run answered, so handing work to a helper doesn't start a new chain.
+ * requestId, is as far along as the message the run answered, so handing work to a helper doesn't start a new chain,
+ * and the helper counts in the chain as a message does, so helpers started from reports can't go on without end
+ * (one that fails to start gives its slot back: `release`).
  * Records are pruned a week on, but only once neither side can read them again (`prune`).
  */
 
@@ -29,7 +31,7 @@ const context = BACKGROUND_CONTEXT;
 
 /** A message's hop past this is refused: Main → A → B → C is three, and C's message on is refused. */
 export const AGENT_MAX_HOPS = 3;
-/** Messages (and `ask_main` questions) one chain may hold, fan-out included. */
+/** Messages (and `ask_main` questions and background helpers) one chain may hold, fan-out included. */
 export const AGENT_MAX_CHAIN_MESSAGES = 8;
 /** Messages from one agent to another (an ordered pair) in an hour. */
 export const AGENT_MAX_PAIR_PER_HOUR = 20;
@@ -48,7 +50,7 @@ const pairKey = (from: string, to: string) => `agent-pair:${from}:${to}`;
 
 /** Where a message sits: its chain (the first message's ref), its hop (1 for the first), who sent it and to whom. */
 export type MessageRecord = { readonly chain: string; readonly hop: number; readonly from: string; readonly to: string; readonly at: number };
-/** A chain's messages and questions so far, by requestId (a rerun's is counted once). */
+/** A chain's messages, questions and helpers so far, by requestId (a rerun's is counted once). */
 type ChainRecord = { readonly ids: readonly string[]; readonly at: number };
 
 /** A name as a header shows it: on one line, with no brackets to end the header early. */
@@ -107,14 +109,39 @@ export class AgentMessages {
 	}
 
 	/**
-	 * A background helper started by the run going in `conversationId`: its report (`requestId`) is as far along the
-	 * chain as the message that run answers, if any, so a reply to the report is the next hop (written once, before the
-	 * helper starts, so a held or retried report and a restart find it). Not counted in the chain: it isn't a message.
+	 * A background helper started by the run going in `conversationId`, or why not: its report (`requestId`) is as far
+	 * along the chain as the message that run answers, if any, so a reply to the report is the next hop (written once,
+	 * before the helper starts, so a held or retried report and a restart find it). Counted in the chain, once per
+	 * `requestId`: each report starts another run, so a run that starts a helper from every report (Main has no daily
+	 * limit) would otherwise go on without end. Refused once the chain is full; a rerun of a call carried before isn't.
 	 */
-	async carry(requestId: string, conversationId: ConversationId): Promise<void> {
-		if (this.deps.kv.get(requestId) !== undefined) return;
+	async carry(requestId: string, conversationId: ConversationId): Promise<string | undefined> {
+		const kv = this.deps.kv;
+		if (kv.get(requestId) !== undefined) return undefined;
 		const parent = await this.incoming(conversationId);
-		if (parent !== undefined) this.deps.kv.put(requestId, { ...parent, at: this.now() } satisfies MessageRecord);
+		if (parent === undefined) return undefined;
+		const counted = kv.get<ChainRecord>(chainKey(parent.chain))?.ids ?? [];
+		if (!counted.includes(requestId) && counted.length >= AGENT_MAX_CHAIN_MESSAGES) {
+			return `Not started: this exchange between agents has had ${AGENT_MAX_CHAIN_MESSAGES} messages, questions and background helpers already, the most one may have. Don't start another: finish what you can in this chat, and say there what is left for the user.`;
+		}
+		const now = this.now();
+		kv.put(requestId, { ...parent, at: now } satisfies MessageRecord);
+		if (!counted.includes(requestId)) kv.put(chainKey(parent.chain), { ids: [...counted, requestId], at: now } satisfies ChainRecord);
+		return undefined;
+	}
+
+	/**
+	 * A helper carried for `requestId` failed to start before its run was kept (src/helpers/background.ts `start`): its
+	 * record and its slot in the chain go, so a start that never happened doesn't use the chain up. A start that was kept,
+	 * or that may have been (the object stopped midway), keeps both: its rerun finds them.
+	 */
+	release(requestId: string): void {
+		const kv = this.deps.kv;
+		const record = requestId.startsWith(REPORT_PREFIX) ? kv.get<MessageRecord>(requestId) : undefined;
+		if (record === undefined) return;
+		kv.delete(requestId);
+		const chain = kv.get<ChainRecord>(chainKey(record.chain));
+		if (chain?.ids.includes(requestId)) kv.put(chainKey(record.chain), { ids: chain.ids.filter((id) => id !== requestId), at: chain.at } satisfies ChainRecord);
 	}
 
 	/** The record of a message admitted before (a rerun of its tool call), which names the receiver it went to. */

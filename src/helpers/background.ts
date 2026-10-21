@@ -62,9 +62,12 @@ export type BackgroundDeps = {
 	readonly report?: (into: Conversation, deliverTo: number | undefined, report: { readonly content: string; readonly requestId: string; readonly what: string }) => Promise<boolean>;
 	/**
 	 * A helper is about to start from the run going in `starter` (the main chat or `deliverTo`): its report's
-	 * `requestId` takes that run's place in a chain of messages between agents (src/agents/messages.ts `carry`).
+	 * `requestId` takes that run's place in a chain of messages between agents (src/agents/messages.ts `carry`). A
+	 * reason means the chain is full: the helper isn't started, and the reason is the tool's error.
 	 */
-	readonly carry?: (requestId: string, starter: ConversationId) => Promise<void>;
+	readonly carry?: (requestId: string, starter: ConversationId) => Promise<string | undefined>;
+	/** The helper carried for `requestId` failed to start before its run was kept: its place in the chain goes back. */
+	readonly release?: (requestId: string) => void;
 	/** A helper's conversation was made for a chat (`deliverTo`): an agent's helper's spend counts against the agent. */
 	readonly attribute?: (helper: ConversationId, deliverTo: number) => Promise<void>;
 	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
@@ -107,12 +110,20 @@ export class BackgroundHelpers {
 		const existing = this.deps.kv.get<BackgroundRun>(runKey(id));
 		if (existing !== undefined) return existing;
 		if (this.running().length >= MAX_BACKGROUND) throw new Error(`at most ${MAX_BACKGROUND} background helpers run at once; wait for one to report`);
-		await this.deps.carry?.(reportRequestId(id), deliverTo === undefined ? this.deps.root().id : (deliverTo as unknown as ConversationId));
-		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
-		const run: BackgroundRun = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
-		if (deliverTo !== undefined) {
-			this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
-			await this.deps.attribute?.(conversation.id, deliverTo);
+		const refused = await this.deps.carry?.(reportRequestId(id), deliverTo === undefined ? this.deps.root().id : (deliverTo as unknown as ConversationId));
+		if (refused !== undefined) throw new Error(refused);
+		let run: BackgroundRun;
+		try {
+			const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
+			run = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
+			if (deliverTo !== undefined) {
+				this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
+				await this.deps.attribute?.(conversation.id, deliverTo);
+			}
+		} catch (error) {
+			// Not started, and nothing will follow it: the next call has another id, so its chain slot would be lost.
+			this.deps.release?.(reportRequestId(id));
+			throw error;
 		}
 		this.deps.kv.put(runKey(id), run);
 		await this.deps.keepAlive();

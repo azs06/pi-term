@@ -10,6 +10,7 @@ import { forgetInWork } from "../src/agents/caps.ts";
 import { AGENT_MAX_CHAIN_MESSAGES, AGENT_MAX_HOPS, AGENT_MAX_PAIR_PER_HOUR, AGENT_MESSAGE_KEEP_MS, AgentMessages, messageHeader, parseMessage } from "../src/agents/messages.ts";
 import { agentProfileText } from "../src/agents/profile.ts";
 import { lastOf } from "../src/conversations/conversations.ts";
+import { BackgroundHelpers } from "../src/helpers/background.ts";
 import { contentStrings, FORGOTTEN } from "../src/memory/erase.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import { entryToMessages } from "../src/memory/log.ts";
@@ -188,6 +189,74 @@ describe("the chain records", () => {
 			// A helper started outside any chain carries nothing: its report's run starts one.
 			await messages.carry("background-report:h2", 9 as never);
 			expect(kv.get("background-report:h2")).toBeUndefined();
+		});
+	});
+
+	it("count each background helper a run in a chain starts, and refuse one once the chain is full", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-carry-budget"));
+		await inside(stub, async (_instance, state) => {
+			const kv = state.storage.kv;
+			const runs = new Map<number, string[]>();
+			const messages = over(state, runs);
+			await messages.admit({ requestId: "agent-msg:0:root", from: "a1", fromName: "A", to: "main", toName: "Main", conversationId: 0 as never });
+			// Each report starts a run that starts the next helper: each one takes a slot, a rerun of its call none.
+			let answers = "agent-msg:0:root";
+			for (let i = 1; i < AGENT_MAX_CHAIN_MESSAGES; i++) {
+				runs.set(1, [answers]);
+				expect(await messages.carry(`background-report:h${i}`, 1 as never)).toBeUndefined();
+				expect(await messages.carry(`background-report:h${i}`, 1 as never)).toBeUndefined();
+				answers = `background-report:h${i}`;
+			}
+			expect((kv.get("agent-chain:0:root") as any).ids).toHaveLength(AGENT_MAX_CHAIN_MESSAGES);
+			runs.set(1, [answers]);
+			const refused = await messages.carry("background-report:over", 1 as never);
+			expect(refused).toContain(`${AGENT_MAX_CHAIN_MESSAGES} messages, questions and background helpers already`);
+			expect(await messages.carry("background-report:over", 1 as never)).toBe(refused);
+			expect(kv.get("background-report:over")).toBeUndefined();
+			// One carried before the chain filled is still a rerun, not a new helper.
+			expect(await messages.carry("background-report:h1", 1 as never)).toBeUndefined();
+		});
+	});
+
+	it("give a failed helper start's slot back, and keep a started helper's", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-carry-failed"));
+		await inside(stub, async (_instance, state) => {
+			const kv = state.storage.kv;
+			const runs = new Map<number, string[]>();
+			const messages = over(state, runs);
+			await messages.admit({ requestId: "agent-msg:0:root", from: "a1", fromName: "A", to: "main", toName: "Main", conversationId: 0 as never });
+			for (let i = 1; i < AGENT_MAX_CHAIN_MESSAGES - 1; i++) {
+				runs.set(1, ["agent-msg:0:root"]);
+				expect(await messages.carry(`background-report:h${i}`, 1 as never)).toBeUndefined();
+			}
+			// Seven of eight slots taken; the run answering the root starts helpers, the first failing to start.
+			runs.set(1, ["agent-msg:0:root"]);
+			let fail = true;
+			const helpers = new BackgroundHelpers({
+				kv,
+				harness: () =>
+					({
+						createConversation: async () => {
+							if (fail) throw new Error("storage hiccup");
+							return { id: 77 };
+						},
+						conversation: async () => undefined,
+					}) as never,
+				root: () => ({ id: 1 }) as never,
+				agentFor: () => ({}) as never,
+				carry: (requestId, starter) => messages.carry(requestId, starter),
+				release: (requestId) => messages.release(requestId),
+				keepAlive: async () => {},
+			});
+			await expect(helpers.start("failed", "t", "task", false)).rejects.toThrow("storage hiccup");
+			expect(kv.get("background-report:failed")).toBeUndefined();
+			expect((kv.get("agent-chain:0:root") as any).ids).toHaveLength(AGENT_MAX_CHAIN_MESSAGES - 1);
+			// A replacement call (another id) takes the slot instead of being refused, and keeps it.
+			fail = false;
+			await helpers.start("replacement", "t", "task", false);
+			expect(kv.get("background-report:replacement")).toEqual(expect.objectContaining({ chain: "0:root" }));
+			expect((kv.get("agent-chain:0:root") as any).ids).toContain("background-report:replacement");
+			expect((kv.get("agent-chain:0:root") as any).ids).toHaveLength(AGENT_MAX_CHAIN_MESSAGES);
 		});
 	});
 
@@ -509,6 +578,33 @@ describe("review fixes", () => {
 		expect(replies).toHaveLength(2);
 		expect(replies.at(-1)!.text).toContain(`passed between agents ${AGENT_MAX_HOPS} times`);
 		expect(userTexts(await entries(stub, a.conversationId)).filter((text) => text.includes("[Message from agent"))).toHaveLength(1);
+	});
+
+	it("stops Main starting a background helper from every report once the chain's budget is used up", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-helper-loop"));
+		const a = await make(stub, "Alpha");
+		const results: Results = [];
+		let helpers = 0;
+		respond((who, context) => {
+			const last = lastUser(context);
+			if (JSON.stringify(context).includes("You name chats")) return fauxAssistantMessage("A title");
+			if (who === "Alpha" && last.includes("start")) return send("main", "go");
+			// Main hands the message to a helper, and every report to another.
+			if (who === "Main" && (last.includes("[Message from agent Alpha") || last.includes("[Background helper")) && helpers < 3 * AGENT_MAX_CHAIN_MESSAGES) {
+				helpers++;
+				return fauxAssistantMessage([fauxToolCall("helper", { task: `Look it up ${helpers}.`, background: true, title: `lookup ${helpers}` })], { stopReason: "toolUse" });
+			}
+			return undefined;
+		}, results);
+		cheap.setResponses(Array.from({ length: 200 }, () => async (context: unknown) => fauxAssistantMessage(JSON.stringify(context).includes("You name chats") ? "A title" : "Found it.")));
+		await ask(stub, a.conversationId, "start");
+		await until(async () => results.some((each) => each.who === "Main" && each.text.includes("Not started")) || helpers >= 3 * AGENT_MAX_CHAIN_MESSAGES);
+		await settle(stub);
+		// The message took one slot; each helper takes one, and the one past the last is refused.
+		const started = results.filter((each) => each.who === "Main" && each.text.includes("Started background helper"));
+		expect(started).toHaveLength(AGENT_MAX_CHAIN_MESSAGES - 1);
+		expect(results.filter((each) => each.who === "Main" && each.text.includes("Not started"))).toHaveLength(1);
+		expect(helpers).toBe(AGENT_MAX_CHAIN_MESSAGES);
 	});
 
 	it("binds a rerun of a send to the agent it reached, not to whoever has that name now", async () => {

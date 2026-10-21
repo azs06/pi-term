@@ -1235,6 +1235,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				// Its report is as far along a chain of messages between agents as the run that started it (src/agents/messages.ts).
 				carry: (requestId, starter) => this.messages.carry(requestId, starter),
+				release: (requestId) => this.messages.release(requestId),
 				attribute: (helper, deliverTo) => this.agentCaps.attribute(helper, deliverTo),
 				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
