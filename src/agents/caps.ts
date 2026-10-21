@@ -13,7 +13,7 @@ import type { AgentRecord, Agents } from "./agents.ts";
  * runs (the user is the one spending), though their spend counts toward the day's.
  *
  * Unattended work is anything that would start a run in an agent's chat with nobody asking (a background
- * helper's report, a message from Main or another agent; ticks later). It goes through `deliver`, which refuses it while the
+ * helper's report, a message from Main or another agent, a scheduled check). It goes through `deliver`, which refuses it while the
  * agent is paused or over a limit, holds it while the agent waits for a sleeping Mac (`when_mac_sleeps: 'wait'`, up to
  * 6 h, then skips it), and otherwise counts the run, reserves `AGENT_PER_RUN_RESERVE_USD` of the day for it (as jobs
  * reserve `PER_RUN_CAP_USD`, src/jobs/jobs.ts) and submits it as a follow-up. What is refused or skipped isn't lost:
@@ -483,6 +483,21 @@ export class AgentCaps {
 		const paused = this.deps.agents.setPause(agentId, "paused", "failures");
 		this.deps.changed();
 		if (paused !== undefined) await this.note(paused, `Paused: the last ${AGENT_MAX_FAILURES} runs ${paused.name} started on its own failed (${status.reason}). Resume it to try again.`, `agent-failures:${submission!.id}`);
+	}
+
+	/**
+	 * Its scheduled checks went wrong too many times in a row (src/jobs/jobs.ts counts them: a gate that can't be read
+	 * fails before any run): paused for `failures`, as failed runs pause it, with a line in its chat. Not when it is
+	 * paused for anything but its limit already (its runs' own count may have paused it for the same checks).
+	 */
+	async checksFailed(agentId: string, why: string): Promise<void> {
+		const record = this.deps.agents.live(agentId);
+		if (record === undefined || (record.status === "paused" && record.pausedReason !== "cap")) return;
+		this.deps.kv.delete(failuresKey(agentId));
+		this.deps.kv.delete(capDayKey(agentId));
+		const paused = this.deps.agents.setPause(agentId, "paused", "failures");
+		this.deps.changed();
+		if (paused !== undefined) await this.note(paused, `Paused: the last ${AGENT_MAX_FAILURES} scheduled checks of ${paused.name} went wrong (${why}). Resume it to try again.`, `agent-check-failures:${agentId}:${this.now()}`);
 	}
 
 	/**

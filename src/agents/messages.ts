@@ -25,6 +25,10 @@ import type { AgentRecord } from "./agents.ts";
  * and the helper counts in the chain as a message does, so helpers started from reports can't go on without end
  * (one that fails to start gives its slot back: `release`).
  * Records are pruned a week on, but only once neither side can read them again (`prune`).
+ *
+ * `agent_report {push?, tellMain?}` is how an agent's run says it has something to tell (§18.6, in place of a job's
+ * `job_report`): its answer is in its chat either way, but a scheduled check's isn't pushed unless it asks (`push`), and
+ * `tellMain` is a `message_agent` to Main, one hop of the same chain under the same limits.
  */
 
 const context = BACKGROUND_CONTEXT;
@@ -256,6 +260,8 @@ export type AgentCommsDeps = {
 	 * it, for the sender. Throws `AgentInputError` with the reason when it isn't sent.
 	 */
 	readonly send: (from: AgentRecord, conversationId: ConversationId, to: string, text: string, ref: string) => Promise<string>;
+	/** The run going in the agent's chat asks for its answer to be pushed to the user, under its name, when it ends. */
+	readonly push: (from: AgentRecord, conversationId: ConversationId) => Promise<void>;
 };
 
 const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
@@ -309,5 +315,39 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 			}
 		},
 	});
-	return defineExtension({ name: "agent-comms", tools: [listAgents, messageAgent] });
+	const agentReport = defineTool({
+		name: "agent_report",
+		description: [
+			"Say your answer is worth the user's or Main's attention. Your answer in this chat is kept for the user either way, but one to a scheduled check doesn't notify them unless you ask.",
+			"push: true sends the user a notification of your answer, under your name, when this run ends: only for something they should see now.",
+			`tellMain: a message to Main (as message_agent to "main"): only what Main should know or act on, self-contained.`,
+		].join(" "),
+		parameters: Type.Object({
+			push: Type.Optional(Type.Boolean({ description: "Notify the user of your answer when this run ends" })),
+			tellMain: Type.Optional(Type.String({ minLength: 1, maxLength: AGENT_MESSAGE_CHARS, description: "A message for Main, self-contained" })),
+		}),
+		// The push is marked once whatever the reruns; the message is keyed by the tool call, as message_agent's is.
+		replay: "safe",
+		async execute(args, api) {
+			const self = deps.agentOf(api.conversationId);
+			if (self === undefined) return out("Only an agent's own chat reports.", true);
+			const tellMain = args.tellMain?.trim() ?? "";
+			if (args.push !== true && tellMain === "") return out("Nothing to report: give push true, tellMain, or both.", true);
+			const said: string[] = [];
+			if (args.push === true) {
+				await deps.push(self, api.conversationId);
+				said.push("The user gets a notification of your answer when this run ends.");
+			}
+			if (tellMain !== "") {
+				try {
+					said.push(await deps.send(self, api.conversationId, "main", tellMain, `${api.conversationId}:${api.callId}`));
+				} catch (error) {
+					const why = error instanceof Error ? error.message : String(error);
+					return out(said.length === 0 ? why : `${said.join(" ")} Main wasn't told: ${why}`, true);
+				}
+			}
+			return out(said.join(" "));
+		},
+	});
+	return defineExtension({ name: "agent-comms", tools: [listAgents, messageAgent, agentReport] });
 }

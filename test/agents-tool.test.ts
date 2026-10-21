@@ -237,8 +237,9 @@ describe("propose_agent", () => {
 		expect(card.expiresAt - card.at).toBe(AGENT_DRAFT_TTL_MS);
 		// A tile of its own, as the New agent form gives one: the first colour no agent has.
 		expect(card.agent.color).toBe("orange");
-		// Main is told agents have no schedule, so it doesn't promise one.
+		// Proposed without a schedule: Main is told it works only when messaged, so it doesn't promise checks; the card says so.
 		expect(results[0]).toContain("It has no schedule");
+		expect(card.agent).toMatchObject({ schedule: null, gate: null, scheduleText: "When you message it" });
 		// What the deployment can't give is refused at once; a proposal without a brief too.
 		await ask(stub, undefined, "and another");
 		expect(results[1]).toContain("unknown extension email");
@@ -318,6 +319,75 @@ describe("propose_agent", () => {
 		expect(await cards(stub)).toEqual([]);
 		expect((await call(stub, "/agents")).body.agents.map((a: any) => a.name)).toEqual(["Lisbon planner"]);
 		expect((await call(stub, `/agents/drafts/x`, "POST", { decision: "maybe" })).status).toBe(400);
+	});
+});
+
+describe("schedules", () => {
+	it("propose_agent carries a schedule to the card, in words, and approving it makes the agent with its schedule confirmed", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-schedule"));
+		const results: string[] = [];
+		const watcher = { action: "propose_agent", name: "Status watcher", purpose: "Tell me when the status page changes", extensions: ["web"], brief: "Cares about outages.", schedule: { daily_at: "09:00", watch_url: "https://status.example.com" } };
+		mainCalls([watcher, { ...watcher, name: "Too fast", schedule: { every_minutes: 5, watch_url: "https://status.example.com" } }, { ...watcher, name: "Both", schedule: { every_minutes: 60, daily_at: "09:00" } }], results);
+		await ask(stub, undefined, "watch the status page");
+		expect(results[0]).toContain("checks on its own on the schedule the card shows");
+		const [card] = await cards(stub);
+		// Daily, so nothing is due (and no page read) while the test runs.
+		expect(card.agent).toMatchObject({ schedule: { daily: "09:00" }, gate: { url: "https://status.example.com" }, scheduleText: "Daily at 09:00, when https://status.example.com changes" });
+		await ask(stub, undefined, "faster");
+		expect(results[1]).toContain("at least 15");
+		await ask(stub, undefined, "both");
+		expect(results[2]).toContain("exactly one of every_minutes and daily_at");
+		expect(await cards(stub)).toHaveLength(1);
+		const approved = await call(stub, `/agents/drafts/${card.code}`, "POST", { decision: "approve" });
+		expect(approved.status).toBe(200);
+		expect(approved.body.agent).toMatchObject({ schedule: { daily: "09:00" }, gate: { url: "https://status.example.com" } });
+		// Confirmed as made: no schedule proposal waits, and the job targets the agent.
+		const job = await inside(stub, (instance) => ({ proposals: instance.jobs.proposals().length, job: instance.jobs.ofAgent(approved.body.agent.id) }));
+		expect(job.proposals).toBe(0);
+		expect(job.job).toMatchObject({ agentId: approved.body.agent.id, title: "Status watcher", createdBy: "user", status: "active" });
+	});
+
+	it("propose_edit puts a new or changed schedule on a card, and removes one at once", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-schedule-edit"));
+		const made = await make(stub);
+		const results: string[] = [];
+		mainCalls(
+			[
+				{ action: "propose_edit", agentId: made.id, schedule: { daily_at: "08:30", days: [1, 3, 5] } },
+				{ action: "propose_edit", agentId: made.id, schedule: null },
+			],
+			results,
+		);
+		await ask(stub, undefined, "check every morning");
+		expect(results[0]).toContain("Nothing changed yet");
+		expect((await record(stub, made.id)).schedule).toBeNull();
+		const [card] = await cards(stub);
+		expect(card.edit).toMatchObject({ before: { schedule: null, gate: null, scheduleText: "When you message it" }, after: { schedule: { daily: "08:30", days: [1, 3, 5] }, gate: null, scheduleText: "Daily at 08:30 (Mon, Wed, Fri)" } });
+		const approved = await call(stub, `/agents/drafts/${card.code}`, "POST", { decision: "approve" });
+		expect(approved.body.agent).toMatchObject({ schedule: { daily: "08:30", days: [1, 3, 5] }, scheduleText: "Daily at 08:30 (Mon, Wed, Fri)" });
+		expect(approved.body.agent.nextAt).toBeGreaterThan(Date.now());
+		// Removing it only narrows the agent: applied at once, with no card.
+		await ask(stub, undefined, "stop the morning checks");
+		expect(results[1]).toContain("Only narrowing");
+		expect(await record(stub, made.id)).toMatchObject({ schedule: null, scheduleText: "When you message it" });
+		expect(await cards(stub)).toEqual([]);
+		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
+		// Main's list says how each agent runs.
+		mainCalls([{ action: "list" }], results);
+		await ask(stub, undefined, "list them");
+		expect(results[2]).toContain("runs: when you message it");
+	});
+
+	it("narrows only by removing a schedule, or by keeping the one it has", () => {
+		const from = { extensions: [], dailyUsd: 0.5, runsPerDay: 24 } as never;
+		const scheduled = { schedule: { every: 60 }, gate: { url: "https://a.example" } };
+		expect(narrows("schedule", null, from, scheduled)).toBe(true);
+		expect(narrows("schedule", { every: 60 }, from, scheduled)).toBe(true);
+		expect(narrows("schedule", { every: 120 }, from, scheduled)).toBe(false);
+		expect(narrows("schedule", { every: 60 }, from, undefined)).toBe(false);
+		expect(narrows("gate", { url: "https://a.example" }, from, scheduled)).toBe(true);
+		expect(narrows("gate", null, from, scheduled)).toBe(false);
+		expect(narrows("gate", null, from, { schedule: { every: 60 } })).toBe(true);
 	});
 });
 

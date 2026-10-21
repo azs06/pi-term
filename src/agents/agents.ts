@@ -1,4 +1,6 @@
 import type { ModelRef } from "@earendil-works/pi-durable";
+import { describeGate, type Gate } from "../jobs/gate.ts";
+import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedule.ts";
 
 /**
  * Dedicated agents (docs/threads.md §18): a named, long-lived conversation with its own purpose, model, tools and
@@ -15,6 +17,9 @@ import type { ModelRef } from "@earendil-works/pi-durable";
  * memory (src/agents/profile.ts, docs/threads.md §18.4); none of them bumps `rev` when the server or the agent writes
  * it, since the prompt section reads them live. `connectors` is the agent's allowlist of MCP servers, read live on each
  * use (`AgentDO.mcpServersFor`): an agent reaches no connector it isn't given, even with the Connectors tools chosen.
+ *
+ * When it runs on its own (its schedule and gate) isn't a column: it is a job targeting the agent (src/jobs/jobs.ts,
+ * docs/threads.md §18.6), set with the record by POST, PATCH and `create-agent` (`AgentFields.schedule`).
  */
 
 /**
@@ -125,8 +130,16 @@ export type AgentInput = {
 	readonly notesBefore?: unknown;
 	/** PATCH only: pause or resume. */
 	readonly paused?: unknown;
-	/** Not yet: a schedule is a job row targeting the agent (PR 12). */
+	/**
+	 * When it runs on its own: `{every}` minutes, or `{daily: "HH:MM", days?}` (0 = Sunday); null for only when
+	 * messaged. A job targeting the agent (src/jobs/jobs.ts), confirmed as it is set: the form is the user's approval.
+	 */
 	readonly schedule?: unknown;
+	/**
+	 * With a schedule: run only when a page (`{url}`) or a GitHub API path (`{github}`) changed since its last check; null
+	 * for every time. Omitted on an edit, the one it has stays.
+	 */
+	readonly gate?: unknown;
 	/** A create only: once it is made, Main is asked to write its brief (docs/threads.md §18.4). */
 	readonly briefFromMain?: unknown;
 };
@@ -139,7 +152,31 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly pausedReason: PausedReason | undefined;
 	/** Given only when the input sets them: the agent writes its own at any time, and an edit mustn't put back older ones. */
 	readonly notes?: string;
+	/** Given only when the input sets it: the job to keep for the agent, or null for none (only when messaged). */
+	readonly schedule?: AgentSchedule | null;
 };
+
+/** When an agent runs on its own: its job's schedule and gate (src/jobs/jobs.ts). */
+export type AgentSchedule = { readonly schedule: Schedule; readonly gate?: Gate };
+
+/**
+ * The schedule an input leaves an agent with that has `before` (a draft's input, checked when it was proposed): its
+ * schedule and gate where given, the agent's own where not; none for `schedule: null`, or with no schedule at all.
+ */
+export function scheduleIn(input: AgentInput, before?: AgentSchedule): AgentSchedule | undefined {
+	if (input.schedule === null) return undefined;
+	const schedule = (input.schedule ?? before?.schedule) as Schedule | undefined;
+	if (schedule === undefined) return undefined;
+	const gate = input.gate === null ? undefined : ((input.gate ?? before?.gate) as Gate | undefined);
+	return { schedule, ...(gate === undefined ? {} : { gate }) };
+}
+
+/** How an agent runs, in words, for cards and Main: "Every 2 h, when https://… changes", or "When you message it". */
+export function runsInWords(scheduled: AgentSchedule | undefined): string {
+	if (scheduled === undefined) return "When you message it";
+	const when = describeSchedule(scheduled.schedule);
+	return `${when[0]!.toUpperCase()}${when.slice(1)}${scheduled.gate === undefined ? "" : `, ${describeGate(scheduled.gate)}`}`;
+}
 
 /** What a deployment offers an agent, for validation. */
 export type AgentChoices = {
@@ -153,6 +190,10 @@ export type AgentChoices = {
 	readonly connectors: () => readonly string[];
 	/** Whether another live agent has this name (any case). */
 	readonly nameTaken: (name: string) => boolean;
+	/** Why a gate can't be used here (a GitHub path without the GitHub App), or undefined. */
+	readonly gateProblem: (gate: Gate) => string | undefined;
+	/** The schedule an agent has now, if any. */
+	readonly scheduleOf: (agentId: string) => AgentSchedule | undefined;
 };
 
 /** An input the server refuses, with why: a 400. */
@@ -191,7 +232,6 @@ function avatarOf(value: unknown): string {
  */
 export function checkAgent(input: AgentInput, choices: AgentChoices, current?: AgentRecord): AgentFields {
 	if (input === null || typeof input !== "object") fail("expected an object");
-	if (input.schedule !== undefined && input.schedule !== null) fail("an agent's schedule can't be set yet");
 	if (input.briefFromMain !== undefined && typeof input.briefFromMain !== "boolean") fail("briefFromMain must be true or false");
 	// Asked once, as it is made; later, "Ask Main to refresh" (POST /agents/<id>/brief) asks again.
 	if (current !== undefined && input.briefFromMain === true) fail("briefFromMain is for a new agent: ask Main to refresh the brief instead");
@@ -317,6 +357,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		color = input.color as string;
 	}
 
+	const schedule = given("schedule") || given("gate") ? scheduleOf(input, choices, current === undefined ? undefined : choices.scheduleOf(current.id)) : undefined;
+
 	return {
 		name: name!,
 		avatar: given("avatar") ? avatarOf(input.avatar) : (current?.avatar ?? ""),
@@ -334,7 +376,52 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		runsPerDay,
 		status,
 		pausedReason,
+		...(schedule === undefined ? {} : { schedule }),
 	};
+}
+
+/** The field names a schedule's problem is told in, as the form sends them. */
+const SCHEDULE_NAMES = { every: "schedule.every (minutes)", daily: "schedule.daily", ungated: "a schedule without a gate" };
+
+/**
+ * The schedule and gate an input sets (§18.6), checked: the times as jobs check them (`scheduleProblem`: at least
+ * every 15 minutes with a gate, 60 without), the gate as a job's. `schedule: null` removes both; a gate alone changes
+ * the gate of the schedule it has, and `gate: null` removes it.
+ */
+function scheduleOf(input: AgentInput, choices: AgentChoices, before: AgentSchedule | undefined): AgentSchedule | null {
+	if (input.schedule === null) {
+		if (input.gate !== undefined && input.gate !== null) fail("a gate needs a schedule (when it runs)");
+		return null;
+	}
+	let schedule: Schedule;
+	if (input.schedule === undefined) schedule = before?.schedule ?? fail("a gate needs a schedule (when it runs)");
+	else {
+		const asked = input.schedule as { every?: unknown; daily?: unknown; days?: unknown };
+		if (typeof asked !== "object" || Array.isArray(input.schedule)) fail('schedule must be {every: minutes} or {daily: "HH:MM", days?}, or null');
+		if ((asked.every === undefined) === (asked.daily === undefined)) fail("schedule needs exactly one of every and daily");
+		if (asked.every !== undefined) {
+			if (typeof asked.every !== "number") fail("schedule.every must be a number of minutes");
+			schedule = { every: asked.every as number };
+		} else {
+			if (typeof asked.daily !== "string") fail('schedule.daily must be a 24-hour time like "09:00"');
+			if (asked.days !== undefined && (!Array.isArray(asked.days) || asked.days.some((day) => typeof day !== "number"))) fail("schedule.days must be a list of weekdays, 0 (Sunday) to 6");
+			schedule = { daily: asked.daily as string, ...(asked.days === undefined ? {} : { days: [...new Set(asked.days as number[])] }) };
+		}
+	}
+	let gate: Gate | undefined = before?.gate;
+	if (input.gate === null) gate = undefined;
+	else if (input.gate !== undefined) {
+		const asked = input.gate as { url?: unknown; github?: unknown };
+		if (typeof asked !== "object" || Array.isArray(input.gate) || (asked.url === undefined) === (asked.github === undefined)) fail("gate must be {url} or {github}, or null");
+		if (asked.url !== undefined && typeof asked.url !== "string") fail("gate.url must be text");
+		if (asked.github !== undefined && typeof asked.github !== "string") fail("gate.github must be text");
+		gate = asked.url !== undefined ? { url: (asked.url as string).trim() } : { github: (asked.github as string).trim() };
+		const problem = choices.gateProblem(gate)?.replace("watch_url", "gate.url").replace("watch_github", "gate.github");
+		if (problem !== undefined) fail(problem);
+	}
+	const problem = scheduleProblem(schedule, gate !== undefined, SCHEDULE_NAMES);
+	if (problem !== undefined) fail(problem);
+	return { schedule, ...(gate === undefined ? {} : { gate }) };
 }
 
 const TABLE = (name: string) => `

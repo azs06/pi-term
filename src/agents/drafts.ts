@@ -1,4 +1,4 @@
-import type { AgentInput, AgentRecord } from "./agents.ts";
+import type { AgentInput, AgentRecord, AgentSchedule } from "./agents.ts";
 
 /**
  * What Main proposes and only the user's card makes real (docs/threads.md §18.2, §18.9): a new agent (`propose_agent`)
@@ -55,18 +55,24 @@ export function decidedText(decided: Decided): string {
 /**
  * The fields of an edit Main may propose, and whether each change narrows the agent (applied at once) or widens it
  * (the user's card): fewer tools or connectors, a lower limit, waiting for the Mac rather than paying, and not sharing
- * USER.md narrow. A new model or purpose, more of anything, and a limit raised or removed widen (§18.15, 6).
+ * USER.md narrow, and so does removing its schedule (it then runs only when messaged). A new model or purpose, more of
+ * anything, a limit raised or removed, and a schedule or gate added or changed widen (§18.15, 6).
  */
-export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "shareUserMd"] as const;
+export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "shareUserMd", "schedule", "gate"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
 
 const subset = (a: readonly string[], b: readonly string[]) => a.every((each) => b.includes(each));
 /** A limit no higher than another: none (null) is the highest. */
 const lower = (to: number | null, from: number | null) => to === from || (to !== null && (from === null || to <= from));
 
-/** Whether setting `field` to `to` narrows the agent `from` (or leaves it as it is). */
-export function narrows(field: EditField, to: unknown, from: AgentRecord): boolean {
+/** Whether setting `field` to `to` narrows the agent `from`, whose schedule is `scheduled` (or leaves it as it is). */
+export function narrows(field: EditField, to: unknown, from: AgentRecord, scheduled?: AgentSchedule): boolean {
 	switch (field) {
+		case "schedule":
+			return to === null || JSON.stringify(to) === JSON.stringify(scheduled?.schedule);
+		case "gate":
+			// Without a gate it runs every time, which is more: only the gate it has (none included) narrows.
+			return to === null ? scheduled?.gate === undefined : JSON.stringify(to) === JSON.stringify(scheduled?.gate);
 		case "extensions":
 			return Array.isArray(to) && subset(to as string[], from.extensions);
 		case "connectors":

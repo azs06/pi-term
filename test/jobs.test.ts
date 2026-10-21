@@ -346,3 +346,283 @@ const CLOUD: RunnerHello = {
 	access: { folders: [{ path: "~/notes", access: "read-write" }] },
 	defaultCwd: "/Users/test/notes",
 };
+
+// Scheduled agents (docs/threads.md §18.6, PR 12): a job whose target is a dedicated agent. Its check goes into the
+// agent's own conversation as unattended work, on the agent's model, and its run's end is the agent's watcher's.
+describe("agents' scheduled checks", () => {
+	const scout = { name: "Scout", purpose: "Watch the status page", model: { provider: "faux", modelId: "tools" }, extensions: ["web"] };
+	const makeAgent = async (stub: DurableObjectStub, extra: Record<string, unknown> = {}) => {
+		const made = await call(stub, "/agents", { method: "POST", body: JSON.stringify({ ...scout, ...extra }) });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		return made.body as { id: string; conversationId: number; schedule: unknown; scheduleText: string };
+	};
+	const read = async (stub: DurableObjectStub, id: string) => (await call(stub, `/agents/${id}`)).body;
+	const patch = (stub: DurableObjectStub, id: string, body: unknown) => call(stub, `/agents/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+	/** Until the agent's last check is one that finished at or after `since`, with none in flight. */
+	const checked = (stub: DurableObjectStub, id: string, since: number) => until(() => read(stub, id), (a) => a.lastRun !== null && a.lastRun.at >= since && !a.checking);
+	const chat = async (stub: DurableObjectStub, conversationId: number) =>
+		inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+			const page = await conversation.entries({}, 200, undefined, BACKGROUND_CONTEXT);
+			return JSON.stringify(([...page.items] as any[]).sort((a, b) => a.id - b.id).map((entry) => ({ kind: entry.kind, model: entry.model, data: entry.data })));
+		});
+	const userText = (context: any) => {
+		const message = (context.messages as Message[]).findLast((m) => m.role === "user");
+		return typeof message?.content === "string" ? message.content : JSON.stringify(message?.content ?? "");
+	};
+	const ask = async (stub: DurableObjectStub, conversationId: number, text: string) => {
+		const asked = await call(stub, `/submit?conversation=${conversationId}`, { method: "POST", body: JSON.stringify({ text }) });
+		expect(asked.status).toBe(200);
+		return asked.body.submissionId as string;
+	};
+	/** Make the agent's job due now and look, as the alarm would. */
+	const dueNow = (stub: DurableObjectStub, agentId: string) =>
+		inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(agentId);
+			state.storage.kv.put(`job:${job.id}`, { ...job, nextAt: Date.now() - 1 });
+			await instance.jobs.fireDue();
+		});
+
+	it("runs in the agent's own chat without a reset, on its model, as its unattended work, and writes nothing into the main chat", async () => {
+		const stub = agent("agent-ticks-run");
+		const made = await makeAgent(stub);
+		expect(made).toMatchObject({ schedule: null, scheduleText: "When you message it" });
+		const cheapCalls = cheap.state.callCount;
+		let tick: any;
+		main.setResponses([
+			fauxAssistantMessage("Noted."),
+			(context) => {
+				tick = context;
+				return fauxAssistantMessage("Nothing new on the page.");
+			},
+		]);
+		await call(stub, `/wait?submission=${await ask(stub, made.conversationId, "Remember the word kiwi.")}`);
+		const since = Date.now();
+		const scheduled = await patch(stub, made.id, { schedule: { every: 60 } });
+		expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(200);
+		expect(scheduled.body).toMatchObject({ schedule: { every: 60 }, gate: null, scheduleText: "Every 1 h" });
+		const after = await checked(stub, made.id, since);
+		expect(after.lastRun).toMatchObject({ outcome: "answered" });
+		expect(after.nextAt).toBeGreaterThan(since + 59 * 60_000);
+		// The agent's model, not the jobs' small one (whose provider has no answers here), with the chat it had: no reset.
+		expect(cheap.state.callCount).toBe(cheapCalls);
+		expect(JSON.stringify(tick.messages)).toContain("Remember the word kiwi.");
+		expect(userText(tick)).toMatch(/^\[pi-term, not the user: scheduled check, /);
+		const transcript = await chat(stub, made.conversationId);
+		expect(transcript).toContain("Remember the word kiwi.");
+		expect(transcript).toContain("Nothing new on the page.");
+		// Counted as one of the agent's own runs (AgentCaps.deliver), and nothing of it in the main chat.
+		expect(after.today.runs).toBe(1);
+		expect(await reports(stub)).toEqual([]);
+		// Not a job of /jobs or the schedule tool's, and no job conversation: the agent's chat is never a job's.
+		expect((await call(stub, "/jobs")).body.jobs).toEqual([]);
+		const kept = await inside(stub, (instance, state) => ({
+			runs: Array.from(state.storage.kv.list({ prefix: "job-run:" })).length,
+			conversation: state.storage.kv.get(`job-conversation:${made.conversationId}`) ?? null,
+			job: instance.jobs.ofConversation(made.conversationId) ?? null,
+		}));
+		expect(kept).toEqual({ runs: 0, conversation: null, job: null });
+	});
+
+	it("waits behind the user's turn as a follow-up, and skips the next check while one is queued", async () => {
+		const stub = agent("agent-ticks-queued");
+		const made = await makeAgent(stub);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let entered!: () => void;
+		const inTurn = new Promise<void>((resolve) => (entered = resolve));
+		const seen: string[] = [];
+		main.setResponses([
+			async (context) => {
+				seen.push(userText(context));
+				entered();
+				await gate;
+				return fauxAssistantMessage("Here is your answer.");
+			},
+			(context) => {
+				seen.push(userText(context));
+				return fauxAssistantMessage("Checked: nothing new.");
+			},
+		]);
+		const turn = await ask(stub, made.conversationId, "Look into this for me.");
+		await inTurn;
+		const since = Date.now();
+		expect((await patch(stub, made.id, { schedule: { every: 60 } })).status).toBe(200);
+		// Looked at now, as the alarm would (which may wait behind the turn under load).
+		await dueNow(stub, made.id);
+		await until(() => read(stub, made.id), (a) => a.checking === true);
+		// Due again while the first is still queued: skipped, not delivered twice.
+		await dueNow(stub, made.id);
+		expect(await inside(stub, (instance) => instance.jobs.ofAgent(made.id).runs)).toBe(1);
+		release();
+		expect((await call(stub, `/wait?submission=${turn}`)).body.status).toBe("done");
+		expect((await checked(stub, made.id, since)).lastRun).toMatchObject({ outcome: "answered" });
+		// The user's turn ran without the check steering into it; the check came after, in its own run.
+		expect(seen).toHaveLength(2);
+		expect(seen[0]).toBe("Look into this for me.");
+		expect(seen[1]).toMatch(/^\[pi-term, not the user: scheduled check/);
+	});
+
+	it("finishes a check whose run ended unseen, and one that never started, from the records at startup", async () => {
+		const stub = agent("agent-ticks-restart");
+		main.setResponses([fauxAssistantMessage("Checked.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		expect(made).toMatchObject({ schedule: { every: 60 }, scheduleText: "Every 1 h" });
+		await checked(stub, made.id, since);
+		const outcome = await inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(made.id);
+			const run = { jobId: job.id, agentId: made.id, conversationId: made.conversationId, input: "x", startedAt: Date.now(), usageAtStart: 0 };
+			// The run that answered tick 1 ended while nobody watched: its submission is done.
+			state.storage.kv.put(`job-run:${job.id}`, { ...run, requestId: `tick:${job.id}:1` });
+			state.storage.kv.put(`job:${job.id}`, { ...job, last: undefined });
+			await instance.jobs.reattach();
+			const answered = { run: state.storage.kv.get(`job-run:${job.id}`) ?? null, last: instance.jobs.get(job.id).last };
+			// One never submitted, held or admitted (a crash before its deliver): it never ran, so it is skipped.
+			state.storage.kv.put(`job-run:${job.id}`, { ...run, requestId: `tick:${job.id}:9` });
+			await instance.jobs.reattach();
+			return { answered, never: { run: state.storage.kv.get(`job-run:${job.id}`) ?? null, last: instance.jobs.get(job.id).last, failures: instance.jobs.get(job.id).failures } };
+		});
+		expect(outcome.answered).toMatchObject({ run: null, last: { outcome: "answered" } });
+		expect(outcome.never).toMatchObject({ run: null, last: { outcome: "skipped" }, failures: 0 });
+	});
+
+	it("skips its checks while paused, and starts again from the next slot on resume, with none made up", async () => {
+		const stub = agent("agent-ticks-pause");
+		main.setResponses([fauxAssistantMessage("Checked.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		await checked(stub, made.id, since);
+		expect((await patch(stub, made.id, { paused: true })).status).toBe(200);
+		await dueNow(stub, made.id);
+		const paused = await read(stub, made.id);
+		expect(paused.lastRun).toMatchObject({ outcome: "skipped", text: "Scout is paused" });
+		expect(paused.today.runs).toBe(1);
+		// Nothing written into its chat for a check skipped by its pause.
+		expect(await chat(stub, made.conversationId)).not.toContain("pt.agent-notice");
+		const resumedAt = Date.now();
+		const resumed = (await patch(stub, made.id, { paused: false })).body;
+		expect(resumed.nextAt).toBeGreaterThanOrEqual(resumedAt + 60 * 60_000);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect((await read(stub, made.id)).today.runs).toBe(1);
+		// Main's resume starts it from the next slot too.
+		await inside(stub, (instance) => instance.pauseByMain(instance.agents.live(made.id), true));
+		await dueNow(stub, made.id);
+		const at = Date.now();
+		await inside(stub, async (instance) => {
+			instance.pauseByMain(instance.agents.live(made.id), false);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		expect((await read(stub, made.id)).nextAt).toBeGreaterThanOrEqual(at + 60 * 60_000);
+	});
+
+	it("records a check its limits refuse as skipped, not a failure", async () => {
+		const stub = agent("agent-ticks-limit");
+		main.setResponses([fauxAssistantMessage("Checked.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 }, runsPerDay: 1 });
+		await checked(stub, made.id, since);
+		await dueNow(stub, made.id);
+		const after = await until(() => read(stub, made.id), (a) => a.lastRun?.outcome === "skipped");
+		expect(after.lastRun.text).toContain("paused or over its limit");
+		expect(await inside(stub, (instance) => instance.jobs.ofAgent(made.id).failures)).toBe(0);
+		// The agent's own line says why (AgentCaps), and it is paused for the day.
+		expect(await chat(stub, made.conversationId)).toContain("reached its 1 runs for today, so a scheduled check came in without starting a run");
+		expect(after).toMatchObject({ status: "paused", pausedReason: "cap" });
+	});
+
+	it("runs only when its gate saw a change", async () => {
+		const stub = agent("agent-ticks-gate");
+		const asked: string[] = [];
+		main.setResponses(Array.from({ length: 4 }, () => (context: any) => {
+			asked.push(userText(context));
+			return fauxAssistantMessage("Seen.");
+		}));
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 15 }, gate: { url: "https://status.example.com" } });
+		expect(made.scheduleText).toBe("Every 15 min, when https://status.example.com changes");
+		await checked(stub, made.id, since);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toContain("first check of https://status.example.com");
+		expect(asked[0]).toContain("All green");
+		// Unchanged: no run.
+		await dueNow(stub, made.id);
+		expect(asked).toHaveLength(1);
+		page = "<html><body><p>Partial outage</p></body></html>";
+		const changed = Date.now();
+		await dueNow(stub, made.id);
+		await checked(stub, made.id, changed);
+		expect(asked).toHaveLength(2);
+		expect(asked[1]).toContain("changed since the last check");
+		expect(asked[1]).toContain("Partial outage");
+	});
+
+	it("agent_report pushes the check's answer under the agent's name and tells Main; a check without it isn't pushed", async () => {
+		const stub = agent("agent-ticks-report");
+		const pushed: { title: string; body: string }[] = [];
+		await inside(stub, (instance) => {
+			instance.push.notify = async (message: { title: string; body: string }) => void pushed.push(message);
+		});
+		// By what each request answers: the agent's and Main's runs go on at once.
+		let ticks = 0;
+		main.setResponses(
+			Array.from({ length: 6 }, () => (context: any) => {
+				if ((context.messages as Message[]).at(-1)?.role === "toolResult") return fauxAssistantMessage("Outage on the status page.");
+				if (userText(context).startsWith("[Message from agent")) return fauxAssistantMessage("Thanks, noted.");
+				if (ticks++ === 0) return fauxAssistantMessage([fauxToolCall("agent_report", { push: true, tellMain: "The status page shows an outage." })], { stopReason: "toolUse" });
+				return fauxAssistantMessage("Nothing new.");
+			}),
+		);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		await checked(stub, made.id, since);
+		// Its own push (Main's answer to its message is pushed as Main's, apart).
+		const scouts = () => pushed.filter((message) => message.title === "Scout");
+		await until(
+			async () => scouts().length,
+			(n) => n >= 1,
+		);
+		expect(scouts()).toEqual([expect.objectContaining({ title: "Scout", body: "Outage on the status page." })]);
+		const root = await inside(stub, async (instance) => JSON.stringify((await instance.root.entries({}, 200, undefined, BACKGROUND_CONTEXT)).items));
+		expect(root).toContain(`[Message from agent Scout (${made.id}), not from the user`);
+		expect(root).toContain("The status page shows an outage.");
+		expect(root).not.toContain("pt.job-report");
+		// A check without agent_report is in the chat, unpushed.
+		const quiet = Date.now();
+		await dueNow(stub, made.id);
+		await checked(stub, made.id, quiet);
+		await inside(stub, (instance) => instance.threads.settled());
+		expect(await chat(stub, made.conversationId)).toContain("Nothing new.");
+		expect(scouts()).toHaveLength(1);
+		// agent_report is an agent's: a job's run has job_report, and the main chat has neither.
+		const tools = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(made.conversationId, BACKGROUND_CONTEXT);
+			return ((await conversation.agent(BACKGROUND_CONTEXT)).extensions as { tools?: { name: string }[] }[]).flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
+		});
+		expect(tools).toContain("agent_report");
+		expect(tools).not.toContain("job_report");
+	});
+
+	it("is removed with its schedule and with its agent; a check in flight finishes with no job left", async () => {
+		const stub = agent("agent-ticks-remove");
+		main.setResponses([fauxAssistantMessage("Checked."), fauxAssistantMessage("Checked again.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { daily: "09:00", days: [1, 2] } });
+		expect(made.scheduleText).toBe("Daily at 09:00 (Mon, Tue)");
+		const removed = (await patch(stub, made.id, { schedule: null })).body;
+		expect(removed).toMatchObject({ schedule: null, gate: null, nextAt: null, scheduleText: "When you message it" });
+		const other = await makeAgent(stub, { name: "Other", schedule: { every: 60 } });
+		await checked(stub, other.id, since);
+		expect((await call(stub, `/agents/${other.id}`, { method: "DELETE" })).status).toBe(200);
+		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
+		// A delete's purge takes a check's records with the chat.
+		const purge = await inside(stub, async (instance, state) => {
+			state.storage.kv.put("job-run:gone", { jobId: "gone", agentId: other.id, conversationId: other.conversationId, requestId: "tick:gone:1", input: "x", startedAt: 0, usageAtStart: 0 });
+			state.storage.kv.put(`job-conversation:${other.conversationId}`, "gone");
+			await instance.threads.settled();
+			instance.applyPendingPurges();
+			return { run: state.storage.kv.get("job-run:gone") ?? null, conversation: state.storage.kv.get(`job-conversation:${other.conversationId}`) ?? null };
+		});
+		expect(purge).toEqual({ run: null, conversation: null });
+	});
+});
