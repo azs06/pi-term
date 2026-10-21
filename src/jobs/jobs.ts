@@ -342,6 +342,8 @@ export class Jobs {
 	 */
 	scheduleAgent(agentId: string, name: string, schedule: Schedule, gate: Gate | undefined): Job {
 		const existing = this.ofAgent(agentId);
+		// The one it has, sent again (a form that sends what it shows): left as it is, so it isn't due at once.
+		if (existing !== undefined && JSON.stringify(existing.schedule) === JSON.stringify(schedule) && JSON.stringify(existing.gate) === JSON.stringify(gate)) return existing;
 		return this.store({ id: existing?.id, title: name, prompt: "", schedule, gate, agentId }, "user");
 	}
 
@@ -714,11 +716,13 @@ export class Jobs {
 	 * An agent's tick ended (the run that answered it, or it never ran): its outcome recorded, failures counted, and
 	 * what the gate saw kept as the baseline once it was answered. Skipped ticks (refused by the agent's pause or
 	 * limits, stopped, the Mac asleep) aren't failures. Nothing goes into the main chat: the answer is in the agent's.
-	 * Once per tick: its record goes last, and a second call finds none.
+	 * Once per tick: its record goes first, before anything is awaited, so a second look at once (the watcher's run end
+	 * and the alarm's sweep) finds none and counts nothing. A crash before its outcome is stored loses only `last`.
 	 */
 	async finished(jobId: string, outcome: Outcome, cost: number, why?: string): Promise<void> {
 		const run = this.deps.kv.get<ActiveRun>(runKey(jobId));
 		if (run?.agentId === undefined) return;
+		this.deps.kv.delete(runKey(jobId));
 		const job = this.get(jobId);
 		const at = this.now();
 		const spent = Math.max(0, cost);
@@ -732,7 +736,6 @@ export class Jobs {
 		} else {
 			this.put({ ...job, last: { at, outcome, cost: spent, ...(why === undefined ? {} : { text: why }) } });
 		}
-		if (this.deps.kv.get<ActiveRun>(runKey(jobId))?.requestId === run.requestId) this.deps.kv.delete(runKey(jobId));
 	}
 
 	/** A conversation's spend so far, in dollars. */

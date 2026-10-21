@@ -404,6 +404,16 @@ describe("agents' scheduled checks", () => {
 		const after = await checked(stub, made.id, since);
 		expect(after.lastRun).toMatchObject({ outcome: "answered" });
 		expect(after.nextAt).toBeGreaterThan(since + 59 * 60_000);
+		// The same schedule sent again changes nothing: it isn't due at once.
+		expect((await patch(stub, made.id, { schedule: { every: 60 } })).body.nextAt).toBe(after.nextAt);
+		// A second look at a finished tick (the watcher's end and the alarm's sweep at once) counts nothing more.
+		const twice = await inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(made.id);
+			state.storage.kv.put(`job-run:${job.id}`, { jobId: job.id, agentId: made.id, conversationId: made.conversationId, requestId: `tick:${job.id}:7`, input: "x", startedAt: Date.now(), usageAtStart: 0 });
+			await Promise.all([instance.jobs.finished(job.id, "failed", 0, "x"), instance.jobs.finished(job.id, "failed", 0, "x")]);
+			return instance.jobs.ofAgent(made.id).failures;
+		});
+		expect(twice).toBe(1);
 		// The agent's model, not the jobs' small one (whose provider has no answers here), with the chat it had: no reset.
 		expect(cheap.state.callCount).toBe(cheapCalls);
 		expect(JSON.stringify(tick.messages)).toContain("Remember the word kiwi.");
