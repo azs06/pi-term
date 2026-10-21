@@ -2,6 +2,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
 import { HELPER_CAP_USD } from "./extension.ts";
 
+/** How a helper's report starts, in the chat it comes into as a message: framed as not the user's (src/agents/extension.ts `readChat`). */
+export const BACKGROUND_REPORT_PREFIX = "[Background helper ";
+
 /**
  * Background helpers: a helper the agent doesn't wait for. It works in an ownerless side conversation (like a
  * scheduled job's), so the chat goes on; when it finishes, its answer comes into the chat that started it (the main
@@ -164,7 +167,7 @@ export class BackgroundHelpers {
 			const answer = await lastAnswer(conversation).catch(() => "");
 			const spent = await spentBy(harness, run.conversationId).catch(() => 0);
 			const outcome = stopped ? `was stopped: ${stopped}` : failure ? `failed: ${failure}` : answer ? "finished" : "finished without an answer";
-			const report = [`[Background helper "${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
+			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// A follow-up, so it waits for any run in progress rather than steering it.
 			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
 			let started = false;

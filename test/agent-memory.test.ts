@@ -395,7 +395,7 @@ describe("the brief from Main", () => {
 		expect((await record(stub, made.id)).brief).toBe("");
 		// Called for any conversation but the main chat, it refuses.
 		const set: string[] = [];
-		const tools = agentsExtension({ isRoot: (id) => (id as unknown as number) === 1, live: () => ({ id: made.id, name: "Reddit scout" }) as any, setBrief: (id) => void set.push(id) }).tools!;
+		const tools = agentsExtension({ isRoot: (id: unknown) => id === 1, live: () => ({ id: made.id, name: "Reddit scout" }) as any, setBrief: (id: string) => void set.push(id) } as any).tools!;
 		expect(await tools[0].execute({ action: "set_brief", agentId: made.id, brief: "Hi." } as never, { conversationId: made.conversationId } as any, BACKGROUND_CONTEXT)).toMatchObject({ isError: true });
 		expect(await tools[0].execute({ action: "set_brief", agentId: made.id, brief: "Hi." } as never, { conversationId: 1 } as any, BACKGROUND_CONTEXT)).not.toMatchObject({ isError: true });
 		expect(set).toEqual([made.id]);

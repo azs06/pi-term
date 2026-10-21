@@ -350,6 +350,8 @@ export function transcript(state) {
 		else if (entry.kind === "pt.reminder") items.push({ kind: "job", id: entry.id, title: "Reminder", text: entry.data?.text ?? "", at: entry.data?.at });
 		// A line pi-term wrote into an agent's chat (a stop, a skip, a pause: src/agents/caps.ts), shown as a quiet line.
 		else if (entry.kind === "pt.agent-notice") items.push({ kind: "notice", id: entry.id, text: entry.data?.text ?? "" });
+		// How the user answered Main's proposal for an agent (src/agent-do.ts tellMain): pi-term's line, as a notice.
+		else if (entry.kind === "pt.agent-answer") items.push({ kind: "notice", id: entry.id, text: entry.data?.text ?? "" });
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
@@ -1378,12 +1380,12 @@ export function agentsFlag(storage) {
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
- * @param {{ conversationId?: string, decision?: string, agent?: { id: string } }[]} approvals the `approvals` frame's cards
+ * @param {{ conversationId?: string, decision?: string, agent?: { id: string }, edit?: { agentId?: string } }[]} approvals the `approvals` frame's cards
  * @returns {"approval" | "paused" | "over" | undefined}
  */
 export function agentState(row, approvals = []) {
-	// Its chat's, or a helper's working for it (the card names the agent).
-	const its = (a) => a.conversationId === String(row.id) || (row.agent?.id !== undefined && a.agent?.id === row.agent.id);
+	// Its chat's, or a helper's working for it (the card names the agent), or Main's proposed edit of it (docs/threads.md §18.9).
+	const its = (a) => a.conversationId === String(row.id) || (row.agent?.id !== undefined && (a.agent?.id === row.agent.id || a.edit?.agentId === row.agent.id));
 	if (approvals.some((a) => its(a) && a.decision === undefined)) return "approval";
 	if (row.agent?.paused) return "paused";
 	if (row.agent?.today?.overLimit) return "over";
@@ -1417,7 +1419,7 @@ export function dollars(usd) {
  */
 export function agentStatusLine(agent) {
 	if (!agent) return "";
-	if (agent.paused) return "Paused";
+	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
 	return agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
 }
@@ -1473,6 +1475,86 @@ export const EXTENSION_LABELS = {
 
 export function extensionLabel(name) {
 	return EXTENSION_LABELS[name] ?? name;
+}
+
+/** A `{provider, modelId}` as the picker names it ("Claude Sonnet 5.5"), else its id (modelLabel). */
+function modelRefLabel(model, choices) {
+	return model ? modelLabel({ choices }, `${model.provider}/${model.modelId}`) : "";
+}
+
+/** A limit in words: "$0.50 a day", "24 runs a day", or that there is none. */
+function limitText(field, value) {
+	if (field === "dailyUsd") return value === null ? "No spend limit" : `${dollars(value)} a day`;
+	return value === null ? "No run limit" : `${value} run${value === 1 ? "" : "s"} a day`;
+}
+
+/** One setting of an agent in the words its card uses (Proposal.dc.html). */
+function settingText(field, value, choices) {
+	switch (field) {
+		case "model":
+			return modelRefLabel(value, choices);
+		case "extensions":
+			return value.length === 0 ? "None" : value.map(extensionLabel).join(", ");
+		case "connectors":
+			return value.length === 0 ? "None" : value.join(", ");
+		case "dailyUsd":
+		case "runsPerDay":
+			return limitText(field, value);
+		case "whenMacSleeps":
+			return value === "wait" ? "Waits for the Mac" : "Uses the paid model";
+		case "shareUserMd":
+			return value === false ? "Doesn't share your USER.md" : "Shares your USER.md";
+		default:
+			return String(value ?? "");
+	}
+}
+
+const SETTING_LABELS = { purpose: "What it's for", model: "Model", extensions: "Tools", connectors: "Connectors", dailyUsd: "A day, at most", runsPerDay: "Runs a day", whenMacSleeps: "When the Mac sleeps", shareUserMd: "Preferences" };
+
+/**
+ * The rows of Main's proposal of a new agent (an `approvals` card of kind "agent" with `agent`, docs/threads.md §18.2),
+ * as the mockup has them (Proposal.dc.html): Model, Runs, Tools (chips: the extensions, then connectors), Limits and
+ * Preferences. Runs is always "When you message it" until schedules come to agents (PR 12).
+ * @param {any} agent the card's `agent`
+ * @param {{ value: string, label: string }[]} [choices] the model picker's
+ * @returns {{ label: string, text?: string, chips?: string[] }[]}
+ */
+export function agentProposalRows(agent, choices = []) {
+	const limits = `${limitText("dailyUsd", agent.dailyUsd ?? null)} · ${limitText("runsPerDay", agent.runsPerDay ?? null)}`;
+	const chips = [...(agent.extensions ?? []).map(extensionLabel), ...(agent.connectors ?? [])];
+	return [
+		{ label: "Model", text: modelRefLabel(agent.model, choices) },
+		{ label: "Runs", text: "When you message it" },
+		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
+		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
+		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
+	];
+}
+
+/**
+ * The rows of Main's proposed edit of an agent (a card of kind "agent" with `edit`, §18.9): each setting it changes,
+ * before and after, in the card's words. Only widening edits get a card; narrowing ones were applied already.
+ * @param {{ before: Record<string, unknown>, after: Record<string, unknown> }} edit
+ * @param {{ value: string, label: string }[]} [choices]
+ * @returns {{ label: string, before: string, after: string }[]}
+ */
+export function agentEditRows(edit, choices = []) {
+	return Object.keys(edit.after ?? {}).map((field) => ({
+		label: SETTING_LABELS[field] ?? field,
+		before: settingText(field, edit.before?.[field] ?? (field === "connectors" ? [] : null), choices),
+		after: settingText(field, edit.after[field], choices),
+	}));
+}
+
+/**
+ * How long until a proposal card's day is up (`expiresAt`), from now: a card drawn late in its day (the app opened
+ * hours after Main proposed it) greys out when the server stops taking its answer, not a whole day later. A clock that
+ * disagrees with the server's only moves that by its difference: early or late, the server's 404 settles it.
+ * @param {{ expiresAt?: number }} approval
+ * @param {number} now
+ */
+export function cardWait(approval, now) {
+	return Math.max(0, (approval.expiresAt ?? now) - now);
 }
 
 /** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
@@ -1672,7 +1754,7 @@ export function agentErrorText(message) {
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
-	if (!asked?.id || approval.kind === "schedule") return undefined;
+	if (!asked?.id || approval.kind === "schedule" || approval.kind === "agent") return undefined;
 	const live = summaries.find((row) => row.agent?.id === asked.id)?.agent;
 	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color } : {}) };
 	const what = String(approval.what ?? "");

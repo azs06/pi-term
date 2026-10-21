@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1591,11 +1591,12 @@ const dismissedApprovals = new Set();
 
 function renderApprovals() {
 	const pending = (state.approvals ?? []).filter((a) => !dismissedApprovals.has(a.id));
-	// A card that parks (the agent stopped waiting) is drawn again, with its note.
-	const signature = pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join();
+	// A card that parks (the agent stopped waiting) is drawn again, with its note; an agent proposal's, when the agents
+	// flag (which shows its Edit) changes.
+	const signature = `${agentsOn}|${pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join()}`;
 	if (signature === approvalsSignature) return;
 	approvalsSignature = signature;
-	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked)) approvalCards.delete(id);
+	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked) || (card.agentsOn !== undefined && card.agentsOn !== agentsOn)) approvalCards.delete(id);
 	els.approvals.hidden = pending.length === 0;
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
@@ -1606,6 +1607,7 @@ function renderApprovals() {
 }
 
 function approvalCard(approval) {
+	if (approval.kind === "agent") return agentProposalCard(approval);
 	const ci = approval.ci;
 	const card = document.createElement("article");
 	card.className = ci ? "approval approval-ci" : "approval";
@@ -1725,6 +1727,99 @@ function approvalCard(approval) {
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
 	// server refuses a late answer and the card turns into this notice then).
 	if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - approval.at));
+	return card;
+}
+
+/**
+ * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
+ * and Main's brief, or an edit of one as a diff. Approve and Reject answer it (`POST /agents/drafts/<code>`); Edit opens
+ * the New agent form prefilled, whose Create is the approval (with the agents flag on: the form is that flag's).
+ */
+function agentProposalCard(approval) {
+	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, ...(textContent === undefined ? {} : { textContent }) });
+	const edit = approval.edit;
+	const shown = edit ?? approval.agent ?? {};
+	const card = el("article", "approval agent-proposal");
+	card.setAttribute("aria-label", edit ? `New settings for ${shown.name}` : "Proposed agent");
+	const tile = el("span", "agent-avatar agent-proposal-tile");
+	paintAvatar(tile, shown);
+	const words = el("span", "agent-proposal-words");
+	words.append(el("span", "agent-proposal-kicker", edit ? "New settings · needs your approval" : "New agent · needs your approval"), el("span", "agent-proposal-name", shown.name ?? ""));
+	const head = el("div", "agent-proposal-head");
+	head.append(tile, words);
+	const parts = [head];
+	const grid = el("div", "agent-proposal-grid");
+	if (edit) {
+		for (const row of agentEditRows(edit, state.choices)) {
+			const change = el("span", "agent-proposal-change");
+			change.append(el("s", "agent-proposal-before", row.before), el("span", "agent-proposal-arrow", " → "), el("span", "", row.after));
+			grid.append(el("span", "agent-proposal-label", row.label), change);
+		}
+		parts.push(grid);
+	} else {
+		parts.push(el("p", "agent-proposal-purpose", shown.purpose ?? ""));
+		for (const row of agentProposalRows(shown, state.choices)) {
+			grid.append(el("span", "agent-proposal-label", row.label));
+			if (!row.chips) grid.append(el("span", "", row.text));
+			else {
+				const chips = el("span", "agent-proposal-chips");
+				chips.append(...row.chips.map((chip) => el("span", "agent-proposal-chip", chip)));
+				grid.append(chips);
+			}
+		}
+		const brief = el("details", "agent-proposal-brief");
+		brief.append(el("summary", "", "Brief from Main (what it will know)"), el("p", "", shown.brief ?? ""));
+		parts.push(grid, brief);
+		// Approve still makes it; only the sidebar that shows agents is behind the flag.
+		if (!agentsOn) parts.push(el("p", "approval-muted agent-proposal-note", "Agents show in the sidebar with Settings → Experimental → Dedicated agents on."));
+	}
+	const approve = el("button", "primary", "Approve");
+	const change = !edit && agentsOn ? el("button", "ghost", "Edit") : undefined;
+	const reject = el("button", "ghost agent-proposal-reject", "Reject");
+	const buttons = [approve, ...(change ? [change] : []), reject];
+	for (const button of buttons) button.type = "button";
+	const actions = el("div", "agent-proposal-actions");
+	actions.append(...buttons);
+	parts.push(actions);
+	const gone = (text = "No longer waiting for an answer.") => {
+		if (card.classList.contains("approval-gone")) return;
+		card.classList.add("approval-gone");
+		const dismiss = el("button", "ghost", "Dismiss");
+		dismiss.type = "button";
+		dismiss.addEventListener("click", () => {
+			dismissedApprovals.add(approval.id);
+			renderApprovals();
+		});
+		const line = el("p", "approval-what", text);
+		const row = el("div", "approval-row");
+		row.append(line, el("div", "approval-actions"));
+		row.lastChild.append(dismiss);
+		card.replaceChildren(row);
+	};
+	const decide = (decision) => async () => {
+		for (const button of buttons) button.disabled = true;
+		try {
+			const answer = await api(`/agents/drafts/${encodeURIComponent(approval.code)}`, { method: "POST", body: JSON.stringify({ decision }) });
+			if (answer.agent) {
+				agentRecords.set(answer.agent.id, answer.agent);
+				toast("info", edit ? `Changed ${answer.agent.name}.` : `Made ${answer.agent.name}.`);
+			}
+		} catch (error) {
+			// Only a 404 means it is gone; on any other failure it still waits, so the buttons come back.
+			if (error.status === 404) gone();
+			else {
+				for (const button of buttons) button.disabled = false;
+				toast("error", `Couldn't answer Main's proposal: ${error.message ?? error}`);
+			}
+		}
+	};
+	approve.addEventListener("click", decide("approve"));
+	reject.addEventListener("click", decide("reject"));
+	change?.addEventListener("click", () => openAgentSheet("proposal", undefined, approval));
+	card.append(...parts);
+	card.parked = false;
+	card.agentsOn = agentsOn;
+	if (approval.expiresAt) setTimeout(gone, cardWait(approval, Date.now()));
 	return card;
 }
 
@@ -5127,12 +5222,18 @@ function confirmAgentDelete(id, name) {
  * `notesEditing`: the summary's notes, as typed in place (their own Save), with the notes the edit started from
  * (`before`) and, once a save found the agent had written new ones, those (`theirs`). `reloading`: the record is read
  * again for a new brief.
- * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean, grants?: { kind: string, label?: string, at?: number }[], grantsFailed?: boolean } | undefined}
+ * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
+ * @type {{ mode: "new" | "settings", id?: string, record?: any, proposal?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean, grants?: { kind: string, label?: string, at?: number }[], grantsFailed?: boolean } | undefined}
  */
 let agentSheet;
 
-async function openAgentSheet(mode, id) {
-	if (mode === "settings") {
+async function openAgentSheet(mode, id, proposal) {
+	if (mode === "proposal") {
+		// Main's proposal, prefilled (agentFormFields reads it as a record); Create agent answers its card.
+		const fields = agentFormFields(proposal.agent);
+		agentSheet = { mode: "new", proposal, fields, errors: {}, busy: agentOffered === undefined, picking: false, limits: true };
+		mode = "new";
+	} else if (mode === "settings") {
 		agentSheet = { mode, id, record: agentRecords.get(id), fields: agentFormFields(agentRecords.get(id)), errors: {}, busy: true, picking: false, limits: true, editing: false };
 	} else {
 		const fields = agentFormFields(undefined);
@@ -5255,7 +5356,7 @@ function drawAgentForm() {
 	const settings = sheet.mode === "settings";
 	const fields = sheet.fields;
 	agentUi.sheet.dataset.mode = sheet.mode;
-	agentUi.sheetTitle.textContent = settings ? (sheet.record?.name ?? "Agent") : "New agent";
+	agentUi.sheetTitle.textContent = settings ? (sheet.record?.name ?? "Agent") : sheet.proposal ? "New agent from Main" : "New agent";
 	// The summary's tile is in the head; the fields have their own (the colour and letter picker), so only one shows.
 	agentUi.sheetAvatar.hidden = !settings || sheet.editing;
 	if (settings) paintAvatar(agentUi.sheetAvatar, sheet.record ?? fields);
@@ -5372,8 +5473,14 @@ function drawAgentForm() {
 	}
 	parts.push(tools);
 
+	// Main's proposal comes with its brief, which the agent gets as it is made.
+	if (sheet.proposal) {
+		const brief = el("details", "agent-proposal-brief");
+		brief.append(el("summary", "", "Brief from Main (what it will know)"), el("p", "", sheet.proposal.agent?.brief ?? ""));
+		parts.push(brief);
+	}
 	// The New agent form only: Main is asked for a brief once the agent is made (docs/threads.md §18.4).
-	if (!settings) {
+	else if (!settings) {
 		const brief = Object.assign(document.createElement("input"), { type: "checkbox", checked: fields.briefFromMain !== false });
 		brief.addEventListener("change", () => (fields.briefFromMain = brief.checked));
 		const briefRow = el("label", "agent-check");
@@ -5722,9 +5829,12 @@ agentUi.form.addEventListener("submit", async (event) => {
 			sheet.busy = false;
 			return showAgentSummary(sheet);
 		}
+		// Main's proposal is answered by its card's route, which makes the agent with Main's brief (docs/threads.md §18.2).
 		const record = settings
 			? await api(`/agents/${encodeURIComponent(sheet.id)}`, { method: "PATCH", body: JSON.stringify(changes) })
-			: await api("/agents", { method: "POST", body: JSON.stringify({ ...body, requestId: sheet.requestId }) });
+			: sheet.proposal
+				? (await api(`/agents/drafts/${encodeURIComponent(sheet.proposal.code)}`, { method: "POST", body: JSON.stringify({ decision: "approve", agent: { ...body, connectors: sheet.proposal.agent?.connectors ?? [] } }) })).agent
+				: await api("/agents", { method: "POST", body: JSON.stringify({ ...body, requestId: sheet.requestId }) });
 		agentRecords.set(record.id, record);
 		if (agentSheet !== sheet) return;
 		if (settings) {
@@ -5739,6 +5849,13 @@ agentUi.form.addEventListener("submit", async (event) => {
 	} catch (error) {
 		if (agentSheet !== sheet) return toast("error", `Couldn't save the agent: ${error.message ?? error}`);
 		sheet.busy = false;
+		// Main's proposal expired or was answered elsewhere: the form stays, and Create makes it as the user's own.
+		if (sheet.proposal && error.status === 404) {
+			sheet.proposal = undefined;
+			sheet.requestId = crypto.randomUUID();
+			sheet.errors = { form: "Main's proposal expired or was answered elsewhere. Create agent makes this one as yours, without Main's brief." };
+			return drawAgentForm();
+		}
 		const field = agentErrorField(error.message);
 		sheet.errors = { [field]: agentErrorText(error.message ?? String(error)) };
 		if (field === "dailyUsd" || field === "runsPerDay" || field === "whenMacSleeps") sheet.limits = true;
