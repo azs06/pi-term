@@ -90,7 +90,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem } from "./jobs/gate.ts";
-import { type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
+import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
 import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
@@ -3657,7 +3657,10 @@ export class AgentDO extends DurableObject<Env> {
 				const plan = planForget(this.ctx.storage, store, request.from, request.n);
 				const rows = applyForget(this.ctx.storage, store, plan);
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
-				forgetInWork(kv, (text) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text));
+				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
+				forgetInWork(kv, erase);
+				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
+				forgetInJobs(kv, erase);
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,

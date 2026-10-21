@@ -6,6 +6,7 @@ import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { forgetInJobs } from "../src/jobs/jobs.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
@@ -904,4 +905,22 @@ describe("agents' scheduled checks", () => {
 		expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(200);
 		expect(scheduled.body.schedule).toEqual({ daily: "09:00" });
 	});
+});
+
+it("forget reaches what jobs keep for a later input: excerpts, runs' inputs and readings, reports, and last reports", async () => {
+	const changed = await inside(agent("jobs-forget-copies"), (_instance, state) => {
+		const kv = state.storage.kv;
+		const secret = "the secret plan for the launch";
+		kv.put("job-excerpt:j1", `Status: ${secret}`);
+		kv.put("job-excerpt:j2", "All green");
+		kv.put("job-run:j1", { jobId: "j1", agentId: "a1", conversationId: 7, requestId: "tick:j1:2", input: `Before: ${secret}`, startedAt: 1, usageAtStart: 0, reading: { hash: "h", excerpt: `Now: ${secret}` } });
+		kv.put("job-report:j3", { run: "job:j3:1", notify: true, message: `Found ${secret}` });
+		kv.put("job:j3", { id: "j3", title: "Watch", last: { at: 1, outcome: "reported", cost: 0, text: `Found ${secret}` } });
+		const count = forgetInJobs(kv, (text) => text.split(secret).join("(forgotten)"));
+		return { count, kept: JSON.stringify(Array.from(kv.list({ prefix: "job" }))), run: kv.get("job-run:j1") };
+	});
+	expect(changed.count).toBe(4);
+	expect(changed.kept).not.toContain("secret plan");
+	expect(changed.kept).toContain("All green");
+	expect(changed.run).toMatchObject({ input: "Before: (forgotten)", reading: { hash: "h", excerpt: "Now: (forgotten)" }, requestId: "tick:j1:2" });
 });

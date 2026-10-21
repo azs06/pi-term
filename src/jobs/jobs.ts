@@ -152,6 +152,30 @@ const excerptKey = (id: string) => `job-excerpt:${id}`;
 const conversationKey = (id: ConversationId) => `job-conversation:${id}`;
 const spendKey = (day: string) => `jobs-spend:${day}`;
 
+/**
+ * Forget (src/memory/erase.ts) reaching the copies jobs keep to put in a later run's input, plain jobs' and agents'
+ * alike: the gate's last excerpt (the next change's "Before"), a run's input and reading while it waits or runs, the
+ * report a run filed, and the last report a job's next input repeats. Each has `erase` applied to its text, as the
+ * forgotten strings are erased elsewhere; the copy in a job's or agent's conversation goes with its entries. How many
+ * changed. A gate's hash stays: the next look compares the page as before, only the text shown from it is gone.
+ */
+export function forgetInJobs(kv: SyncKvStorage, erase: (text: string) => string): number {
+	let changed = 0;
+	const put = (key: string, before: unknown, after: unknown) => {
+		if (JSON.stringify(after) === JSON.stringify(before)) return;
+		kv.put(key, after);
+		changed++;
+	};
+	for (const [key, excerpt] of kv.list<string>({ prefix: "job-excerpt:" })) if (typeof excerpt === "string") put(key, excerpt, erase(excerpt));
+	for (const [key, run] of kv.list<ActiveRun>({ prefix: "job-run:" })) {
+		if (run === undefined) continue;
+		put(key, run, { ...run, input: erase(run.input), ...(run.reading === undefined ? {} : { reading: { ...run.reading, excerpt: erase(run.reading.excerpt) } }) });
+	}
+	for (const [key, report] of kv.list<Report>({ prefix: "job-report:" })) if (report !== undefined) put(key, report, { ...report, message: erase(report.message) });
+	for (const [key, job] of kv.list<Job>({ prefix: "job:" })) if (job?.last?.text !== undefined) put(key, job, { ...job, last: { ...job.last, text: erase(job.last.text) } });
+	return changed;
+}
+
 function code(): string {
 	return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
 }
