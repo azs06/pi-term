@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, addReaction, adoptPendingDraft, ago, answerPath, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, agentComposerHint, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -42,6 +42,7 @@ const els = {
 	alerts: $("setting-alerts"),
 	approvals: $("approvals"),
 	tickers: $("tickers"),
+	composerHint: $("composer-hint"),
 };
 
 let state = emptyState();
@@ -536,6 +537,8 @@ function connect() {
 		// old socket: asked again until answered.
 		recallEnds();
 		for (const end of pendingEnds.values()) socket.send(JSON.stringify(end));
+		// What this page showed is said again on the new socket (one sent as the old one closed may be lost).
+		seenSent.clear();
 		render();
 		refreshGitSoon();
 	});
@@ -571,6 +574,8 @@ function connect() {
 		// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
 		const kept = keepAnswer(keeping, message);
 		if (kept !== undefined) return keepAnswered(kept, message);
+		// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
+		if (message.type === "error" && agentsOn) els.model.dataset.signature = "";
 		if (message.type === "error" && message.requestId) {
 			outbox.delete(message.requestId);
 			// A refused reaction comes off the message again.
@@ -1237,7 +1242,7 @@ function renderItem(item) {
 		pre.hidden = !output && item.status !== "done";
 		// Running commands open so their output streams in view; finished ones fold away.
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
-	} else if (item.kind === "divider") {
+	} else if (item.kind === "divider" || item.kind === "notice") {
 		li.textContent = item.text;
 	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "ticker") {
 		// A job report, a note or a GitHub event folds to one line, its label and the first line of its text; a tap
@@ -1454,16 +1459,19 @@ function renderTranscript() {
 		}
 	}
 	els.empty.hidden = items.length > 0 || state.busy;
-	const kind = state.focusId === MAIN_CONVERSATION ? "main" : state.focus.kind === "temp" ? "temp" : "thread";
-	if (els.empty.dataset.kind !== kind) {
-		els.empty.dataset.kind = kind;
-		$("empty-title").textContent = { main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?" }[kind];
+	const kind = state.focusId === MAIN_CONVERSATION ? "main" : state.focus.kind === "temp" ? "temp" : agentsOn && state.focus.kind === "agent" ? "agent" : "thread";
+	// An agent's says its name, so it is drawn again for another agent's.
+	const emptyKey = kind === "agent" ? `agent:${state.focus.title}` : kind;
+	if (els.empty.dataset.kind !== emptyKey) {
+		els.empty.dataset.kind = emptyKey;
+		$("empty-title").textContent = { main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${state.focus.title || "this agent"} help with?` }[kind];
 		// What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
 		// in storage until the next sweep, about a day at most.
 		$("empty-text").textContent = {
 			main: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.",
 			thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
 			temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within about a day.",
+			agent: "Its own ongoing chat: it has your instructions and skills, not Main's memory, and runs on its own model and tools.",
 		}[kind];
 	}
 }
@@ -1546,7 +1554,12 @@ function renderComposer() {
 	els.voice.hidden = busy || !voiceSupported;
 	els.stop.hidden = !busy;
 	const temporary = state.focus.kind === "temp";
-	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
+	// An agent's chat: over today's limit or paused, it runs only when the user sends (docs/threads.md §18.3), said above the input.
+	const agent = shownAgent();
+	const hint = agent && !busy ? agentComposerHint(agent.agent, agent.title) : "";
+	els.composerHint.hidden = !hint || hint === `Message ${agent.title}`;
+	els.composerHint.textContent = els.composerHint.hidden ? "" : hint;
+	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
 	// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 	els.composer.classList.toggle("composer-temp", temporary);
 	renderSend();
@@ -4416,7 +4429,16 @@ function openChat(target) {
 	if (newChatDraft) drafts.set(PENDING_CHAT, newChatDraft);
 	state.focusId = id;
 	const known = state.conversations.find((c) => c.id === id);
-	state.focus = id === MAIN_CONVERSATION ? { kind: "main", title: "" } : temporary ? { kind: "temp", title: "" } : { kind: "thread", title: known?.title ?? "" };
+	// An agent's chat is named as its row is until its `opened` says so (a new one may not be listed yet: its record is).
+	const agent = agentsOn ? agentByConversation(id) : undefined;
+	state.focus =
+		id === MAIN_CONVERSATION
+			? { kind: "main", title: "" }
+			: temporary
+				? { kind: "temp", title: "" }
+				: agent
+					? { kind: "agent", title: agent.name, agentId: agent.id }
+					: { kind: "thread", title: known?.title ?? "" };
 	resetConversation(state);
 	loadedFocus = undefined;
 	rendered.clear();
@@ -4447,6 +4469,11 @@ function opened(message) {
 	if (message.requestId === undefined || message.requestId === pendingOpen?.requestId) pendingOpen = undefined;
 	const id = message.conversationId;
 	trackTemp(message);
+	// A thread's link let through for an agent's (chatRoute) while the thread UI is off: the main chat instead.
+	if (openedFallsBack(message, { threads: threadsOn, agents: agentsOn })) {
+		history.replaceState(null, "", location.pathname + location.search);
+		return openChat(MAIN_CONVERSATION);
+	}
 	const hash = focusHash(state);
 	const named = parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) });
 	const onChat = named.kind === "main" || named.kind === "thread" || named.kind === "temp";
@@ -4714,6 +4741,8 @@ function trackTemp(message) {
 /** The toggle pressed, the dashed pill over the chat, while a temporary chat is on screen. */
 function renderTemp() {
 	const on = state.focus.kind === "temp";
+	// None on an agent's chat: the server makes temporary chats with Main only so far (an agent's own is a later PR).
+	tempUi.toggle.hidden = agentsOn && state.focus.kind === "agent";
 	tempUi.toggle.setAttribute("aria-pressed", String(on));
 	tempUi.toggle.title = on ? "End the temporary chat" : "Temporary chat: not saved, not remembered";
 	tempUi.banner.hidden = !on;
@@ -4749,6 +4778,10 @@ const agentsUi = {
 const AGENTS_OPEN_KEY = "pi-term.agents";
 /** Whether this device shows the thread UI (Settings → Experimental → Multiple chats per agent). */
 let threadsOn = threadsFlag(safeStorage());
+/** Whether this device shows dedicated agents (Settings → Experimental → Dedicated agents, docs/threads.md §18.8). */
+let agentsOn = agentsFlag(safeStorage());
+/** The newest entry this page told the server it showed, by conversation (state.js seenToSend): one frame per new entry. */
+const seenSent = new Map();
 /**
  * Each conversation's unread mark (state.js markUnread: the newest entry seen and the replies counted since), from the
  * `summaries` frame. Kept on this device, so what came while the app was closed still shows after a reload.
@@ -4816,12 +4849,651 @@ function setThreads(on) {
 agentsUi.flag.checked = threadsOn;
 agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked));
 
+/*
+ * ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ----------
+ * Each agent is a row under Main, as a messenger lists its conversations: its tile, name, the last thing said and when,
+ * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
+ * Its chat has its tile, name and day in the bar, the model pill, and a ⋯ menu (Settings, Pause or Resume, Delete).
+ * New agent opens the form (NewAgent.dc.html); Settings opens the same fields in a side sheet (Settings.dc.html). On a
+ * phone both are bottom sheets. What it runs on its own (a schedule, PR 12) and Main's brief (PR 8) aren't in either yet.
+ */
+const agentUi = {
+	rows: $("agent-rows"),
+	add: $("new-agent"),
+	flag: $("flag-agents"),
+	barAvatar: $("bar-agent-avatar"),
+	barName: $("bar-agent-name"),
+	barStatus: $("bar-agent-status"),
+	more: $("agent-more"),
+	sheet: $("agent-sheet"),
+	sheetAvatar: $("agent-sheet-avatar"),
+	sheetTitle: $("agent-sheet-title"),
+	sheetClose: $("agent-sheet-close"),
+	form: $("agent-form"),
+	remove: $("agent-delete"),
+	removeTitle: $("agent-delete-title"),
+};
+/** Agents' records as GET /agents gave them (purpose, tools, the Mac setting: what a summary row doesn't carry), by id. */
+const agentRecords = new Map();
+/** The tools this deployment offers an agent (GET /agents' `offered`, AGENT_EXTENSIONS it has), once asked. */
+let agentOffered;
+let agentRowsSignature = "";
+
+const SLIDERS_ICON = "M4 6h12M4 14h12M7.5 4v4M12.5 12v4";
+const PAUSE_ICON = "M7.5 5v10M12.5 5v10";
+const RESUME_ICON = "M7 5l8 5-8 5Z";
+
+/** The agent whose chat is shown, as its sidebar row has it (name, limits, day so far); none on any other chat. */
+function shownAgent() {
+	if (!agentsOn || state.focus.kind !== "agent") return undefined;
+	const row = state.summaries.find((r) => r.id === state.focusId && r.agent);
+	return row ?? (state.focus.agentId ? { id: state.focusId, title: state.focus.title, agent: agentRecords.get(state.focus.agentId) } : undefined);
+}
+
+/** The agent whose chat this is: from its row, else a record just made (not listed yet). */
+function agentByConversation(id) {
+	const row = state.summaries.find((r) => r.id === id && r.agent);
+	if (row) return row.agent;
+	for (const record of agentRecords.values()) if (record.conversationId === id) return record;
+	return undefined;
+}
+
+/** An agent's tile: its avatar (else its name's first letter) on its colour. */
+function paintAvatar(tile, agent) {
+	tile.textContent = avatarText(agent);
+	if (agent?.color) tile.dataset.color = agent.color;
+	else delete tile.dataset.color;
+}
+
+/**
+ * Turn dedicated agents on or off for this device; off while an agent's chat is shown goes back to the main chat, as the
+ * thread UI's switch does.
+ */
+function setAgentsFlag(on) {
+	agentsOn = on;
+	try {
+		if (on) localStorage.setItem(AGENTS_FLAG_KEY, "on");
+		else localStorage.removeItem(AGENTS_FLAG_KEY);
+	} catch {
+		// Private mode: on for this page only.
+	}
+	agentUi.flag.checked = on;
+	agentRowsSignature = "";
+	if (!on && state.focus.kind === "agent") {
+		history.replaceState(null, "", location.pathname + location.search + (location.hash.startsWith("#c/") ? "" : location.hash));
+		openChat(MAIN_CONVERSATION);
+	}
+	if (on) void loadAgents();
+	render();
+}
+agentUi.flag.checked = agentsOn;
+agentUi.flag.addEventListener("change", () => setAgentsFlag(agentUi.flag.checked));
+
+/** The agents' records and what this deployment offers them (GET /agents). */
+async function loadAgents() {
+	const { agents = [], offered = [] } = await api("/agents");
+	agentOffered = offered;
+	agentRecords.clear();
+	for (const record of agents) agentRecords.set(record.id, record);
+	return agents;
+}
+if (agentsOn) void loadAgents().catch(() => {});
+
+/** The agents' rows under Main, New agent after them, and the bar on an agent's chat. Nothing of it with the flag off. */
+function renderAgents(tab) {
+	agentUi.rows.hidden = !agentsOn;
+	agentUi.add.hidden = !agentsOn;
+	renderBarAgent(tab);
+	if (!agentsOn) return;
+	const shown = tab === "agent" ? state.focusId : undefined;
+	const rows = agentRows(state.summaries, state.approvals ?? []).map((row) => ({ ...row, ...chatSummary(row.id, row), state: row.state }));
+	const now = Date.now();
+	const signature = JSON.stringify([shown, rows.map((r) => [r.id, r.agent, r.state, r.busy, r.unread, r.last?.text, r.last?.from, relativeTime(r.last?.at, now)])]);
+	if (signature === agentRowsSignature) return;
+	agentRowsSignature = signature;
+	agentUi.rows.replaceChildren(...rows.map((row) => agentRow(row, shown)));
+}
+
+/** What a row's glyph says, for its label and title. */
+const AGENT_STATE_WORDS = { approval: "Waiting on an approval", paused: "Paused", over: "Over today's limit" };
+
+/** One agent's row: a link to its chat (#c/<id>), as a chat's row is. */
+function agentRow(row, shown) {
+	const item = Object.assign(document.createElement("div"), { className: "agent-item" });
+	item.dataset.agent = row.agent.id;
+	if (row.state) item.dataset.state = row.state;
+	const link = Object.assign(document.createElement("a"), { className: "agent-row", href: `#c/${row.id}` });
+	if (row.id === shown) link.setAttribute("aria-current", "page");
+	const tile = Object.assign(document.createElement("span"), { className: "agent-avatar" });
+	tile.setAttribute("aria-hidden", "true");
+	paintAvatar(tile, row.agent);
+	const text = Object.assign(document.createElement("span"), { className: "agent-text" });
+	const top = Object.assign(document.createElement("span"), { className: "agent-line" });
+	top.append(Object.assign(document.createElement("span"), { className: "agent-name", textContent: row.agent.name }));
+	if (row.last?.at) top.append(Object.assign(document.createElement("span"), { className: "agent-time", textContent: relativeTime(row.last.at), title: new Date(row.last.at).toLocaleString() }));
+	const bottom = Object.assign(document.createElement("span"), { className: "agent-line" });
+	bottom.append(Object.assign(document.createElement("span"), { className: "agent-preview", textContent: agentPreview(row) }));
+	if (row.busy) bottom.append(Object.assign(document.createElement("span"), { className: "agent-busy", title: "Working" }));
+	else if (row.unread > 0) {
+		const badge = Object.assign(document.createElement("span"), { className: "agent-unread" });
+		setUnread(badge, row.unread, false);
+		bottom.append(badge);
+	}
+	if (row.state) {
+		const glyph = Object.assign(document.createElement("span"), { className: `agent-glyph agent-glyph-${row.state}`, title: AGENT_STATE_WORDS[row.state] });
+		glyph.setAttribute("role", "img");
+		glyph.setAttribute("aria-label", AGENT_STATE_WORDS[row.state]);
+		if (row.state === "paused") glyph.innerHTML = iconSvg(PAUSE_ICON);
+		else if (row.state === "over") glyph.textContent = "$";
+		bottom.append(glyph);
+	}
+	text.append(top, bottom);
+	link.append(tile, text);
+	link.title = row.state ? `${row.agent.name}: ${AGENT_STATE_WORDS[row.state]}` : row.agent.name;
+	// Through the URL (pushed, so Back returns), as a chat's row; a click to open another tab is the browser's.
+	link.addEventListener("click", (event) => {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		closeDrawer();
+		goToChat(row.id);
+	});
+	item.append(link);
+	return item;
+}
+
+/** The bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50 today"), and its ⋯; Main's otherwise. */
+function renderBarAgent(tab) {
+	const agent = tab === "agent" ? shownAgent() : undefined;
+	agentsUi.bar.toggleAttribute("data-agent", agent !== undefined);
+	agentUi.more.hidden = agent === undefined;
+	if (agent === undefined) {
+		agentUi.barAvatar.textContent = "M";
+		delete agentUi.barAvatar.dataset.color;
+		agentUi.barName.textContent = "Main";
+		agentUi.barStatus.hidden = true;
+		return;
+	}
+	paintAvatar(agentUi.barAvatar, agent.agent ?? { name: agent.title });
+	agentUi.barName.textContent = agent.title;
+	const line = agentStatusLine(agent.agent);
+	agentUi.barStatus.textContent = line;
+	agentUi.barStatus.hidden = !line;
+}
+
+agentUi.add.addEventListener("click", () => {
+	closeDrawer();
+	openAgentSheet("new");
+});
+
+/** The ⋯ menu on an agent's chat: Settings, Pause or Resume, Delete (confirmed). */
+agentUi.more.addEventListener("click", () => {
+	const agent = shownAgent();
+	if (!agent?.agent) return;
+	const { id, name, paused } = agent.agent;
+	const settings = artifactMenuRow(SLIDERS_ICON, "Settings");
+	settings.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		openAgentSheet("settings", id);
+	});
+	const pause = artifactMenuRow(paused ? RESUME_ICON : PAUSE_ICON, paused ? "Resume" : "Pause");
+	pause.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		void pauseAgent(id, !paused);
+	});
+	const remove = artifactMenuRow(TRASH_ICON, "Delete");
+	remove.classList.add("danger");
+	remove.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		confirmAgentDelete(id, name);
+	});
+	openMenu([settings, pause, remove], agentUi.more.getBoundingClientRect());
+});
+
+/** Pause or resume (PATCH {paused}): the row and the bar follow from the server's next rows. */
+async function pauseAgent(id, paused) {
+	try {
+		const record = await api(`/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ paused }) });
+		agentRecords.set(record.id, record);
+		toast("info", paused ? `Paused ${record.name}. It still answers when you write to it.` : `Resumed ${record.name}.`);
+		if (agentSheet?.id === id) {
+			agentSheet.record = record;
+			drawAgentForm();
+		}
+	} catch (error) {
+		toast("error", `Could not ${paused ? "pause" : "resume"} the agent: ${error.message ?? error}`);
+	}
+}
+
+/** Delete, once confirmed: then the main chat, if its chat was on screen. Gone already counts as deleted. */
+function confirmAgentDelete(id, name) {
+	agentUi.removeTitle.textContent = `Delete ${name}?`;
+	agentUi.remove.returnValue = "";
+	agentUi.remove.onclose = async () => {
+		if (agentUi.remove.returnValue !== "delete") return;
+		if (agentUi.sheet.open && agentSheet?.id === id) agentUi.sheet.close();
+		const record = agentRecords.get(id);
+		const conversationId = record?.conversationId ?? state.summaries.find((r) => r.agent?.id === id)?.id;
+		if (conversationId !== undefined && state.focusId === conversationId) goToChat(MAIN_CONVERSATION);
+		try {
+			await api(`/agents/${encodeURIComponent(id)}`, { method: "DELETE" });
+			agentRecords.delete(id);
+			toast("info", `Deleted ${name}.`);
+		} catch (error) {
+			if (error.status === 404) return agentRecords.delete(id);
+			toast("error", `Could not delete ${name}: ${error.message ?? error}`);
+		}
+	};
+	agentUi.remove.showModal();
+}
+
+/*
+ * The agent sheet: the New agent form ("new"), or an agent's settings ("settings", its record from GET /agents/<id>).
+ * The fields are kept as typed (state.js agentFormFields), checked as the server will before sending (agentPayload), and
+ * a refusal from the server shows by the field it is about (agentErrorField).
+ */
+/**
+ * `editing`: settings shows the agent as a summary first (Settings.dc.html), its fields once Edit is tapped.
+ * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean } | undefined}
+ */
+let agentSheet;
+
+async function openAgentSheet(mode, id) {
+	if (mode === "settings") {
+		agentSheet = { mode, id, record: agentRecords.get(id), fields: agentFormFields(agentRecords.get(id)), errors: {}, busy: true, picking: false, limits: true, editing: false };
+	} else {
+		const fields = agentFormFields(undefined);
+		fields.model = pickerModel() ? els.model.value : (state.choices[0]?.value ?? "");
+		// A start: the web, which most agents watch. Anything else is a tap away.
+		fields.extensions = ["web"];
+		// A tile of its own: a colour no other agent has yet (the plain one is a tap away).
+		const colors = new Map([...agentRecords.values(), ...state.summaries.flatMap((r) => (r.agent ? [r.agent] : []))].map((a) => [a.id, a.color]));
+		fields.color = nextAgentColor([...colors.values()]);
+		// A new agent's form is the user's approval (docs/threads.md §18.2); one requestId per form, so a double tap or a
+		// retry after a dropped reply makes one agent.
+		agentSheet = { mode, fields, errors: {}, requestId: crypto.randomUUID(), busy: agentOffered === undefined, picking: false, limits: false };
+	}
+	const asked = agentSheet;
+	drawAgentForm();
+	if (!agentUi.sheet.open) agentUi.sheet.showModal();
+	// One sheet for the form and settings: each opens at its top, not where the other was scrolled to.
+	scrollSheetTop();
+	try {
+		if (mode === "settings") {
+			const [record] = await Promise.all([api(`/agents/${encodeURIComponent(id)}`), agentOffered === undefined ? loadAgents() : undefined]);
+			agentRecords.set(record.id, record);
+			if (agentSheet !== asked) return;
+			asked.record = record;
+			asked.fields = agentFormFields(record);
+		} else if (agentOffered === undefined) await loadAgents();
+	} catch (error) {
+		if (agentSheet === asked) asked.errors = { form: `Couldn't load the agent: ${error.message ?? error}` };
+	}
+	if (agentSheet !== asked) return;
+	asked.busy = false;
+	drawAgentForm();
+}
+
+/** The sheet back at its top (opened, or turned from the summary to its fields). */
+function scrollSheetTop() {
+	agentUi.sheet.scrollTop = 0;
+	agentUi.form.scrollTop = 0;
+}
+
+agentUi.sheetClose.addEventListener("click", () => agentUi.sheet.close());
+agentUi.sheet.addEventListener("click", (event) => event.target === agentUi.sheet && agentUi.sheet.close());
+agentUi.sheet.addEventListener("close", () => {
+	agentSheet = undefined;
+	agentUi.form.replaceChildren();
+});
+
+/** A labelled field: its control, a hint under it, and the field's error when there is one. */
+function agentField(label, control, key, hint) {
+	const wrap = Object.assign(document.createElement("label"), { className: "agent-field" });
+	wrap.append(Object.assign(document.createElement("span"), { className: "agent-field-label", textContent: label }), control);
+	if (hint) wrap.append(Object.assign(document.createElement("small"), { textContent: hint }));
+	const error = agentSheet.errors[key];
+	if (error) {
+		const line = Object.assign(document.createElement("small"), { className: "agent-error", textContent: error });
+		line.setAttribute("role", "alert");
+		control.setAttribute("aria-invalid", "true");
+		wrap.append(line);
+	}
+	return wrap;
+}
+
+/** A text input bound to a field of the sheet's: what is typed is kept, and the tile follows the name and letter. */
+function agentInput(key, attributes = {}) {
+	const tag = attributes.rows ? "textarea" : "input";
+	const input = Object.assign(document.createElement(tag), { value: agentSheet.fields[key] ?? "", ...attributes });
+	if (tag === "input" && !attributes.type) input.type = "text";
+	input.addEventListener("input", () => {
+		agentSheet.fields[key] = input.value;
+		if (key === "name" || key === "avatar") paintAvatar(agentUi.form.querySelector(".agent-tile"), agentSheet.fields);
+	});
+	return input;
+}
+
+/** A select bound to a field of the sheet's. */
+function agentSelect(key, options) {
+	const select = document.createElement("select");
+	select.append(...options.map(([value, label]) => Object.assign(document.createElement("option"), { value, textContent: label })));
+	select.value = agentSheet.fields[key];
+	select.addEventListener("change", () => (agentSheet.fields[key] = select.value));
+	return select;
+}
+
+/** The models offered (the picker's list), the agent's own kept when it isn't on it. */
+function agentModels() {
+	const choices = state.choices.map((choice) => [choice.value, choice.viaMac ? `${choice.label} · via Mac` : choice.label]);
+	const current = agentSheet.fields.model;
+	if (current && !choices.some(([value]) => value === current)) choices.push([current, current.slice(current.indexOf("/") + 1)]);
+	if (!current) choices.unshift(["", "Pick a model"]);
+	return choices;
+}
+
+/** One of a limit's two fields (a day's dollars, runs a day), with its "No limit" box, which sends null. */
+function agentLimit(label, key, noKey, attributes) {
+	const input = agentInput(key, { inputMode: "decimal", ...attributes, disabled: agentSheet.fields[noKey] });
+	const none = Object.assign(document.createElement("input"), { type: "checkbox", checked: agentSheet.fields[noKey] });
+	none.addEventListener("change", () => {
+		agentSheet.fields[noKey] = none.checked;
+		input.disabled = none.checked;
+		if (!none.checked && !input.value) input.focus();
+	});
+	const box = Object.assign(document.createElement("label"), { className: "agent-check agent-nolimit" });
+	box.append(none, Object.assign(document.createElement("span"), { textContent: "No limit" }));
+	const field = agentField(label, input, key);
+	field.append(box);
+	return field;
+}
+
+/** Draw the sheet's fields from what is kept: on opening, after a refusal, after loading the record. */
+function drawAgentForm() {
+	const sheet = agentSheet;
+	if (!sheet) return;
+	const settings = sheet.mode === "settings";
+	const fields = sheet.fields;
+	agentUi.sheet.dataset.mode = sheet.mode;
+	agentUi.sheetTitle.textContent = settings ? (sheet.record?.name ?? "Agent") : "New agent";
+	// The summary's tile is in the head; the fields have their own (the colour and letter picker), so only one shows.
+	agentUi.sheetAvatar.hidden = !settings || sheet.editing;
+	if (settings) paintAvatar(agentUi.sheetAvatar, sheet.record ?? fields);
+	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, ...(textContent === undefined ? {} : { textContent }) });
+	if (settings && !sheet.editing) return drawAgentSummary(sheet, el);
+
+	// The tile (its colour and letter, picked under it), then the name beside it.
+	const tile = el("button", "agent-avatar agent-tile");
+	tile.type = "button";
+	tile.setAttribute("aria-label", "Pick a colour and letter");
+	tile.setAttribute("aria-expanded", String(sheet.picking));
+	paintAvatar(tile, fields);
+	tile.addEventListener("click", () => {
+		sheet.picking = !sheet.picking;
+		drawAgentForm();
+	});
+	const head = el("div", "agent-head");
+	head.append(tile, agentField("Name", agentInput("name", { maxLength: 60, placeholder: "Reddit scout", autocomplete: "off" }), "name"));
+	const parts = [head];
+	if (sheet.picking || sheet.errors.avatar) {
+		const picker = el("div", "agent-picker");
+		const swatches = el("div", "agent-swatches");
+		swatches.setAttribute("role", "radiogroup");
+		swatches.setAttribute("aria-label", "Colour");
+		// A radio group: one tab stop (the colour picked), arrows move and pick, and picking repaints in place so focus
+		// stays on the swatch.
+		const pick = (color) => {
+			fields.color = color;
+			paintAvatar(tile, fields);
+			for (const each of swatches.children) {
+				const on = (each.dataset.color ?? "") === color;
+				each.setAttribute("aria-checked", String(on));
+				each.tabIndex = on ? 0 : -1;
+			}
+		};
+		AGENT_COLORS.forEach((color, index) => {
+			const swatch = el("button", "agent-avatar agent-swatch");
+			swatch.type = "button";
+			swatch.setAttribute("role", "radio");
+			swatch.setAttribute("aria-checked", String((fields.color ?? "") === color));
+			swatch.setAttribute("aria-label", color || "Plain");
+			swatch.tabIndex = (fields.color ?? "") === color ? 0 : -1;
+			if (color) swatch.dataset.color = color;
+			swatch.addEventListener("click", () => pick(color));
+			swatch.addEventListener("keydown", (event) => {
+				const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+				const to = step ? (index + step + AGENT_COLORS.length) % AGENT_COLORS.length : event.key === "Home" ? 0 : event.key === "End" ? AGENT_COLORS.length - 1 : undefined;
+				if (to === undefined) return;
+				event.preventDefault();
+				pick(AGENT_COLORS[to]);
+				swatches.children[to].focus();
+			});
+			swatches.append(swatch);
+		});
+		// A colour not in the list (set elsewhere) leaves none checked: the first takes the tab stop.
+		if (!AGENT_COLORS.includes(fields.color ?? "") && swatches.firstChild) swatches.firstChild.tabIndex = 0;
+		picker.append(swatches, agentField("Letter or emoji", agentInput("avatar", { maxLength: 16, placeholder: avatarText({ name: fields.name }), autocomplete: "off" }), "avatar"));
+		parts.push(picker);
+	}
+	parts.push(agentField("What it's for", agentInput("purpose", { rows: 3, maxLength: 2000, placeholder: "Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day." }), "purpose"));
+	parts.push(agentField("Preferred model", agentSelect("model", agentModels()), "model", settings ? "Its chat's model pill changes it too." : undefined));
+
+	// Tools: a chip per extension this deployment offers (GET /agents' `offered`).
+	const tools = el("div", "agent-field");
+	tools.append(el("span", "agent-field-label", "Tools"));
+	const chips = el("div", "agent-chips");
+	chips.setAttribute("role", "group");
+	chips.setAttribute("aria-label", "Tools");
+	const offered = [...new Set([...(agentOffered ?? []), ...fields.extensions])];
+	if (offered.length === 0) chips.append(el("small", "", sheet.busy ? "Loading…" : "No tools are set up for agents here."));
+	for (const name of offered) {
+		const chip = el("button", "agent-chip", extensionLabel(name));
+		chip.type = "button";
+		const on = () => fields.extensions.includes(name);
+		chip.setAttribute("aria-pressed", String(on()));
+		chip.addEventListener("click", () => {
+			fields.extensions = on() ? fields.extensions.filter((each) => each !== name) : [...fields.extensions, name];
+			chip.setAttribute("aria-pressed", String(on()));
+		});
+		chips.append(chip);
+	}
+	tools.append(chips, el("small", "", "Sending, posting or pushing asks you first."));
+	// A narrower tool list set outside the form (by tool name) is cleared by a change here (state.js agentChanges).
+	if (settings && Array.isArray(sheet.record?.tools)) tools.append(el("small", "", `Only ${sheet.record.tools.length} of these tools' functions are allowed; changing the tools here allows all of theirs.`));
+	if (sheet.errors.extensions) {
+		const line = el("small", "agent-error", sheet.errors.extensions);
+		line.setAttribute("role", "alert");
+		tools.append(line);
+	}
+	parts.push(tools);
+
+	const share = Object.assign(document.createElement("input"), { type: "checkbox", checked: fields.shareUserMd });
+	share.addEventListener("change", () => (fields.shareUserMd = share.checked));
+	const shareRow = el("label", "agent-check");
+	shareRow.append(share, el("span", "", "Share my preferences (USER.md)"));
+	parts.push(shareRow);
+
+	// Limits: behind a disclosure on the form (its defaults are fine to start); in settings, with the day so far.
+	const limits = el(settings ? "section" : "details", "agent-limits");
+	if (!settings) {
+		limits.open = sheet.limits || Boolean(sheet.errors.dailyUsd || sheet.errors.runsPerDay || sheet.errors.whenMacSleeps);
+		limits.addEventListener("toggle", () => (sheet.limits = limits.open));
+		limits.append(el("summary", "", "Limits"));
+	} else limits.append(el("h3", "agent-section", "Limits"));
+	const grid = el("div", "agent-limit-grid");
+	grid.append(
+		agentLimit("A day, at most", "dailyUsd", "noDailyLimit", { placeholder: "$0.50", inputMode: "decimal" }),
+		agentLimit("Runs a day", "runsPerDay", "noRunLimit", { placeholder: "24", inputMode: "numeric" }),
+		agentField(
+			"When the Mac sleeps",
+			agentSelect("whenMacSleeps", [
+				["fallback", "Use the paid model"],
+				["wait", "Wait for the Mac"],
+			]),
+			"whenMacSleeps",
+		),
+	);
+	limits.append(grid, el("small", "agent-limits-note", "Runs are the ones it starts on its own; your messages never count, and always get an answer."));
+	if (settings && sheet.record) {
+		const live = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent ?? sheet.record;
+		limits.append(el("p", "agent-today", `Today: ${agentTodayLine(live)}`));
+	}
+	parts.push(limits);
+
+	if (sheet.errors.form) {
+		const line = el("p", "agent-error agent-form-error", sheet.errors.form);
+		line.setAttribute("role", "alert");
+		parts.push(line);
+	}
+
+	const actions = el("div", "agent-actions");
+	const cancel = el("button", "ghost", "Cancel");
+	cancel.type = "button";
+	// Settings' Cancel goes back to the summary, what was typed dropped; the form's closes it.
+	cancel.addEventListener("click", () => (settings ? showAgentSummary(sheet) : agentUi.sheet.close()));
+	actions.append(el("span", "actions-gap"), cancel);
+	const save = el("button", "primary", settings ? "Save" : "Create agent");
+	save.type = "submit";
+	save.disabled = sheet.busy;
+	actions.append(save);
+	parts.push(actions);
+	agentUi.form.replaceChildren(...parts);
+}
+
+/** Settings as the mockup has them (Settings.dc.html): what the agent is, Pause or Resume, Edit, and Delete. */
+function drawAgentSummary(sheet, el) {
+	const record = sheet.record;
+	const parts = [];
+	if (!record) parts.push(el("p", "agent-summary-note", sheet.busy ? "Loading…" : ""));
+	else {
+		const purpose = el("section", "agent-summary-purpose");
+		purpose.append(el("h3", "agent-section", "What it's for"), el("p", "", record.purpose));
+		const live = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent ?? record;
+		const model = record.model ? `${record.model.provider}/${record.model.modelId}` : "";
+		const rows = [
+			["Model", state.choices.find((choice) => choice.value === model)?.label ?? record.model?.modelId ?? ""],
+			["Tools", record.extensions.length > 0 ? record.extensions.map(extensionLabel).join(", ") : "None"],
+			["Today", agentTodayLine(live)],
+			["When the Mac sleeps", record.whenMacSleeps === "wait" ? "Waits for the Mac" : "Uses the paid model"],
+			["Preferences", record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"],
+		];
+		const grid = el("dl", "agent-summary");
+		for (const [term, value] of rows) grid.append(el("dt", "", term), el("dd", "", value));
+		parts.push(purpose, grid);
+	}
+	if (sheet.errors.form) {
+		const line = el("p", "agent-error agent-form-error", sheet.errors.form);
+		line.setAttribute("role", "alert");
+		parts.push(line);
+	}
+	const actions = el("div", "agent-actions");
+	const paused = record?.status === "paused";
+	const pause = el("button", "ghost", paused ? "Resume" : "Pause");
+	pause.type = "button";
+	pause.disabled = sheet.busy || !record;
+	pause.addEventListener("click", () => void pauseAgent(sheet.id, !paused));
+	const edit = el("button", "ghost", "Edit");
+	edit.type = "button";
+	edit.disabled = sheet.busy || !record;
+	edit.addEventListener("click", () => {
+		sheet.editing = true;
+		sheet.fields = agentFormFields(record);
+		sheet.errors = {};
+		drawAgentForm();
+		scrollSheetTop();
+		agentUi.form.querySelector("input[type='text']")?.focus();
+	});
+	const remove = el("button", "ghost agent-delete-button", "Delete agent");
+	remove.type = "button";
+	remove.disabled = !record;
+	remove.addEventListener("click", () => confirmAgentDelete(sheet.id, record.name));
+	actions.append(pause, edit, el("span", "actions-gap"), remove);
+	parts.push(actions);
+	agentUi.form.replaceChildren(...parts);
+}
+
+/** Back from the fields to the summary (Cancel, or a save done). */
+function showAgentSummary(sheet) {
+	sheet.editing = false;
+	sheet.picking = false;
+	sheet.errors = {};
+	drawAgentForm();
+	scrollSheetTop();
+}
+
+/** Create or save: checked here first, then POST /agents (or PATCH /agents/<id>); a refusal shows by its field. */
+agentUi.form.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const sheet = agentSheet;
+	if (!sheet || sheet.busy) return;
+	const { errors, body } = agentPayload(sheet.fields);
+	sheet.errors = errors;
+	if (!body) {
+		if (errors.dailyUsd || errors.runsPerDay) sheet.limits = true;
+		if (errors.avatar) sheet.picking = true;
+		drawAgentForm();
+		return agentUi.form.querySelector("[aria-invalid='true']")?.focus();
+	}
+	sheet.busy = true;
+	drawAgentForm();
+	try {
+		const settings = sheet.mode === "settings";
+		// Settings sends only what was changed here (state.js agentChanges): the rest stays as the server has it now.
+		const changes = settings ? agentChanges(sheet.record, body) : undefined;
+		if (changes && Object.keys(changes).length === 0) {
+			sheet.busy = false;
+			return showAgentSummary(sheet);
+		}
+		const record = settings
+			? await api(`/agents/${encodeURIComponent(sheet.id)}`, { method: "PATCH", body: JSON.stringify(changes) })
+			: await api("/agents", { method: "POST", body: JSON.stringify({ ...body, requestId: sheet.requestId }) });
+		agentRecords.set(record.id, record);
+		if (agentSheet !== sheet) return;
+		if (settings) {
+			sheet.busy = false;
+			sheet.record = record;
+			showAgentSummary(sheet);
+			toast("info", "Saved.");
+		} else {
+			agentUi.sheet.close();
+			goToChat(record.conversationId);
+		}
+	} catch (error) {
+		if (agentSheet !== sheet) return toast("error", `Couldn't save the agent: ${error.message ?? error}`);
+		sheet.busy = false;
+		const field = agentErrorField(error.message);
+		sheet.errors = { [field]: agentErrorText(error.message ?? String(error)) };
+		if (field === "dailyUsd" || field === "runsPerDay" || field === "whenMacSleeps") sheet.limits = true;
+		if (field === "avatar") sheet.picking = true;
+		drawAgentForm();
+	}
+});
+
+/** The chat the user has in sight (nothing covering it), as trackUnread last found it: its row counts no unread. */
+let inSight;
+
 /** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
 function trackUnread() {
 	// Before the first frame nothing is known: no row is unread, and no mark is dropped.
+	inSight = undefined;
 	if (state.summaries.length === 0) return;
-	const inSight = document.body.dataset.tab === "agent" && document.visibilityState === "visible" && loadedFocus === state.focusId ? state.focusId : undefined;
-	marks = markUnread(marks, state.summaries, inSight);
+	inSight = inSightOf({
+		tab: document.body.dataset.tab,
+		visible: document.visibilityState === "visible",
+		loaded: loadedFocus,
+		focusId: state.focusId,
+		dialog: document.querySelector("dialog[open]") !== null,
+		drawer: document.body.dataset.sidebar === "open" && !wide.matches,
+	});
+	// With dedicated agents on, what is unread is the server's (docs/threads.md §18.8): this device says what it showed,
+	// and every device's showing counts.
+	if (agentsOn && connected) {
+		const seen = seenToSend(state, inSight, seenSent);
+		if (seen) {
+			seenSent.set(seen.conversationId, seen.entryId);
+			socket.send(JSON.stringify(seen));
+		}
+	}
+	marks = markUnread(marks, state.summaries, inSight, { seen: agentsOn });
 	const json = JSON.stringify(marks);
 	if (json === marksSaved) return;
 	marksSaved = json;
@@ -4832,6 +5504,10 @@ function trackUnread() {
 	}
 }
 document.addEventListener("visibilitychange", () => scheduleRender());
+// A dialog closing, or the drawer, uncovers the chat: what came while it was covered is read now (`close` doesn't
+// bubble, so it is captured; the sidebar's state is the body's data-sidebar, set by setSidebar).
+document.addEventListener("close", () => scheduleRender(), true);
+new MutationObserver(() => scheduleRender()).observe(document.body, { attributes: true, attributeFilter: ["data-sidebar"] });
 // "now" becomes "1m", and so on.
 setInterval(() => renderChats(), 60_000);
 
@@ -4843,7 +5519,8 @@ function chatSummary(id, fallback) {
 	const row = state.summaries.find((r) => r.id === id) ?? fallback ?? { id, kind: "thread", title: "", updatedAt: 0, pinned: false, busy: false };
 	if (id !== state.focusId || loadedFocus !== id) return { ...row, unread: unreadOf(marks[id], row) };
 	const last = lastMessage(state.entries, state.live);
-	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } }), busy: state.busy, unread: 0 };
+	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.
+	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } }), busy: state.busy, unread: shownUnread(id, inSight, marks[id], row) };
 }
 
 /** One row's unread count, as its badge shows it. */
@@ -4865,11 +5542,21 @@ function renderChats() {
 	agentsUi.preview.textContent = previewText(main.last) || "Your agent, with memory";
 	agentsUi.busy.hidden = !main.busy;
 	setUnread(agentsUi.unread, main.unread, main.busy);
+	renderAgents(tab);
 	// The bar names the thread on screen, and so does the window's title.
 	const thread = threadsOn && tab === "agent" && state.focus.kind === "thread" && state.focusId !== MAIN_CONVERSATION;
 	chatsUi.title.hidden = !thread;
 	chatsUi.title.textContent = thread ? chatName(state.focus) : "";
-	document.title = state.focus.kind === "temp" ? (tab === "agent" ? "Temporary chat · PiTerm" : "PiTerm") : threadsOn && state.focusId !== MAIN_CONVERSATION ? `${chatName(state.focus)} · PiTerm` : "PiTerm";
+	document.title =
+		state.focus.kind === "temp"
+			? tab === "agent"
+				? "Temporary chat · PiTerm"
+				: "PiTerm"
+			: agentsOn && state.focus.kind === "agent"
+				? `${state.focus.title || "Agent"} · PiTerm`
+				: threadsOn && state.focusId !== MAIN_CONVERSATION
+					? `${chatName(state.focus)} · PiTerm`
+					: "PiTerm";
 	// With the threads under it, "The main chat" is the row marked, not Main's own.
 	if (!threadsOn && tab === "agent" && state.focusId === MAIN_CONVERSATION) chatsUi.main.setAttribute("aria-current", "page");
 	else chatsUi.main.removeAttribute("aria-current");
@@ -5121,7 +5808,7 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 	closeDrawer();
 	// A thread's notification opens the thread with the thread UI on, else the main chat. The temporary chat's (#temp)
 	// opens the one this page holds, or the main chat (route).
-	const target = chatRoute(parseRoute(url.hash), threadsOn);
+	const target = chatRoute(parseRoute(url.hash), threadsOn, agentsOn);
 	if (target.kind === "temp") {
 		if (location.hash === "#temp") route();
 		else location.hash = "#temp";
@@ -5159,7 +5846,7 @@ function route() {
 	const { name, params } = readRoute();
 	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
 	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat, and the URL says so.
-	let chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn);
+	let chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn, agentsOn);
 	if (chat.fallback) history.replaceState(null, "", location.pathname + location.search);
 	// #temp: the temporary chat this page holds. With none (a reload ended it, or a notification came after it ended),
 	// the main chat, and the URL says so.

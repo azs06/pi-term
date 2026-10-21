@@ -95,7 +95,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY } from "./conversations/conversations.ts";
+import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -718,6 +718,7 @@ export class AgentDO extends DurableObject<Env> {
 			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title, ...(row.agentId === undefined ? {} : { agentId: row.agentId }) };
 		};
 		this.clients.summaries = () => this.summaries();
+		this.clients.markSeen = (id, entryId) => this.conversations.markSeen(id, entryId);
 		this.clients.createAgent = (input, requestId) => this.createAgent(input, requestId);
 		this.clients.configure = (conversation, change) => this.configureChat(conversation, change);
 		this.clients.end = async (id) => {
@@ -1211,6 +1212,7 @@ export class AgentDO extends DurableObject<Env> {
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
 			await this.stopDeleted();
 			await this.reapplyAgents();
+			await this.conversations.repairSeen();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
 			this.clients.reattach();
@@ -1554,7 +1556,8 @@ export class AgentDO extends DurableObject<Env> {
 		const fail = (error: unknown, status = error instanceof AgentInputError ? 400 : 500) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
 		try {
 			if (rest === "" || rest === "/") {
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)) });
+				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered() });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined), { status: 201 });
@@ -1574,6 +1577,12 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return fail(error);
 		}
+	}
+
+	/** The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS this deployment installed. */
+	private agentOffered(): string[] {
+		const installed = this.agentOffer?.extensions ?? new Set<string>();
+		return AGENT_EXTENSIONS.filter((name) => installed.has(name));
 	}
 
 	/** A record as GET shows it: its pause as it stands now, and its day so far (spend, runs, over a limit: §18.3). */
@@ -2328,7 +2337,7 @@ export class AgentDO extends DurableObject<Env> {
 			const helpers = pending.flatMap((id) => helpersOf(this.ctx.storage.kv, id)).filter((id) => !pending.includes(id));
 			if (helpers.length > 0) this.ctx.storage.kv.put(PURGE_PENDING_KEY, [...pending, ...new Set(helpers)]);
 			const { purged } = applyPendingPurges(this.ctx.storage, {
-				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), helperThreadKey(id), conversationAgentKey(id)],
+				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), seenKey(id), helperThreadKey(id), conversationAgentKey(id)],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
@@ -2421,6 +2430,7 @@ export class AgentDO extends DurableObject<Env> {
 				id: agent.id,
 				name: agent.name,
 				avatar: agent.avatar,
+				color: agent.color,
 				paused: agent.status === "paused",
 				...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }),
 				dailyUsd: agent.dailyUsd,
@@ -3899,7 +3909,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
 				if (answer && fromTelegram) replies.push(answer);
 				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
-				if (answer && main && !this.clients.focused(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
+				if (answer && main && !this.clients.viewing(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
 		}
 		for (const message of messages) await this.notify(message);
@@ -3907,13 +3917,17 @@ export class AgentDO extends DurableObject<Env> {
 		for (const reply of replies) await this.telegram?.send(reply);
 	}
 
-	/** A thread's run ended with this answer: pushed unless an app shows the thread already, or it was deleted. */
+	/**
+	 * A thread's or agent's run ended with this answer: pushed unless the user is looking at it already (`viewing`), or it
+	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat.
+	 */
 	private async pushAnswer(conversationId: ConversationId, answer: string): Promise<void> {
 		const row = this.conversations.live(conversationId as unknown as number);
-		if (row === undefined || this.clients.focused(conversationId)) return;
+		if (row === undefined || this.clients.viewing(conversationId)) return;
 		// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
 		if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
-		await this.push.notify({ title: "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
+		const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
+		await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
 	}
 
 	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */

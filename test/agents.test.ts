@@ -713,3 +713,47 @@ describe("review fixes", () => {
 		expect((await call(stub, "/agents")).body.agents).toHaveLength(1);
 	});
 });
+
+describe("what the web app's form needs (PR 7)", () => {
+	it("offers the tools this deployment has, and keeps the tile's colour, refusing one not offered", async () => {
+		const stub = agent("agents-form");
+		const listed = (await call(stub, "/agents")).body;
+		expect(listed.agents).toEqual([]);
+		// AGENT_EXTENSIONS' order, only what is installed here.
+		expect(listed.offered).toEqual(AGENT_EXTENSIONS.filter((name) => listed.offered.includes(name)));
+		expect(listed.offered).toEqual(expect.arrayContaining(["web", "reminders"]));
+
+		expect((await call(stub, "/agents", "POST", { ...scout, color: "pink" })).body.error).toMatch(/color must be one of/);
+		const made = (await call(stub, "/agents", "POST", { ...scout, color: "orange" })).body;
+		expect(made.color).toBe("orange");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { color: "teal" })).body.color).toBe("teal");
+		// Left out of an edit, it stays.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { name: "Scout" })).body.color).toBe("teal");
+		const row = (await inside(stub, (instance) => instance.summaries())).find((r: any) => r.kind === "agent");
+		expect(row.agent).toMatchObject({ id: made.id, name: "Scout", color: "teal" });
+	});
+
+	it("takes the settings sheet's tools change: a dropped extension with `tools: null` beside it, as the app sends it", async () => {
+		const stub = agent("agents-form-tools");
+		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "reminders"], tools: ["web_search", "remind"] })).body;
+		// Without clearing the allowlist, dropping web would leave web_search allowed: refused.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { extensions: ["reminders"] })).body.error).toMatch(/tool web_search isn't in the chosen extensions/);
+		const edited = await call(stub, `/agents/${made.id}`, "PATCH", { extensions: ["reminders"], tools: null });
+		expect(edited.status).toBe(200);
+		expect(edited.body.extensions).toEqual(["reminders"]);
+		expect(edited.body.tools).toBeUndefined();
+		expect((await selected(stub, made.conversationId)).tools).toBeUndefined();
+	});
+
+	it("adds the colour to a table made before it, keeping its rows", async () => {
+		const stub = agent("agents-color-migration");
+		const made = (await call(stub, "/agents", "POST", scout)).body;
+		await inside(stub, (_instance, state) => {
+			// The PR 6 table: no color column.
+			state.storage.sql.exec("ALTER TABLE pt_agents DROP COLUMN color");
+		});
+		await abortAllDurableObjects();
+		const again = agent("agents-color-migration");
+		expect((await call(again, `/agents/${made.id}`)).body).toMatchObject({ id: made.id, name: "Reddit scout", color: "" });
+	});
+});

@@ -50,11 +50,18 @@ export type ConversationSummary = {
 	readonly busy: boolean;
 	/** The last thing said in it; none for a conversation with nothing said yet. */
 	readonly last?: LastMessage;
+	/**
+	 * The newest entry the user has had on screen in it, on any device (KV `seen:<id>`, docs/threads.md §18.8): a reply
+	 * after it is unread. None until an app says it showed the conversation.
+	 */
+	readonly seen?: number;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
 	readonly agent?: {
 		readonly id: string;
 		readonly name: string;
 		readonly avatar: string;
+		/** Its tile's colour, one of AGENT_COLORS ("" for the plain tile). */
+		readonly color: string;
 		readonly paused: boolean;
 		readonly pausedReason?: string;
 		/** Its limits (docs/threads.md §18.3); null for none. */
@@ -111,6 +118,11 @@ export const LAST_CHARS = 140;
 /** Where a conversation's last message is kept, for the sidebar. */
 export const LAST_PREFIX = "pt.last:";
 export const lastKey = (id: number) => `${LAST_PREFIX}${id}`;
+/** The newest entry the user has seen in a conversation (`ConversationSummary.seen`). */
+export const SEEN_PREFIX = "seen:";
+export const seenKey = (id: number) => `${SEEN_PREFIX}${id}`;
+/** Set once the markers kept before `markSeen` checked them were brought into range (`repairSeen`). */
+export const SEEN_CHECKED_KEY = "seen-checked";
 
 /** A temporary chat nobody writes in ends after this long (docs/threads.md §7)... */
 export const TEMP_TTL_MS = 24 * 60 * 60 * 1000;
@@ -478,6 +490,7 @@ export class Conversations {
 		const id = row.id as unknown as ConversationId;
 		const [agent, live] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context)]);
 		const last = row.kind === "temp" ? undefined : await this.last(id);
+		const seen = row.kind === "temp" ? undefined : this.seen(row.id);
 		return {
 			id: row.id,
 			kind: row.kind,
@@ -488,6 +501,7 @@ export class Conversations {
 			pinned: row.pinned,
 			busy: live?.run !== undefined,
 			...(last === undefined ? {} : { last }),
+			...(seen === undefined ? {} : { seen }),
 		};
 	}
 
@@ -495,6 +509,7 @@ export class Conversations {
 	async mainSummary(): Promise<ConversationSummary> {
 		const id = ROOT_CONVERSATION_ID;
 		const [agent, live, last] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context), this.last(id)]);
+		const seen = this.seen(id as unknown as number);
 		return {
 			id: id as unknown as number,
 			kind: "main",
@@ -505,7 +520,64 @@ export class Conversations {
 			pinned: true,
 			busy: live?.run !== undefined,
 			...(last === undefined ? {} : { last }),
+			...(seen === undefined ? {} : { seen }),
 		};
+	}
+
+	/** The newest entry the user has had on screen in a conversation, on any device; none until an app said so. */
+	seen(id: number): number | undefined {
+		return this.deps.storage.kv.get<number>(seenKey(id));
+	}
+
+	/**
+	 * An app showed the user a conversation up to `entryId` (the `seen` frame): kept unless a newer one is, so devices
+	 * agree on what is unread. Only the main chat, threads and agents: a temporary chat is in no list. True when it moved.
+	 * A marker past the conversation's newest entry is taken as that entry (a client can't hide replies yet to come),
+	 * and one kept past it (stored before markers were checked) counts as none, so an ordinary marker replaces it.
+	 */
+	async markSeen(id: number, entryId: number): Promise<boolean> {
+		if (!Number.isSafeInteger(entryId) || entryId < 0) throw new Error("entryId must be an entry's id");
+		const kind = this.userConversation(id)?.kind;
+		if (kind === undefined || kind === "temp") throw new Error(`unknown conversation ${id}`);
+		const newest = await this.newestEntry(id);
+		if (newest === undefined) return false;
+		const marker = Math.min(entryId, newest);
+		const kept = this.seen(id);
+		if (kept !== undefined && kept <= newest && kept >= marker) return false;
+		this.deps.storage.kv.put(seenKey(id), marker);
+		return true;
+	}
+
+	/**
+	 * Once, at startup (KV `seen-checked`): markers kept past their conversation's newest entry, stored before
+	 * `markSeen` checked them, are lowered to it, so replies from now on show as unread again. One that isn't a number
+	 * goes; one that can't be checked is left, for the next marker to replace.
+	 */
+	async repairSeen(): Promise<void> {
+		const kv = this.deps.storage.kv;
+		if (kv.get<boolean>(SEEN_CHECKED_KEY) === true) return;
+		for (const [key, kept] of [...kv.list<unknown>({ prefix: SEEN_PREFIX })]) {
+			try {
+				if (typeof kept !== "number") {
+					kv.delete(key);
+					continue;
+				}
+				const newest = await this.newestEntry(Number(key.slice(SEEN_PREFIX.length)));
+				// A chat with nothing in it (or gone) can have no real marker: one kept there would hide its first replies.
+				if (newest === undefined) kv.delete(key);
+				else if (kept > newest) kv.put(key, newest);
+			} catch (error) {
+				console.warn(`${key}: not checked (${String(error)})`);
+			}
+		}
+		kv.put(SEEN_CHECKED_KEY, true);
+	}
+
+	/** A conversation's newest entry id; none when it has no entries (or isn't there). */
+	private async newestEntry(id: number): Promise<number | undefined> {
+		const conversation = await this.deps.harness().conversation(id as ConversationId, context);
+		// Newest first.
+		return (await conversation?.entries({}, 1, undefined, context))?.items[0]?.id as number | undefined;
 	}
 
 	/**

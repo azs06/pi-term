@@ -4733,3 +4733,454 @@ body:not([data-tab="agent"]) .temp-banner {
 		align-items: stretch;
 	}
 }
+
+/*
+ * Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents. An agent's tile takes a
+ * colour of its own (its record's `color`), each a token here, a shade that holds white text in light and dark alike;
+ * the plain tile is ink on paper, as Main's.
+ */
+:root {
+	--avatar-orange: #c2410c;
+	--avatar-blue: #1d4ed8;
+	--avatar-green: #15803d;
+	--avatar-purple: #7e22ce;
+	--avatar-red: #b91c1c;
+	--avatar-teal: #0f766e;
+	--avatar-slate: #475569;
+	/* An approval waiting: amber, as the mockup's dot (Main.dc.html). */
+	--waiting: #d97706;
+}
+.agent-avatar[data-color] {
+	color: #fff;
+}
+.agent-avatar[data-color="orange"] {
+	background: var(--avatar-orange);
+}
+.agent-avatar[data-color="blue"] {
+	background: var(--avatar-blue);
+}
+.agent-avatar[data-color="green"] {
+	background: var(--avatar-green);
+}
+.agent-avatar[data-color="purple"] {
+	background: var(--avatar-purple);
+}
+.agent-avatar[data-color="red"] {
+	background: var(--avatar-red);
+}
+.agent-avatar[data-color="teal"] {
+	background: var(--avatar-teal);
+}
+.agent-avatar[data-color="slate"] {
+	background: var(--avatar-slate);
+}
+
+/* The rows under Main: a link each (a row's own styles are Main's), then New agent with a dashed tile. */
+.agent-rows {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+	min-width: 0;
+}
+a.agent-row {
+	text-decoration: none;
+}
+.agent-item[data-state="paused"] .agent-name,
+.agent-item[data-state="paused"] .agent-avatar {
+	opacity: 0.6;
+}
+.agent-new {
+	color: var(--muted);
+	border-radius: var(--radius);
+}
+.agent-new:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.agent-new .agent-name {
+	font-weight: 500;
+}
+.agent-avatar-new {
+	background: transparent;
+	color: inherit;
+	border: 1.5px dashed var(--muted);
+	font-size: 18px;
+}
+/* A row's glyph: paused (⏸), over today's limit ($), or a dot while an approval waits. */
+.agent-glyph {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	color: var(--muted);
+	font: 600 12px/1 var(--body);
+}
+.agent-glyph .icon {
+	width: 14px;
+	height: 14px;
+	stroke-width: 2.4;
+}
+.agent-glyph-over {
+	width: 16px;
+	height: 16px;
+	border: 1.5px solid currentColor;
+	border-radius: 50%;
+	font-size: 10px;
+}
+.agent-glyph-approval {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--waiting);
+}
+
+/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50 today"). */
+.bar-agent-text {
+	display: grid;
+	min-width: 0;
+}
+.bar-agent-status {
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+	/* A phone's bar names the agent, as the ChatGPT and Claude apps do: no tile, the day under the name (Phone.dc.html). */
+	.bar-agent[data-agent] .agent-avatar {
+		display: none;
+	}
+	.bar-agent[data-agent] .bar-agent-name {
+		font-size: 15px;
+		max-width: 40vw;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.agent-more {
+		min-width: 44px;
+		min-height: 44px;
+	}
+}
+body:not([data-tab="agent"]) .agent-more {
+	display: none;
+}
+
+/* Over today's limit or paused: what the composer says above the input. */
+.composer-hint {
+	margin: 0 8px;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+
+/* A line pi-term wrote into an agent's chat (a stop, a skip, a pause): quiet, centered, between the messages. */
+.item.notice {
+	font: var(--type-hint);
+	color: var(--muted);
+	text-align: center;
+	padding: 6px 0;
+}
+
+/*
+ * The agent sheet: the New agent form in the middle of a wide screen, an agent's settings at its side; a bottom sheet
+ * on a phone (a .sheet's own). Fields in the Connectors form's look.
+ */
+.agent-sheet .panel-head {
+	justify-content: flex-start;
+}
+.agent-sheet .panel-head h2 {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.agent-form {
+	display: grid;
+	gap: 14px;
+	padding: 4px 8px 8px;
+}
+/* The tile beside the name's field, level with its input (under the label), whatever error shows below. */
+.agent-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+}
+.agent-head .agent-tile {
+	margin-top: calc(19px + 5px);
+}
+.agent-head .agent-field {
+	flex: 1;
+}
+.agent-form .agent-tile {
+	width: 44px;
+	height: 44px;
+	min-height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: 10px;
+	font-size: 18px;
+}
+.agent-field {
+	display: grid;
+	/* Its rows at their own height: in the limits' row, a field without "No limit" isn't stretched to one with it. */
+	align-content: start;
+	gap: 5px;
+	min-width: 0;
+}
+.agent-field-label,
+.agent-section,
+.agent-limits > summary {
+	font: var(--type-label);
+	font-weight: 600;
+	margin: 0;
+}
+.agent-limits > summary {
+	cursor: pointer;
+	min-height: 32px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	list-style: none;
+}
+.agent-limits > summary::-webkit-details-marker {
+	display: none;
+}
+/* Its chevron: a flex summary has no marker of its own. */
+.agent-limits > summary::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border: solid var(--muted);
+	border-width: 0 1.5px 1.5px 0;
+	transform: rotate(-45deg);
+	transition: transform 0.15s ease;
+}
+.agent-limits[open] > summary::before {
+	transform: rotate(45deg);
+}
+.agent-field small,
+.agent-limits-note {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.agent-form input[type="text"],
+.agent-form textarea,
+.agent-form select {
+	font: var(--type-text);
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 8px 10px;
+	min-width: 0;
+	min-height: 40px;
+	width: 100%;
+	box-sizing: border-box;
+}
+.agent-form select {
+	background: var(--bg);
+}
+.agent-form textarea {
+	max-height: none;
+}
+.agent-form input:disabled {
+	opacity: 0.45;
+}
+.agent-form [aria-invalid="true"] {
+	border-color: var(--danger);
+}
+.agent-form .agent-error {
+	color: var(--danger);
+}
+.agent-form-error {
+	font: var(--type-text);
+	margin: 0;
+}
+.agent-picker {
+	display: grid;
+	gap: 10px;
+	padding: 10px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+}
+.agent-swatches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.agent-form .agent-swatch {
+	width: 32px;
+	height: 32px;
+	min-height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+}
+.agent-form .agent-swatch[aria-checked="true"] {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+.agent-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.agent-form .agent-chip {
+	min-height: 32px;
+	padding: 6px 12px;
+	border-radius: 999px;
+	font: var(--type-control);
+}
+.agent-form .agent-chip[aria-pressed="true"] {
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--bg);
+}
+.agent-check {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font: var(--type-text);
+	min-height: 32px;
+	cursor: pointer;
+}
+.agent-check input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--live);
+}
+.agent-limits {
+	display: grid;
+	gap: 10px;
+	padding-top: 10px;
+	border-top: 1px solid var(--rule);
+}
+.agent-limit-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
+}
+.agent-nolimit {
+	min-height: 28px;
+	font: var(--type-hint);
+}
+.agent-today {
+	margin: 0;
+	font: var(--type-text);
+}
+/* Settings' summary (Settings.dc.html): what it's for, then a two-column list of the rest. */
+.agent-summary-purpose {
+	display: grid;
+	gap: 6px;
+}
+.agent-summary-purpose p {
+	margin: 0;
+	font: var(--type-text);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.agent-summary {
+	display: grid;
+	grid-template-columns: 140px minmax(0, 1fr);
+	gap: 10px 12px;
+	margin: 0;
+	padding-top: 14px;
+	border-top: 1px solid var(--rule);
+	font: var(--type-text);
+}
+.agent-summary dt {
+	color: var(--muted);
+}
+.agent-summary dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.agent-summary-note {
+	margin: 0;
+	color: var(--muted);
+}
+.agent-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.agent-actions button {
+	min-height: 40px;
+	padding: 9px 14px;
+}
+.agent-sheet .agent-actions button.primary {
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--bg);
+}
+.agent-actions .agent-delete-button {
+	color: var(--danger);
+	border-color: var(--danger);
+}
+@media (min-width: 720px) {
+	.sheet.agent-sheet[data-mode="new"] {
+		width: min(600px, calc(100vw - 2 * var(--gutter)));
+		max-height: min(760px, calc(100dvh - 40px));
+		margin: auto;
+		border-radius: var(--radius-lg);
+		padding-bottom: 16px;
+	}
+	/* The side sheet is narrow: the two limits side by side, the Mac's setting under them. */
+	.agent-sheet[data-mode="settings"] .agent-limit-grid {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+	.agent-sheet[data-mode="settings"] .agent-limit-grid > :last-child {
+		grid-column: 1 / -1;
+	}
+	.sheet.agent-sheet[data-mode="settings"] {
+		position: fixed;
+		inset: 0 0 0 auto;
+		width: min(460px, 100vw);
+		height: 100dvh;
+		max-height: none;
+		margin: 0;
+		border-width: 0 0 0 1px;
+		border-radius: 0;
+	}
+}
+@media (max-width: 719px) {
+	/* A bottom sheet, as the ChatGPT and Claude apps' forms: room to type, and every target a thumb's size. */
+	.sheet.agent-sheet {
+		max-height: 92dvh;
+	}
+	.agent-limit-grid {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+	.agent-limit-grid > :last-child {
+		grid-column: 1 / -1;
+	}
+	.agent-actions {
+		position: sticky;
+		bottom: calc(-20px - env(safe-area-inset-bottom));
+		padding-bottom: 12px;
+		background: var(--bg);
+	}
+}
+@media (pointer: coarse) {
+	.agent-form input[type="text"],
+	.agent-form textarea,
+	.agent-form select,
+	.agent-actions button {
+		min-height: 44px;
+	}
+	.agent-form .agent-chip,
+	.agent-form .agent-swatch {
+		min-height: 44px;
+		min-width: 44px;
+	}
+	.agent-check,
+	.agent-limits > summary {
+		min-height: 44px;
+	}
+}
