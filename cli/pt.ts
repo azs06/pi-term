@@ -25,10 +25,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
-import { answerPath, emptyState, inFocus, macRunner, reduce, toolSummary, transcript } from "../public/app/state.js";
-import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
+import { answerPath, emptyState, inFocus, macRunner, reduce, transcript } from "../public/app/state.js";
+import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { submissionOutcome } from "./outcome.ts";
-import { LivePrinter } from "./printer.ts";
+import { type Item, itemText, LivePrinter } from "./printer.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
@@ -77,20 +77,9 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /* ---------- Printing ---------- */
 
-type Item = { kind: string; id: string | number; text?: string; name?: string; args?: unknown; result?: string; isError?: boolean; reactions?: { emoji: string; user: boolean; agent: boolean }[] };
-
 function printItem(item: Item): void {
-	if (item.kind === "user") console.log(`\n${bold("you")}  ${item.text}`);
-	else if (item.kind === "assistant") console.log(`\n${item.text}`);
-	else if (item.kind === "thinking") console.log(dim(`\n(thinking) ${(item.text ?? "").slice(0, 200)}${(item.text ?? "").length > 200 ? "…" : ""}`));
-	else if (item.kind === "tool") {
-		console.log(`${dim("│")} ${amber(item.name ?? "tool")} ${toolSummary(item.name, item.args)}`);
-		const result = (item.result ?? "").trimEnd();
-		if (result) console.log(dim(result.split("\n").slice(-6).map((line) => `│   ${line}`).join("\n")));
-		if (item.isError) console.log(red("│   (failed)"));
-	} else if (item.kind === "divider") console.log(dim(`\n── ${item.text} ──`));
-	else if (item.kind === "error") console.log(red(`\n${item.text}`));
-	if (item.reactions?.length) console.log(dim(item.reactions.map((r) => `${r.emoji} ${[r.user && "you", r.agent && "agent"].filter(Boolean).join(", ")}`).join("  ")));
+	const text = itemText(item, { bold, dim, amber, red });
+	if (text !== undefined) console.log(text);
 }
 
 /* ---------- Connection ---------- */
@@ -227,8 +216,15 @@ async function attach(chat?: string): Promise<void> {
 		if (message.type !== "opened") rl.prompt(true);
 	});
 	focus = new ChatFocus(gate);
+	// On from the start: a socket closed before the chat asked for is shown would leave every line waiting for it.
+	session.socket.addEventListener("close", () => {
+		printer.line(red("disconnected"));
+		process.exit(1);
+	});
 	let inputClosed = false;
 	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: promptFor({}) });
+	// A line half typed when the chat moves unasked keeps its ticket (ChatFocus), so Writer's draft never reaches Main.
+	focus.composing = composing(rl, process.stdin);
 	/** Switch chats, and wait until the server streams the one asked for (or says why not and shows another). */
 	const switchTo = async (target: Target, agent?: AgentRow) => {
 		const paused = pausedNote(agent);
@@ -252,15 +248,16 @@ async function attach(chat?: string): Promise<void> {
 	});
 	const handle = async (line: string, ticket: number) => {
 		const text = line.trim();
+		const [command, ...rest] = text.split(" ");
+		const argument = rest.join(" ");
+		// Quitting needs no chat, so it doesn't wait for one to be shown.
+		if (command === "/quit" || command === "/exit") return rl.close();
 		await session.ready;
 		await focus.ready;
 		if (!text) {
 			if (!inputClosed) rl.prompt();
 			return;
 		}
-		const [command, ...rest] = text.split(" ");
-		const argument = rest.join(" ");
-		if (command === "/quit" || command === "/exit") return rl.close();
 		if (focus.stale(ticket)) {
 			printer.line(red(`not sent, as it was typed for another chat: ${text}`));
 			if (!inputClosed) rl.prompt();
@@ -274,22 +271,26 @@ async function attach(chat?: string): Promise<void> {
 				sendMessage(session, { type: "configure", model: { provider, modelId: id.join("/") }, ...into() });
 			} else if (command === "/status") printer.line(statusLine(session.state));
 			else if (command === "/agents") for (const row of agentLines(await listAgents(), session.state.focusId)) printer.line(row);
-			else if (command === "/agent") {
-				if (!argument.trim()) throw new Error("usage: /agent <name>");
-				const agent = resolveAgent(argument, await listAgents());
-				await switchTo({ id: agent.conversationId }, agent);
-			} else if (command === "/main") await switchTo("main");
+			else if (command === "/agent")
+				await focus.switching(async () => {
+					if (!argument.trim()) throw new Error("usage: /agent <name>");
+					const agent = resolveAgent(argument, await listAgents());
+					await switchTo({ id: agent.conversationId }, agent);
+				});
+			else if (command === "/main") await focus.switching(() => switchTo("main"));
 			else if (command === "/chats") {
 				for (const row of session.state.summaries as { id: number; kind: string; title: string; busy?: boolean; agent?: AgentRow & { paused?: boolean } }[]) {
 					const name = row.kind === "main" ? "Main" : row.agent ? `${row.agent.avatar ? `${row.agent.avatar} ` : ""}${row.agent.name}` : row.title || "(untitled)";
 					const state = [row.kind, row.agent?.paused ? "paused" : undefined, row.busy ? "working" : undefined].filter(Boolean).join(", ");
 					printer.line(`${row.id === session.state.focusId ? "*" : " "} ${String(row.id).padStart(4)}  ${name}  ${dim(state)}`);
 				}
-			} else if (command === "/chat") {
-				if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
-				const { target, agent } = await targetFor(argument);
-				await switchTo(target, agent);
-			} else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID(), ...into() });
+			} else if (command === "/chat")
+				await focus.switching(async () => {
+					if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
+					const { target, agent } = await targetFor(argument);
+					await switchTo(target, agent);
+				});
+			else sendMessage(session, { type: "submit", text, steer: session.state.busy, requestId: crypto.randomUUID(), ...into() });
 		} catch (error) {
 			printer.line(red(error instanceof Error ? error.message : String(error)));
 			if (!inputClosed) rl.prompt();
@@ -297,19 +298,14 @@ async function attach(chat?: string): Promise<void> {
 	};
 	rl.on("close", async () => {
 		inputClosed = true;
-		await session.ready.catch(() => {});
-		// Lines piped in before the end of input are sent first.
-		await handling;
+		// Lines piped in before the end of input are sent first (each waits for the chat to be shown).
+		await handling.catch(() => {});
 		session.socket.close();
 		process.exit(0);
 	});
 	await session.ready;
 	await focus.ready;
 	if (!inputClosed) rl.prompt();
-	session.socket.addEventListener("close", () => {
-		printer.line(red("disconnected"));
-		process.exit(1);
-	});
 }
 
 async function sendOnce(text: string, chat?: string): Promise<void> {

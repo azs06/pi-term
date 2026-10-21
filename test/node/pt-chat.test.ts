@@ -1,8 +1,10 @@
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { type AgentRow, agentLines, ChatFocus, chatLabel, chatTarget, connectPlan, gateFor, OpenGate, parseArgs, promptFor, resolveAgent } from "../../cli/chat.ts";
-import { LivePrinter } from "../../cli/printer.ts";
+import { type AgentRow, agentLines, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, OpenGate, parseArgs, promptFor, resolveAgent } from "../../cli/chat.ts";
+import { itemText, LivePrinter } from "../../cli/printer.ts";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, reduce } from "../../public/app/state.js";
+import { emptyState, reduce, transcript } from "../../public/app/state.js";
 
 const writer: AgentRow = { id: "a1", conversationId: 12, name: "Writer", avatar: "✍️", status: "active", purpose: "Drafts posts", model: { provider: "anthropic", modelId: "claude-sonnet-5-5" }, dailyUsd: 0.5, today: { usd: 0.12, runs: 3 } };
 const scout: AgentRow = { id: "a2", conversationId: 15, name: "Reddit scout", avatar: "🔭", status: "paused", pausedReason: "user" };
@@ -233,6 +235,81 @@ describe("switching chats while attached", () => {
 		focus.frame(snapshot(1));
 		expect(focus.stale(now)).toBe(false);
 	});
+
+	it("doesn't send lines queued behind a switch that failed before it was asked of the server", async () => {
+		// From Main: `/agent Writr`, then "approve" queued behind it. The lookup throws before any `open`, and "approve"
+		// must not confirm Main's pending job. So too a bad id, a missing name, and GET /agents failing.
+		const failures: [string, () => Promise<void>][] = [
+			["lookup", async () => void resolveAgent("Writr", [writer])],
+			["validation", async () => void chatTarget("0")],
+			["usage", async () => Promise.reject(new Error("usage: /agent <name>"))],
+			["http", async () => Promise.reject(new Error("/agents: 500 oops"))],
+		];
+		for (const [what, run] of failures) {
+			const focus = new ChatFocus(gateFor("main", "r0", false));
+			focus.frame(snapshot(1));
+			const queued = focus.ticket();
+			await expect(focus.switching(run), what).rejects.toThrow();
+			expect(focus.conversationId, what).toBe(1);
+			expect(focus.stale(queued), what).toBe(true);
+			expect(focus.stale(focus.ticket()), what).toBe(false);
+		}
+		// One that opens keeps the lines behind it, for the chat it opened.
+		const focus = new ChatFocus(gateFor("main", "r0", false));
+		focus.frame(snapshot(1));
+		const queued = focus.ticket();
+		const switched = focus.switching(async () => {
+			const agent = resolveAgent("writer", [writer]);
+			const open = focus.open(gateFor({ id: agent.conversationId }, "r1", true));
+			focus.frame({ type: "opened", conversationId: 12, kind: "agent", requestId: "r1" });
+			focus.frame(snapshot(12));
+			await open;
+		});
+		await switched;
+		expect(focus.conversationId).toBe(12);
+		expect(focus.stale(queued)).toBe(false);
+	});
+
+	it("doesn't send a line half typed in Writer when Writer is deleted under it, once Enter is pressed in Main", async () => {
+		const focus = inWriter();
+		const input = new PassThrough();
+		const rl = createInterface({ input, terminal: false });
+		focus.composing = composing(rl, input);
+		const lines: { text: string; stale: boolean }[] = [];
+		rl.on("line", (text) => lines.push({ text, stale: focus.stale(focus.ticket()) }));
+		const tick = () => new Promise((resolve) => setImmediate(resolve));
+		input.write("appr");
+		await tick();
+		input.write("ove");
+		await tick();
+		// Writer is deleted elsewhere: the server falls back to the main chat.
+		focus.frame({ type: "error", message: "that chat was deleted; showing the main chat" });
+		focus.frame({ type: "opened", conversationId: 1, kind: "main" });
+		focus.frame(snapshot(1));
+		expect(focus.conversationId).toBe(1);
+		input.write("\nhello\n");
+		await tick();
+		// "approve" was begun in Writer; "hello" was typed in Main and goes there.
+		expect(lines).toEqual([
+			{ text: "approve", stale: true },
+			{ text: "hello", stale: false },
+		]);
+		// With nothing half typed, a move leaves the next line alone.
+		focus.frame({ type: "opened", conversationId: 12, kind: "agent" });
+		const next = focus.ticket();
+		expect(focus.stale(next)).toBe(false);
+		rl.close();
+	});
+
+	it("tells a half typed line on a terminal by what readline holds", () => {
+		const input = new PassThrough();
+		const rl = createInterface({ input, output: new PassThrough(), terminal: true });
+		const typing = composing(rl, input);
+		expect(typing()).toBe(false);
+		rl.write("approve");
+		expect(typing()).toBe(true);
+		rl.close();
+	});
 });
 
 describe("the live printer", () => {
@@ -283,5 +360,56 @@ describe("the live printer", () => {
 		state = reduce(state, snapshot(1, "Hello there"));
 		live.resynced(state);
 		expect(printed()).toBe("\nHello there");
+	});
+
+	it("prints the rest of an answer that finished during a resync's gap, and an answer begun in it whole", () => {
+		const answer = (text: string, timestamp: number) => ({ role: "assistant", content: [{ type: "text", text }], timestamp });
+		const resync = (entries: any[], live?: any) => ({ ...snapshot(1), snapshot: { type: "snapshot", entries, ...(live ? { generation: { message: live } } : {}) } });
+		const entry = (id: number, message: any) => ({ id, kind: "pi.assistant", model: [message] });
+		const begin = (timestamp: number) => ({ type: "message_start", message: { role: "assistant", content: [], timestamp } });
+
+		const { printed, printer: live } = printer();
+		let state = reduce(emptyState(), snapshot(1));
+		live.shown(state);
+		for (const event of [begin(100), block, delta("Hello")]) state = live.event(state, event);
+		// The answer ended in the gap: it is committed, and nothing is live.
+		state = reduce(state, resync([entry(7, answer("Hello there", 100))]));
+		live.resynced(state);
+		expect(printed()).toBe("\nHello there");
+
+		// The answer ended, and the next run's began, in the gap: the rest of the first, then the second whole.
+		const two = printer();
+		state = reduce(emptyState(), snapshot(1));
+		two.printer.shown(state);
+		for (const event of [begin(100), block, delta("Hello")]) state = two.printer.event(state, event);
+		state = reduce(state, resync([entry(7, answer("Hello there", 100))], answer("Next", 200)));
+		two.printer.resynced(state);
+		expect(two.printed()).toBe("\nHello there\n\nNext");
+		state = two.printer.event(state, delta(" one"));
+		expect(two.printed()).toBe("\nHello there\n\nNext one");
+	});
+});
+
+describe("printing the transcript", () => {
+	const plain = (text: string) => text;
+	const style = { bold: plain, dim: plain, amber: plain, red: plain };
+
+	it("shows a request from Main by its sender and pi-term's notices in an agent's history", () => {
+		expect(itemText({ kind: "agent-message", id: 3, name: "Main", text: "Draft the intro" }, style)).toBe("\nfrom Main  Draft the intro");
+		expect(itemText({ kind: "notice", id: 4, text: "Skipped a scheduled run: over today's limit" }, style)).toBe("\nSkipped a scheduled run: over today's limit");
+		expect(itemText({ kind: "user", id: 5, text: "hi" }, style)).toBe("\nyou  hi");
+	});
+
+	it("prints them from the entries an agent's chat holds", () => {
+		const opened = reduce(emptyState(), { type: "opened", conversationId: 12, kind: "agent", title: "Writer" });
+		const state = reduce(opened, {
+			type: "snapshot",
+			conversationId: 12,
+			snapshot: { type: "snapshot", entries: [{ id: 1, kind: "pt.agent-notice", data: { text: "Paused: over today's limit" } }] },
+			truncated: 0,
+			runners: [],
+			choices: [],
+		});
+		expect(transcript(state).map((item: any) => itemText(item, style))).toEqual(["\nPaused: over today's limit"]);
 	});
 });

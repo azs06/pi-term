@@ -3,6 +3,7 @@
  * GET /agents, the prompt that names the chat, and the gate that holds a message back until the server streams the chat
  * asked for. Kept apart from pt.ts, which signs in and connects as soon as it loads, so tests can import it.
  */
+import type { Interface } from "node:readline";
 
 /** The main chat's conversation id (pi-durable's root), as state.js has it. */
 export const MAIN_CHAT = 1;
@@ -239,13 +240,18 @@ export function gateFor(target: "main" | { readonly new: "thread" | "temp" } | {
  * Which chat an attached `pt`'s lines go to. A switch (`open`) holds every line after it until the chat asked for is
  * streaming, or the one the server shows instead is, so a line never goes out with the last chat's state (busy or not)
  * and names the chat it is sent to. Each line takes a ticket as it is typed; when the chat moves without being asked
- * (a switch that failed, the chat deleted under it), lines typed before are stale and not sent: what was meant for
- * Writer never reaches Main, where a "yes" could confirm a proposal.
+ * (a switch that failed, before its `open` or after, the chat deleted under it), lines typed before are stale and not
+ * sent: what was meant for Writer never reaches Main, where a "yes" could confirm a proposal. A line half typed when the
+ * chat moves (`composing`) keeps the ticket it was begun under, so it is stale too once Enter is pressed.
  */
 export class ChatFocus {
 	private gate: OpenGate;
 	private into: number | undefined;
 	private moves = 0;
+	/** The ticket of a line that was half typed when the chat moved, for that line when it is entered. */
+	private draft: number | undefined;
+	/** Whether a line is half typed now (`composing` below); none in tests that don't type. */
+	composing: () => boolean = () => false;
 	private wake: () => void = () => {};
 	private pending: Promise<void>;
 
@@ -264,9 +270,11 @@ export class ChatFocus {
 		return this.pending;
 	}
 
-	/** A line's ticket, taken as it is typed. */
+	/** A line's ticket, taken as it is entered: the one it was begun under, if the chat moved while it was typed. */
 	ticket(): number {
-		return this.moves;
+		const ticket = this.draft ?? this.moves;
+		this.draft = undefined;
+		return ticket;
 	}
 
 	/** A line typed with this ticket was meant for a chat that is no longer the one shown. */
@@ -280,6 +288,20 @@ export class ChatFocus {
 		this.into = undefined;
 		this.pending = this.hold();
 		return this.pending;
+	}
+
+	/**
+	 * Run a switch (`/agent Writer`: its lookup, then `open`). One that throws before the server is asked (a name no agent
+	 * has, a bad id, GET /agents failing) leaves the chat where it was, but lines typed behind it were meant for the chat
+	 * it named, so they are stale as if the server had refused it.
+	 */
+	async switching(run: () => Promise<void>): Promise<void> {
+		try {
+			await run();
+		} catch (error) {
+			this.move();
+			throw error;
+		}
 	}
 
 	/** Read one frame: the gate's step while a switch is under way (to print why one failed), else nothing. */
@@ -299,11 +321,17 @@ export class ChatFocus {
 			const id = message.conversationId ?? MAIN_CHAT;
 			// The server moved this socket on its own (the chat it showed is gone).
 			if (id !== this.into) {
-				this.moves++;
+				this.move();
 				this.into = id;
 			}
 		}
 		return undefined;
+	}
+
+	/** The chat moved unasked: lines typed so far, the one half typed among them, were meant for another. */
+	private move(): void {
+		if (this.draft === undefined && this.composing()) this.draft = this.moves;
+		this.moves++;
 	}
 
 	private focus(id: number): void {
@@ -314,4 +342,19 @@ export class ChatFocus {
 	private hold(): Promise<void> {
 		return new Promise((resolve) => (this.wake = resolve));
 	}
+}
+
+/**
+ * Whether a line is half typed on `rl`: what readline holds on a terminal, else whether the input read so far ends
+ * partway through a line (piped or pasted text, which readline buffers out of sight).
+ */
+export function composing(rl: Interface, input: NodeJS.ReadableStream): () => boolean {
+	if (rl.terminal) return () => rl.line !== "";
+	let partial = false;
+	input.on("data", (chunk) => {
+		const text = String(chunk);
+		const end = Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r"));
+		partial = end === -1 ? partial || text !== "" : end < text.length - 1;
+	});
+	return () => partial;
 }

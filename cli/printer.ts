@@ -1,5 +1,6 @@
 /**
- * pt's live printer, kept apart from pt.ts (which signs in and connects as it loads) so tests can drive it.
+ * pt's live printer and how it prints a transcript's items, kept apart from pt.ts (which signs in and connects as it
+ * loads) so tests can drive them.
  */
 // @ts-expect-error plain JS module shared with the browser
 import { reduce, toolSummary } from "../public/app/state.js";
@@ -16,6 +17,8 @@ export class LivePrinter {
 	private midLine = false;
 	/** Characters of the live answer already printed, per content block. */
 	private printedText = new Map<number, number>();
+	/** That answer's `timestamp`, which its committed entry keeps: how a resync finds it once it has ended. */
+	private printedStamp: number | undefined;
 	private printedOutput = new Map<string, number>();
 	private readonly out: PrinterOutput;
 
@@ -47,13 +50,37 @@ export class LivePrinter {
 		(state.live?.content ?? []).forEach((block: any, index: number) => {
 			if (block?.type === "text" && typeof block.text === "string") this.printedText.set(index, block.text.length);
 		});
+		this.printedStamp = state.live?.timestamp;
 		this.printedOutput.clear();
 	}
 
-	/** The same chat's snapshot again (a resync): print what streamed in the gap, and forget an answer that ended in it. */
+	/**
+	 * The same chat's snapshot again (a resync, or reopening the chat shown): print what came in the gap. The answer
+	 * printed in part is found by its timestamp: still live, its new tail prints; ended in the gap, the rest of its
+	 * committed entry prints. Then a live answer that began in the gap prints whole.
+	 */
 	resynced(state: any): void {
-		if (state.live) this.flushText(state.live);
-		else this.printedText.clear();
+		const live = state.live;
+		if (this.printedText.size > 0) {
+			if (live && (this.printedStamp === undefined || live.timestamp === undefined || live.timestamp === this.printedStamp)) {
+				this.flushText(live);
+				return;
+			}
+			const ended = this.committed(state.entries ?? []);
+			if (ended) this.flushText(ended);
+			this.printedText.clear();
+		}
+		this.printedStamp = live?.timestamp;
+		if (live) this.flushText(live);
+	}
+
+	/** The committed entry of the answer printed in part: the one with its timestamp, or (none known) the last answer. */
+	private committed(entries: readonly any[]): any {
+		for (let at = entries.length - 1; at >= 0; at--) {
+			const message = entries[at]?.kind === "pi.assistant" ? entries[at].model?.[0] : undefined;
+			if (message && (this.printedStamp === undefined || message.timestamp === this.printedStamp)) return message;
+		}
+		return undefined;
 	}
 
 	private flushText(message: any): void {
@@ -78,6 +105,9 @@ export class LivePrinter {
 		const { dim, amber, red } = this.out;
 		const next = reduce(state, { type: "events", events: [event] });
 		switch (event.type) {
+			case "message_start":
+				if (event.message?.role === "assistant") this.printedStamp = event.message.timestamp;
+				break;
 			case "message_update":
 				this.flushText(next.live);
 				break;
@@ -86,6 +116,7 @@ export class LivePrinter {
 				if (event.entry?.kind === "pi.assistant") {
 					this.flushText(message);
 					this.printedText.clear();
+					this.printedStamp = undefined;
 					if (message?.stopReason === "error" && message.errorMessage) this.line(red(message.errorMessage));
 				}
 				break;
@@ -121,4 +152,32 @@ export class LivePrinter {
 		}
 		return next;
 	}
+}
+
+/** A transcript item (state.js `transcript`), the fields `pt` prints. */
+export type Item = { kind: string; id: string | number; text?: string; name?: string; args?: unknown; result?: string; isError?: boolean; reactions?: { emoji: string; user: boolean; agent: boolean }[] };
+
+/** How an item is coloured: the terminal's styles, or plain text in tests. */
+export type ItemStyle = { readonly bold: (text: string) => string; readonly dim: (text: string) => string; readonly amber: (text: string) => string; readonly red: (text: string) => string };
+
+/** A transcript item as printed in the conversation `pt` shows, or nothing for a kind it doesn't print. */
+export function itemText(item: Item, style: ItemStyle): string | undefined {
+	const { bold, dim, amber, red } = style;
+	const lines: string[] = [];
+	if (item.kind === "user") lines.push(`\n${bold("you")}  ${item.text}`);
+	// A message from Main or another agent (src/agents/messages.ts): theirs, not the user's.
+	else if (item.kind === "agent-message") lines.push(`\n${bold(`from ${item.name ?? "an agent"}`)}  ${item.text}`);
+	else if (item.kind === "assistant") lines.push(`\n${item.text}`);
+	else if (item.kind === "thinking") lines.push(dim(`\n(thinking) ${(item.text ?? "").slice(0, 200)}${(item.text ?? "").length > 200 ? "…" : ""}`));
+	else if (item.kind === "tool") {
+		lines.push(`${dim("│")} ${amber(item.name ?? "tool")} ${toolSummary(item.name, item.args)}`);
+		const result = (item.result ?? "").trimEnd();
+		if (result) lines.push(dim(result.split("\n").slice(-6).map((line) => `│   ${line}`).join("\n")));
+		if (item.isError) lines.push(red("│   (failed)"));
+	} else if (item.kind === "divider") lines.push(dim(`\n── ${item.text} ──`));
+	// pi-term's own line in an agent's chat: a stop, a skip, a pause (src/agents/caps.ts), how the user answered Main.
+	else if (item.kind === "notice") lines.push(dim(`\n${item.text}`));
+	else if (item.kind === "error") lines.push(red(`\n${item.text}`));
+	if (item.reactions?.length) lines.push(dim(item.reactions.map((r) => `${r.emoji} ${[r.user && "you", r.agent && "agent"].filter(Boolean).join(", ")}`).join("  ")));
+	return lines.length === 0 ? undefined : lines.join("\n");
 }
