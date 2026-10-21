@@ -46,6 +46,15 @@ export type RunnerMethod = "uploadFile" | "readRange";
 export const RUNNER_METHODS: readonly RunnerMethod[] = ["uploadFile", "readRange"];
 export type CallMethod = EnvMethod | ReaderMethod | RunnerMethod;
 
+/**
+ * A run's git key (src/runner/git-run.ts): an `exec`'s `env` carries it under this name, the runner turns it into a
+ * header git sends to its forwarder (runner/git-proxy.ts `gitConfigEnv`), and the forwarder passes the header on to
+ * the Worker, which asks the AgentDO whose run it is. `<conversation id>.<hex secret>`, nothing else.
+ */
+export const GIT_RUN_ENV = "PI_TERM_GIT_RUN";
+export const GIT_RUN_HEADER = "x-pi-term-run";
+export const GIT_RUN_PATTERN = /^\d+\.[0-9a-f]{32}$/;
+
 export type UploadResult = { readonly size: number; readonly parts: number };
 
 export type RunnerHello = {

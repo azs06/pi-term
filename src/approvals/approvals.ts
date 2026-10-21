@@ -19,6 +19,12 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * request only proposes a change. Pushes to Artifacts repos still ask, since their proxy checks no refs. Two ways past
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
+ *
+ * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
+ * jobs) or one dedicated agent's (its chat and the helpers working for it). "Always allow" given to an agent is that
+ * agent's only, never another's and never Main's, and Main's never reach an agent; an agent starts with none. Main can
+ * always allow plain pushes, as before; an agent can also be always allowed a connector tool or comments on one repo
+ * (`grantFor`). Anything else an agent does outward asks every time.
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -32,6 +38,10 @@ export const approvalTiming = { waitMs: APPROVAL_TIMEOUT_MS };
 export const PUSH_WINDOW_MS = 5 * 60_000;
 /** An approved push command still running keeps the window open, up to this long (a run that never ended, say). */
 export const PUSH_RUNNING_MAX_MS = 60 * 60_000;
+/**
+ * The write window, per scope and machine: `push-approved-until:<scope>:<runner>`, so one agent's approved push never
+ * lends another scope, or another machine, a write. One from before scopes (`push-approved-until`) is Main's, on any.
+ */
 const PUSH_APPROVED_KEY = "push-approved-until";
 const PUSH_RUNNING_PREFIX = "push-running:";
 /** The probe's first line: the runner's rewrite of GitHub URLs to its forwarder (runner/git-proxy.ts `gitConfigEnv`). */
@@ -51,18 +61,27 @@ export function readPushProbe(out: string | undefined): { readonly to: string; r
 }
 
 const PREFIX = "approval:";
+/** Repository approvals: `github-ci-approved:<scope>:<repo>`; one from before scopes (`github-ci-approved:<repo>`) is Main's. */
 const CI_PREFIX = "github-ci-approved:";
-/** Kinds of call the user chose to always allow: `approval-grant:<kind>`. */
+/** Kinds of call the user chose to always allow: `approval-grant:<scope>:<kind>`; one from before scopes (`approval-grant:<kind>`) is Main's. */
 const GRANT_PREFIX = "approval-grant:";
+/** Main's scope; every other is an agent's id (src/agents/agents.ts), which never is "main" and has no colon. */
+export const MAIN_SCOPE = "main";
 /** A late approval the agent has yet to act on, per conversation: its rerun of the same call goes through unasked. */
 const RESUME_PREFIX = "approval-resume:";
 /** How long a parked approval stays answerable, and how long after a late approval its rerun goes through. */
 export const PARKED_MS = 24 * 3_600_000;
 export const RESUME_WINDOW_MS = 60 * 60_000;
 
-/** A kind of call the user may always allow; only plain pushes so far. */
+/** A kind of call the user may always allow in Main: only plain pushes. */
 export type GrantKind = "push";
-export type Grant = { readonly kind: GrantKind; readonly at: number };
+/**
+ * What the user chose to always allow: `kind` is the grant's key (`push`, or an agent's `mcp:<server>:<tool>` or
+ * `github_comment:<repo>`), `label` how settings names it.
+ */
+export type Grant = { readonly kind: string; readonly at: number; readonly label?: string };
+/** A call's grant, if the user may always allow it in its scope: the key it is stored under, and how settings names it. */
+export type Grantable = { readonly key: string; readonly label: string };
 type Resume = {
 	readonly id: string;
 	readonly what: string;
@@ -100,7 +119,7 @@ export type Approval = {
 	readonly decidedAt?: number;
 	/** Server-owned: the call is a plain push, so the user may answer "always". */
 	readonly kind?: GrantKind;
-	/** When the agent stopped waiting; still answerable (main chat only), and approving starts the task again. */
+	/** When the agent stopped waiting; still answerable (the main chat, threads and agents), and approving starts the task again. */
 	readonly parkedAt?: number;
 	/** The machine a shell call was asked on: approving it late goes back there, and its rerun goes through only there. */
 	readonly runnerId?: string;
@@ -108,7 +127,31 @@ export type Approval = {
 	readonly digest?: string;
 	/** Where a plain push's remotes send it, resolved on the machine when asked. */
 	readonly pushTo?: string;
+	/** Server-owned: the dedicated agent that asked (its chat, or a helper working for it); none for Main's. */
+	readonly agentId?: string;
+	/** Server-owned: what "Always allow for <agent>" would grant; only on an agent's card, and only for a call it may be given for. */
+	readonly grant?: Grantable;
 };
+
+/**
+ * What an agent may be always allowed (docs/threads.md §18.15, 1): a plain push, one connector tool (whatever its
+ * arguments: the user trusts that tool to that agent), or comments on one repository. Browser clicks and typing, emails,
+ * requests, publishing and the rest have no lasting identity a grant could name, so they ask every time. In Main only
+ * plain pushes can be always allowed, as before.
+ */
+export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { readonly kind?: GrantKind }, scope: string): Grantable | undefined {
+	if (outward.kind === "push") return { key: "push", label: "Plain pushes" };
+	if (scope === MAIN_SCOPE) return undefined;
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name === "mcp" && args.action === "call" && typeof args.server === "string" && typeof args.tool === "string" && args.server && args.tool) {
+		return { key: `mcp:${args.server}:${args.tool}`, label: `Use ${args.server}: ${args.tool}` };
+	}
+	if (call.name === "github_comment" && typeof args.repo === "string" && args.repo) {
+		const repo = args.repo.toLowerCase();
+		return { key: `github_comment:${repo}`, label: `Comment on GitHub in ${repo}` };
+	}
+	return undefined;
+}
 
 /** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
 export function outwardCall(
@@ -190,8 +233,11 @@ export type ApprovalDeps = {
 	readonly unattended: (conversationId: ConversationId) => boolean;
 	/** Tell the user: the app's pending list changed, and (for a new one) a notification. */
 	readonly announce: (pending: readonly Approval[], added?: Approval) => void;
-	/** Connector tools that need no approval (src/mcp/): read-only by their server, or so chosen in Settings. */
-	readonly skipsApproval?: (server: string, tool: string) => boolean;
+	/**
+	 * Connector tools that need no approval in this scope (src/mcp/): read-only by their server, or (Main's only) so
+	 * chosen in Settings. An agent never inherits Settings' "run without approval" (§18.15, 1): its own grant does that.
+	 */
+	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
@@ -201,7 +247,7 @@ export type ApprovalDeps = {
 	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
 	 */
 	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
-	/** Whether an unanswered approval in this conversation parks (stays answerable) instead of being denied: the main chat. */
+	/** Whether an unanswered approval in this conversation parks (stays answerable) instead of being denied: the user's lasting chats. */
 	readonly parks?: (conversationId: string) => boolean;
 	/** Whether the conversation was deleted (a temporary chat ended): its approvals are never shown, and none is asked. */
 	readonly gone?: (conversationId: string) => boolean;
@@ -209,10 +255,17 @@ export type ApprovalDeps = {
 	readonly resume?: (approval: Approval) => void;
 	/** The machine a shell call of this conversation runs on (chosen now if the run has not chosen yet). */
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
+	/**
+	 * The machine an approved shell call will run on: the run's pin, chosen (and the cloud machine started) now if the run
+	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there.
+	 */
+	readonly pin?: (conversationId: string) => Promise<string | undefined>;
 	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
 	readonly parkedNote?: (runnerId: string | undefined) => string;
 	/** What `pushProbe` printed for a plain push, run on its machine without starting one (undefined if it can't tell). */
 	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
+	/** The dedicated agent a conversation works for (its own chat, or a helper's for it); none for Main's (threads, jobs too). */
+	readonly agentOf?: (conversationId: string) => string | undefined;
 	readonly now?: () => number;
 };
 
@@ -220,7 +273,8 @@ export type ApprovalDeps = {
 type Asked = { readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
-type RunningPush = { readonly at: number; readonly conversationId: string };
+/** An approved push still running: its scope and machine (none from before scopes: Main's, on any machine). */
+type RunningPush = { readonly at: number; readonly conversationId: string; readonly scope?: string; readonly runnerId?: string };
 
 export class Approvals {
 	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
@@ -229,6 +283,30 @@ export class Approvals {
 
 	private now(): number {
 		return this.deps.now?.() ?? Date.now();
+	}
+
+	/** Whose grants a conversation's calls use: the agent it works for, else Main's. */
+	scopeOf(conversationId: string): string {
+		return this.deps.agentOf?.(conversationId) ?? MAIN_SCOPE;
+	}
+
+	/**
+	 * Whose record this is: its stored agent, else its conversation's server-owned attribution, so a card asked before
+	 * scopes (no `agentId`) in an agent's chat stays that agent's and never answers, or grants, as Main's.
+	 */
+	private ownerOf(approval: Pick<Approval, "agentId" | "conversationId">): string {
+		return approval.agentId ?? this.scopeOf(approval.conversationId);
+	}
+
+	/** A record as the app and the matching see it: its owner filled in when it was stored without one. */
+	private owned(approval: Approval): Approval {
+		const owner = this.ownerOf(approval);
+		return owner === MAIN_SCOPE || approval.agentId !== undefined ? approval : { ...approval, agentId: owner };
+	}
+
+	/** A repository approval of this scope, or Main's from before scopes. */
+	private ciGrant(scope: string, repo: string): CiRepository | undefined {
+		return this.deps.kv.get<CiRepository>(`${CI_PREFIX}${scope}:${repo}`) ?? (scope === MAIN_SCOPE ? this.deps.kv.get<CiRepository>(CI_PREFIX + repo) : undefined);
 	}
 
 	/** A repository approval nobody answered in time. (Other approvals time out in `ask`.) */
@@ -247,7 +325,7 @@ export class Approvals {
 	}
 
 	pending(): Approval[] {
-		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
+		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => this.owned(a))
 			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a) && !this.orphaned(a) && this.deps.gone?.(a.conversationId) !== true)
 			.sort((a, b) => a.at - b.at);
 	}
@@ -259,9 +337,21 @@ export class Approvals {
 	 */
 	cancel(conversationIds: readonly string[]): void {
 		const ids = new Set(conversationIds);
+		this.cancelWhere((approval) => ids.has(approval.conversationId));
+	}
+
+	/**
+	 * An agent's permissions narrowed: its cards for what it may no longer do (`obsolete`, given the card with its owner)
+	 * go at once, and a call still waiting on one is denied. (The call is checked again as it runs, too.)
+	 */
+	cancelFor(scope: string, obsolete: (approval: Approval) => boolean): void {
+		this.cancelWhere((approval) => this.ownerOf(approval) === scope && obsolete(this.owned(approval)));
+	}
+
+	private cancelWhere(cancels: (approval: Approval) => boolean): void {
 		let cancelled = false;
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (approval.decision !== undefined || !ids.has(approval.conversationId)) continue;
+			if (approval.decision !== undefined || !cancels(approval)) continue;
 			this.deps.kv.delete(key);
 			for (const wake of this.waiters.get(approval.id) ?? []) wake("denied");
 			this.waiters.delete(approval.id);
@@ -278,10 +368,12 @@ export class Approvals {
 		// A request of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 		if (this.deps.gone?.(conversationId) === true) return "denied";
 		repo = repo.toLowerCase();
-		if (covers(this.deps.kv.get<CiRepository>(CI_PREFIX + repo), review)) return "granted";
+		const scope = this.scopeOf(conversationId);
+		if (covers(this.ciGrant(scope, repo), review)) return "granted";
 		this.prune();
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (approval.ci?.repo !== repo) continue;
+			// Each scope is asked on its own: Main's card can't answer an agent's push, nor one agent's another's.
+			if (approval.ci?.repo !== repo || this.ownerOf(approval) !== scope) continue;
 			const same = approval.ci.workflows === review.workflows && JSON.stringify(approval.ci.trees) === JSON.stringify(review.trees);
 			if (same && approval.decision === "denied") return "denied";
 			if (same && approval.decision === undefined && !this.expired(approval)) return "pending";
@@ -292,6 +384,7 @@ export class Approvals {
 		const record: Approval = {
 			id: `ci-repo:${crypto.randomUUID()}`, what: `Allow agent pushes to ${repo}`, detail: review.detail,
 			conversationId, at, expiresAt: at + APPROVAL_TIMEOUT_MS,
+			...(scope === MAIN_SCOPE ? {} : { agentId: scope }),
 			ci: { repo, workflows: review.workflows, trees: review.trees, active: review.active, versions: review.versions, links: review.links },
 		};
 		this.deps.kv.put(PREFIX + record.id, record);
@@ -300,74 +393,114 @@ export class Approvals {
 	}
 
 	/**
-	 * Whether an approved push is running, or ended (or was approved) in the last few minutes (`PUSH_WINDOW_MS`). A
-	 * running push counts only while its call still runs (and for at most `PUSH_RUNNING_MAX_MS`); one cancelled or cut
-	 * short is forgotten here.
+	 * Whether a push this scope's user approved, on this machine, is running, or ended (or was approved) in the last few
+	 * minutes (`PUSH_WINDOW_MS`). Another scope's approval, or one on another machine, never counts. A running push counts
+	 * only while its call still runs (and for at most `PUSH_RUNNING_MAX_MS`); one cancelled or cut short is forgotten here.
 	 */
-	async pushRecentlyApproved(): Promise<boolean> {
-		if ((this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
+	async pushRecentlyApproved(scope = MAIN_SCOPE, runnerId = ""): Promise<boolean> {
+		if ((this.deps.kv.get<number>(`${PUSH_APPROVED_KEY}:${scope}:${runnerId}`) ?? 0) > this.now()) return true;
+		if (scope === MAIN_SCOPE && (this.deps.kv.get<number>(PUSH_APPROVED_KEY) ?? 0) > this.now()) return true;
 		for (const [key, running] of this.deps.kv.list<RunningPush>({ prefix: PUSH_RUNNING_PREFIX })) {
 			const taskId = key.slice(PUSH_RUNNING_PREFIX.length);
 			const live = this.now() - running.at < PUSH_RUNNING_MAX_MS && (await (this.deps.toolRunning?.(running.conversationId, taskId) ?? Promise.resolve(true)));
-			if (live) return true;
-			this.deps.kv.delete(key);
+			if (!live) this.deps.kv.delete(key);
+			else if ((running.scope ?? this.scopeOf(running.conversationId)) === scope && (running.runnerId === undefined || running.runnerId === runnerId)) return true;
 		}
 		return false;
 	}
 
+	/** Open a scope's write window on one machine, for its few minutes. */
+	private openPushWindow(scope: string, runnerId: string | undefined): void {
+		this.deps.kv.put(`${PUSH_APPROVED_KEY}:${scope}:${runnerId ?? ""}`, this.now() + PUSH_WINDOW_MS);
+	}
+
 	/** An approved call ran: if it really pushes (not a mention, not a dry run), its window opens, and stays open while it runs. */
-	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string): void {
+	private pushStarted(call: Pick<ToolCall, "name" | "arguments">, taskId: string, conversationId: string, scope: string, runnerId: string | undefined): void {
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		if (call.name !== "bash" || typeof command !== "string" || !gitPushes(command).some((push) => !push.dryRun)) return;
-		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId } satisfies RunningPush);
-		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		this.deps.kv.put(PUSH_RUNNING_PREFIX + taskId, { at: this.now(), conversationId, scope, runnerId: runnerId ?? "" } satisfies RunningPush);
+		this.openPushWindow(scope, runnerId);
 	}
 
 	private pushEnded(taskId: string): void {
-		if (this.deps.kv.get(PUSH_RUNNING_PREFIX + taskId) === undefined) return;
+		const running = this.deps.kv.get<RunningPush>(PUSH_RUNNING_PREFIX + taskId);
+		if (running === undefined) return;
 		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
-		this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		// One from before scopes is its conversation's owner's: Main's on any machine, as before; an agent's on none it can name.
+		const scope = running.scope ?? this.scopeOf(running.conversationId);
+		if (running.scope === undefined && scope === MAIN_SCOPE) this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		else this.openPushWindow(scope, running.runnerId);
 	}
 
-	ciRepositories(): CiRepository[] {
-		return Array.from(this.deps.kv.list<CiRepository>({ prefix: CI_PREFIX }), ([, grant]) => grant);
+	/** A scope's records under `prefix`: its own (`<prefix><scope>:<name>`), and for Main those from before scopes (no colon). */
+	private scoped<T>(prefix: string, scope: string): T[] {
+		const found = new Map<string, T>();
+		if (scope === MAIN_SCOPE) {
+			for (const [key, value] of this.deps.kv.list<T>({ prefix })) if (!key.slice(prefix.length).includes(":")) found.set(key.slice(prefix.length), value);
+		}
+		for (const [key, value] of this.deps.kv.list<T>({ prefix: `${prefix}${scope}:` })) found.set(key.slice(prefix.length + scope.length + 1), value);
+		return [...found.values()];
 	}
 
-	revokeCiRepository(repo: string): void {
+	/** The repositories a scope's pushes may go to (Main's by default). */
+	ciRepositories(scope = MAIN_SCOPE): CiRepository[] {
+		return this.scoped<CiRepository>(CI_PREFIX, scope);
+	}
+
+	revokeCiRepository(repo: string, scope = MAIN_SCOPE): void {
 		repo = repo.toLowerCase();
-		this.deps.kv.delete(CI_PREFIX + repo);
+		this.deps.kv.delete(`${CI_PREFIX}${scope}:${repo}`);
+		if (scope === MAIN_SCOPE) this.deps.kv.delete(CI_PREFIX + repo);
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (approval.ci?.repo === repo) this.deps.kv.delete(key);
+			if (approval.ci?.repo === repo && this.ownerOf(approval) === scope) this.deps.kv.delete(key);
 		}
 		this.deps.announce(this.pending());
 	}
 
-	/** The kinds of call the user chose to always allow. */
-	grants(): Grant[] {
-		return Array.from(this.deps.kv.list<Grant>({ prefix: GRANT_PREFIX }), ([, grant]) => grant);
+	/** The kinds of call the user chose to always allow in a scope (Main's by default). */
+	grants(scope = MAIN_SCOPE): Grant[] {
+		return this.scoped<Grant>(GRANT_PREFIX, scope);
 	}
 
-	revokeGrant(kind: string): void {
-		this.deps.kv.delete(GRANT_PREFIX + kind);
+	revokeGrant(kind: string, scope = MAIN_SCOPE): void {
+		this.deps.kv.delete(`${GRANT_PREFIX}${scope}:${kind}`);
+		if (scope === MAIN_SCOPE) this.deps.kv.delete(GRANT_PREFIX + kind);
 	}
 
-	private granted(kind: GrantKind | undefined): boolean {
-		return kind !== undefined && this.deps.kv.get<Grant>(GRANT_PREFIX + kind) !== undefined;
+	/** An agent was deleted: its grants and repository approvals go with it (Main's are never an agent's). */
+	revokeScope(scope: string): void {
+		if (scope === MAIN_SCOPE || scope.includes(":")) return;
+		for (const prefix of [GRANT_PREFIX, CI_PREFIX]) for (const [key] of this.deps.kv.list({ prefix: `${prefix}${scope}:` })) this.deps.kv.delete(key);
+	}
+
+	private granted(scope: string, kind: string | undefined): boolean {
+		if (kind === undefined) return false;
+		return this.deps.kv.get<Grant>(`${GRANT_PREFIX}${scope}:${kind}`) !== undefined || (scope === MAIN_SCOPE && this.deps.kv.get<Grant>(GRANT_PREFIX + kind) !== undefined);
+	}
+
+	/** What "always" on this record grants: its stored grant, or a plain push's from before agents. */
+	private grantOf(approval: Approval): Grantable | undefined {
+		return approval.grant ?? (approval.kind === undefined ? undefined : { key: approval.kind, label: "Plain pushes" });
 	}
 
 	/**
-	 * The user's answer; false when there is no such pending approval. `always` (a plain push only) also allows every
-	 * later one, and approves the other plain pushes waiting now. The grant comes from the stored record's kind, never
-	 * from what the app sent.
+	 * The user's answer; false when there is no such pending approval. `always` (a plain push in Main; for an agent, what
+	 * `grantFor` allows) also allows every later one in the same scope, and approves the others like it waiting there now.
+	 * The grant and its scope come from the stored record, never from what the app sent.
 	 */
 	decide(id: string, approve: boolean, always = false): boolean {
 		if (!this.answer(id, approve)) return false;
 		const found = this.deps.kv.get<Approval>(PREFIX + id)!;
+		const grant = this.grantOf(found);
 		// What was recorded, not what was asked: an approval that can't go on any more is denied, and grants nothing.
-		if (found.decision === "approved" && always && found.kind !== undefined) {
-			this.deps.kv.put(GRANT_PREFIX + found.kind, { kind: found.kind, at: this.now() } satisfies Grant);
-			// Pushes still being waited on go now; a parked one (nobody waiting) keeps its card, so one answer starts one task.
-			for (const other of this.pending()) if (other.kind === found.kind && other.parkedAt === undefined) this.answer(other.id, true);
+		if (found.decision === "approved" && always && grant !== undefined) {
+			const scope = this.ownerOf(found);
+			this.deps.kv.put(`${GRANT_PREFIX}${scope}:${grant.key}`, { kind: grant.key, label: grant.label, at: this.now() } satisfies Grant);
+			// Calls like it still being waited on in that scope go now; a parked one (nobody waiting) keeps its card, so one
+			// answer starts one task. Another scope's are never answered by this one (`pending` names each card's owner).
+			for (const other of this.pending()) {
+				if ((other.agentId ?? MAIN_SCOPE) === scope && this.grantOf(other)?.key === grant.key && other.ci === undefined && other.parkedAt === undefined) this.answer(other.id, true);
+			}
 		}
 		this.deps.announce(this.pending());
 		return true;
@@ -383,7 +516,7 @@ export class Approvals {
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
 		if (approve && found.ci !== undefined) {
 			const { repo, workflows, trees } = found.ci;
-			this.deps.kv.put(CI_PREFIX + repo, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
+			this.deps.kv.put(`${CI_PREFIX}${this.ownerOf(found)}:${repo}`, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
 		}
 		const waiting = this.waiters.get(id);
 		for (const wake of waiting ?? []) wake(decision);
@@ -430,13 +563,20 @@ export class Approvals {
 	}
 
 	/** Wait for the user's answer on this call (one record per tool task, so a rerun after a restart finds it). */
-	async ask(id: string, conversationId: string, what: string, detail: string, context: Context, call: Omit<Asked, "detail"> = {}): Promise<"approved" | "denied" | "timed-out"> {
+	async ask(
+		id: string,
+		conversationId: string,
+		what: string,
+		detail: string,
+		context: Context,
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable } = {},
+	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant } = call;
 			if (this.resumed(conversationId, { ...call, detail })) {
 				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now() } satisfies Approval);
 				return "approved";
@@ -451,6 +591,8 @@ export class Approvals {
 				...(runnerId ? { runnerId } : {}),
 				...(digest ? { digest } : {}),
 				...(pushTo ? { pushTo } : {}),
+				...(agentId ? { agentId } : {}),
+				...(grant ? { grant } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -493,9 +635,12 @@ export class Approvals {
 
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
-		const outward = outwardCall(call, this.deps.skipsApproval, this.deps.browserElement, this.deps.ownerEmail);
-		if (outward === undefined) return undefined;
 		const conversationId = String(api.conversationId);
+		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
+		const scope = this.scopeOf(conversationId);
+		const skips = this.deps.skipsApproval;
+		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail);
+		if (outward === undefined) return undefined;
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
@@ -505,16 +650,28 @@ export class Approvals {
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		if (this.granted(outward.kind)) {
-			// The Artifacts write window opens for its few minutes only: a command kept running can't hold it open.
-			this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		const grant = grantFor(call, outward, scope);
+		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
+		if (this.granted(scope, grant?.key)) {
+			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
+			// command kept running can't hold it open.
+			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
 			return undefined;
 		}
-		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
-		const asked = { ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}), ...(pushTo ? { pushTo } : {}), digest: await callDigest(call) };
+		const asked = {
+			...(outward.kind ? { kind: outward.kind } : {}),
+			...(runnerId ? { runnerId } : {}),
+			...(pushTo ? { pushTo } : {}),
+			digest: await callDigest(call),
+			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
+			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
+		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
 		if (answer === "approved") {
-			this.pushStarted(call, String(api.taskId), conversationId);
+			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken since): the
+			// window opens where it really runs, which the pin decides from now on.
+			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId)) ?? runnerId) : runnerId;
+			this.pushStarted(call, String(api.taskId), conversationId, scope, runsOn);
 			return undefined;
 		}
 		const parked = this.deps.parks?.(conversationId) === true;
@@ -535,7 +692,7 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat only; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
 				),
 			],
 			hooks: [

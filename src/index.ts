@@ -9,6 +9,7 @@ import { galleryRoute } from "./gallery.ts";
 import type { CiRepository } from "./approvals/approvals.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
+import { GIT_RUN_HEADER } from "./runner/protocol.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 
@@ -99,14 +100,17 @@ export interface Env {
 	COMPACTOR_REASONING?: string;
 }
 
-/** Git traffic may request a repository approval, never decide it; every RPC verifies the runner's credential. */
+/**
+ * Git traffic may request a repository approval, never decide it; every RPC verifies the runner's credential. `run` is
+ * the run's git key the forwarder passed on (src/runner/git-run.ts): whose approvals apply, if any.
+ */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
-	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest>;
+	githubToken(runnerId: string, runnerToken: string, run?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
+	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview, run?: string): Promise<CiRequest>;
 	githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void>;
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
-type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
+type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then a card in the chat. */
@@ -140,8 +144,9 @@ export default {
 			if (route === undefined) return new Response("pi-term: not a GitHub repository path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 			const runnerId = url.searchParams.get("runner") ?? "";
+			const run = request.headers.get(GIT_RUN_HEADER) ?? undefined;
 			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as GitHubLender;
-			const lent = await stub.githubToken(runnerId, runnerToken ?? "");
+			const lent = await stub.githubToken(runnerId, runnerToken ?? "", run);
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
 			// The grants and branch rules came with the token, so a push to an approved repo needs no second call to the AgentDO.
@@ -152,7 +157,7 @@ export default {
 				lent.token,
 				fetch,
 				checkedCi,
-				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review)),
+				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review, run)),
 				{ protect: (repo) => lent.branchRules[repo], onPushed: (repo, branches) => stub.githubPushed(runnerId, runnerToken ?? "", repo, branches) },
 			);
 		}
@@ -164,7 +169,7 @@ export default {
 			if (route === undefined) return new Response("pi-term: not an artifact repo path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as ArtifactsLender;
-			const lent = await stub.artifactsRemote(url.searchParams.get("runner") ?? "", runnerToken ?? "", route.repo, gitScope(route, url.searchParams));
+			const lent = await stub.artifactsRemote(url.searchParams.get("runner") ?? "", runnerToken ?? "", route.repo, gitScope(route, url.searchParams), request.headers.get(GIT_RUN_HEADER) ?? undefined);
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			return proxyArtifactsGit(request, route, lent, fetch);
 		}

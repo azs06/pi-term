@@ -51,14 +51,16 @@ const row = (id: number, at: number | undefined, extra: Record<string, unknown> 
 describe("the Dedicated agents flag", () => {
 	const storage = (items: Record<string, string>) => ({ getItem: (key: string) => items[key] ?? null });
 
-	it("is off unless turned on, and apart from the threads flag", () => {
-		expect(agentsFlag(storage({}))).toBe(false);
-		expect(agentsFlag(undefined)).toBe(false);
+	it("is on unless turned off (PR 10), and apart from the threads flag", () => {
+		expect(agentsFlag(storage({}))).toBe(true);
+		expect(agentsFlag(undefined)).toBe(true);
+		// "on" from before it was the default stays on.
 		expect(agentsFlag(storage({ [AGENTS_FLAG_KEY]: "on" }))).toBe(true);
-		expect(agentsFlag(storage({ [THREADS_FLAG_KEY]: "on" }))).toBe(false);
+		expect(agentsFlag(storage({ [AGENTS_FLAG_KEY]: "off" }))).toBe(false);
+		expect(agentsFlag(storage({ [THREADS_FLAG_KEY]: "off" }))).toBe(true);
 		expect(threadsFlag(storage({ [AGENTS_FLAG_KEY]: "on" }))).toBe(false);
-		// Storage that throws (a private window, blocked site data) is off.
-		expect(agentsFlag({ getItem: () => { throw new Error("blocked"); } })).toBe(false);
+		// Storage that throws (a private window, blocked site data) is on, as the default.
+		expect(agentsFlag({ getItem: () => { throw new Error("blocked"); } })).toBe(true);
 	});
 
 	it("lets #c/<id> through only with agents or threads on, as before with both off", () => {

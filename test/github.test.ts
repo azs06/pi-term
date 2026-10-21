@@ -1,5 +1,5 @@
 import { env, exports } from "cloudflare:workers";
-import { evictDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import type { Approval } from "../src/approvals/approvals.ts";
 import { GitHubApp } from "../src/github/app.ts";
 import { readWindow } from "../src/github/extension.ts";
 import { type CiReview, ciRefusal, gitRoute, readCommands } from "../src/github/git-proxy.ts";
-import { mintRunnerToken } from "./helpers.ts";
+import { gitRunKey, mintRunnerToken } from "./helpers.ts";
 
 /** A fresh RSA key pair, the private half as the PKCS#8 PEM the Worker secret holds. */
 export async function testKey(): Promise<{ pem: string; publicKey: CryptoKey }> {
@@ -265,6 +265,9 @@ describe("git through the Worker", () => {
 		const name = "git-ci-approval";
 		const stub = env.AGENT.get(env.AGENT.idFromName(name));
 		const token = await mintRunnerToken(stub);
+		// The pushes are the main chat's run's, on the Mac (its git key): without one, nobody's approval covers a push.
+		const mainRunning = () => gitRunKey(stub, { 1: 10 }, 1);
+		const run = (await mainRunning())!;
 		const testEnv = { ...env, PI_TERM_TOKEN: "client-only", GITHUB_CI_REPOS: "" } as Env;
 		let sha = "1".repeat(40);
 		let apiStatus = 200;
@@ -281,7 +284,7 @@ describe("git through the Worker", () => {
 			return new Response("push accepted");
 		});
 		const push = (repo = "me/ci", ref = "pi/fix") => worker.fetch(new Request(`https://agent/runner/github/${repo}.git/git-receive-pack?agent=${name}&runner=mac`, {
-			method: "POST", headers: { authorization: `Bearer ${token}` },
+			method: "POST", headers: { authorization: `Bearer ${token}`, "x-pi-term-run": run },
 			body: `${pkt(`${ZERO} ${SHA} refs/heads/${ref}\0report-status\n`)}0000PACK`,
 		}), testEnv);
 		const client = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://agent${path}${path.includes("?") ? "&" : "?"}agent=${name}`, {
@@ -305,6 +308,7 @@ describe("git through the Worker", () => {
 			expect(runnerDecision.status).toBe(401);
 			expect((await decide(review.id, true)).status).toBe(200);
 			await evictDurableObject(stub);
+			await mainRunning();
 			expect(await (await push()).text()).toBe("push accepted");
 			expect(await pending()).toEqual([]);
 			expect(await (await push("me/ci", "main")).text()).toContain("main is protected (the default branch)");

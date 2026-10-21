@@ -523,3 +523,36 @@ describe("drafts", () => {
 		expect(drafts.list().map((d) => d.code)).toEqual([newer.code]);
 	});
 });
+
+describe("the agents tool stays Main's", () => {
+	it("isn't offered to an agent given every tool approvals open to agents (GitHub, the shell), and refuses one that calls it", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-agent-gate"));
+		const made = await make(stub);
+		// GitHub isn't set up in tests, so the form would refuse it: the record is written as an edit would leave it.
+		await inside(stub, async (instance) => {
+			const current = instance.agents.get(made.id);
+			const widened = instance.agents.update(made.id, { ...current, notes: undefined, extensions: ["web", "github", "coding-tools"], tools: undefined, connectors: current.connectors, thinkingLevel: current.thinkingLevel, pausedReason: current.pausedReason });
+			await instance.applyAgent(widened);
+		});
+		const offered: string[][] = [];
+		let result = "";
+		faux.setResponses([
+			(context: any) => {
+				// A request's tools come in its system messages: those added, less those removed since.
+				const system = (context.messages as any[]).filter((m) => m.role === "system");
+				const removed = new Set(system.flatMap((m) => (m.toolsRemoved ?? []).map((t: any) => t.name ?? t)));
+				offered.push(system.flatMap((m) => (m.toolsAdded ?? []).map((t: any) => t.name)).filter((name) => !removed.has(name)));
+				return fauxAssistantMessage([fauxToolCall("agents", { action: "pause", agentId: made.id } as never)], { stopReason: "toolUse" });
+			},
+			(context: any) => {
+				result = lastToolResult(context);
+				return fauxAssistantMessage("Couldn't.");
+			},
+		]);
+		await ask(stub, made.conversationId, "pause yourself through Main's tool");
+		expect(offered[0]).toContain("bash");
+		expect(offered[0]).not.toContain("agents");
+		expect(result).toMatch(/not found|unknown|refused|isn't|not available/i);
+		expect((await record(stub, made.id)).paused).toBeFalsy();
+	});
+});

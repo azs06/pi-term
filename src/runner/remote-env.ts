@@ -225,6 +225,8 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		private readonly reconnect?: (signal: AbortSignal | undefined) => Promise<void>,
 		/** Wraps each call: the cloud machine's calls take turns with saves of ~/cloud (src/agent-do.ts). */
 		private readonly gate?: <T>(call: () => Promise<T>) => Promise<T>,
+		/** Variables added to each command's environment, read as it starts: the run's git key (src/runner/git-run.ts). */
+		private readonly execEnv?: () => Promise<Record<string, string> | undefined>,
 	) {
 		this.id = `runner:${runnerId}`;
 	}
@@ -370,9 +372,10 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 
 	async exec(command: string, options: ShellExecOptions | undefined, context: Context): Promise<Result<ShellExecResult, ExecutionError>> {
 		const { onOutput, ...rest } = options ?? {};
+		const extra = await this.execEnv?.();
 		const settled = await this.call(
 			"exec",
-			[command, { ...rest, streamOutput: onOutput !== undefined }],
+			[command, { ...rest, ...(extra !== undefined && { env: { ...rest.env, ...extra } }), streamOutput: onOutput !== undefined }],
 			context,
 			onOutput && ((text) => onOutput(text, context)),
 		);

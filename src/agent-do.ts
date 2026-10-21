@@ -63,10 +63,11 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { repoDiff } from "./git-status.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
@@ -86,7 +87,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay } from "./jobs/schedule.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
-import { type Approval, Approvals, type CiRepository, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, Approvals, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -795,7 +796,8 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
-				skipsApproval: (server, tool) => mcpSkipsApproval(ctx.storage.kv, server, tool),
+				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
+				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
@@ -808,12 +810,15 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				parks: (conversationId) => this.parks(Number(conversationId) as ConversationId),
 				gone: (conversationId) => this.conversations.row(Number(conversationId))?.deletedAt !== undefined,
+				// An agent's chat and the helpers working for it use the agent's own grants (docs/threads.md §18.7).
+				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
 						this.clients.broadcastNotice(`Approved, but the agent could not be started again (${String(error)}): ask it to carry on.`);
 					}),
 				machine: (conversationId) => this.machineOf(Number(conversationId) as ConversationId),
+				pin: (conversationId) => this.machineFor(Number(conversationId) as ConversationId, undefined),
 				pushDestination: (conversationId, command) => this.pushDestination(Number(conversationId) as ConversationId, command),
 				parkedNote: (runnerId) =>
 					runnerId !== CLOUD_RUNNER
@@ -825,7 +830,12 @@ export class AgentDO extends DurableObject<Env> {
 					this.clients.broadcastApprovals(this.pendingWithProposals(pending));
 					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
 					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
-					if (added !== undefined) void this.notify({ title: `Approve? ${added.what}`, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url: this.conversationUrl(Number(added.conversationId) as ConversationId) });
+					if (added === undefined) return;
+					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
+					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
+					const title = agent === undefined ? `Approve? ${added.what}` : `${agent.name} wants to: ${added.what}`;
+					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
+					void this.notify({ title, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url });
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -855,7 +865,10 @@ export class AgentDO extends DurableObject<Env> {
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
-			const githubTools = this.github === undefined ? undefined : githubExtension(() => this.github, { comments: approvals !== undefined, onOpened: (pr) => this.prs.opened(pr) });
+			const githubTools =
+				this.github === undefined
+					? undefined
+					: githubExtension(() => this.github, { comments: approvals !== undefined, onOpened: (pr) => this.prs.opened(pr), allowed: (conversationId, tool) => this.agentHasTool(conversationId, "github", tool) });
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
@@ -871,7 +884,18 @@ export class AgentDO extends DurableObject<Env> {
 			// Anyone but the user only with approvals on, like the other outward tools: without them it would go unasked.
 			const sender = email ?? (env.EMAIL ? (message: EmailMessageBuilder) => env.EMAIL!.send(message) : undefined);
 			const emailTools = sender === undefined || !env.EMAIL_FROM ? undefined : emailExtension({ send: sender, from: env.EMAIL_FROM, owner: () => this.ownerEmail(), files: env.FILES, others: approvals !== undefined });
-			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
+			// An agent reaches only the connectors its record lists (§18.3); every other chat, all of them.
+			const connectors =
+				approvals === undefined
+					? undefined
+					: mcpExtension(
+							(conversationId) => this.mcpServersFor(conversationId),
+							ctx.storage.kv,
+							(server, refused) => this.mcpToken(server, refused),
+							mcpFetch,
+							// As the approval check decides it: an agent's skips only what its server says is read-only.
+							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			this.agentCaps = new AgentCaps({
 				kv: ctx.storage.kv,
@@ -1142,7 +1166,8 @@ export class AgentDO extends DurableObject<Env> {
 							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns (gateCloudCall).
 							const gate = runnerId === CLOUD_RUNNER ? <T>(call: () => Promise<T>) => this.gateCloudCall(call) : undefined;
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate);
+							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId));
 						});
 					},
 				},
@@ -1531,6 +1556,7 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json(this.branches.view());
 				}
 			}
+			// Main's grants; an agent's own are `/agents/<id>/grants` (agentsRoute).
 			if (url.pathname === "/approval-grants") {
 				if (request.method === "GET") return Response.json({ grants: this.approvals.grants() });
 				if (request.method === "DELETE") {
@@ -1614,8 +1640,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of
 	 * those fields but `briefFromMain`, `notes`, and `paused`; a limit of null is none), `POST /agents/<id>/brief
-	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), and `DELETE /agents/<id>` deletes one with
-	 * all it set.
+	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
+	 * grants and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
 	 */
 	private async agentsRoute(request: Request, url: URL): Promise<Response> {
 		const rest = url.pathname.slice("/agents".length);
@@ -1623,7 +1649,8 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered() });
+				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined), { status: 201 });
@@ -1637,7 +1664,23 @@ export class AgentDO extends DurableObject<Env> {
 				return await this.decideDraft(code, (await request.json().catch(() => ({}))) as { decision?: unknown; agent?: unknown });
 			}
 			const brief = rest.endsWith("/brief");
-			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : undefined));
+			const grants = rest.endsWith("/grants");
+			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : grants ? -"/grants".length : undefined));
+			if (grants) {
+				const record = this.agents.live(id);
+				if (record === undefined) return fail("unknown agent", 404);
+				// Its standing grants (docs/threads.md §18.7), listed and revoked in its settings. Its repository approvals are
+				// standing grants too, listed and revoked with the rest (`ci:<repo>`); Main's stay in Settings → Approvals.
+				const ci = this.approvals.ciRepositories(id).map((grant) => ({ kind: `ci:${grant.repo}`, label: `Pushes to ${grant.repo} while its CI workflows stay as reviewed`, at: grant.at }));
+				if (request.method === "GET") return Response.json({ grants: [...this.approvals.grants(id), ...ci] });
+				if (request.method === "DELETE") {
+					const kind = url.searchParams.get("kind") ?? "";
+					if (kind.startsWith("ci:")) this.approvals.revokeCiRepository(kind.slice("ci:".length), id);
+					else this.approvals.revokeGrant(kind, id);
+					return Response.json({ revoked: true });
+				}
+				return fail("not found", 404);
+			}
 			if (brief) {
 				const record = this.agents.live(id);
 				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
@@ -2031,6 +2074,9 @@ export class AgentDO extends DurableObject<Env> {
 		const record = this.agents.update(id, checkAgent(input, this.agentChoices(id), current));
 		stored?.();
 		if (record.name !== current.name) this.conversations.retitle(record.conversationId, record.name);
+		// Narrowed: its cards for connectors it may no longer use go now (§18.15, 6), rather than wait to be refused.
+		const connectors = new Set(this.agentConnectors(record));
+		this.approvals.cancelFor(id, (approval) => approval.grant?.key.startsWith("mcp:") === true && !connectors.has(approval.grant.key.split(":")[1]!));
 		await this.applyAgent(record);
 		this.conversations.changed();
 		return this.agents.get(id)!;
@@ -2059,7 +2105,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * Delete an agent (only the user can, docs/threads.md §18.8): hidden at once, then its conversation goes as a deleted
 	 * thread's does (`endChat`): its run stopped, clients showing it moved to the main chat, its approvals cancelled, the
 	 * reminders, tickers and background helpers it set cancelled (`deliverTo`), and the conversation queued for the purge,
-	 * which removes its record too. Its jobs (PR 12) and standing grants (PR 10) don't exist yet. A delete cut short (a
+	 * which removes its record too, and its standing grants revoked. Its jobs (PR 12) don't exist yet. A delete cut short (a
 	 * crash once it was hidden) is finished by the user's retry: each step can be done again, until the purge takes the
 	 * record, and the next start stops what its conversation was running (`stopDeleted`).
 	 */
@@ -2068,6 +2114,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
 		this.agentCaps.forget(id);
+		// Its standing grants go with it, so a new agent never finds them (§18.8).
+		this.approvals.revokeScope(id);
 		// Main's proposed edits of it go with it (their cards too).
 		if (this.drafts.list().some((draft) => draft.kind === "edit" && draft.agentId === id)) {
 			this.drafts.forgetAgent(id);
@@ -2148,32 +2196,45 @@ export class AgentDO extends DurableObject<Env> {
 	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
 	 * runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string, run?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
-			return { token: await this.github.installationToken(), ciGrants: this.approvals.ciRepositories(), branchRules: this.branches.rules() };
+			// The repository approvals of the run that pushes (its git key); with no live key, nobody's.
+			const owner = await this.gitRunScope(runnerId, run);
+			const ciGrants = owner === undefined ? [] : this.approvals.ciRepositories(owner.scope);
+			return { token: await this.github.installationToken(), ciGrants, branchRules: this.branches.rules() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}
 	}
 
 	/** A runner's git request to one of the agent's Artifacts repos (src/artifacts/git-proxy.ts): its remote and a token. */
-	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> {
+	async artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		// A write needs a push the user approved just now: the command check alone misses a push inside a script.
 		if (scope === "write" && !this.approvalsOn) return { error: "pushing to artifact repos needs approvals, which are off", status: 403 };
-		if (scope === "write" && !(await this.approvals.pushRecentlyApproved())) {
-			return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
+		// The window of the run that pushes (its git key), on this machine: one agent's approved push (or Main's) lends no
+		// other scope a write, and a process a run left behind has a key nothing accepts.
+		if (scope === "write") {
+			const owner = await this.gitRunScope(runnerId, run);
+			if (owner === undefined) return { error: "a push to an artifact repo must come from a chat's running command: this one's run has ended (a process left running in the background), or the runner needs updating, so nothing covers it (run git push as its own command, so the app asks)", status: 403 };
+			if (!(await this.approvals.pushRecentlyApproved(owner.scope, runnerId))) {
+				return { error: "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them (a push from inside a script, or long after the approval, is refused)", status: 403 };
+			}
 		}
 		if (this.env.ARTIFACTS === undefined) return { error: "Artifacts is not set up (the ARTIFACTS binding)", status: 503 };
 		return lendArtifactsRemote(this.env.ARTIFACTS, repo, scope);
 	}
 
 	/** The Worker read the repo's workflows. A runner may ask, but only a client can decide the approval. */
-	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview): Promise<CiRequest> {
+	async githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview, run?: string): Promise<CiRequest> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) throw new Error("unauthorized runner");
-		return this.approvals.requestCiRepository(repo, review, String(await this.askingConversation(runnerId)));
+		// The pushing run's scope must have allowed it, asked in its conversation: Main's approval never covers an agent's
+		// push. Without a live key (its run ended), nobody can be asked for it, and nobody's approval covers it.
+		const owner = await this.gitRunScope(runnerId, run);
+		if (owner === undefined) return "unowned";
+		return this.approvals.requestCiRepository(repo, review, String(owner.conversationId));
 	}
 
 	/** GitHub took a push through the Worker: those branches are the agent's, for the webhook's filter. */
@@ -2714,7 +2775,7 @@ export class AgentDO extends DurableObject<Env> {
 			const helpers = pending.flatMap((id) => helpersOf(this.ctx.storage.kv, id)).filter((id) => !pending.includes(id));
 			if (helpers.length > 0) this.ctx.storage.kv.put(PURGE_PENDING_KEY, [...pending, ...new Set(helpers)]);
 			const { purged } = applyPendingPurges(this.ctx.storage, {
-				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), seenKey(id), helperThreadKey(id), conversationAgentKey(id), askMainDeadlineKey(id)],
+				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), seenKey(id), helperThreadKey(id), conversationAgentKey(id), askMainDeadlineKey(id), gitRunKey(id, DEFAULT_RUNNER), gitRunKey(id, CLOUD_RUNNER)],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
@@ -2989,6 +3050,36 @@ export class AgentDO extends DurableObject<Env> {
 		kv.put("forget-notices", notices);
 	}
 
+	/**
+	 * Whether a tool that was the main chat's alone may run in this conversation because it is a live agent's own chat
+	 * whose record lists the tool (docs/threads.md §18.3): its extension chosen, and the tool in its allowlist if it has
+	 * one. Relaxed tool by tool, by name, so a root-only tool added later stays root-only. Threads, temporary chats and
+	 * helpers never pass.
+	 */
+	private agentHasTool(conversationId: ConversationId, extension: string, tool: string): boolean {
+		const agentId = this.conversations.agentOf(conversationId);
+		const record = agentId === undefined || this.conversations.userConversation(conversationId) === undefined ? undefined : this.agents.live(agentId);
+		return record !== undefined && record.extensions.includes(extension) && (record.tools === undefined || record.tools.includes(tool));
+	}
+
+	/**
+	 * The connectors a conversation may use: an agent's chat, and the helpers working for it, only those its record lists
+	 * (none when it lists none: docs/threads.md §18.3), and none once Connectors or its `mcp` tool is off the record; the
+	 * user's other chats all of them. Read live on every call, so a call approved after an edit narrowed it doesn't run.
+	 */
+	private mcpServersFor(conversationId: ConversationId | undefined): McpServerConfig[] {
+		const agentId = conversationId === undefined ? undefined : this.agentCaps?.agentFor(conversationId);
+		if (agentId === undefined) return this.mcpServers();
+		const allowed = new Set(this.agentConnectors(this.agents.live(agentId)));
+		return this.mcpServers().filter((server) => allowed.has(server.name));
+	}
+
+	/** The connectors an agent's record lets it use: its list, while Connectors and its `mcp` tool are on it. */
+	private agentConnectors(record: AgentRecord | undefined): readonly string[] {
+		if (record === undefined || !record.extensions.includes("connectors") || (record.tools !== undefined && !record.tools.includes("mcp"))) return [];
+		return record.connectors ?? [];
+	}
+
 	/** Every connector: those in MCP_SERVERS, then those added in Settings (a name in both is the MCP_SERVERS one). */
 	private mcpServers(): McpServerConfig[] {
 		const stored = this.connectors.list().filter((c) => !this.configServers.some((s) => s.name === c.name));
@@ -3260,9 +3351,14 @@ export class AgentDO extends DurableObject<Env> {
 			const before = Object.fromEntries(fields.map((field) => [field, field === "connectors" ? (record.connectors ?? []) : record[field]]));
 			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after: draft.changes } });
 		}
-		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing.
+		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing. An agent's names the
+		// agent, as it is now (§18.7): its name, tile and chat, also when a helper working for it asked.
 		const titled = pending.map((approval) => {
-			const asked = (approval as Partial<Approval>).conversationId;
+			const { conversationId: asked, agentId } = approval as Partial<Approval>;
+			const agent = agentId === undefined ? undefined : this.agents.get(agentId);
+			if (agent !== undefined) {
+				return { ...(approval as object), agent: { id: agent.id, name: agent.name, avatar: agent.avatar, color: agent.color, conversationId: agent.conversationId } };
+			}
 			const row = asked === undefined || asked === String(ROOT_CONVERSATION_ID) ? undefined : this.conversations.live(Number(asked));
 			return row === undefined ? approval : { ...(approval as object), conversationTitle: row.title || "Untitled chat" };
 		});
@@ -4123,17 +4219,22 @@ export class AgentDO extends DurableObject<Env> {
 		return false;
 	}
 
+
+	/** The git key for a command of this conversation's current run on `runnerId` (src/runner/git-run.ts); none between runs. */
+	private async gitRunEnv(conversationId: ConversationId, runnerId: string): Promise<Record<string, string> | undefined> {
+		const key = gitRunFor(this.ctx.storage.kv, conversationId, runnerId, await this.currentRun(conversationId));
+		return key === undefined ? undefined : { [GIT_RUN_ENV]: key };
+	}
+
 	/**
-	 * The conversation whose run is working on this machine now, for a request the runner makes on its behalf (a CI
-	 * review of a push): the one run pinned there, else the main chat (none, or several to tell apart).
+	 * Whose repository approvals and write window a git request from this machine may use (docs/threads.md §18.7): the
+	 * scope of the run its key was minted for, while that run is still going, with its conversation to ask in. None
+	 * without a key (an old runner, or a key made up) or once the run has ended, so a process an agent's run left
+	 * behind never borrows whoever runs on that machine next.
 	 */
-	private async askingConversation(runnerId: string): Promise<ConversationId> {
-		const running: ConversationId[] = [];
-		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
-			if (pin.runnerId !== runnerId || pin.run === undefined) continue;
-			if (pin.run === (await this.currentRun(pinned(key)))) running.push(pinned(key));
-		}
-		return running.length === 1 ? running[0] : ROOT_CONVERSATION_ID;
+	private async gitRunScope(runnerId: string, run: string | undefined): Promise<{ scope: string; conversationId: ConversationId } | undefined> {
+		const owner = await gitRunOwner(this.ctx.storage.kv, runnerId, run, (id) => this.currentRun(id as ConversationId));
+		return owner === undefined ? undefined : { scope: this.approvals.scopeOf(String(owner)), conversationId: owner as ConversationId };
 	}
 
 	/** The Box container behind the cloud machine, when this deployment has one. */

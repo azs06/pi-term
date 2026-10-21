@@ -154,7 +154,7 @@ export function acceptedBranches(answer: Uint8Array, capabilities: readonly stri
 }
 
 /** The answer to a repository approval request (src/approvals/). */
-export type CiRequest = "granted" | "requested" | "pending" | "denied";
+export type CiRequest = "granted" | "requested" | "pending" | "denied" | "unowned";
 
 /**
  * What the user reviews before the agent may push to a repo with active workflows: the workflow list, and every version
@@ -240,6 +240,7 @@ const CI_REFUSALS: Record<Exclude<CiRequest, "granted">, (repo: string) => strin
 	requested: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. A request is waiting there now: tell the user, and retry the push after they approve. No configuration edit or deploy is needed`,
 	pending: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. The request is already waiting there; retry the push after the user approves it`,
 	denied: (repo) => `pi-term: the user denied agent pushes to ${repo} with its current workflows. Do not retry or work around it; ask the user what they want instead (they can clear the denial: DELETE /github-ci?repo=${repo})`,
+	unowned: (repo) => `pi-term: ${repo} runs GitHub Actions, and this push came from no chat's running command (a process left running in the background after its run ended, or a runner that needs updating), so no repository approval covers it. Push as its own command during the run instead`,
 };
 
 /**

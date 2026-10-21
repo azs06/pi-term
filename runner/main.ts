@@ -254,7 +254,7 @@ logAccess(access.summary);
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
 const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);
 await gitProxy.start();
-setShellEnv(gitConfigEnv(gitProxy.base));
+setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.policy(), 30_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.

@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { GIT_RUN_HEADER, GIT_RUN_PATTERN } from "../src/runner/protocol.ts";
 
 /**
  * The agent's way to GitHub and to its Artifacts repos: a forwarder on 127.0.0.1 that git in the agent's shell is
@@ -85,7 +86,8 @@ export class GitProxy {
 		target.searchParams.set("agent", this.identify.agent);
 		target.searchParams.set("runner", this.identify.runner);
 		const headers: Record<string, string> = { ...this.credentials() };
-		for (const name of ["accept", "content-type", "content-encoding", "git-protocol", "user-agent"]) {
+		// The run's git key (`gitConfigEnv`) says whose request it is; the Worker checks it, so it is passed on as given.
+		for (const name of ["accept", "content-type", "content-encoding", "git-protocol", "user-agent", GIT_RUN_HEADER]) {
 			const value = request.headers[name];
 			if (typeof value === "string") headers[name] = value;
 		}
@@ -138,8 +140,11 @@ export const ARTIFACTS_GIT_BASE = "https://artifacts.pi-term/";
  * prefix (the first read on a tie, and config files are read before these), so a rewrite of the user's own for the same
  * or a longer prefix wins and sends that push elsewhere: the approval check asks git where a push really goes
  * (src/approvals/shell.ts `pushProbe`). The probe reads `base` from the first of these settings, so it stays first.
+ *
+ * `run`: the run's git key (src/runner/git-run.ts), sent as a header on every request to `base` only, so a rewrite of
+ * the user's own that sends a push elsewhere never carries it. Without one, a request has nobody's approvals.
  */
-export function gitConfigEnv(base: string): Record<string, string> {
+export function gitConfigEnv(base: string, run?: string): Record<string, string> {
 	const entries = [
 		`url.${base}.insteadOf`,
 		"https://github.com/",
@@ -149,6 +154,7 @@ export function gitConfigEnv(base: string): Record<string, string> {
 		"ssh://git@github.com/",
 		`url.${base}${ARTIFACTS_SEGMENT}/.insteadOf`,
 		ARTIFACTS_GIT_BASE,
+		...(run !== undefined && GIT_RUN_PATTERN.test(run) ? [`http.${base}.extraHeader`, `${GIT_RUN_HEADER}: ${run}`] : []),
 	];
 	const env: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length / 2) };
 	for (let i = 0; i < entries.length / 2; i++) {
