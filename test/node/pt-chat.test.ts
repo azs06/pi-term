@@ -221,8 +221,8 @@ describe("switching chats while attached", () => {
 	it("doesn't send lines typed before the server moved the socket off a deleted chat", () => {
 		const focus = inWriter();
 		const typed = focus.ticket();
-		// Writer is deleted while shown: an error, `opened` for the main chat (no requestId) and its snapshot.
-		expect(focus.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" })).toBeUndefined();
+		// Writer is deleted while shown (src/clients.ts evict): an error, `opened` for the main chat (no requestId) and its snapshot.
+		expect(focus.frame({ type: "error", message: "that chat was deleted; showing the main chat" })).toBeUndefined();
 		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main" })).toBeUndefined();
 		expect(focus.conversationId).toBe(12);
 		focus.frame(snapshot(1));
