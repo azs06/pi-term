@@ -51,7 +51,18 @@ export type ConversationSummary = {
 	/** The last thing said in it; none for a conversation with nothing said yet. */
 	readonly last?: LastMessage;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
-	readonly agent?: { readonly id: string; readonly name: string; readonly avatar: string; readonly paused: boolean; readonly pausedReason?: string };
+	readonly agent?: {
+		readonly id: string;
+		readonly name: string;
+		readonly avatar: string;
+		readonly paused: boolean;
+		readonly pausedReason?: string;
+		/** Its limits (docs/threads.md §18.3); null for none. */
+		readonly dailyUsd: number | null;
+		readonly runsPerDay: number | null;
+		/** Its day so far (docs/threads.md §18.3): spend, the runs it started on its own, and whether it is over a limit. */
+		readonly today?: { readonly usd: number; readonly runs: number; readonly overLimit: boolean };
+	};
 };
 
 /** What `userConversation` says of one of the user's conversations: which kind, and the agent it is or belongs to. */

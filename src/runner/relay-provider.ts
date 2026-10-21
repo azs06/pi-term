@@ -79,7 +79,16 @@ export type RelayTarget = {
 	 * before any of the answer arrived. Each returns undefined when it isn't available here.
 	 */
 	readonly fallbacks?: readonly ((context: TranscriptContext, options?: SimpleStreamOptions) => AssistantMessageEventStream | undefined)[];
+	/**
+	 * Per conversation (docs/threads.md §18.3): true when this request's conversation waits for the runner rather than
+	 * falls back, a dedicated agent set to wait while the Mac sleeps, in a run it started on its own. The request carries
+	 * only pi-durable's provider session id (`options.sessionId`) to tell conversations apart. Absent or false: fallbacks.
+	 */
+	readonly waits?: (options?: SimpleStreamOptions) => boolean;
 };
+
+/** Why a request that waits for the runner (`RelayTarget.waits`) got no answer: its run's failure says so. */
+export const WAITS_FOR_MAC = "it waits for the Mac rather than falling back (when the Mac sleeps: wait)";
 
 /**
  * Stamped on an answer that came from a fallback (`message.fallback`): the model that was asked for, and why each one
@@ -159,13 +168,16 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 
 /** A provider whose requests run on a runner, with the runner's own credentials (e.g. a ChatGPT subscription). */
 export function relayProvider(target: RelayTarget): Provider {
-	/** The answer through the runner, or undefined when no connected runner relays the model. */
-	const relayed = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream | undefined => {
+	/**
+	 * The answer through the runner, or undefined when no connected runner relays the model. `waits`: the request has no
+	 * fallback, so the runner failing to carry it (gone mid-request) says it waited for the Mac, as no runner at all does.
+	 */
+	const relayed = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions, waits = false): AssistantMessageEventStream | undefined => {
 		const link = target.link(model);
 		if (link === undefined) return undefined;
 		const stream = createAssistantMessageEventStream();
 		const fail = (message: string, reason: "error" | "aborted" = "error") => {
-			const error = errorMessage(model, message, reason);
+			const error = errorMessage(model, waits && reason === "error" ? `${message}, and ${WAITS_FOR_MAC}` : message, reason);
 			stream.push({ type: "error", reason, error });
 			stream.end(error);
 		};
@@ -197,9 +209,10 @@ export function relayProvider(target: RelayTarget): Provider {
 	};
 
 	const streamSimple = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream => {
+		const waits = target.waits?.(options) === true;
 		const attempts: Attempt[] = [
-			() => relayed(model, context, options) ?? `${model.provider}/${model.id}: ${target.name} is unavailable: no connected runner relays it (the Mac may be asleep)`,
-			...(target.fallbacks ?? []).map((fallback) => () => fallback(context, options) ?? "a fallback model is not available"),
+			() => relayed(model, context, options, waits) ?? `${model.provider}/${model.id}: ${target.name} is unavailable: no connected runner relays it (the Mac may be asleep)${waits ? `, and ${WAITS_FOR_MAC}` : ""}`,
+			...(waits ? [] : (target.fallbacks ?? [])).map((fallback) => () => fallback(context, options) ?? "a fallback model is not available"),
 		];
 		return firstAnswer(model, attempts, options?.signal);
 	};

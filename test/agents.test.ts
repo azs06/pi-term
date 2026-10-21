@@ -602,22 +602,7 @@ describe("the kind migration", () => {
 });
 
 describe("review fixes", () => {
-	it("refuses a background helper in an agent's chat until its limits are enforced (PR 6): its report would be an unattended run", async () => {
-		const stub = agent("agents-background");
-		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "helpers"] })).body;
-		let results: string[] = [];
-		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("helper", { task: "Look around.", background: true, title: "look" })], { stopReason: "toolUse" }),
-			(context) => {
-				results = (context.messages as any[]).filter((m) => m.role === "toolResult").map((m) => `${m.isError ? "error: " : ""}${m.content.map((c: any) => c.text ?? "").join("")}`);
-				return fauxAssistantMessage("Can't here.");
-			},
-		]);
-		await ask(stub, made.conversationId, "look around in the background");
-		expect(results).toHaveLength(1);
-		expect(results[0]).toMatch(/^error: Background helpers can't be started in an agent's chat yet/);
-		expect(await inside(stub, (instance) => instance.background.running())).toEqual([]);
-	});
+	// A background helper in an agent's chat, refused here until PR 6, is gated by the agent's limits and pause: test/agent-caps.test.ts.
 
 	it("gives a helper the agent waits for its own tools, not the agent's allowlist", async () => {
 		const stub = agent("agents-helper-tools");

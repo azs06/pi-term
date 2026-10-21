@@ -10,7 +10,9 @@ import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver
  * reading and tool output never enter them), and several helpers called in one turn run at once. Each helper is a
  * child conversation owned by the tool call (pi-durable's subagent pattern): aborting the call aborts it, and a rerun
  * after a crash finds the same child and submission. Spend and time are capped per helper. The main chat and threads
- * have helpers; a background helper reports into the chat that started it, and never into a temporary chat's.
+ * have helpers, and so do agents; a background helper reports into the chat that started it, and never into a temporary
+ * chat's. An agent's background helper's report is work the agent didn't wait for, so its limits and pause gate it
+ * (src/agents/caps.ts).
  */
 
 export const HELPER_CAP_USD = 0.2;
@@ -31,6 +33,10 @@ export type HelperDeps = {
 	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<{ id: string }> };
 	/** Which of the user's chats a conversation is; helpers work in all of them. */
 	readonly chatOf?: ChatOf;
+	/** A helper's conversation was made for this one: an agent's helper's spend counts against the agent (docs/threads.md §18.11). */
+	readonly attribute?: (helper: ConversationId, parent: ConversationId, context: Context) => Promise<void>;
+	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
+	readonly stopFor?: (helper: ConversationId) => Promise<string | undefined>;
 };
 
 function text(value: string, isError = false) {
@@ -78,8 +84,6 @@ export function helpersExtension(deps: HelperDeps) {
 			if (args.background === true) {
 				// Its answer would come after the chat is gone, and its own conversation would outlive it: wait for it instead.
 				if (chat === "temp") return text("Background helpers can't be started in a temporary chat: it is deleted when the user leaves it, and the helper would report after. Call the helper without background and wait for its answer.", true);
-				// Its report starts a run nobody asked for, which an agent's limits and pause must gate first (docs/threads.md §18.14, PR 6).
-				if (chat === "agent") return text("Background helpers can't be started in an agent's chat yet: its daily limits aren't enforced, and the helper's report would start a run of its own. Call the helper without background and wait for its answer.", true);
 				const background = deps.background?.();
 				if (background === undefined) return text("Background helpers aren't available here.", true);
 				try {
@@ -97,6 +101,8 @@ export function helpersExtension(deps: HelperDeps) {
 				await configure(tx, created.id, deps.agentFor(machine));
 				return created.id;
 			}, context);
+			// Every run of the tool, so a rerun after a crash between the commit and this still records it.
+			await deps.attribute?.(child, api.conversationId, context);
 			await api.details({ conversationId: child }, context);
 			const harness = deps.harness();
 			const handle = await api.conversation(child, context);
@@ -113,6 +119,8 @@ export function helpersExtension(deps: HelperDeps) {
 			stream.start(async (events) => {
 				if (!events.some((event) => event.type === "message_end")) return;
 				if ((await spendOf(harness, child, context)).cost.total >= HELPER_CAP_USD) stop(`it reached the $${HELPER_CAP_USD.toFixed(2)} limit`);
+				const why = await deps.stopFor?.(child).catch(() => undefined);
+				if (why !== undefined) stop(why);
 			});
 			try {
 				const submission = await handle.submit({ type: "input", content: args.task, requestId: `helper:${api.taskId}` }, context);

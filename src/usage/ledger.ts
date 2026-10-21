@@ -168,6 +168,11 @@ export class UsageLedger {
 		return result.rowsWritten > 0;
 	}
 
+	/** What an agent's calls (its helpers' too, which carry its id) were billed since `since` (§18.11): the caps count this. */
+	agentSpent(agentId: string, since: number): number {
+		return this.storage.sql.exec<{ usd: number | null }>("SELECT SUM(cost) AS usd FROM usage_calls WHERE agent_id = ? AND at >= ?", agentId, since).one().usd ?? 0;
+	}
+
 	count(): number {
 		return this.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM usage_calls").one().n;
 	}

@@ -31,7 +31,8 @@ import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, checkAgent } from "./agents/agents.ts";
-import { callFrom, UsageLedger } from "./usage/ledger.ts";
+import { AgentCaps, conversationAgentKey, type Today } from "./agents/caps.ts";
+import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
@@ -606,6 +607,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly conversations: Conversations;
 	/** The user's dedicated agents (docs/threads.md §18, src/agents/agents.ts): what each one is. */
 	private readonly agents: Agents;
+	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
+	private agentCaps!: AgentCaps;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
 	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
 	/** What this deployment offers an agent (the installed `AGENT_EXTENSIONS` and their tools), once the extensions are built. */
@@ -763,11 +766,9 @@ export class AgentDO extends DurableObject<Env> {
 				models.setProvider(
 					relayProvider({
 						...relayed,
-						link: (model) => {
-							const link = this.link(DEFAULT_RUNNER);
-							const advertised = link?.alive ? link.hello?.models : undefined;
-							return advertised?.includes(`${model.provider}/${model.id}`) ? link : undefined;
-						},
+						link: (model) => (this.macServes({ provider: model.provider, modelId: model.id }) ? this.link(DEFAULT_RUNNER) : undefined),
+						// An agent set to wait while the Mac sleeps, in a run it started on its own (docs/threads.md §18.3).
+						waits: (options) => this.agentCaps?.relayWaits(options) ?? false,
 						fallbacks: fallbacks.map((fallback) => (context, options) => {
 							const model = models.getModel(fallback.provider, fallback.modelId);
 							if (model === undefined) return undefined;
@@ -859,6 +860,21 @@ export class AgentDO extends DurableObject<Env> {
 			const emailTools = sender === undefined || !env.EMAIL_FROM ? undefined : emailExtension({ send: sender, from: env.EMAIL_FROM, owner: () => this.ownerEmail(), files: env.FILES, others: approvals !== undefined });
 			const connectors = approvals === undefined ? undefined : mcpExtension(() => this.mcpServers(), ctx.storage.kv, (server, refused) => this.mcpToken(server, refused), mcpFetch);
 			const timeZone = validTimeZone(env.TIMEZONE);
+			this.agentCaps = new AgentCaps({
+				kv: ctx.storage.kv,
+				agents: this.agents,
+				spent: (agentId, since) => this.usage.agentSpent(agentId, since),
+				harness: () => this.harness,
+				agentOf: (conversationId) => this.conversations.agentOf(conversationId),
+				timeZone,
+				relayed: (model) => viaMac(model.provider),
+				macServes: (model) => this.macServes(model),
+				started: (conversationId) => this.submitted(conversationId),
+				changed: () => this.clients.broadcastSummaries(),
+				alarmBy: (at) => this.alarmBy(at),
+			});
+			// Every agent's and helper's (not the main chat's or threads'): the tool block over its limit, and the relay's wait.
+			const agentCapsTools = this.agentCaps.extension();
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId));
@@ -880,6 +896,8 @@ export class AgentDO extends DurableObject<Env> {
 					// A helper's outward actions wait for the user too.
 					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
+					// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
+					agentCapsTools,
 				],
 			});
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
@@ -905,7 +923,7 @@ export class AgentDO extends DurableObject<Env> {
 				};
 			});
 			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
-			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf });
+			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.agentCaps.attribute(helper, parent, context), stopFor: (helper) => this.agentCaps.helperStop(helper) });
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
@@ -953,7 +971,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice]) registry.install(extension);
+			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools]) registry.install(extension);
 			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
@@ -997,7 +1015,8 @@ export class AgentDO extends DurableObject<Env> {
 					model: spec.model,
 					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
 					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
-					extensions: [...picked.map((each) => each.extension), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// An agent's limits (src/agents/caps.ts) come with every agent, last.
+					extensions: [...picked.map((each) => each.extension), ...(spec.extensions === undefined ? [] : [agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
@@ -1021,10 +1040,25 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// Made after the harness: until then, pi-durable's default.
 			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
+			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
+			// the usage hook and the transcript: an agent's is recorded here, so its daily limit counts it (§18.11).
+			const harnessModels = new Proxy(models, {
+				get: (target, key) => {
+					if (key === "completeSimple") {
+						return async (...args: Parameters<typeof target.completeSimple>) => {
+							const reply = await target.completeSimple(...args);
+							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
+							return reply;
+						};
+					}
+					const value = Reflect.get(target, key, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
 			this.harness = await Harness.open(
 				await openDurableObjectStorage(ctx.storage),
 				{
-					models,
+					models: harnessModels,
 					registry,
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
 						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
@@ -1072,6 +1106,20 @@ export class AgentDO extends DurableObject<Env> {
 				target: (deliverTo) => this.deliveryTarget(deliverTo),
 				// Its report starts a run in the thread: followed like a message the user sent (push, index, compaction).
 				delivered: (deliverTo) => this.submitted(deliverTo as unknown as ConversationId),
+				// An agent's report is gated by its limits and pause, and waits for the Mac if it is set to (src/agents/caps.ts).
+				report: async (into, deliverTo, report) => {
+					const agentId = deliverTo === undefined ? undefined : this.conversations.agentOf(deliverTo);
+					const record = agentId === undefined ? undefined : this.agents.live(agentId);
+					if (record === undefined) {
+						await into.submit({ type: "input", content: report.content, requestId: report.requestId, whenBusy: "followUp" }, context);
+						return true;
+					}
+					// The caps follow a run they start (`started`), now or once the Mac is back.
+					await this.agentCaps.deliver(record, report);
+					return false;
+				},
+				attribute: (helper, deliverTo) => this.agentCaps.attribute(helper, deliverTo),
+				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
 				keepAlive: () => this.keepAlive(),
 			});
@@ -1093,7 +1141,11 @@ export class AgentDO extends DurableObject<Env> {
 				conversations: this.conversations,
 				models: () => this.registry,
 				titleModel: () => jobModel,
-				onEvents: (conversationId, events) => void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`)),
+				onEvents: (conversationId, events) => {
+					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
+					// An agent's run is checked against its daily limit after each answer, and settled at its end.
+					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+				},
 				onAnswer: (conversationId, text) => this.pushAnswer(conversationId, text),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
@@ -1176,6 +1228,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			await this.background.reattach();
 			await this.jobs.reattach();
+			// Agents' pauses for a limit from a day gone by lift, and their runs that ended while no instance watched settle.
+			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 		});
@@ -1493,14 +1547,14 @@ export class AgentDO extends DurableObject<Env> {
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
 	 * `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of those fields,
-	 * and `paused`), and `DELETE /agents/<id>` deletes one with all it set.
+	 * and `paused`; a limit of null is none), and `DELETE /agents/<id>` deletes one with all it set.
 	 */
 	private async agentsRoute(request: Request, url: URL): Promise<Response> {
 		const rest = url.pathname.slice("/agents".length);
 		const fail = (error: unknown, status = error instanceof AgentInputError ? 400 : 500) => Response.json({ error: error instanceof Error ? error.message : String(error) }, { status });
 		try {
 			if (rest === "" || rest === "/") {
-				if (request.method === "GET") return Response.json({ agents: this.agents.list() });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)) });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined), { status: 201 });
@@ -1514,12 +1568,18 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ deleted: true });
 			}
 			if (this.agents.live(id) === undefined) return fail(this.agents.get(id) === undefined ? "unknown agent" : `agent ${id} was deleted`, 404);
-			if (request.method === "GET") return Response.json(this.agents.live(id));
+			if (request.method === "GET") return Response.json(this.withToday(this.agents.live(id)!));
 			if (request.method === "PATCH") return Response.json(await this.editAgent(id, (await request.json().catch(() => ({}))) as AgentInput));
 			return fail("not found", 404);
 		} catch (error) {
 			return fail(error);
 		}
+	}
+
+	/** A record as GET shows it: its pause as it stands now, and its day so far (spend, runs, over a limit: §18.3). */
+	private withToday(record: AgentRecord): AgentRecord & { readonly today: Today } {
+		const current = this.agentCaps.current(record);
+		return { ...current, today: this.agentCaps.today(current) };
 	}
 
 	/** What a conversation's agent is made of (docs/threads.md §18.1), once the extensions are built. */
@@ -1630,6 +1690,7 @@ export class AgentDO extends DurableObject<Env> {
 		const record = this.agents.get(id);
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
+		this.agentCaps.forget(id);
 		if (this.conversations.has(record.conversationId)) await this.endChat(record.conversationId);
 	}
 
@@ -1828,6 +1889,12 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** The live link for `runnerId`, rebuilt from its hibernated socket when needed. */
+	/** Whether the Mac is connected and relays this model now. */
+	private macServes(model: ModelRef): boolean {
+		const link = this.link(DEFAULT_RUNNER);
+		return (link?.alive ? link.hello?.models : undefined)?.includes(`${model.provider}/${model.modelId}`) ?? false;
+	}
+
 	private link(runnerId: string): RunnerLink | undefined {
 		const existing = this.links.get(runnerId);
 		if (existing !== undefined && !existing.closed) return existing;
@@ -1900,6 +1967,7 @@ export class AgentDO extends DurableObject<Env> {
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId === DEFAULT_RUNNER) {
 				await this.jobs.macConnected();
+				await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 				void this.captures.flush();
 			}
 			return;
@@ -2260,7 +2328,7 @@ export class AgentDO extends DurableObject<Env> {
 			const helpers = pending.flatMap((id) => helpersOf(this.ctx.storage.kv, id)).filter((id) => !pending.includes(id));
 			if (helpers.length > 0) this.ctx.storage.kv.put(PURGE_PENDING_KEY, [...pending, ...new Set(helpers)]);
 			const { purged } = applyPendingPurges(this.ctx.storage, {
-				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), helperThreadKey(id)],
+				keysFor: (id) => [pinKey(id as ConversationId), lastKey(id), helperThreadKey(id), conversationAgentKey(id)],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
@@ -2301,10 +2369,15 @@ export class AgentDO extends DurableObject<Env> {
 		return this.conversations.lasting(deliverTo) ? await this.harness.conversation(deliverTo as unknown as ConversationId, context) : undefined;
 	}
 
-	/** What the usage ledger counts a conversation's calls as: an agent's (with its id, deleted or not), a chat's, or none (side work). */
+	/**
+	 * What the usage ledger counts a conversation's calls as: an agent's (with its id, deleted or not), an agent's
+	 * helper's (side work, against the agent: docs/threads.md §18.11), a chat's, or none (side work).
+	 */
 	private chatSource(conversationId: ConversationId): ChatSource | undefined {
 		const agentId = this.conversations.agentOf(conversationId);
 		if (agentId !== undefined) return { source: "agent", agentId };
+		const helping = this.agentCaps.agentFor(conversationId);
+		if (helping !== undefined) return { source: "side", agentId: helping };
 		// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 		return this.conversations.has(conversationId) ? { source: "thread" } : undefined;
 	}
@@ -2322,16 +2395,39 @@ export class AgentDO extends DurableObject<Env> {
 		return [main, ...threads.conversations, ...agents.filter((row) => row !== undefined)];
 	}
 
+	/**
+	 * A compaction's call, from its provider session: an agent's goes into the ledger against the agent. Any other
+	 * conversation's stays out, as before (the main chat doesn't compact; a thread's is in its UsageDoc only).
+	 */
+	private async recordCompaction(reply: Answered, sessionId: string | undefined): Promise<void> {
+		const conversationId = sessionId === undefined ? undefined : await this.agentCaps.conversationOfSession(sessionId);
+		const agentId = conversationId === undefined ? undefined : this.conversations.agentOf(conversationId);
+		if (conversationId === undefined || agentId === undefined) return;
+		const call = callFrom(reply, "agent", Date.now(), viaMac);
+		if (call !== undefined) this.usage.record({ ...call, conversationId, agentId });
+	}
+
 	/** An agent's sidebar row: its conversation's summary, with its name, avatar and paused state. */
 	private async agentSummary(conversationId: number): Promise<ConversationSummary | undefined> {
 		const row = this.conversations.live(conversationId);
-		const agent = row?.agentId === undefined ? undefined : this.agents.live(row.agentId);
-		if (row === undefined || agent === undefined) return undefined;
+		const live = row?.agentId === undefined ? undefined : this.agents.live(row.agentId);
+		if (row === undefined || live === undefined) return undefined;
+		const agent = this.agentCaps.current(live);
 		const summary = await this.conversations.summary(row);
 		return {
 			...summary,
 			title: agent.name,
-			agent: { id: agent.id, name: agent.name, avatar: agent.avatar, paused: agent.status === "paused", ...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }) },
+			agent: {
+				id: agent.id,
+				name: agent.name,
+				avatar: agent.avatar,
+				paused: agent.status === "paused",
+				...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }),
+				dailyUsd: agent.dailyUsd,
+				runsPerDay: agent.runsPerDay,
+				// The composer's "Over today's limit · runs only when you send" (docs/threads.md §18.3), and the day so far.
+				today: this.agentCaps.today(agent),
+			},
 		};
 	}
 
@@ -3656,6 +3752,7 @@ export class AgentDO extends DurableObject<Env> {
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
+		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -3687,7 +3784,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** When the next scheduled job, reminder or ticker poll is due. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue(), this.agentCaps.nextDue()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
