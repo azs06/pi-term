@@ -39,6 +39,8 @@ describe("pt --chat arguments", () => {
 		expect(chatTarget("42")).toEqual({ id: 42 });
 		expect(chatTarget(" Reddit scout ")).toEqual({ name: "Reddit scout" });
 		expect(chatTarget("4x")).toEqual({ name: "4x" });
+		expect(() => chatTarget("0")).toThrow("no chat has id 0");
+		expect(() => chatTarget("99999999999999999999")).toThrow(/no chat has id/);
 	});
 
 	it("connects to a chat by id with ?c=, and to a new one with an open", () => {

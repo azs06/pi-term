@@ -72,6 +72,8 @@ export function chatTarget(value: string): ChatTarget {
 	if (lower === "temp") return { new: "temp" };
 	if (/^\d+$/.test(text)) {
 		const id = Number(text);
+		// The server shows the main chat for `?c=0` without saying so, which the gate would wait on forever.
+		if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`no chat has id ${text}`);
 		return id === MAIN_CHAT ? "main" : { id };
 	}
 	return { name: text };
