@@ -150,6 +150,61 @@ parser split off, so tool output must redact tokens (the build will pass them on
   (`DeferredExecutionEnv`) at the first file or command call. A chat turn never starts the container.
 - The pin stores the run it belongs to (the run's first input), so the next run chooses again without depending on
   event timing.
+- **Starts that fail.** `AgentDO.startCloud` runs one start at a time (a second would revoke the first's credential);
+  a caller's abort stops only its own wait. A start that throws, or gets no hello within `cloudTiming.startMs`, is
+  recorded in KV (`cloud-start-failed`: when, and the error's first line or "no hello within N s"; cleared once the
+  machine is ready) and appended to the offline error. **Up is not ready:** each start stores its credential's stamp
+  (`cloud-unrestored`); the first hello with that credential, even one after its start gave up waiting, restores
+  `~/cloud` (`readyCloud`), and only once the restore has finished is the stamp dropped, the failure and any mark
+  cleared. Until then `startCloud`'s already-up path waits, the agent's calls wait (`gateCloudCall`), `choose` waits
+  (so a late hello's machine is used once ready), and saves refuse ("not restored"). A full copy that won't unpack is
+  a finished restore: the machine is used with an empty `~/cloud`, the agent is told, `cloud-restore-incomplete` keeps
+  saves off the saved copy, and it is not a failed start (no failure, no mark: another start would only find the same
+  copy). A restore that throws (half done, perhaps) leaves the machine never used: it is cut off (close code 4003, so
+  it does not reconnect), the start counts as failed with the reason "~/cloud could not be restored (…)", a mark
+  stays, and the next start replaces the container. A reconnect of a ready machine (same credential) restores nothing.
+  A caller already aborted starts nothing; one aborted while a shared start is under way leaves that start running.
+  **One start a run** (the user's decision): the pin tells a start that never came up (`up: false`) from a crash; the
+  first is never started again by the run (it marked the machine, below), the second keeps its one restart and its
+  notice (`restartCloud`). The agent's `cloud_machine` tool (in the `machine` extension, so wherever `stay_on_cloud`
+  is) gives `status` (up/starting/stopped and since when, the last failure, the run's pin, the Mac) and `start`
+  (absent without a cloud machine, and for an agent whose tool allowlist keeps no machine tool): before any failure,
+  it wakes the machine for a run whose tools use it, as a first tool call would; once marked, it asks (`askWake`,
+  below). The Box's idle stop and 2-hour limit are unchanged.
+- **A failed start marks it unavailable** (the user's decision): when a run's one start fails (or its crash restart,
+  or a wake the user approved), `cloud-unavailable` is stored (`at`, `reason`); `bootCloud` stores it itself, so a start
+  whose caller was cancelled meanwhile still marks it (unless a newer start replaced its credential, or the machine is
+  ready after all). `wouldUseCloud` (the one predicate
+  `choose` and `machineOf` share) then never picks the cloud machine, for the main chat, threads, agents and jobs
+  alike, and `restartCloud` starts nothing. The main chat's `cloud-task` is dropped (as `stay_on_cloud` stay=false
+  does) with a notice; a run pinned to the cloud is repinned to the Mac once it is online (`leaveCloud`), and its
+  `DeferredExecutionEnv` resolves again at the next call (`moved`), so the move is immediate. With the Mac asleep, both
+  envs' offline error is "No machine is available: the cloud machine failed to start at <time> (<reason>) and the
+  computer is asleep". Nothing checks it in the background (no alarm, no re-check). The mark goes only when a start
+  gets the machine ready, and while it is marked only the user's approval starts it:
+- **The wake card.** `cloud_machine start` while marked calls `askWake`, which asks through `Approvals.ask` with a
+  record of kind `cloud-wake` (`approval:cloud-wake:<taskId>`, so a rerun of the same tool call finds it; `wake`: the
+  mark's `at` and `reason`; no grant, so no "always"). It is announced like other approvals (the `approvals` frame,
+  shown in every chat's strip, and a push notification titled "☁ Wake the cloud machine again?") and decided by
+  `POST /approvals/<id>`. One card at a time: a request from any conversation while one is pending waits on that one's
+  id (a parked one is reported instead, and nothing is asked); nothing awaits between looking for the pending card and
+  storing a new one, so two asking at once share it. Its text (and push) says when it failed, at the user's time zone,
+  and why, but not where tools run, which only the card keeps current. The card (`cloudWakeView`, public/app/state.js) says
+  when it failed (the device's local time) and why, where tools run meanwhile (the Mac as the device sees it now), and
+  that a start bills about a minute; Wake it approves, Not now denies. Approved: one `startCloud` (shared by every
+  chat waiting on the card; `cloud-wake-attempt:<id>`, the card's `at`, is stored before it and kept as long as the
+  card's record, so a rerun of the call after a restart finds its approval spent, however many wakes came since: it
+  joins a start still under way, or reports the failure, and starts nothing); ready, `readyCloud` clears the mark and
+  `backOnCloud` repins this run to the cloud machine when it needs it (the Mac asleep), else says later runs use it
+  (ready counts even if the start then reports an error). A start that fails renews the mark (`at`, `reason`) and
+  returns: nothing retries, and a new card comes only when the agent asks again. A failed start marks the machine
+  only if its credential is still the current one and the machine is not ready (`markFailedStart`), whoever notices
+  the failure (`bootCloud`, `choose`, `restartCloud`, `askWake`). Denied: nothing starts, the mark
+  stays. A scheduled job can't ask (it is told to say so). Unanswered within `approvalTiming.waitMs`, the card parks
+  for a lasting chat (main, thread, agent) as other approvals do; approving it later starts the chat again
+  (`resumeApproved`), telling the agent to call `cloud_machine start`, whose ask goes through at once, with no second card (the
+  resume record matches the call's digest), so that is still one start. The second crash in a run (its one restart
+  spent) is not a failed start and marks nothing.
 - In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
   the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.
   `~/workspace` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by

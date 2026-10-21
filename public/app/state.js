@@ -1876,7 +1876,7 @@ export function agentErrorText(message) {
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
-	if (!asked?.id || approval.kind === "schedule" || approval.kind === "agent") return undefined;
+	if (!asked?.id || approval.kind === "schedule" || approval.kind === "agent" || approval.kind === "cloud-wake") return undefined;
 	const live = summaries.find((row) => row.agent?.id === asked.id)?.agent;
 	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color } : {}) };
 	const what = String(approval.what ?? "");
@@ -1887,6 +1887,44 @@ export function approvalView(approval, summaries = []) {
 	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
 	buttons.push({ action: "deny", label: "Deny" });
 	return { agent, wants, buttons };
+}
+
+/**
+ * What a "cloud-wake" card says (src/agent-do.ts `askWake`): the cloud machine's start failed, and the agent asks to
+ * try once more. When it failed and why, at the device's local time; where tools run meanwhile (the Mac's state as this
+ * device sees it now, not as it was when asked); what a start costs; Wake it (approve) and Not now (deny).
+ * @param {{ wake?: { at?: number, reason?: string } }} approval a card from the `approvals` frame
+ * @param {boolean} macOnline whether the Mac is connected now (`macRunner(state)`)
+ * @param {(at: number) => string} [time] the local time of day, e.g. "14:05"
+ * @returns {{ title: string, lines: string[], buttons: { action: "once" | "deny", label: string }[] }}
+ */
+export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) {
+	const wake = approval?.wake ?? {};
+	const reason = String(wake.reason ?? "").trim();
+	const failed = typeof wake.at === "number" ? `It failed to start at ${time(wake.at)}` : "It failed to start";
+	// A reason that ends a sentence itself ("…?", "….") gets no second stop; one ending in ")" still needs its own.
+	const stop = /[.!?]$/.test(reason) ? "" : ".";
+	return {
+		title: "☁ Wake the cloud machine again?",
+		lines: [
+			reason ? `${failed}: ${reason}${stop}` : `${failed}.`,
+			macOnline ? "Tasks run on your Mac meanwhile." : "Your Mac is asleep, so tools can't run until it wakes or this works.",
+			"A start bills about a minute of machine time.",
+		],
+		buttons: [
+			{ action: "once", label: "Wake it" },
+			{ action: "deny", label: "Not now" },
+		],
+	};
+}
+
+/**
+ * Why answering a "cloud-wake" card failed, for a toast (a 404 instead turns the card into "No longer waiting"): the
+ * card still waits, and its buttons come back.
+ * @param {number | undefined} status the response's HTTP status; undefined when the request never got an answer
+ */
+export function cloudWakeAnswerError(status) {
+	return status === undefined ? "Couldn't reach pi-term to answer the wake request. Try again." : `Couldn't answer the wake request (HTTP ${status}). Try again.`;
 }
 
 /**

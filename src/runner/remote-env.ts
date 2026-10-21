@@ -228,6 +228,8 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		private readonly gate?: <T>(call: () => Promise<T>) => Promise<T>,
 		/** Variables added to each command's environment, read as it starts: the run's git key (src/runner/git-run.ts). */
 		private readonly execEnv?: () => Promise<Record<string, string> | undefined>,
+		/** The offline error as the agent is told it, given the standard one: why a start failed, and what it can do. */
+		private readonly offlineText?: (standard: string) => string,
 	) {
 		this.id = `runner:${runnerId}`;
 	}
@@ -244,17 +246,11 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	}
 
 	private offline(): Promise<Settled> {
-		return Promise.resolve({
-			ok: false,
-			error: {
-				kind: "exec",
-				code: "shell_unavailable",
-				message:
-					this.runnerId === CLOUD_RUNNER
-						? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
-						: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`,
-			},
-		});
+		const standard =
+			this.runnerId === CLOUD_RUNNER
+				? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
+				: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`;
+		return Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: this.offlineText?.(standard) ?? standard } });
 	}
 
 	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
@@ -394,25 +390,36 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	/** One namespace for every machine this may resolve to: file-mutation ordering then spans them, which is harmless. */
 	readonly id = "runner:machine";
 	private target: Promise<ExecutionEnv> | undefined;
+	/** The env `target` resolved to, once it has. */
+	private resolved: ExecutionEnv | undefined;
 	/** The starting folder before the machine is known: a guess unless the conversation set one. */
 	private readonly guess: string;
 
 	/**
 	 * `cwd` is used until the machine is chosen. The chosen machine's env then decides the starting folder, unless
-	 * `cwd` was changed meanwhile.
+	 * `cwd` was changed meanwhile. `moved`, asked at each call, says the run's machine is no longer the one resolved
+	 * (it gave up on the cloud machine): the env is resolved again, and the new machine's starting folder applies.
 	 */
 	constructor(
 		public cwd: string,
 		private readonly resolve: (signal: AbortSignal | undefined) => Promise<ExecutionEnv>,
+		private readonly moved?: (resolved: ExecutionEnv) => boolean,
 	) {
 		this.guess = cwd;
 	}
 
 	private env(context: Context): Promise<ExecutionEnv> {
+		if (this.resolved !== undefined && this.moved?.(this.resolved) === true) {
+			this.resolved = undefined;
+			this.target = this.resolve(context.abortSignal).then((env) => {
+				this.cwd = env.cwd;
+				return (this.resolved = env);
+			});
+		}
 		this.target ??= this.resolve(context.abortSignal).then((env) => {
 			if (this.cwd === this.guess) this.cwd = env.cwd;
 			else env.cwd = this.cwd;
-			return env;
+			return (this.resolved = env);
 		});
 		return this.target;
 	}

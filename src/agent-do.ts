@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { cleanupSessionResources, type Models, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
@@ -86,9 +87,9 @@ import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
-import { describeSchedule, localDay } from "./jobs/schedule.ts";
+import { describeSchedule, localDay, localTime } from "./jobs/schedule.ts";
 import { JOB_REPORT_KIND, type JobDraft, Jobs } from "./jobs/jobs.ts";
-import { type Approval, Approvals, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -369,6 +370,10 @@ function machineExtension(
 	keepsCloud: () => boolean,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean) => { text: string; isError?: boolean },
 	changedOnCloud: () => void,
+	/** The cloud machine's mark after a failed wake, for the prompt. */
+	unavailable: () => { at: number; reason: string } | undefined,
+	/** The agent's cloud_machine; undefined without a cloud machine, which leaves the tool out. */
+	cloudMachine: ((conversationId: ConversationId, action: "status" | "start", taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>) | undefined,
 ) {
 	const stay = defineTool({
 		name: "stay_on_cloud",
@@ -381,10 +386,23 @@ function machineExtension(
 			return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
+	const machineTool =
+		cloudMachine === undefined
+			? undefined
+			: defineTool({
+					name: "cloud_machine",
+					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they say "Not now", unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
+					parameters: Type.Object({ action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }) }),
+					replay: "safe",
+					async execute(args, api, context) {
+						const { text, isError } = await cloudMachine(api.conversationId, args.action, String(api.taskId), context);
+						return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+					},
+				});
 	return defineExtension({
 		name: "machine",
-		tools: [stay],
-		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), keepsCloud()))],
+		tools: machineTool === undefined ? [stay] : [stay, machineTool],
+		sections: [section("machine", () => machineText(hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), keepsCloud(), cloudMachine !== undefined, unavailable()))],
 		hooks: [
 			hook(ToolTask, {
 				afterTool(call, result, api) {
@@ -401,8 +419,11 @@ function machineExtension(
 	});
 }
 
-/** `keepsCloud`: the cloud machine's ~/cloud is saved when it stops and restored when it starts. */
-function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefined, keepsCloud: boolean): string {
+/**
+ * `keepsCloud`: the cloud machine's ~/cloud is saved when it stops and restored when it starts. `hasCloud`: there is one
+ * (it may never have started yet). `unavailable`: a start failed, and it is not used until the user approves a wake.
+ */
+function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
 	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
 	const lines = [
@@ -416,7 +437,12 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	}
 	lines.push(
 		rule,
-		`If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`,
+		!hasCloud
+			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
+			: `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. pi-term has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+		...(unavailable === undefined
+			? []
+			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so pi-term does not use it until the user approves a wake: tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
 		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/chart.png) or ![clip](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
@@ -431,10 +457,63 @@ function accessText(access: RunnerHello["access"]): string {
 }
 
 /**
- * The machine a run's tools use and the run (its first input) it was chosen for. `restarted`: the run has had its one
- * restart of the cloud machine, or the machine never came up for it (a broken start is not retried).
+ * The machine a run's tools use and the run (its first input) it was chosen for. For the cloud machine: `up`, it came
+ * up for this run (a later loss is a crash); `restarted`, the run has had its one restart after a crash; `tried`, when
+ * its latest start began. One start a run: a start that fails is not tried again (the machine is marked unavailable),
+ * a crash is restarted once.
  */
-type Pin = { readonly runnerId: string; readonly run: number | undefined; readonly restarted?: boolean };
+type Pin = {
+	readonly runnerId: string;
+	readonly run: number | undefined;
+	readonly up?: boolean;
+	readonly restarted?: boolean;
+	readonly tried?: number;
+};
+
+/** How a start of the cloud machine ended; `reason` is what the agent is told (no secrets). */
+/** How a start of the cloud machine ended; a failed one says why, and the credential stamp it was made with (none if it never got one). */
+type CloudStart = { readonly up: true } | { readonly up: false; readonly reason: string; readonly stamp?: number };
+/** How a restore of ~/cloud on a fresh machine ended: `restored`, ready for use (`error`: short, for the agent). */
+type CloudRestore = { readonly restored: true } | { readonly restored: false; readonly error: string };
+/** The cloud machine's last failed start, until it next says hello. */
+type StartFailure = { readonly at: number; readonly reason: string };
+const START_FAILED_KEY = "cloud-start-failed";
+/**
+ * A start of the cloud machine failed (a run's one start, its crash restart, or a wake the user approved): no run picks
+ * it, no run's call restarts it, and nothing checks it in the background, until the user approves a wake (a
+ * "cloud-wake" card, which cloud_machine start asks for) and that start gets it ready. `at`/`reason`: its latest
+ * failed start.
+ */
+type CloudUnavailable = { readonly at: number; readonly reason: string };
+const CLOUD_UNAVAILABLE_KEY = "cloud-unavailable";
+/** The call a "cloud-wake" card stands for: approving one the agent stopped waiting for lets its rerun through once. */
+const WAKE_CALL = { name: "cloud_machine", arguments: { action: "start" } };
+/**
+ * Each approved "cloud-wake" card whose one start has been made (`<prefix><id>`: the card's `at`), written before the
+ * start: a rerun of the call that asked (a restart before its result was kept) finds its approval spent, and starts
+ * nothing again, however many wakes came since. Kept as long as the card's record (a record pruned and asked afresh is
+ * a new card, with its own `at`).
+ */
+const WAKE_ATTEMPT_PREFIX = "cloud-wake-attempt:";
+/**
+ * The credential stamp of a start whose ~/cloud is not yet restored: set when the start mints it, cleared once the
+ * machine that connects with it is ready (restored). Until then the machine is up but not usable: the agent's calls
+ * wait (gateCloudCall), nothing is saved over the saved copy, and a failed-wake mark stays. A restore that throws cuts
+ * the machine off (it counts as not started: the next start replaces it). A reconnect of a machine already ready (same
+ * credential) restores nothing.
+ */
+const CLOUD_UNRESTORED_KEY = "cloud-unrestored";
+/** When the cloud machine last said hello, and when its connection last closed. */
+const CLOUD_UP_KEY = "cloud-up-at";
+const CLOUD_DOWN_KEY = "cloud-down-at";
+
+/** A time as the agent is told it: ISO, and how long ago. */
+function when(at: number): string {
+	const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+	const ago = s < 90 ? `${s} s` : s < 90 * 60 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+	return `${new Date(at).toISOString()}, ${ago} ago`;
+}
+
 
 /**
  * The main chat's work is on the cloud machine: its later runs (and its helpers') stay there even when the Mac is awake,
@@ -735,6 +814,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * conversation: there is one machine, and only the conversation that restarted it is told it came back empty).
 	 */
 	private restartingCloud: Promise<void> | undefined;
+	/** The start of the cloud machine in progress, and since when (startCloud). */
+	private startingCloud: { since: number; done: Promise<CloudStart> } | undefined;
+	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
+	private crashRestart = false;
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
 	private savingCloud: Promise<unknown> | undefined;
 	/** The agent's calls on the cloud machine running now, and who waits for there to be none. */
@@ -742,6 +825,10 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly cloudCallsDone: (() => void)[] = [];
 	/** A restore of ~/cloud in progress: no save may store a half-restored ~/cloud. */
 	private restoringCloud = false;
+	/** Readying the cloud machine that connected with this credential stamp (readyCloud). */
+	private readyingCloud: { stamp: number; done: Promise<void> } | undefined;
+	/** The credential stamp whose machine's ~/cloud could not be restored, and why (readyCloud cut it off). */
+	private unrestorable: { stamp: number; error: string } | undefined;
 	/** Files the agent shares with the user; undefined without a bucket. */
 	private readonly shares: FileShares | undefined;
 	/** Notes videos, kept in R2 rather than the notes repo (src/notes/media.ts); undefined without a bucket. */
@@ -884,9 +971,11 @@ export class AgentDO extends DurableObject<Env> {
 					if (added === undefined) return;
 					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
 					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
-					const title = agent === undefined ? `Approve? ${added.what}` : `${agent.name} wants to: ${added.what}`;
+					// A wake is a question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
+					const wake = added.kind === "cloud-wake";
+					const title = wake ? `☁ ${added.what}` : agent === undefined ? `Approve? ${added.what}` : `${agent.name} wants to: ${added.what}`;
 					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
-					void this.notify({ title, body: `${shown}\n\nApprove or deny it in the app.`, tag: `approval-${added.id}`, url });
+					void this.notify({ title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}`, tag: `approval-${added.id}`, url });
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -914,6 +1003,8 @@ export class AgentDO extends DurableObject<Env> {
 				() => this.keepsWorkspace,
 				(conversationId, stay) => this.stayOnCloud(conversationId, stay),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
+				() => this.cloudUnavailable(),
+				this.cloud === undefined ? undefined : (conversationId, action, taskId, context) => (action === "start" ? this.wakeCloud(conversationId, taskId, context) : this.cloudStatus(conversationId)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools =
@@ -1171,7 +1262,9 @@ export class AgentDO extends DurableObject<Env> {
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
 				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
-				const tools = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => each.with !== undefined || allow.has(tool.name))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
+				// cloud_machine only with a machine tool kept: without one, the agent has nothing to run there.
+				const kept = (tool: { name: string }) => (tool.name === "cloud_machine" ? [...MACHINE_TOOLS].some((name) => allow!.has(name)) : true);
+				const tools = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => (each.with !== undefined ? kept(tool) : allow.has(tool.name)))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
 				return {
 					model: spec.model,
 					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
@@ -1240,7 +1333,14 @@ export class AgentDO extends DurableObject<Env> {
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns (gateCloudCall).
 							const gate = runnerId === CLOUD_RUNNER ? <T>(call: () => Promise<T>) => this.gateCloudCall(call) : undefined;
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId));
+							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
+							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard);
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
+						}, (resolved) => {
+							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started it).
+							this.leaveCloud(conversationId);
+							const pin = ctx.storage.kv.get<Pin>(pinKey(conversationId));
+							return pin !== undefined && resolved instanceof RemoteExecutionEnv && pin.runnerId !== resolved.runnerId;
 						});
 					},
 				},
@@ -2513,6 +2613,13 @@ export class AgentDO extends DurableObject<Env> {
 				this.ctx.storage.kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
 			}
 			this.clients.broadcastRunners();
+			if (runnerId === CLOUD_RUNNER) {
+				// Up once ready: a fresh start's machine counts as up (it came up for a run) once ~/cloud is restored.
+				if (!this.cloudUnrestored()) this.ctx.storage.kv.put(CLOUD_UP_KEY, Date.now());
+				// Its ~/cloud is restored now, even for a hello that came after its start gave up waiting: it is ready
+				// (and a failed start or wake is cleared) only after that.
+				void this.readyCloud();
+			}
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId === DEFAULT_RUNNER) {
 				await this.jobs.macConnected();
@@ -2561,6 +2668,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	private dropSocket(socket: WebSocket, reason: string): void {
 		if (this.clients.isClient(socket)) return this.clients.closed(socket);
+		// For cloud_machine status (a replaced connection's close counts too: the machine was down then).
+		if (this.ctx.getTags(socket).includes(runnerTag(CLOUD_RUNNER))) this.ctx.storage.kv.put(CLOUD_DOWN_KEY, Date.now());
 		for (const [runnerId, link] of this.links) {
 			if (link.socket === socket) {
 				link.close(reason);
@@ -2582,6 +2691,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	private async pinnedMachine(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
 		const run = await this.currentRun(conversationId);
+		this.leaveCloud(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) {
@@ -2599,23 +2709,20 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async choose(conversationId: ConversationId, run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
-		const job = this.jobs.ofConversation(conversationId);
-		// A job that runs only on the Mac never falls back to the cloud machine; its tools report the Mac offline instead.
-		const macOnly = job?.machine === "mac";
+		// A machine marked unavailable that said hello after all (late) is being readied: once ready, it is unmarked.
+		if (this.cloudUnavailable() !== undefined && this.link(CLOUD_RUNNER)?.alive) await this.cloudReady();
 		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		// The chat's work is on the cloud machine: stay with it (helpers too). Jobs choose per run, and so does an agent: its
-		// own pin, then the Mac if alive, never the main chat's task or open project (docs/threads.md §18.3).
 		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : undefined;
-		const useCloud = this.cloud !== undefined && !macOnly && (!macAlive || task !== undefined);
+		const useCloud = this.wouldUseCloud(conversationId);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
-		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run } satisfies Pin);
+		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
 		// Only the main chat starts or ends its task; a helper follows it.
 		if (conversationId === ROOT_CONVERSATION_ID) {
 			const stored = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
 			if (useCloud && this.keepsWorkspace) {
 				const now = Date.now();
 				this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
-			} else if (stored !== undefined && !useCloud) {
+			} else if (stored !== undefined && !useCloud && this.cloudUnavailable() === undefined) {
 				// It ended: the work may still be there, so say how to go back rather than strand it silently.
 				this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
 				const why = Date.now() - stored.since >= cloudTaskTiming.maxMs ? `${cloudTaskTiming.maxMs / 3_600_000} hours have passed since this chat's work went to the cloud machine` : `the cloud machine went unused for ${cloudTaskTiming.idleMs / 3_600_000} hours`;
@@ -2625,21 +2732,18 @@ export class AgentDO extends DurableObject<Env> {
 			}
 		}
 		if (useCloud) {
-			await this.startCloud(signal);
-			const up = this.link(CLOUD_RUNNER)?.alive === true;
-			if (!up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, restarted: true } satisfies Pin);
+			const started = await this.startCloud(signal);
+			const up = started.up && this.link(CLOUD_RUNNER)?.alive === true;
+			// One start a run: one that failed is not tried again, and the machine is marked unavailable (its notice says
+			// why, and where the task goes now).
+			if (up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, up: true } satisfies Pin);
+			else this.startFailed(started, signal);
 			// stay_on_cloud stay=false is refused while a project is open, so the notice doesn't offer it then.
 			const project = this.projects.opened();
-			if (macAlive && project !== undefined) {
-				this.machineNotice(
-					up
-						? `The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`
-						: `The open project "${project.name}" keeps this chat on the cloud machine, which did not start. Tell the user; the user's computer is online, and once the user closes the project in the app, stay_on_cloud with stay=false moves later runs there.`,
-				);
+			if (macAlive && up && project !== undefined) {
+				this.machineNotice(`The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`);
 			} else if (macAlive && up) {
 				this.machineNotice(`The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
-			} else if (macAlive) {
-				this.machineNotice(`This task's work is on the cloud machine, which did not start. Tell the user; the user's computer is online, and stay_on_cloud with stay=false moves later runs there (without that work).`);
 			}
 			// The open project on the machine before the run's first command: a folder is put there now, a repo cloned meanwhile.
 			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
@@ -2653,11 +2757,38 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async machineOf(conversationId: ConversationId): Promise<string> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return pin.runnerId;
-		const job = this.jobs.ofConversation(conversationId);
-		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
-		const useCloud = this.cloud !== undefined && job?.machine !== "mac" && (!macAlive || (this.followsMainMachine(conversationId) && (this.cloudTask() ?? this.projectTask()) !== undefined));
-		return useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
+		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return this.cloudUnavailable() !== undefined && pin.runnerId === CLOUD_RUNNER && this.link(DEFAULT_RUNNER)?.alive ? DEFAULT_RUNNER : pin.runnerId;
+		return this.wouldUseCloud(conversationId) ? CLOUD_RUNNER : DEFAULT_RUNNER;
+	}
+
+	/**
+	 * Whether a run of this conversation choosing its machine now picks the cloud machine: when the Mac is asleep, or
+	 * the main chat's work is there (helpers too). Never while it is marked unavailable, nor for a job that runs only on
+	 * the Mac (its tools report the Mac offline instead). Jobs choose per run, and so does an agent: its own pin, then the
+	 * Mac if alive, never the main chat's task or open project (docs/threads.md §18.3).
+	 */
+	private wouldUseCloud(conversationId: ConversationId): boolean {
+		if (this.cloud === undefined || this.cloudUnavailable() !== undefined) return false;
+		if (this.jobs.ofConversation(conversationId)?.machine === "mac") return false;
+		if (this.link(DEFAULT_RUNNER)?.alive !== true) return true;
+		return this.followsMainMachine(conversationId) && (this.cloudTask() ?? this.projectTask()) !== undefined;
+	}
+
+	/** The cloud machine's mark after a failed wake, if it has one (and there is a cloud machine). */
+	private cloudUnavailable(): CloudUnavailable | undefined {
+		return this.cloud === undefined ? undefined : this.ctx.storage.kv.get<CloudUnavailable>(CLOUD_UNAVAILABLE_KEY);
+	}
+
+	/**
+	 * A run pinned to the cloud machine while it is marked unavailable moves to the Mac once the Mac is online, at its
+	 * next call (the run's env resolves again: DeferredExecutionEnv's `moved`). Its cloud work stays behind; the notice
+	 * said so when the mark was set.
+	 */
+	private leaveCloud(conversationId: ConversationId): void {
+		const key = pinKey(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(key);
+		if (pin?.runnerId !== CLOUD_RUNNER || this.cloudUnavailable() === undefined || this.link(DEFAULT_RUNNER)?.alive !== true) return;
+		this.ctx.storage.kv.put(key, { runnerId: DEFAULT_RUNNER, run: pin.run } satisfies Pin);
 	}
 
 	/** Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a job's or an agent's. */
@@ -2708,6 +2839,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
 		this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
+		const mark = this.cloudUnavailable();
+		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and pi-term does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
 		return { text: "From the next run, tools use the cloud machine, even when the user's computer is awake." };
 	}
 
@@ -3027,6 +3160,14 @@ export class AgentDO extends DurableObject<Env> {
 	 * was asked on, and the agent reruns it.
 	 */
 	private async resumeApproved(approval: Approval): Promise<void> {
+		if (approval.kind === "cloud-wake") {
+			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
+			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
+			const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
+			if (asked === undefined) throw new Error("the chat that asked for it is gone");
+			await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
+			return void (await this.submitted(asked.id));
+		}
 		// Where the main chat's work is follows only its own approvals.
 		const main = approval.conversationId === String(ROOT_CONVERSATION_ID);
 		if (main && approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
@@ -3054,25 +3195,276 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Restart the cloud machine when it stops mid-run (usually out of memory), at most once per run: the run stays
-	 * pinned to it, so otherwise every later call fails. It comes back empty, and the next tool result says so.
+	 * Bring the cloud machine back for a run pinned to it that finds it gone. A machine that came up for the run and then
+	 * stopped (usually out of memory) is restarted once per run, and comes back empty, as the next tool result says. One
+	 * that never came up is not started again (the user's decision): its failed start marked it unavailable, and only a
+	 * wake the user approves starts it (askWake). A restart that fails marks it too.
 	 */
 	private restartCloud(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<void> {
 		this.restartingCloud ??= (async () => {
+			const kv = this.ctx.storage.kv;
 			const key = pinKey(conversationId);
-			const pin = this.ctx.storage.kv.get<Pin>(key);
+			// A cancelled call spends none of the run's crash restart.
+			if (signal?.aborted) return;
+			const pin = kv.get<Pin>(key);
 			if (pin?.runnerId !== CLOUD_RUNNER || pin.restarted || pin.run !== (await this.currentRun(conversationId))) return;
-			this.ctx.storage.kv.put(key, { ...pin, restarted: true } satisfies Pin);
-			await this.startCloud(signal);
-			if (!this.link(CLOUD_RUNNER)?.alive) return;
+			if (this.cloudUnavailable() !== undefined) return;
+			if (!this.cameUp(pin)) {
+				// Its one start is still under way (the call that began it was cancelled): wait for that one.
+				if (this.startingCloud !== undefined) await this.startCloud(signal);
+				return;
+			}
+			kv.put(key, { ...pin, up: false, restarted: true, tried: Date.now() } satisfies Pin);
+			this.crashRestart = true;
+			try {
+				const started = await this.startCloud(signal);
+				if (!started.up || !this.link(CLOUD_RUNNER)?.alive) return this.startFailed(started, signal);
+			} finally {
+				this.crashRestart = false;
+			}
+			kv.put(key, { ...kv.get<Pin>(key)!, up: true } satisfies Pin);
 			const notice = this.keepsWorkspace
 				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, put back there) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
 				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.machineNotice(notice);
 			// The open project's folder or clone was on the machine that stopped.
-			await this.projectMachineUp();
+			if (conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
 		})().finally(() => (this.restartingCloud = undefined));
 		return this.restartingCloud;
+	}
+
+	/** Whether the cloud machine came up for this pin's run since its latest start (from any conversation's start). */
+	private cameUp(pin: Pin): boolean {
+		return pin.up !== false || (this.ctx.storage.kv.get<number>(CLOUD_UP_KEY) ?? 0) >= (pin.tried ?? 0);
+	}
+
+	/**
+	 * A start of the cloud machine failed: it is marked unavailable at once (one start a run). A failed boot marks itself,
+	 * even once its caller gave up (bootCloud); this covers a machine that came up and went at once too.
+	 */
+	private startFailed(started: CloudStart, signal: AbortSignal | undefined): void {
+		if (signal?.aborted) return;
+		if (started.up) this.markFailedStart("it stopped as soon as it started", this.tokens.stamp(CLOUD_RUNNER));
+		else this.markFailedStart(started.reason, started.stamp);
+	}
+
+	/**
+	 * Mark the machine unavailable for a start that failed: unless a later start replaced its credential, or the machine
+	 * is up and ready after all (its hello and restore came before the start's error).
+	 */
+	private markFailedStart(reason: string, stamp: number | undefined): void {
+		const ready = this.link(CLOUD_RUNNER)?.alive === true && !this.cloudUnrestored();
+		if (this.tokens.stamp(CLOUD_RUNNER) === stamp && !ready) this.markCloudUnavailable(reason);
+	}
+
+	/**
+	 * A start of the cloud machine failed: pi-term stops using it, and starts it again only when the user approves a wake
+	 * (the user's decision; nothing checks it in the background). The main chat's task there ends, as stay_on_cloud
+	 * stay=false ends it; runs pinned there move to the Mac at their next call once it is online (leaveCloud), and no run
+	 * picks it meanwhile (wouldUseCloud). A later failed start only updates when and why.
+	 */
+	private markCloudUnavailable(reason: string): void {
+		const kv = this.ctx.storage.kv;
+		const marked = kv.get<CloudUnavailable>(CLOUD_UNAVAILABLE_KEY) !== undefined;
+		kv.put(CLOUD_UNAVAILABLE_KEY, { at: Date.now(), reason } satisfies CloudUnavailable);
+		if (marked) return;
+		kv.delete(CLOUD_TASK_KEY);
+		const project = this.projects.opened();
+		const mac = this.link(DEFAULT_RUNNER)?.alive
+			? `Tools use the user's computer from the next call; what this task left only on the cloud machine (under ~/cloud, unpushed commits) is not there.`
+			: `The user's computer is asleep, so no machine is available until it wakes.`;
+		this.machineNotice(
+			`The cloud machine failed to start (${reason}), so pi-term stops using it, and does not try it again by itself. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
+		);
+	}
+
+	/**
+	 * cloud_machine start. Before any start has failed: wake the cloud machine for this run, if its tools use it, and wait
+	 * for it (choosing the machine starts it, as a first tool call would; a crash is restarted once). Once one has failed
+	 * (the machine is marked unavailable), it starts nothing by itself: it asks the user (askWake).
+	 */
+	private async wakeCloud(conversationId: ConversationId, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+		const signal = ctx.abortSignal;
+		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
+		// Marked unavailable: only the user's approval starts it, whatever the run's tools use.
+		if (this.cloudUnavailable() !== undefined) return this.askWake(conversationId, taskId, ctx);
+		if ((await this.machineOf(conversationId)) !== CLOUD_RUNNER) {
+			return { text: "This run's tools use the user's computer, not the cloud machine, so it was not started: it would only bill while nothing uses it.", isError: true };
+		}
+		if (this.link(CLOUD_RUNNER)?.alive) {
+			await this.cloud.touch();
+			return { text: "The cloud machine is up." };
+		}
+		const run = await this.currentRun(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		// No machine chosen yet this run: choosing it starts it, as a first tool call would.
+		if (pin === undefined || pin.run !== run) await this.machineFor(conversationId, signal);
+		else {
+			await this.restartingCloud;
+			if (!this.link(CLOUD_RUNNER)?.alive) await this.restartCloud(conversationId, signal);
+		}
+		if (this.link(CLOUD_RUNNER)?.alive) return { text: "The cloud machine is up: carry on." };
+		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
+		// It started for this run and stopped again after its one crash restart: not a failed start.
+		if (this.crashedAgain(conversationId)) return { text: `The cloud machine stopped responding again after its restart in this run, so it is not restarted again in this run: tell the user (their next message starts it again).`, isError: true };
+		// The run's one start failed: marked (unless a failure elsewhere already did, which then says why).
+		const failed = this.ctx.storage.kv.get<StartFailure>(START_FAILED_KEY);
+		if (this.cloudUnavailable() === undefined) this.markCloudUnavailable(failed?.reason ?? "it did not start");
+		return { text: `The cloud machine did not start.${this.unavailableText()}`, isError: true };
+	}
+
+	/**
+	 * cloud_machine start once a start has failed: the machine is started again only when the user approves, on a
+	 * "cloud-wake" card (the user's decision: the agent asks rather than tries again). One card at a time, whichever
+	 * chat asks: a second request waits on the card already there. Wake it: one start; once ready, the mark is cleared
+	 * (readyCloud) and this run goes back to the machine if it needs it. A start that fails renews the mark with its
+	 * reason, and nothing tries again until the agent asks again (a new card). Not now: nothing starts. A scheduled job
+	 * can't ask; an unanswered card parks as other approvals do, and approving it later has the agent ask again, which
+	 * goes through once (Approvals' resume).
+	 */
+	private async askWake(conversationId: ConversationId, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+		const signal = ctx.abortSignal;
+		// Up and ready after all (a late hello): readying it cleared the mark.
+		if (await this.cloudReady()) return this.backOnCloud(conversationId);
+		const mark = this.cloudUnavailable();
+		if (mark === undefined) return this.wakeCloud(conversationId, taskId, ctx);
+		// Before looking for a card: from here to asking, nothing awaits, so two chats asking at once share one card.
+		const digest = await callDigest(WAKE_CALL);
+		const where = this.link(DEFAULT_RUNNER)?.alive ? " Tools use the user's computer meanwhile." : " The user's computer is asleep, so no machine is available meanwhile.";
+		if (this.jobs.ofConversation(conversationId) !== undefined) {
+			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}). Waking it again needs the user's approval, and a scheduled job can't ask for it: say so in your report.`, isError: true };
+		}
+		const waiting = this.approvals.pending().find((approval) => approval.kind === "cloud-wake");
+		if (waiting?.parkedAt !== undefined) {
+			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and a request to wake it already waits in the app (asked ${when(waiting.at)}). Tell the user, then stop: don't ask again. If they approve it, the chat that asked is told.`, isError: true };
+		}
+		// The card's text as its push says it: when, at the user's clock, and why. Not where tools run meanwhile, which the
+		// card says live (the Mac may wake while it waits), and a push can't.
+		const why = mark.reason.trim();
+		const failedAt = `It failed to start at ${localTime(mark.at, this.reminders.timeZone).slice(11)}: ${/[.!?]$/.test(why) ? why : `${why}.`}`;
+		// Joined, the card stays the chat's that asked it: whether it parks unanswered is that chat's to say, not this one's.
+		const owner = waiting?.conversationId ?? String(conversationId);
+		const id = waiting?.id ?? `cloud-wake:${taskId}`;
+		const answer = await this.approvals.ask(
+			id,
+			owner,
+			"Wake the cloud machine again?",
+			`${failedAt}\nA start bills about a minute of machine time.`,
+			ctx,
+			{ kind: "cloud-wake", digest, wake: { at: mark.at, reason: mark.reason } },
+		);
+		if (answer === "denied") {
+			return { text: `The user chose not to wake the cloud machine now ("Not now"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
+		}
+		if (answer === "timed-out") {
+			const minutes = Math.round(approvalTiming.waitMs / 60_000);
+			return this.parks(Number(owner) as ConversationId)
+				? { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. The request still waits in the app: if they approve it later, you'll be told to call cloud_machine with action "start" again. Tell the user, then stop; don't ask again.`, isError: true }
+				: { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. Tell them it's waiting for their OK.`, isError: true };
+		}
+		// Wake it: one start (shared with any other chat that waited on the card). An approval whose start was made already
+		// (a rerun of this call, or a chat that waited on the card and came to it late) joins that start, or hears how it went.
+		const kv = this.ctx.storage.kv;
+		for (const [key, at] of kv.list<number>({ prefix: WAKE_ATTEMPT_PREFIX })) if (this.approvals.find(key.slice(WAKE_ATTEMPT_PREFIX.length))?.at !== at) kv.delete(key);
+		const spent = WAKE_ATTEMPT_PREFIX + id;
+		const card = this.approvals.find(id);
+		if (card !== undefined && kv.get<number>(spent) === card.at) {
+			if (this.startingCloud !== undefined) await this.startCloud(signal);
+			if (await this.cloudReady()) return this.backOnCloud(conversationId);
+			if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
+			const now = this.cloudUnavailable() ?? mark;
+			return { text: `The user approved a wake, and its one start was made, but the cloud machine did not start (at ${when(now.at)}: ${now.reason}). It is not tried again.${where} Tell the user, with the reason; ask again (cloud_machine with action "start") only if they want another try.`, isError: true };
+		}
+		kv.put(spent, card?.at ?? Date.now());
+		const started = await this.startCloud(signal);
+		// Ready, though the start then reported an error: the wake worked (readying it cleared the mark).
+		if (await this.cloudReady()) return this.backOnCloud(conversationId);
+		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
+		const reason = started.up ? "it stopped as soon as it started" : started.reason;
+		this.startFailed(started, signal);
+		return { text: `The user approved a wake, but the cloud machine still did not start: ${reason}. It is not tried again.${where} Tell the user, with the reason; ask again (cloud_machine with action "start") only if they want another try.`, isError: true };
+	}
+
+	/** The cloud machine is up and ready again after a wake: this run goes back to it if its tools need it. */
+	private async backOnCloud(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
+		const key = pinKey(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(key);
+		const run = await this.currentRun(conversationId);
+		if (pin === undefined || pin.run !== run) return { text: "The cloud machine is up again, and pi-term uses it again: carry on." };
+		if (pin.runnerId !== CLOUD_RUNNER && (this.link(DEFAULT_RUNNER)?.alive || !this.wouldUseCloud(conversationId))) {
+			return { text: "The cloud machine is up again, and pi-term uses it again from the next run that needs it; this run's tools stay on the user's computer." };
+		}
+		// This run's tools are on it (the Mac was asleep), or go to it from the next call (they had no machine).
+		this.ctx.storage.kv.put(key, { ...pin, runnerId: CLOUD_RUNNER, run, up: true } satisfies Pin);
+		if (conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
+		return { text: "The cloud machine is up again: this run's tools use it from now on. It has only ~/cloud as last saved and the synced workspace; carry on." };
+	}
+
+	/** Said while the cloud machine is marked unavailable: since when, why, and what is left. */
+	private unavailableText(): string {
+		const mark = this.cloudUnavailable();
+		if (mark === undefined) return "";
+		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
+		const where = macAlive
+			? ` Tools use the user's computer (online) instead, from the next call: what this task left only on the cloud machine is not there.`
+			: ` The user's computer is asleep, so no machine is available.`;
+		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. pi-term does not use it, nor try it again by itself, until the user approves a wake.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
+	}
+
+	/** cloud_machine status. */
+	private async cloudStatus(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
+		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
+		const kv = this.ctx.storage.kv;
+		const upAt = kv.get<number>(CLOUD_UP_KEY);
+		const downAt = kv.get<number>(CLOUD_DOWN_KEY);
+		const lines = [
+			this.link(CLOUD_RUNNER)?.alive
+				? `The cloud machine is up${upAt === undefined ? "" : ` (since ${when(upAt)})`}.`
+				: this.startingCloud !== undefined
+					? `The cloud machine is starting (since ${when(this.startingCloud.since)}).`
+					: `The cloud machine is stopped${downAt === undefined ? "" : ` (since ${when(downAt)})`}.`,
+		];
+		const failed = kv.get<StartFailure>(START_FAILED_KEY);
+		const mark = this.cloudUnavailable();
+		if (mark !== undefined) {
+			const asked = this.approvals.pending().some((approval) => approval.kind === "cloud-wake");
+			lines.push(
+				`pi-term is not using it: its last start failed at ${when(mark.at)}: ${mark.reason}. No run picks it, and nothing starts it, until the user approves a wake: ${asked ? "a request to wake it already waits in the app" : 'cloud_machine with action "start" asks them'}.`,
+			);
+		} else if (failed !== undefined) lines.push(`Its last start failed (${when(failed.at)}): ${failed.reason}.`);
+		const pin = kv.get<Pin>(pinKey(conversationId));
+		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) {
+			lines.push(pin.runnerId === CLOUD_RUNNER ? `This run's tools use the cloud machine${pin.restarted ? " (restarted once after a crash)" : ""}.` : "This run's tools use the user's computer.");
+		} else {
+			lines.push(`No tool has run on a machine yet in this run; they would use ${(await this.machineOf(conversationId)) === CLOUD_RUNNER ? "the cloud machine" : "the user's computer"}.`);
+		}
+		const project = this.projects.opened();
+		if (this.followsMainMachine(conversationId) && project !== undefined) lines.push(`The open project "${project.name}" keeps this chat on the cloud machine${mark === undefined ? "" : " once it is up again"}.`);
+		else if (this.followsMainMachine(conversationId) && this.cloudTask() !== undefined) lines.push("This chat's work stays on the cloud machine (stay_on_cloud).");
+		lines.push(`The user's computer is ${this.link(DEFAULT_RUNNER)?.alive ? "online" : "offline (probably asleep)"}.`);
+		return { text: lines.join("\n") };
+	}
+
+	/** This run's cloud machine came up, crashed, was restarted, and has gone again: its one restart is spent. */
+	private crashedAgain(conversationId: ConversationId): boolean {
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		return pin?.runnerId === CLOUD_RUNNER && pin.restarted === true && this.cameUp(pin);
+	}
+
+	/** The cloud machine's offline error: why its last start failed, and what the agent can do. */
+	private cloudOffline(conversationId: ConversationId, standard: string): string {
+		if (this.cloudUnavailable() !== undefined) return this.link(DEFAULT_RUNNER)?.alive ? `${standard}${this.unavailableText()}` : this.macOffline(standard);
+		if (this.crashedAgain(conversationId)) return `${standard} It stopped again after its restart in this run, and is not restarted again in this run: tell the user (their next message starts it again).`;
+		const failed = this.ctx.storage.kv.get<StartFailure>(START_FAILED_KEY);
+		const reason = failed === undefined ? "" : ` Its last start failed (${when(failed.at)}): ${failed.reason}.`;
+		return `${standard}${reason} Tell the user rather than retrying; cloud_machine with action "status" says more.`;
+	}
+
+	/** The Mac's offline error while the cloud machine is marked unavailable: no machine is available, and why. */
+	private macOffline(standard: string): string {
+		const mark = this.cloudUnavailable();
+		if (mark === undefined) return standard;
+		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer is asleep. pi-term does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
 	/**
@@ -3612,24 +4004,124 @@ export class AgentDO extends DurableObject<Env> {
 		return live?.run?.inputs[0] as number | undefined;
 	}
 
-	/** Start the cloud machine unless it is already connected, and wait for its hello (or give up; tools then say offline). */
-	private async startCloud(signal: AbortSignal | undefined): Promise<void> {
+	/**
+	 * Start the cloud machine unless it is already connected, and wait for its hello (or give up; tools then say offline).
+	 * One start at a time, whoever asks: a second would revoke the first's credential. An abort stops only this caller's
+	 * wait; the start goes on (it is already billed), and still restores ~/cloud once the machine says hello. A caller
+	 * already aborted starts nothing.
+	 */
+	private async startCloud(signal: AbortSignal | undefined): Promise<CloudStart> {
+		if (signal?.aborted) return { up: false, reason: "stopped" };
 		const cloud = this.cloud!;
-		if (this.link(CLOUD_RUNNER)?.alive) return cloud.touch();
-		const hello = this.waitForHello(CLOUD_RUNNER, cloudTiming.startMs, signal);
+		let done: Promise<CloudStart>;
+		if (this.link(CLOUD_RUNNER)?.alive) {
+			await cloud.touch();
+			if (!this.cloudUnrestored()) return { up: true };
+			// Up, but usable only once ready: ~/cloud is still being restored.
+			const stamp = this.tokens.stamp(CLOUD_RUNNER);
+			done = this.cloudReady().then((up) => (up ? { up: true } : { up: false, reason: this.unrestoredReason(stamp) ?? "it stopped while ~/cloud was restored", stamp }));
+		} else {
+			this.startingCloud ??= { since: Date.now(), done: this.bootCloud(cloud).finally(() => (this.startingCloud = undefined)) };
+			done = this.startingCloud.done;
+		}
+		if (signal === undefined) return done;
+		// Aborted while touching or restoring: a start already under way goes on.
+		if (signal.aborted) return { up: false, reason: "stopped" };
+		let onAbort!: () => void;
+		const aborted = new Promise<CloudStart>((resolve) => signal.addEventListener("abort", (onAbort = () => resolve({ up: false, reason: "stopped" })), { once: true }));
+		return Promise.race([done, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
+	}
+
+	/**
+	 * One start of the cloud machine; a failure is recorded (START_FAILED_KEY) for the agent to be told, and marks the
+	 * machine unavailable here, whether or not the caller that began it still waits (a cancelled run's start goes on, and
+	 * must not leave the next run free to start it again): unless a later start replaced its credential, or the machine
+	 * is up and ready after all.
+	 */
+	private async bootCloud(cloud: CloudMachine): Promise<CloudStart> {
+		const kv = this.ctx.storage.kv;
+		let mine = this.tokens.stamp(CLOUD_RUNNER);
+		const failed = (reason: string): CloudStart => {
+			console.error(`cloud machine did not start: ${reason}`);
+			kv.put(START_FAILED_KEY, { at: Date.now(), reason } satisfies StartFailure);
+			this.markFailedStart(reason, mine);
+			return { up: false, reason, stamp: mine };
+		};
+		const hello = this.waitForHello(CLOUD_RUNNER, cloudTiming.startMs, undefined);
+		let token: string | undefined;
 		try {
 			// A fresh credential per start; the old one (and any connection still using it) is cut off.
-			const token = await this.tokens.mint(CLOUD_RUNNER);
+			token = await this.tokens.mint(CLOUD_RUNNER);
+			mine = this.tokens.stamp(CLOUD_RUNNER);
+			kv.put(CLOUD_UNRESTORED_KEY, mine);
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
-			const home = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
+			const home = kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
-			await cloud.start({ token, home, author: this.ctx.storage.kv.get<GitIdentity>("git-identity") });
+			await cloud.start({ token, home, author: kv.get<GitIdentity>("git-identity") });
 		} catch (error) {
-			console.error(`cloud machine did not start: ${String(error)}`);
-			return;
+			// Short, one line, and never the credential.
+			const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
+			return failed((token === undefined ? message : message.split(token).join("[credential]")).slice(0, 200) || "the start failed");
 		}
 		await hello;
-		await this.restoreCloudWorkspace();
+		const stamp = this.tokens.stamp(CLOUD_RUNNER);
+		if (!this.link(CLOUD_RUNNER)?.alive) return failed(this.unrestoredReason(stamp) ?? `no hello within ${cloudTiming.startMs / 1000} s`);
+		return (await this.cloudReady()) ? { up: true } : failed(this.unrestoredReason(stamp) ?? "it stopped while ~/cloud was restored");
+	}
+
+	/** Why the machine that started with this credential was cut off unready, if its ~/cloud could not be restored. */
+	private unrestoredReason(stamp: number | undefined): string | undefined {
+		const failed = this.unrestorable;
+		return failed !== undefined && failed.stamp === stamp ? `~/cloud could not be restored (${failed.error})` : undefined;
+	}
+
+	/**
+	 * Ready the cloud machine connected now: restore ~/cloud if its start has not yet (once per start, whichever hello
+	 * comes first; a late one too), then clear its failed start and any failed-wake mark. Calls wait for it meanwhile.
+	 */
+	private readyCloud(): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		const stamp = this.tokens.stamp(CLOUD_RUNNER);
+		if (stamp === undefined || !this.link(CLOUD_RUNNER)?.alive) return Promise.resolve();
+		if (this.readyingCloud?.stamp === stamp) return this.readyingCloud.done;
+		const done = (async () => {
+			if (kv.get<number>(CLOUD_UNRESTORED_KEY) === stamp) {
+				const restore = await this.restoreCloudWorkspace();
+				// It went (or was replaced) meanwhile: the next hello with this credential restores again.
+				if (this.tokens.stamp(CLOUD_RUNNER) !== stamp || !this.link(CLOUD_RUNNER)?.alive) return;
+				if (!restore.restored) {
+					// The restore threw, half done perhaps (a full copy that won't unpack still counts as restored, with an empty
+					// ~/cloud): not ready, and never used as it is: cut off (4003, so it does not reconnect), it counts as a start that
+					// failed, and its failure and any failed-wake mark stay. The next start replaces it.
+					this.unrestorable = { stamp, error: restore.error };
+					kv.put(START_FAILED_KEY, { at: Date.now(), reason: this.unrestoredReason(stamp)! } satisfies StartFailure);
+					this.disconnectRunner(CLOUD_RUNNER, "~/cloud not restored");
+					return;
+				}
+				kv.delete(CLOUD_UNRESTORED_KEY);
+				kv.put(CLOUD_UP_KEY, Date.now());
+			}
+			kv.delete(START_FAILED_KEY);
+			// While it is marked unavailable only a wake the user approved starts it, so a ready machine is that wake succeeding.
+			kv.delete(CLOUD_UNAVAILABLE_KEY);
+		})().finally(() => {
+			if (this.readyingCloud?.done === done) this.readyingCloud = undefined;
+		});
+		this.readyingCloud = { stamp, done };
+		return done;
+	}
+
+	/** Whether the cloud machine is connected and ready (~/cloud restored), once any readying in progress is done. */
+	private async cloudReady(): Promise<boolean> {
+		if (!this.link(CLOUD_RUNNER)?.alive) return false;
+		if (this.cloudUnrestored()) await this.readyCloud();
+		return this.link(CLOUD_RUNNER)?.alive === true && !this.cloudUnrestored();
+	}
+
+	/** The connected cloud machine's ~/cloud is not restored yet: its start's credential is still marked. */
+	private cloudUnrestored(): boolean {
+		const stamp = this.tokens.stamp(CLOUD_RUNNER);
+		return stamp !== undefined && this.ctx.storage.kv.get<number>(CLOUD_UNRESTORED_KEY) === stamp;
 	}
 
 	/**
@@ -4002,21 +4494,30 @@ export class AgentDO extends DurableObject<Env> {
 	 * in order, then /tmp's repositories back in place. Nothing saved is ever dropped for a restore that went wrong: a
 	 * full copy that won't unpack stops all saves (the next would replace it with a near-empty ~/cloud) until a start
 	 * restores it; a delta that won't unpack, and every one after it, is set aside and offered again at the next start,
-	 * into its own folder.
+	 * into its own folder. A full copy that won't unpack still leaves the machine usable, with an empty ~/cloud (the agent
+	 * is told); only a restore that throws (half done, perhaps) leaves it unusable (readyCloud).
 	 */
-	private async restoreCloudWorkspace(): Promise<void> {
+	private async restoreCloudWorkspace(): Promise<CloudRestore> {
 		this.restoringCloud = true;
 		try {
-			await this.restoreCloudWorkspaceNow();
+			return await this.restoreCloudWorkspaceNow();
+		} catch (error) {
+			// Half done, perhaps: nothing is saved over the saved copy until a later start restores it.
+			const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 200) || "the restore failed";
+			console.error(`~/cloud not restored: ${message}`);
+			this.ctx.storage.kv.put("cloud-restore-incomplete", true);
+			this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${message}); it is kept, and the next start tries again.`);
+			return { restored: false, error: message };
 		} finally {
 			this.restoringCloud = false;
 		}
 	}
 
-	private async restoreCloudWorkspaceNow(): Promise<void> {
+	private async restoreCloudWorkspaceNow(): Promise<CloudRestore> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
-		if (!this.keepsWorkspace || !link?.alive || home === undefined) return;
+		if (!this.keepsWorkspace) return { restored: true };
+		if (!link?.alive || home === undefined) return { restored: false, error: "it stopped while ~/cloud was restored" };
 		const kv = this.ctx.storage.kv;
 		const machine = this.cloudShell(home);
 		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
@@ -4028,7 +4529,7 @@ export class AgentDO extends DurableObject<Env> {
 			const failed = kv.get<{ error: string }>("cloud-workspace-failed");
 			if (deltas.length === 0 && failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
 			// Never saved: nothing to put back.
-			if (deltas.length === 0 && unrestored.length === 0) return;
+			if (deltas.length === 0 && unrestored.length === 0) return { restored: true };
 		} else {
 			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
 			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
@@ -4037,7 +4538,8 @@ export class AgentDO extends DurableObject<Env> {
 				kv.put("cloud-restore-incomplete", true);
 				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}). It is still kept, and nothing here is saved over it until a later start restores it: tell the user, and don't redo work that depends on it yet.`);
 				this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${restored.error}); it is kept, and the next start tries again.`);
-				return;
+				// Ready all the same, with an empty ~/cloud: a later start would find the same copy, so failing this one gains nothing.
+				return { restored: true };
 			}
 		}
 		kv.delete("cloud-restore-incomplete");
@@ -4058,8 +4560,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const putBack = await settleRestore(machine, home);
 		await this.recoverCloudDeltas(machine, home);
-		// A restart mid-run says so itself (restartCloud).
-		if (this.restartingCloud !== undefined) return;
+		// A restart after a crash says so itself (restartCloud).
+		if (this.crashRestart) return { restored: true };
 		const saved = kv.get<{ savedAt: number }>("cloud-workspace");
 		const failed = kv.get<{ at: number; error: string }>("cloud-workspace-failed");
 		const when = saved ? new Date(saved.savedAt).toISOString() : "unknown";
@@ -4070,6 +4572,7 @@ export class AgentDO extends DurableObject<Env> {
 				: `The cloud machine started again with ~/cloud as saved at ${when}${since}. Nothing else from before is there (not /tmp, except its git repositories): check your clones (git status) before carrying on.`,
 		);
 		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
+		return { restored: true };
 	}
 
 	/**
@@ -4131,6 +4634,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** One of the agent's calls on the cloud machine: it waits while ~/cloud is being saved, and a save waits for it. */
 	private async gateCloudCall<T>(call: () => Promise<T>): Promise<T> {
+		// A machine whose ~/cloud is still being restored is not ready for the agent's calls.
+		if (this.cloudUnrestored()) await this.readyCloud();
 		while (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
 		this.cloudCalls++;
 		try {
@@ -4157,7 +4662,7 @@ export class AgentDO extends DurableObject<Env> {
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// Its saved copy never came back on this machine: saving now would replace it with what little is here.
-		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
+		if (this.restoringCloud || this.cloudUnrestored() || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const machine = this.cloudShell(home);
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
@@ -4185,7 +4690,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// A delta too large to keep (a build's output, say) waits for the next full save, and so do later ones.
 		if (this.ctx.storage.kv.get<boolean>("cloud-deltas-paused") === true) return { saved: false, error: "paused" };
-		if (this.restoringCloud || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
+		if (this.restoringCloud || this.cloudUnrestored() || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
 		const key = `${DELTA_PREFIX}${String(Date.now()).padStart(15, "0")}-${deltas.length}.tgz`;
 		// Recorded before the machine moves its marker on: a restart in between leaves a key with no object (dropped at the

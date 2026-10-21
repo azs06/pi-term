@@ -1433,6 +1433,8 @@ button.project-add:hover {
 	box-sizing: border-box;
 }
 .approval {
+	/* A long unbroken word (a URL in a reason) wraps inside the card rather than widening the strip. */
+	min-width: 0;
 	border-radius: var(--radius-lg);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 10px rgb(0 0 0 / 0.08);
 	padding: 6px 8px 6px 12px;
@@ -1503,6 +1505,7 @@ button.project-add:hover {
 .approval-note {
 	font: var(--type-text);
 	margin: 0;
+	overflow-wrap: anywhere;
 }
 .approval-muted {
 	font: var(--type-hint);

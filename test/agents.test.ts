@@ -659,7 +659,7 @@ describe("review fixes", () => {
 			instance.cloud = {};
 			instance.link = (id: string) => (id === DEFAULT_RUNNER ? { alive: true } : undefined);
 			instance.cloudTask = () => ({ since: Date.now(), usedAt: Date.now() });
-			instance.startCloud = async () => {};
+			instance.startCloud = async () => ({ up: true });
 			instance.projectMachineUp = async () => {};
 			return {
 				agentOf: await instance.machineOf(made.conversationId),
