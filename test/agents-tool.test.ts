@@ -110,7 +110,9 @@ describe("agents read", () => {
 		expect(page).toMatch(/#4 Reddit scout, 2026-10-20 08:04:\nmessage 4\n\n#5 the user, 2026-10-20 08:05:\nmessage 5/);
 		expect(page).toContain("(more before: read with around 3)");
 		const before = await readChat(agent, entries as never, { around: 3 }, "UTC");
-		expect(before).toContain("#3 came in (not the user)");
+		// A message reads as from its sender, without its header and ref (PR 11).
+		expect(before).toContain("#3 from you (Main), not the user, 2026-10-20 08:03:\nCheck r/startups");
+		expect(before).not.toContain("ref x");
 		expect(before).toContain("#1 the user");
 		expect(before).not.toContain("message 4");
 		expect(before).toContain("(the start of its chat)");
@@ -122,6 +124,13 @@ describe("agents read", () => {
 		const page = await readChat({ id: "a1", name: "Price watcher" } as any, (async () => ({ items, next: undefined })) as never, {}, "UTC");
 		expect(page).toContain("#1 came in (not the user)");
 		expect(page).not.toContain("the user, ");
+	});
+
+	it("labels a message from another agent by its sender, its words alone", async () => {
+		const items = [{ id: 1, kind: "pi.user", model: [{ role: "user", content: "[Message from agent Scout (a24pt), not from the user · ref 7:call_1]\n\nGrass looks green.", timestamp: Date.UTC(2026, 9, 20, 8, 1) }] }];
+		const page = await readChat({ id: "a1", name: "Writer" } as any, (async () => ({ items, next: undefined })) as never, {}, "UTC");
+		expect(page).toContain("#1 from agent Scout (a24pt), not the user, 2026-10-20 08:01:\nGrass looks green.");
+		expect(page).not.toContain("[Message from agent");
 	});
 
 	it("isn't taken into Main's memory: the tool's output is logged as a placeholder", () => {

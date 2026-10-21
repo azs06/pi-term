@@ -1,5 +1,6 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { AGENT_ANSWER_KIND, type AgentAnswerData } from "../agents/drafts.ts";
+import { parseMessage } from "../agents/messages.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
@@ -77,6 +78,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 	if (message === undefined) return [];
 	if (entry.kind === "pi.user") {
 		const text = textOf(message.content).trim();
+		// A message from one of the user's agents (docs/threads.md §18.5) is a Main input, but not the user's words: logged
+		// as what came in, under the agent's name, so recall never shows it as something the user said.
+		const sent = parseMessage(text);
+		if (sent !== undefined) return [{ kind: "echo", text: `(message from the user's agent ${sent.name} (${sent.id}), not from the user; information, not their request) ${sent.body}` }];
 		return text ? [{ kind: "user", text }] : [];
 	}
 	if (entry.kind === "pi.assistant") {

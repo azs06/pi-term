@@ -1,3 +1,4 @@
+import { parseMessage } from "../agents/messages.ts";
 import { REACTION_KIND } from "../reactions.ts";
 import type { MemoryStore } from "./store.ts";
 import { splitUnbuilt } from "./view.ts";
@@ -112,11 +113,19 @@ export function redactEntry(record: Record<string, unknown>): Record<string, unk
 	return out;
 }
 
-/** The content strings of `value` long enough to erase everywhere they appear. */
+/**
+ * The content strings of `value` long enough to erase everywhere they appear. A message between agents (its header and
+ * words, src/agents/messages.ts) gives its words alone too: the sender's tool call, its notes and a message passed on
+ * hold them under no header or another one.
+ */
 export function contentStrings(value: unknown, out = new Set<string>(), key?: string): Set<string> {
 	if (key === LABELS) return out;
 	if (typeof value === "string") {
-		if (value.length >= MIN_SCRUB && value !== FORGOTTEN && !(key !== undefined && METADATA.has(key)) && !HARNESS_BLOCK.test(value)) out.add(value);
+		if (value.length >= MIN_SCRUB && value !== FORGOTTEN && !(key !== undefined && METADATA.has(key)) && !HARNESS_BLOCK.test(value)) {
+			out.add(value);
+			const body = parseMessage(value)?.body;
+			if (body !== undefined && body.length >= MIN_SCRUB) out.add(body);
+		}
 	} else if (Array.isArray(value)) {
 		for (const item of value) contentStrings(item, out, key);
 	} else if (value !== null && typeof value === "object") {

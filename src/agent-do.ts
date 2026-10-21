@@ -32,9 +32,10 @@ import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor } from "./agents/agents.ts";
-import { AgentCaps, conversationAgentKey, type Today } from "./agents/caps.ts";
+import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension } from "./agents/extension.ts";
+import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
@@ -79,7 +80,7 @@ import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./gi
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { skillsExtension, storeSkills } from "./skills.ts";
-import { applyForget, type ForgetRequest, planForget } from "./memory/erase.ts";
+import { applyForget, FORGOTTEN, type ForgetRequest, planForget } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
@@ -618,6 +619,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly drafts: AgentDrafts;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
+	/** The chains of messages between agents, and their limits (src/agents/messages.ts). */
+	private messages!: AgentMessages;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
 	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
 	/** What this deployment offers an agent (the installed `AGENT_EXTENSIONS` and their tools), once the extensions are built. */
@@ -910,6 +913,18 @@ export class AgentDO extends DurableObject<Env> {
 				changed: () => this.clients.broadcastSummaries(),
 				alarmBy: (at) => this.alarmBy(at),
 			});
+			this.messages = new AgentMessages({
+				kv: ctx.storage.kv,
+				harness: () => this.harness,
+				// A record is pruned only once its receiver can't read it again: an agent's work held or in a run (its caps
+				// reservation lasts until the input settles), a helper yet to report, or an input queued or placed in Main's.
+				pending: async (requestId, record) => {
+					if (this.background.running().some((run) => `${REPORT_PREFIX}${run.id}` === requestId)) return true;
+					if (record.to !== "main") return this.agentCaps.pending(record.to, requestId);
+					const submission = await this.root.commit((tx) => tx.submissionByRequest(this.root.id, requestId), context);
+					return submission?.status === "queued" || submission?.status === "placed";
+				},
+			});
 			// Every agent's and helper's (not the main chat's or threads'): the tool block over its limit, and the relay's wait.
 			const agentCapsTools = this.agentCaps.extension();
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
@@ -993,6 +1008,16 @@ export class AgentDO extends DurableObject<Env> {
 				readerAgent,
 				markReader: (reader, parent, context) => this.agentCaps.attribute(reader, parent, context, { reader: true }),
 				stopFor: (reader) => this.agentCaps.helperStop(reader),
+				asks: (conversationId, id) => this.messages.question(conversationId, id),
+			});
+			// Every agent's too: list_agents and message_agent (src/agents/messages.ts).
+			const commsTools = agentCommsExtension({
+				agentOf: (conversationId) => {
+					const agentId = this.conversations.agentOf(conversationId);
+					return agentId === undefined ? undefined : this.agents.live(agentId);
+				},
+				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
+				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
@@ -1042,7 +1067,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					timeZone: () => this.reminders.timeZone,
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
-					message: (agent, content, requestId) => this.messageAgent(agent, content, requestId),
+					message: (agent, text, ref) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref),
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
@@ -1058,7 +1083,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, readerTools]) registry.install(extension);
+			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools]) registry.install(extension);
 			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
@@ -1097,15 +1122,15 @@ export class AgentDO extends DurableObject<Env> {
 				const picked = chatSet.filter((each) => chosen === undefined || (each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
-				// An agent's own tools (agent_notes, ask_main) are always its own, whatever the allowlist.
-				const tools = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => each.with !== undefined || allow.has(tool.name))), ...(profileTools.tools ?? [])];
+				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
+				const tools = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => each.with !== undefined || allow.has(tool.name))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
 				return {
 					model: spec.model,
 					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
 					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
-					// An agent's profile, notes and ask_main (src/agents/profile.ts), and its limits (src/agents/caps.ts), come with
-					// every agent, last.
-					extensions: [...picked.map((each) => each.extension), ...(spec.extensions === undefined ? [] : [profileTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// An agent's profile, notes and ask_main (src/agents/profile.ts), its messages to other agents
+					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
+					extensions: [...picked.map((each) => each.extension), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
@@ -1208,6 +1233,8 @@ export class AgentDO extends DurableObject<Env> {
 					await this.agentCaps.deliver(record, report);
 					return false;
 				},
+				// Its report is as far along a chain of messages between agents as the run that started it (src/agents/messages.ts).
+				carry: (requestId, starter) => this.messages.carry(requestId, starter),
 				attribute: (helper, deliverTo) => this.agentCaps.attribute(helper, deliverTo),
 				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
@@ -1812,20 +1839,45 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Main's `agents message` (§18.5, §18.9): Main's words, framed as from Main, into the agent's chat as unattended work,
-	 * under its limits (`AgentCaps.deliver`, which also waits for the Mac when the agent is set to). A paused agent or one
-	 * over today's limit is refused at send time, with nothing written into its chat, so Main can tell the user why.
-	 * `requestId` is the tool call's: a rerun submits nothing new. The hop and chain records of messages between agents
-	 * are PR 11's.
+	 * A message between agents (§18.5): Main's `agents message` and an agent's `message_agent`. `to` is an agent's id,
+	 * "main", or an agent's name. Refused at send time, with the reason for the sender and nothing written anywhere, when
+	 * there is no such agent, it is the sender, it is paused or over today's limit, or the hop, chain or pair limits say
+	 * so (src/agents/messages.ts, which records the message's place in its chain before the submit). Otherwise framed as
+	 * from the sender and not from the user, and delivered: into an agent's chat as unattended work under its limits
+	 * (`AgentCaps.deliver`, which also waits for the Mac when the agent is set to), or into the main chat as a follow-up.
+	 * Neither goes through `confirmProposals`, so no code or "approve" in it is taken as the user's. `ref` is the sending
+	 * tool call's (`<conversation>:<call>`), and the requestId `agent-msg:<ref>`: a rerun submits nothing new, and goes
+	 * to the receiver the first run admitted it for (by id, from its record), never to whoever has that name now.
 	 */
-	private async messageAgent(agent: AgentRecord, content: string, requestId: string): Promise<string> {
-		const current = this.agentCaps.current(agent);
-		if (current.status === "paused") throw new AgentInputError(`${agent.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages. Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.`);
-		if (this.agentCaps.today(current).overLimit) throw new AgentInputError(`${agent.name} is over today's limit, so it takes no messages until midnight. The user can raise its limit in its settings.`);
-		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: "a message from Main" });
-		if (delivered === "held") return `Sent. ${agent.name} waits for the Mac to answer (up to 6 hours), in its own chat.`;
-		if (delivered === "refused") return `${agent.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
-		return `Sent to ${agent.name}. It will answer in its own chat; read it with agents read.`;
+	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string): Promise<string> {
+		const requestId = `${MESSAGE_PREFIX}${ref}`;
+		const admittedTo = this.messages.admitted(requestId)?.to;
+		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
+		const named = (admittedTo ?? to).toLowerCase();
+		const agent = named === "main" ? undefined : admittedTo !== undefined ? this.agents.live(admittedTo) : (this.agents.live(to) ?? this.agents.list().find((each) => each.name.toLowerCase() === named));
+		if (named !== "main" && agent === undefined) throw new AgentInputError(`There is no agent ${to}${from.id === "main" ? "" : " (list_agents names them)"}.`);
+		if ((agent?.id ?? "main") === from.id) throw new AgentInputError(from.id === "main" ? "Main is you: that is this chat." : "That is you: answer in this chat.");
+		const current = agent === undefined ? undefined : this.agentCaps.current(agent);
+		// A rerun's message was admitted, so it may be in the receiver's chat already: its deliver dedupes, and a pause
+		// since would only say it wasn't sent.
+		if (current !== undefined && admittedTo === undefined) {
+			if (current.status === "paused") throw new AgentInputError(`${current.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages.${from.id === "main" ? ` Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}`);
+			if (this.agentCaps.today(current).overLimit) throw new AgentInputError(`${current.name} is over today's limit, so it takes no messages until midnight.${from.id === "main" ? " The user can raise its limit in its settings." : " Don't send it again today."}`);
+		}
+		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
+		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
+		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
+		if (current === undefined) {
+			// Main has no limits of its own: the chain's limits are what bound it.
+			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+			await this.submitted(this.root.id);
+			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
+		}
+		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
+		const where = from.id === "main" ? "It will answer in its own chat; read it with agents read." : "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
+		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
+		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
+		return `Sent to ${current.name}. ${where}`;
 	}
 
 	/**
@@ -2114,6 +2166,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
 		this.agentCaps.forget(id);
+		this.messages.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
 		this.approvals.revokeScope(id);
 		// Main's proposed edits of it go with it (their cards too).
@@ -3021,6 +3074,8 @@ export class AgentDO extends DurableObject<Env> {
 			try {
 				const plan = planForget(this.ctx.storage, store, request.from, request.n);
 				const rows = applyForget(this.ctx.storage, store, plan);
+				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
+				forgetInWork(kv, (text) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text));
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,

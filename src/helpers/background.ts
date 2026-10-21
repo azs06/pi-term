@@ -19,6 +19,8 @@ const context = BACKGROUND_CONTEXT;
 export const backgroundTiming = { runMs: 20 * 60_000 };
 export const MAX_BACKGROUND = 3;
 const runKey = (id: string) => `helper-run:${id}`;
+/** A run's report's requestId: a rerun of the report submits nothing new. */
+const reportRequestId = (id: string) => `background-report:${id}`;
 /**
  * A thread's background helper's conversation, by its id: the thread it reports to. Kept after the run is done (its
  * conversation holds the task, what it read, and its answer) until the purge takes the conversation, so deleting the
@@ -58,6 +60,11 @@ export type BackgroundDeps = {
 	 * while the agent waits for the Mac, or written down without a run.
 	 */
 	readonly report?: (into: Conversation, deliverTo: number | undefined, report: { readonly content: string; readonly requestId: string; readonly what: string }) => Promise<boolean>;
+	/**
+	 * A helper is about to start from the run going in `starter` (the main chat or `deliverTo`): its report's
+	 * `requestId` takes that run's place in a chain of messages between agents (src/agents/messages.ts `carry`).
+	 */
+	readonly carry?: (requestId: string, starter: ConversationId) => Promise<void>;
 	/** A helper's conversation was made for a chat (`deliverTo`): an agent's helper's spend counts against the agent. */
 	readonly attribute?: (helper: ConversationId, deliverTo: number) => Promise<void>;
 	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
@@ -100,6 +107,7 @@ export class BackgroundHelpers {
 		const existing = this.deps.kv.get<BackgroundRun>(runKey(id));
 		if (existing !== undefined) return existing;
 		if (this.running().length >= MAX_BACKGROUND) throw new Error(`at most ${MAX_BACKGROUND} background helpers run at once; wait for one to report`);
+		await this.deps.carry?.(reportRequestId(id), deliverTo === undefined ? this.deps.root().id : (deliverTo as unknown as ConversationId));
 		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
 		const run: BackgroundRun = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
 		if (deliverTo !== undefined) {
@@ -172,9 +180,9 @@ export class BackgroundHelpers {
 			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
 			let started = false;
 			if (into === undefined) console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
-			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: `background-report:${run.id}`, what: `background helper "${run.title}"'s report` });
+			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: reportRequestId(run.id), what: `background helper "${run.title}"'s report` });
 			else {
-				await into.submit({ type: "input", content: report, requestId: `background-report:${run.id}`, whenBusy: "followUp" }, context);
+				await into.submit({ type: "input", content: report, requestId: reportRequestId(run.id), whenBusy: "followUp" }, context);
 				started = true;
 			}
 			this.deps.kv.delete(runKey(run.id));
