@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import {
+	agentChanges,
+	agentErrorField,
+	agentFormFields,
+	agentGrantRows,
+	agentGrantsNote,
+	agentGrantsPath,
+	agentToolToggle,
+	agentPayload,
+	agentRows,
+	agentState,
+	approvalView,
+	// @ts-expect-error plain JS module shared with the browser
+} from "../../public/app/state.js";
+
+// An agent's approvals in the web app (docs/threads.md §18.7, PR 10; Main.dc.html, Phone.dc.html, Settings.dc.html):
+// the card that names the agent with Allow once / Always allow for it / Deny, settings' "Always allowed for this
+// agent", the row's glyph, and the connectors it may use.
+
+const scoutRow = { id: 7, kind: "agent", title: "Reddit scout", agent: { id: "a1", name: "Reddit scout", avatar: "R", color: "orange" } };
+const card = (more: Record<string, unknown> = {}) => ({ id: "t1", what: "Use slack: post_message", detail: '{"channel":"#ideas"}', conversationId: "7", at: 1, agent: { id: "a1", name: "Reddit scout", conversationId: 7 }, ...more });
+
+describe("an agent's approval card", () => {
+	it("names the agent and offers Allow once, Always allow for it, and Deny, in the mockups' order", () => {
+		const view = approvalView(card({ grant: { key: "mcp:slack:post_message", label: "Use slack: post_message" } }), [scoutRow]);
+		expect(view.agent).toMatchObject({ id: "a1", name: "Reddit scout", color: "orange" });
+		expect(view.wants).toBe("use slack: post_message");
+		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Allow once", "Always allow for Reddit scout", "Deny"]);
+		expect(view.buttons[1]).toMatchObject({ action: "always", title: expect.stringContaining("for Reddit scout only") });
+	});
+
+	it("offers no Always when the server offers no grant for the call", () => {
+		const view = approvalView(card({ what: "Click on a web page" }), [scoutRow]);
+		expect(view.buttons.map((b: { action: string }) => b.action)).toEqual(["once", "deny"]);
+		expect(view.wants).toBe("click on a web page");
+	});
+
+	it("reads the agent's name as it is now, and keeps a word in capitals", () => {
+		const renamed = { ...scoutRow, agent: { ...scoutRow.agent, name: "Idea scout" } };
+		const view = approvalView(card({ what: "HTML upload", grant: { key: "k", label: "l" } }), [renamed]);
+		expect(view.agent.name).toBe("Idea scout");
+		expect(view.wants).toBe("HTML upload");
+		expect(view.buttons[1].label).toBe("Always allow for Idea scout");
+	});
+
+	it("asks a repository review in its own words, with no Always (it already lasts)", () => {
+		const view = approvalView(card({ what: "Allow agent pushes to me/repo", ci: { repo: "me/repo" }, grant: { key: "push", label: "Plain pushes" } }), [scoutRow]);
+		expect(view.wants).toBe("push to me/repo");
+		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Allow pushes", "Deny"]);
+	});
+
+	it("leaves Main's cards and schedule proposals as they were", () => {
+		expect(approvalView({ id: "m", what: "Push code", kind: "push", conversationId: "1" }, [scoutRow])).toBeUndefined();
+		expect(approvalView({ id: "schedule:x", kind: "schedule", what: "Schedule", agent: { id: "a1", name: "x" } }, [])).toBeUndefined();
+	});
+});
+
+describe("the agent's row", () => {
+	it("shows the approval glyph for a card from its chat or from a helper working for it, not another agent's", () => {
+		expect(agentState(scoutRow, [card()])).toBe("approval");
+		expect(agentState(scoutRow, [card({ conversationId: "99" })])).toBe("approval");
+		expect(agentState(scoutRow, [card({ conversationId: "99", agent: { id: "a2", name: "Other" } })])).toBeUndefined();
+		expect(agentRows([scoutRow], [card({ conversationId: "99" })])[0].state).toBe("approval");
+	});
+});
+
+describe("settings' Always allowed for this agent", () => {
+	it("lists each grant by its name, newest first, a plain push named even without a label", () => {
+		expect(agentGrantRows([{ kind: "push", at: 1 }, { kind: "mcp:slack:post_message", label: "Use slack: post_message", at: 2 }])).toEqual([
+			{ kind: "mcp:slack:post_message", label: "Use slack: post_message" },
+			{ kind: "push", label: "Plain pushes" },
+		]);
+		expect(agentGrantRows(undefined)).toEqual([]);
+	});
+});
+
+describe("where settings reads and revokes an agent's grants", () => {
+	it("asks under the agent's own path, never with ?agent= (the Worker's choice of Durable Object)", () => {
+		expect(agentGrantsPath("a 1")).toBe("/agents/a%201/grants");
+		expect(agentGrantsPath("a1", "mcp:slack:post_message")).toBe("/agents/a1/grants?kind=mcp%3Aslack%3Apost_message");
+		expect(new URL(agentGrantsPath("a1", "push"), "https://x").searchParams.has("agent")).toBe(false);
+	});
+
+	it("says when they couldn't be read, rather than Nothing yet", () => {
+		expect(agentGrantsNote(undefined, true)).toContain("Couldn't load them");
+		expect(agentGrantsNote(undefined)).toBe("Loading…");
+		expect(agentGrantsNote([])).toBe("Nothing yet.");
+		expect(agentGrantsNote([{ kind: "push" }])).toBeUndefined();
+	});
+});
+
+describe("the connectors an agent may use", () => {
+	it("draws the form again when Connectors is pressed, so its connectors to tick show at once", () => {
+		expect(agentToolToggle(["web"], "connectors")).toEqual({ extensions: ["web", "connectors"], redraw: true });
+		expect(agentToolToggle(["web", "connectors"], "connectors")).toEqual({ extensions: ["web"], redraw: true });
+		expect(agentToolToggle(["connectors"], "web")).toEqual({ extensions: ["connectors", "web"], redraw: false });
+	});
+
+	const filled = (extra: Record<string, unknown> = {}) => ({ ...agentFormFields(undefined), name: "Inbox", purpose: "Mail", model: "faux/chat", ...extra });
+
+	it("starts with none, and sends the ones ticked only with Connectors chosen", () => {
+		expect(agentFormFields(undefined).connectors).toEqual([]);
+		expect(agentFormFields({ connectors: ["gmail"], extensions: ["connectors"] }).connectors).toEqual(["gmail"]);
+		expect(agentPayload(filled({ extensions: ["connectors"], connectors: ["gmail", "gmail"] })).body.connectors).toEqual(["gmail"]);
+		expect(agentPayload(filled({ extensions: ["web"], connectors: ["gmail"] })).body).not.toHaveProperty("connectors");
+	});
+
+	it("saves a change of connectors, and nothing when they are the same in any order or none either way", () => {
+		const record = { name: "Inbox", extensions: ["connectors"], connectors: ["gmail", "slack"] };
+		expect(agentChanges(record, { connectors: ["slack", "gmail"] })).toEqual({});
+		expect(agentChanges(record, { connectors: ["gmail"] })).toEqual({ connectors: ["gmail"] });
+		expect(agentChanges({ ...record, connectors: undefined }, { connectors: [] })).toEqual({});
+	});
+
+	it("shows a refused connector by the tools", () => {
+		expect(agentErrorField("unknown connector gmail")).toBe("extensions");
+	});
+});

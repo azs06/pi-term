@@ -5299,3 +5299,64 @@ body:not([data-tab="agent"]) .agent-more {
 		min-height: 44px;
 	}
 }
+
+/* A dedicated agent's approval (docs/threads.md §18.7, Main.dc.html): its tile and name, then what it wants to do; the
+   buttons wrap under the question (Allow once, Always allow for it, Deny), and stack full width on a phone. */
+.approval-tile {
+	display: inline-grid;
+	width: 20px;
+	height: 20px;
+	border-radius: 5px;
+	margin-right: 6px;
+	vertical-align: -4px;
+	font-size: 11px;
+}
+.approval-agent .approval-actions {
+	flex-wrap: wrap;
+}
+.approval-agent .approval-deny {
+	color: var(--danger);
+}
+@media (max-width: 640px) {
+	.approval-agent .approval-actions {
+		flex: 1 1 100%;
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.approval-agent .approval-actions button {
+		min-height: 44px;
+		font: var(--type-label);
+	}
+}
+
+/* Settings' "Always allowed for this agent" (Settings.dc.html): each grant with Revoke, then what everything else does. */
+.agent-grants {
+	gap: 8px;
+}
+.agent-grant {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font: var(--type-text);
+}
+.agent-grant > span {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.agent-grant button {
+	min-height: 32px;
+	padding: 4px 10px;
+	font: var(--type-hint);
+}
+/* The connectors an agent may use, under the Tools chips once Connectors is on. */
+.agent-connectors {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 16px;
+}
+@media (max-width: 640px) {
+	.agent-grant button {
+		min-height: 44px;
+	}
+}

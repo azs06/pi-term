@@ -1358,18 +1358,19 @@ export function previewText(last) {
 
 /* ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ---------- */
 
-/** Where this device keeps Settings → Experimental → Dedicated agents ("on", or nothing). */
+/** Where this device keeps Settings → Experimental → Dedicated agents ("off", or nothing; "on" from before it was on by default). */
 export const AGENTS_FLAG_KEY = "pi-term.flag.agents";
 
 /**
- * Whether dedicated agents show on this device: off unless turned on, and off where storage can't be read.
+ * Whether dedicated agents show on this device: on unless turned off here (docs/threads.md §18.14, PR 10), and on where
+ * storage can't be read.
  * @param {{ getItem(key: string): string | null } | undefined} storage
  */
 export function agentsFlag(storage) {
 	try {
-		return storage?.getItem(AGENTS_FLAG_KEY) === "on";
+		return storage?.getItem(AGENTS_FLAG_KEY) !== "off";
 	} catch {
-		return false;
+		return true;
 	}
 }
 
@@ -1377,11 +1378,13 @@ export function agentsFlag(storage) {
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
- * @param {{ conversationId?: string, decision?: string }[]} approvals the `approvals` frame's cards
+ * @param {{ conversationId?: string, decision?: string, agent?: { id: string } }[]} approvals the `approvals` frame's cards
  * @returns {"approval" | "paused" | "over" | undefined}
  */
 export function agentState(row, approvals = []) {
-	if (approvals.some((a) => a.conversationId === String(row.id) && a.decision === undefined)) return "approval";
+	// Its chat's, or a helper's working for it (the card names the agent).
+	const its = (a) => a.conversationId === String(row.id) || (row.agent?.id !== undefined && a.agent?.id === row.agent.id);
+	if (approvals.some((a) => its(a) && a.decision === undefined)) return "approval";
 	if (row.agent?.paused) return "paused";
 	if (row.agent?.today?.overLimit) return "over";
 	return undefined;
@@ -1501,7 +1504,7 @@ export function agentNotesConflict(error) {
  * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5".
- * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[],
+ * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
@@ -1547,6 +1550,8 @@ export function agentPayload(form) {
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
 			extensions: [...new Set(form.extensions ?? [])],
+			// Only with Connectors chosen: without it they are kept as they were, for when it is chosen again.
+			...(form.connectors === undefined || !(form.extensions ?? []).includes("connectors") ? {} : { connectors: [...new Set(form.connectors)] }),
 			shareUserMd: Boolean(form.shareUserMd),
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
 			dailyUsd,
@@ -1569,7 +1574,7 @@ export function agentErrorField(message) {
 	if (/\bmodel\b/i.test(text)) return "model";
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
-	if (/extension|\btools?\b|isn't set up/i.test(text)) return "extensions";
+	if (/extension|\btools?\b|isn't set up|connector/i.test(text)) return "extensions";
 	if (/whenMacSleeps/.test(text)) return "whenMacSleeps";
 	return "form";
 }
@@ -1586,6 +1591,8 @@ export function agentFormFields(record) {
 		purpose: record?.purpose ?? "",
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
+		// The connectors it may use (docs/threads.md §18.3): none unless given.
+		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
 		// A new agent's form only: Main writes it a brief unless the user unticks it.
 		...(record === undefined ? { briefFromMain: true } : {}),
@@ -1618,6 +1625,8 @@ export function agentChanges(record, body) {
 	const same = {
 		model: (a, b) => a?.provider === b?.provider && a?.modelId === b?.modelId,
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
+		// None given is stored as none (undefined) and typed as [].
+		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 	};
 	for (const [key, value] of Object.entries(body)) {
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
@@ -1649,6 +1658,75 @@ export function agentErrorText(message) {
 	if (!text) return "Something went wrong.";
 	const line = text[0].toUpperCase() + text.slice(1);
 	return /[.!?]$/.test(line) ? line : `${line}.`;
+}
+
+/**
+ * What a dedicated agent's approval card says (docs/threads.md §18.7, Main.dc.html and Phone.dc.html): the agent by
+ * name (as it is called now, from the summaries) and what it wants to do, and its buttons: Allow once, "Always allow
+ * for <name>" when the server offers a grant for this call (`approval.grant`), and Deny. A repository review (`ci`)
+ * has no "always": allowing it already lasts until the workflows change. Undefined for Main's cards, which stay as they
+ * were.
+ * @param {any} approval a card from the `approvals` frame
+ * @param {Summary[]} [summaries]
+ * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "deny", label: string, title?: string }[] } | undefined}
+ */
+export function approvalView(approval, summaries = []) {
+	const asked = approval?.agent;
+	if (!asked?.id || approval.kind === "schedule") return undefined;
+	const live = summaries.find((row) => row.agent?.id === asked.id)?.agent;
+	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color } : {}) };
+	const what = String(approval.what ?? "");
+	// "Push code" reads "wants to push code"; a word in capitals ("GitHub", "HTML") keeps them.
+	const lower = what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what;
+	const wants = approval.ci ? `push to ${approval.ci.repo}` : lower;
+	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Allow once" }];
+	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
+	buttons.push({ action: "deny", label: "Deny" });
+	return { agent, wants, buttons };
+}
+
+/**
+ * Where an agent's standing grants are listed (GET) and one is revoked (DELETE, with its `kind`): under the agent's
+ * own path, since the Worker reads `?agent=` as which Durable Object to ask.
+ * @param {string} agentId
+ * @param {string} [kind]
+ */
+export function agentGrantsPath(agentId, kind) {
+	return `/agents/${encodeURIComponent(agentId)}/grants${kind === undefined ? "" : `?kind=${encodeURIComponent(kind)}`}`;
+}
+
+/**
+ * What "Always allowed for this agent" says in place of its list: while it loads, when it has none, or when they
+ * couldn't be read (never "Nothing yet." then: a grant may still be in force). Undefined once it lists some.
+ * @param {unknown[] | undefined} grants
+ * @param {boolean} [failed]
+ */
+export function agentGrantsNote(grants, failed = false) {
+	if (failed) return "Couldn't load them. Close and open its settings to try again.";
+	if (grants === undefined) return "Loading…";
+	return grants.length === 0 ? "Nothing yet." : undefined;
+}
+
+/**
+ * A Tools chip pressed in the agent form: the extensions it leaves, and whether the form must be drawn again (Connectors
+ * shows or hides the connectors to tick under the chips).
+ * @param {string[]} extensions
+ * @param {string} name
+ */
+export function agentToolToggle(extensions, name) {
+	const on = extensions.includes(name);
+	return { extensions: on ? extensions.filter((each) => each !== name) : [...extensions, name], redraw: name === "connectors" };
+}
+
+/**
+ * Settings' "Always allowed for this agent" (Settings.dc.html): each grant by name, newest first.
+ * @param {{ kind: string, label?: string, at?: number }[] | undefined} grants GET /agents/<id>/grants
+ * @returns {{ kind: string, label: string }[]}
+ */
+export function agentGrantRows(grants) {
+	return [...(grants ?? [])]
+		.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+		.map((grant) => ({ kind: grant.kind, label: grant.label || (grant.kind === "push" ? "Plain pushes" : grant.kind) }));
 }
 
 /**

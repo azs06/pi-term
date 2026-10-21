@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { GitHubApp } from "./app.ts";
 
@@ -103,15 +103,25 @@ async function message(response: Response): Promise<string> {
  */
 export function githubExtension(
 	github: () => GitHubApp | undefined,
-	options: { comments: boolean; onOpened?: (pr: { repo: string; number: number; title: string; url: string; head: string }) => void } = { comments: false },
+	options: {
+		comments: boolean;
+		onOpened?: (pr: { repo: string; number: number; title: string; url: string; head: string }) => void;
+		/**
+		 * Whether this conversation may open pull requests and post comments (`tool` names which): the main chat, and a
+		 * dedicated agent whose record lists the tool (docs/threads.md §18.3). By default the main chat only.
+		 */
+		allowed?: (conversationId: ConversationId, tool: "github_pr" | "github_comment") => boolean;
+	} = { comments: false },
 ) {
+	const allowed = (conversationId: ConversationId, tool: "github_pr" | "github_comment") => conversationId === ROOT_CONVERSATION_ID || options.allowed?.(conversationId, tool) === true;
 	const pullRequest = defineTool({
 		name: "github_pr",
-		description: "Open a pull request on GitHub for a branch you pushed to the repo itself (not a fork), from the main chat. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
+		description: "Open a pull request on GitHub for a branch you pushed to the repo itself (not a fork), from the main chat or a dedicated agent given GitHub. Returns its URL; put it in your reply. If one is already open for the branch, returns that one.",
 		parameters: PullRequestParameters,
 		async execute(args, api, context) {
-			// An unattended run (a scheduled job, which may have read untrusted pages) must not act on GitHub on its own.
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return error("Pull requests can only be opened from the main chat.");
+			// An unattended run (a scheduled job, which may have read untrusted pages) must not act on GitHub on its own. An
+			// agent the user gave GitHub may: it reads untrusted text too, but what it opens is a proposal.
+			if (!allowed(api.conversationId, "github_pr")) return error("Pull requests can only be opened from the main chat, or by an agent given GitHub.");
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);
@@ -149,8 +159,9 @@ export function githubExtension(
 		description: "Post a comment on a GitHub issue or pull request as the pi-term App (e.g. a review the user asked you to post). The user approves it first. Returns the comment's URL.",
 		parameters: CommentParameters,
 		async execute(args, api, context) {
-			// Like a pull request: something the world sees, so never from an unattended run.
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return error("Comments can only be posted from the main chat.");
+			// Like a pull request: something the world sees, so never from a job's run. An agent given GitHub may, and the
+			// user approves each comment (or always allows that agent's on one repo).
+			if (!allowed(api.conversationId, "github_comment")) return error("Comments can only be posted from the main chat, or by an agent given GitHub.");
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);

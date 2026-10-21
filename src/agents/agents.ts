@@ -13,8 +13,8 @@ import type { ModelRef } from "@earendil-works/pi-durable";
  * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). `brief`/`brief_at` (Main's,
  * by `set_brief`), `notes` (the agent's own, by `agent_notes`, or the user's edit) and `share_user_md` are the agent's
  * memory (src/agents/profile.ts, docs/threads.md §18.4); none of them bumps `rev` when the server or the agent writes
- * it, since the prompt section reads them live. Stored for a later PR, unused so far: `connectors` (the per-agent
- * allowlist, PR 10).
+ * it, since the prompt section reads them live. `connectors` is the agent's allowlist of MCP servers, read live on each
+ * use (`AgentDO.mcpServersFor`): an agent reaches no connector it isn't given, even with the Connectors tools chosen.
  */
 
 /**

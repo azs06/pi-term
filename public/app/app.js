@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1611,11 +1611,20 @@ function approvalCard(approval) {
 	card.className = ci ? "approval approval-ci" : "approval";
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
 	const schedule = approval.kind === "schedule";
-	const title = el("p", "approval-what", ci ? `Allow pushes to ${ci.repo}?` : approval.what);
+	// A dedicated agent's (docs/threads.md §18.7): "<agent> wants to …", its tile, and Allow once / Always allow for it / Deny.
+	const view = approvalView(approval, state.summaries);
+	const title = el("p", "approval-what", view ? "" : ci ? `Allow pushes to ${ci.repo}?` : approval.what);
+	if (view) {
+		const tile = el("span", "agent-avatar agent-tile approval-tile");
+		tile.setAttribute("aria-hidden", "true");
+		paintAvatar(tile, view.agent);
+		title.append(tile, el("b", "", view.agent.name), ` wants to ${view.wants}`);
+		card.classList.add("approval-agent");
+	}
 	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
 	if (!ci && !schedule && approval.detail) title.append(" ", el("span", "approval-peek", peek(approval.detail).replace(/:$/, "")));
 	// Asked in a thread: which one, above the question.
-	if (approval.conversationTitle) title.prepend(el("span", "approval-chat", approval.conversationTitle));
+	if (approval.conversationTitle && !view) title.prepend(el("span", "approval-chat", approval.conversationTitle));
 	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body = [];
 	if (ci) {
@@ -1655,12 +1664,15 @@ function approvalCard(approval) {
 		title.classList.add("approval-toggle");
 	}
 	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
-	const push = !ci && approval.kind === "push";
-	const deny = el("button", "ghost", push ? "No" : "Deny");
-	const approve = el("button", "primary", ci ? "Allow pushes" : push ? "Allow" : "Approve");
-	const always = push ? el("button", "ghost", "Always") : undefined;
-	if (always) always.title = "Allow plain pushes from now on, without asking (revoke in Settings)";
-	const buttons = [deny, ...(always ? [always] : []), approve];
+	const push = !view && !ci && approval.kind === "push";
+	const label = (action, fallback) => view?.buttons.find((button) => button.action === action)?.label ?? fallback;
+	const deny = el("button", "ghost approval-deny", label("deny", push ? "No" : "Deny"));
+	const approve = el("button", "primary", label("once", ci ? "Allow pushes" : push ? "Allow" : "Approve"));
+	const offered = view?.buttons.find((button) => button.action === "always");
+	const always = push || offered ? el("button", "ghost", offered?.label ?? "Always") : undefined;
+	if (always) always.title = offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)";
+	// An agent's in the mockups' order: Allow once, Always allow for it, Deny. Main's as they were.
+	const buttons = view ? [approve, ...(always ? [always] : []), deny] : [deny, ...(always ? [always] : []), approve];
 	for (const button of buttons) button.type = "button";
 	const actions = el("div", "approval-actions");
 	actions.append(...buttons);
@@ -1699,7 +1711,9 @@ function approvalCard(approval) {
 		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes, always: forGood }) }).catch(() => undefined);
 		if (response?.status === 404) gone();
 		else if (!response?.ok) for (const button of buttons) button.disabled = false;
-		else if (forGood) void loadGrants();
+		else if (forGood && view) {
+			if (agentSheet?.id === view.agent.id) void reloadAgentGrants(agentSheet).catch(() => {});
+		} else if (forGood) void loadGrants();
 	};
 	deny.addEventListener("click", decide(false));
 	approve.addEventListener("click", decide(true));
@@ -4889,6 +4903,8 @@ const agentUi = {
 const agentRecords = new Map();
 /** The tools this deployment offers an agent (GET /agents' `offered`, AGENT_EXTENSIONS it has), once asked. */
 let agentOffered;
+/** The connectors an agent may be given (GET /agents' `connectors`): the user's MCP servers, when connectors are on. */
+let agentConnectors = [];
 let agentRowsSignature = "";
 
 const SLIDERS_ICON = "M4 6h12M4 14h12M7.5 4v4M12.5 12v4";
@@ -4924,10 +4940,11 @@ function paintAvatar(tile, agent) {
 function setAgentsFlag(on) {
 	agentsOn = on;
 	try {
-		if (on) localStorage.setItem(AGENTS_FLAG_KEY, "on");
-		else localStorage.removeItem(AGENTS_FLAG_KEY);
+		// On is the default: turning it off is what is kept.
+		if (on) localStorage.removeItem(AGENTS_FLAG_KEY);
+		else localStorage.setItem(AGENTS_FLAG_KEY, "off");
 	} catch {
-		// Private mode: on for this page only.
+		// Private mode: for this page only.
 	}
 	agentUi.flag.checked = on;
 	agentRowsSignature = "";
@@ -4943,8 +4960,9 @@ agentUi.flag.addEventListener("change", () => setAgentsFlag(agentUi.flag.checked
 
 /** The agents' records and what this deployment offers them (GET /agents). */
 async function loadAgents() {
-	const { agents = [], offered = [] } = await api("/agents");
+	const { agents = [], offered = [], connectors = [] } = await api("/agents");
 	agentOffered = offered;
+	agentConnectors = connectors;
 	agentRecords.clear();
 	for (const record of agents) agentRecords.set(record.id, record);
 	return agents;
@@ -5109,7 +5127,7 @@ function confirmAgentDelete(id, name) {
  * `notesEditing`: the summary's notes, as typed in place (their own Save), with the notes the edit started from
  * (`before`) and, once a save found the agent had written new ones, those (`theirs`). `reloading`: the record is read
  * again for a new brief.
- * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean } | undefined}
+ * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean, grants?: { kind: string, label?: string, at?: number }[], grantsFailed?: boolean } | undefined}
  */
 let agentSheet;
 
@@ -5135,10 +5153,17 @@ async function openAgentSheet(mode, id) {
 	scrollSheetTop();
 	try {
 		if (mode === "settings") {
-			const [record] = await Promise.all([api(`/agents/${encodeURIComponent(id)}`), agentOffered === undefined ? loadAgents() : undefined]);
+			const [record, grants] = await Promise.all([
+				api(`/agents/${encodeURIComponent(id)}`),
+				// A failed read says so in its section, not "Nothing yet." (which would hide a grant still in force).
+				api(agentGrantsPath(id)).catch(() => ({ failed: true })),
+				agentOffered === undefined ? loadAgents() : undefined,
+			]);
 			agentRecords.set(record.id, record);
 			if (agentSheet !== asked) return;
 			asked.record = record;
+			asked.grants = grants.failed ? undefined : (grants.grants ?? []);
+			asked.grantsFailed = grants.failed === true;
 			asked.fields = agentFormFields(record);
 		} else if (agentOffered === undefined) await loadAgents();
 	} catch (error) {
@@ -5304,15 +5329,38 @@ function drawAgentForm() {
 	for (const name of offered) {
 		const chip = el("button", "agent-chip", extensionLabel(name));
 		chip.type = "button";
+		chip.dataset.tool = name;
 		const on = () => fields.extensions.includes(name);
 		chip.setAttribute("aria-pressed", String(on()));
 		chip.addEventListener("click", () => {
-			fields.extensions = on() ? fields.extensions.filter((each) => each !== name) : [...fields.extensions, name];
+			const toggled = agentToolToggle(fields.extensions, name);
+			fields.extensions = toggled.extensions;
 			chip.setAttribute("aria-pressed", String(on()));
+			// Connectors shows or hides the connectors to tick under the chips: drawn again, with focus kept on the chip.
+			if (!toggled.redraw) return;
+			drawAgentForm();
+			agentUi.form.querySelector(`.agent-chip[data-tool="${name}"]`)?.focus();
 		});
 		chips.append(chip);
 	}
-	tools.append(chips, el("small", "", "Sending, posting or pushing asks you first."));
+	tools.append(chips);
+	// Which connectors it may use, once Connectors is on (§18.3): none unless ticked here.
+	const servers = [...new Set([...agentConnectors, ...(fields.connectors ?? [])])];
+	if (fields.extensions.includes("connectors")) {
+		const picked = el("div", "agent-connectors");
+		picked.setAttribute("role", "group");
+		picked.setAttribute("aria-label", "Connectors it may use");
+		if (servers.length === 0) picked.append(el("small", "", "No connectors yet: add them in Settings → Connectors, then give them here."));
+		for (const name of servers) {
+			const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: (fields.connectors ?? []).includes(name) });
+			box.addEventListener("change", () => (fields.connectors = box.checked ? [...(fields.connectors ?? []), name] : (fields.connectors ?? []).filter((each) => each !== name)));
+			const row = el("label", "agent-check");
+			row.append(box, el("span", "", name));
+			picked.append(row);
+		}
+		tools.append(picked);
+	}
+	tools.append(el("small", "", "Sending, posting or pushing asks you first."));
 	// A narrower tool list set outside the form (by tool name) is cleared by a change here (state.js agentChanges).
 	if (settings && Array.isArray(sheet.record?.tools)) tools.append(el("small", "", `Only ${sheet.record.tools.length} of these tools' functions are allowed; changing the tools here allows all of theirs.`));
 	if (sheet.errors.extensions) {
@@ -5396,6 +5444,7 @@ function drawAgentSummary(sheet, el) {
 		const rows = [
 			["Model", state.choices.find((choice) => choice.value === model)?.label ?? record.model?.modelId ?? ""],
 			["Tools", record.extensions.length > 0 ? record.extensions.map(extensionLabel).join(", ") : "None"],
+			...(record.extensions.includes("connectors") ? [["Connectors", record.connectors?.length ? record.connectors.join(", ") : "None given"]] : []),
 			["Today", agentTodayLine(live)],
 			["When the Mac sleeps", record.whenMacSleeps === "wait" ? "Waits for the Mac" : "Uses the paid model"],
 		];
@@ -5411,7 +5460,7 @@ function drawAgentSummary(sheet, el) {
 		const shareCell = el("dd", "");
 		shareCell.append(shareLine);
 		grid.append(el("dt", "", "Preferences"), shareCell);
-		parts.push(purpose, agentBriefSection(sheet, el), agentNotesSection(sheet, el), grid);
+		parts.push(purpose, agentBriefSection(sheet, el), agentNotesSection(sheet, el), grid, agentGrantsSection(sheet, el));
 	}
 	if (sheet.errors.form) {
 		const line = el("p", "agent-error agent-form-error", sheet.errors.form);
@@ -5442,6 +5491,48 @@ function drawAgentSummary(sheet, el) {
 	actions.append(pause, edit, el("span", "actions-gap"), remove);
 	parts.push(actions);
 	agentUi.form.replaceChildren(...parts);
+}
+
+/**
+ * Settings' "Always allowed for this agent" (Settings.dc.html, docs/threads.md §18.7): what its cards' "Always allow"
+ * gave it, each with Revoke. Its own only: Main's grants and other agents' never reach it.
+ */
+function agentGrantsSection(sheet, el) {
+	// Sized as the brief's and notes' sections are.
+	const section = el("section", "agent-summary-purpose agent-memory agent-grants");
+	section.append(el("h3", "agent-section", "Always allowed for this agent"));
+	const rows = agentGrantRows(sheet.grants);
+	const note = agentGrantsNote(sheet.grants, sheet.grantsFailed);
+	if (note) section.append(el("p", sheet.grantsFailed ? "agent-error" : "agent-summary-note", note));
+	for (const grant of rows) {
+		const row = el("div", "agent-grant");
+		const revoke = el("button", "ghost", "Revoke");
+		revoke.type = "button";
+		revoke.setAttribute("aria-label", `Revoke: ${grant.label}`);
+		revoke.addEventListener("click", async () => {
+			revoke.disabled = true;
+			try {
+				await api(agentGrantsPath(sheet.id, grant.kind), { method: "DELETE" });
+				await reloadAgentGrants(sheet);
+			} catch (error) {
+				revoke.disabled = false;
+				toast("error", `Couldn't revoke it: ${error.message ?? error}`);
+			}
+		});
+		row.append(el("span", "", grant.label), revoke);
+		section.append(row);
+	}
+	section.append(el("small", "agent-limits-note", "Anything else asks you first."));
+	return section;
+}
+
+/** Read the agent's grants again (a revoke, or "Always allow" on one of its cards) and redraw its settings if open. */
+async function reloadAgentGrants(sheet) {
+	const { grants = [] } = await api(agentGrantsPath(sheet.id));
+	if (agentSheet !== sheet) return;
+	sheet.grants = grants;
+	sheet.grantsFailed = false;
+	if (!sheet.editing) drawAgentForm();
 }
 
 /** Settings' Brief (Settings.dc.html): Main's, read-only, with its date, and "Ask Main to refresh". */

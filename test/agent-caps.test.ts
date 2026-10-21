@@ -241,7 +241,9 @@ describe("helpers", () => {
 		const stub = agent("caps-helpers");
 		const { id, conversationId } = await make(stub);
 		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("helper", { task: "Look it up." }), fauxToolCall("helper", { task: "And this.", background: true, title: "more" })], { stopReason: "toolUse" }),
+			// Tasks of quite different lengths: the faux model's answers carry no id, so two helpers' calls with the same
+			// figures in one millisecond would be one usage row (UsageLedger.record's key).
+			fauxAssistantMessage([fauxToolCall("helper", { task: "Look it up." }), fauxToolCall("helper", { task: "And this one too, with every detail you can find.", background: true, title: "more" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Asked."),
 			fauxAssistantMessage("Thanks, helper."),
 		]);
