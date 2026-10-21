@@ -16,6 +16,8 @@ import {
 	type ResetSessionsFrame,
 	type ReaderHandle,
 	type ResultFrame,
+	type SignIn,
+	type SignIns,
 	type ToRunner,
 } from "../src/runner/protocol.ts";
 import { resolve as resolvePath } from "node:path";
@@ -52,30 +54,78 @@ export function modelRuntime(): Promise<Models> {
 }
 
 /**
- * The `provider/modelId` pairs this runner can relay. A provider counts only if its credential actually resolves
- * (an expired OAuth login is refreshed here, and one that cannot be refreshed is left out), so the cloud never routes
- * to a model that is certain to fail.
+ * What the relay can offer now: the models, and each provider's sign-in (why the others are left out). `unsure` holds
+ * the providers whose check failed for a passing reason (a timeout, the network, pi's auth file locked), by why: their
+ * sign-in is not known from this check, so they are in neither `models` nor `signIns`, and RelayWatch keeps what it
+ * last knew of them. It is never sent.
  */
-export async function relayableModels(
+export type RelayStatus = { readonly models: readonly string[]; readonly signIns: SignIns; readonly unsure?: Readonly<Record<string, string>> };
+
+/**
+ * The `provider/modelId` pairs this runner can relay, and each provider's sign-in. A provider counts only if its
+ * credential actually resolves (an expired OAuth login is refreshed here, and one the provider refuses is left out, as
+ * `failing`), so the cloud never routes to a model that is certain to fail.
+ */
+export async function relayStatus(
 	providers: readonly string[],
 	log: (message: string) => void,
-): Promise<string[]> {
-	const models = await modelRuntime();
+	runtime?: Pick<Models, "getAuth" | "getAvailable">,
+): Promise<RelayStatus> {
+	const models = runtime ?? (await modelRuntime());
+	const signIns: Record<string, SignIn> = {};
+	const unsure: Record<string, string> = {};
 	const relayable = await Promise.all(
 		providers.map(async (provider) => {
 			try {
 				if ((await models.getAuth(provider)) === undefined) {
 					log(`not relaying ${provider}: no credential configured in pi`);
+					signIns[provider] = { state: "signed-out" };
 					return [];
 				}
-				return await models.getAvailable(provider);
+				const available = await models.getAvailable(provider);
+				signIns[provider] = { state: "ok" };
+				return available;
 			} catch (error) {
-				log(`not relaying ${provider}: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`);
+				const check = signInCheck(error);
+				if (check.passing) {
+					log(`could not check ${provider}'s sign-in for now: ${check.reason}`);
+					unsure[provider] = check.reason;
+				} else {
+					log(`not relaying ${provider}: ${check.reason}`);
+					signIns[provider] = { state: "failing", reason: check.reason };
+				}
 				return [];
 			}
 		}),
 	);
-	return relayable.flat().map((model) => `${model.provider}/${model.id}`);
+	return { models: relayable.flat().map((model) => `${model.provider}/${model.id}`), signIns, ...(Object.keys(unsure).length > 0 && { unsure }) };
+}
+
+/** HTTP statuses that refuse the saved login itself: signing in again is the fix. 408 and 429 are only "not now". */
+const REFUSED = new Set([400, 401, 403]);
+
+/**
+ * What a failed sign-in check means, in a few fixed words: never the error's own text, which can hold an OAuth
+ * response body and with it a token. `passing` is a failure that says nothing about the login (a timeout, the
+ * network, a busy auth file, the provider's server erring): the check is tried again, and the login kept as it was.
+ * Anything not known to be a refusal counts as passing, so a provider is hidden only when it certainly can't answer.
+ */
+export function signInCheck(error: unknown): { readonly passing: boolean; readonly reason: string } {
+	// The error and its causes: pi wraps the provider's error ("OAuth refresh failed for openai: …").
+	const chain: unknown[] = [];
+	for (let each: unknown = error; each !== undefined && each !== null && chain.length < 8; each = (each as { cause?: unknown }).cause) chain.push(each);
+	const names = chain.map((each) => (each instanceof Error ? each.name : ""));
+	const text = chain.map((each) => (each instanceof Error ? each.message : String(each))).join("\n");
+	const status = Number(/\((\d{3})\)|\bstatus:? (\d{3})\b|\bHTTP (\d{3})\b/i.exec(text)?.slice(1).find(Boolean) ?? 0);
+	const grant = /\binvalid_grant\b/.test(text) ? " invalid_grant" : /\binvalid_client\b/.test(text) ? " invalid_client" : "";
+	if (REFUSED.has(status)) return { passing: false, reason: `the provider refused the saved sign-in (HTTP ${status}${grant})` };
+	if (status >= 400) return { passing: true, reason: `the provider's server answered HTTP ${status}` };
+	if (grant) return { passing: false, reason: `the provider refused the saved sign-in (${grant.trim()})` };
+	if (names.some((name) => name === "TimeoutError" || name === "AbortError") || /\btimed? ?out\b|\baborted\b/i.test(text)) return { passing: true, reason: "the sign-in check timed out" };
+	if (/Credential store modify failed|ELOCKED|lock file|EBUSY/i.test(text)) return { passing: true, reason: "pi's auth file was busy" };
+	if (/reconnect|issued client ID|requires a device ID|auth derivation failed|extract accountId/i.test(text)) return { passing: false, reason: "the saved sign-in can't be used; sign in again" };
+	if (/fetch failed|network|socket|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/i.test(text)) return { passing: true, reason: "the provider couldn't be reached" };
+	return { passing: true, reason: "the sign-in check failed" };
 }
 
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */

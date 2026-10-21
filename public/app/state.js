@@ -15,7 +15,7 @@
  *   agent: any,
  *   usage: any,
  *   runners: Runner[],
- *   choices: { value: string, label: string, viaMac: boolean, fallbacks?: string[] }[],
+ *   choices: { value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
@@ -478,12 +478,98 @@ export function macRunner(state) {
 	return state.runners.find((runner) => runner.runnerId === "mac");
 }
 
+/** A relayed provider as the user signs in to it with `pi` on the Mac. */
+const SIGN_IN_NAMES = { openai: "ChatGPT", "openai-codex": "ChatGPT", zai: "Z.ai" };
+
+/** Whether a choice runs on the Mac's login and the Mac last reported that login broken (failing, or signed out). */
+export function signInBroken(choice) {
+	return Boolean(choice?.viaMac && choice.signIn && choice.signIn.state !== "ok");
+}
+
+/**
+ * The models a picker offers: the server's list without those whose sign-in on the Mac is broken (until the Mac says
+ * otherwise; one that has never said keeps them all), and the current model always, marked `expired` when it is one
+ * of those, so no one's choice changes under them. A current model off the list (pt's /model takes any) is added.
+ * @param {{ value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string } }[]} choices
+ * @param {string} current `provider/modelId`, or "" for none
+ * @returns {{ value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string }, expired?: boolean }[]}
+ */
+export function pickerChoices(choices, current) {
+	const shown = choices.flatMap((choice) => (!signInBroken(choice) ? [choice] : choice.value === current ? [{ ...choice, expired: true }] : []));
+	if (current && !shown.some((choice) => choice.value === current)) {
+		const provider = current.slice(0, current.indexOf("/"));
+		const broken = choices.find((choice) => signInBroken(choice) && choice.value.startsWith(`${provider}/`));
+		shown.push({ value: current, label: current.slice(current.indexOf("/") + 1), viaMac: false, ...(broken && { viaMac: true, signIn: broken.signIn, expired: true }) });
+	}
+	return shown;
+}
+
+/**
+ * For a model whose provider's sign-in on the Mac is broken: why it can't run there, what brings it back, and what the
+ * Mac said (fixed words from its check).
+ * @param {{ state: string, reason?: string }} signIn
+ * @param {string} provider
+ */
+function signInNote(signIn, provider) {
+	const name = SIGN_IN_NAMES[provider] ?? provider;
+	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on the Mac` : `your ${name} sign-in on the Mac has expired`;
+	return { why, until: `until you sign in to ${name} again on the Mac (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }) };
+}
+
+/**
+ * The options of a model select that isn't the top bar's (an agent's form): pickerChoices, each labelled and with a
+ * title that says, for one whose sign-in is broken, what answers instead and how to bring it back.
+ * @returns {{ value: string, label: string, title: string }[]}
+ */
+export function modelOptions(choices, current) {
+	return pickerChoices(choices, current).map((choice) => {
+		const standIns = choice.fallbacks?.length ? choice.fallbacks.join(", then ") : "another model";
+		if (choice.expired) {
+			const note = signInNote(choice.signIn, choice.value.slice(0, choice.value.indexOf("/")));
+			return { value: choice.value, label: `${choice.label} · sign-in expired`, title: `${choice.value}: ${note.why}, so ${choice.fallbacks?.[0] ?? "a fallback"} answers ${note.until}` };
+		}
+		if (choice.viaMac) return { value: choice.value, label: `${choice.label} · via Mac`, title: `${choice.value}: your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers` };
+		return { value: choice.value, label: choice.label, title: choice.value };
+	});
+}
+
+/** A model's name where it is only read (an agent's settings), marked as the pickers mark it when its sign-in is broken. */
+export function modelName(choices, value) {
+	const choice = pickerChoices(choices, value).find((each) => each.value === value);
+	if (!choice) return "";
+	return choice.expired ? `${choice.label} · sign-in expired` : choice.label;
+}
+
+/**
+ * When the top bar's model select needs drawing again: everything its options and tooltips show, so a changed
+ * failure reason (a 401 that becomes a 403) or stand-in redraws them instead of keeping the old words.
+ * @param {ReturnType<typeof pickerChoices>} choices
+ * @param {string} current
+ * @param {ReturnType<typeof answerPath>} path
+ */
+export function pickerSignature(choices, current, path) {
+	const options = choices.map((choice) => [choice.value, choice.label, Boolean(choice.viaMac), choice.fallbacks ?? [], Boolean(choice.expired)]);
+	return JSON.stringify([options, current, path.kind, path.state, path.why, path.standIn, path.until, path.reason]);
+}
+
+/**
+ * The line above the composer while a broken sign-in on the Mac keeps the chosen model off it: the picker's tooltip
+ * said it only on hover, which a phone has none of. "" for any other path.
+ * @param {ReturnType<typeof answerPath>} path
+ */
+export function pathNote(path) {
+	if (path.kind !== "fallback" || !path.until) return "";
+	const why = `${path.why.charAt(0).toUpperCase()}${path.why.slice(1)}`;
+	return `${why}, so ${path.standIn ?? "a fallback"} answers ${path.until}.${path.reason ? ` The Mac said: ${path.reason}.` : ""}`;
+}
+
 /**
  * Who will answer the next message: the chosen model itself (`direct`, or `mac` when it runs on the Mac's login), or,
- * when the Mac is asleep or doesn't relay that model, the first fallback (`fallback`, with who stands in and why).
- * The same check the server makes (the Mac is connected and lists the model), so this is what will happen.
- * `state` is a few words for the picker ("Mac asleep"); `why` says it in a sentence.
- * @returns {{ kind: "direct" | "mac" | "fallback", label: string, standIn?: string, why?: string, state?: string }}
+ * when the Mac is asleep, doesn't relay that model, or last reported its sign-in broken, the first fallback
+ * (`fallback`, with who stands in and why). The same check the server makes (the Mac is connected and lists the
+ * model), so this is what will happen. `state` is a few words for the picker ("Mac asleep"); `why` says it in a
+ * sentence, and `until`, for a broken sign-in, says what brings the model back (and `reason`, what the Mac said).
+ * @returns {{ kind: "direct" | "mac" | "fallback", label: string, standIn?: string, why?: string, state?: string, until?: string, reason?: string }}
  */
 export function answerPath(state) {
 	const model = state.agent?.model;
@@ -498,6 +584,8 @@ export function answerPath(state) {
 		(mac?.models?.includes(value) ? state.choices.find((c) => c.viaMac) ?? { fallbacks: [] } : undefined);
 	if (choice === undefined) return { kind: "direct", label };
 	if (mac?.online && mac.models?.includes(value)) return { kind: "mac", label };
+	// Waking the Mac won't help: its login needs signing in again, so this wins over "Mac asleep".
+	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider) };
 	return mac?.online
 		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }
 		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac is asleep", state: "Mac asleep" };

@@ -63,7 +63,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RunnerHello, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RelayFrame, type RunnerHello, scrubSecrets, type SignIns, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
@@ -258,11 +258,29 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		home: plain(hello.home, 128),
 		version: plain(hello.version, 32),
 		models: Array.isArray(hello.models) ? hello.models.filter((m) => typeof m === "string").map((m) => plain(m, 80)).slice(0, 64) : [],
+		signIns: sanitizeSignIns(hello.signIns),
 		access: sanitizeAccess(hello.access, plain),
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
 		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
 	};
+}
+
+/**
+ * Sign-ins by provider id: a handful, each a known state, its reason prose (no quotes, angle brackets, or line breaks)
+ * the app shows, with anything that could be a token cut out again (a runner sends fixed words; this one may not).
+ * Undefined when the runner said nothing (too old to), which the picker reads as never reported.
+ */
+function sanitizeSignIns(signIns: unknown): SignIns | undefined {
+	if (signIns === null || typeof signIns !== "object" || Array.isArray(signIns)) return undefined;
+	const out: Record<string, SignIns[string]> = {};
+	for (const [provider, signIn] of Object.entries(signIns).slice(0, 8)) {
+		const { state, reason } = (signIn ?? {}) as { state?: unknown; reason?: unknown };
+		if (!/^[a-z0-9-]{1,32}$/.test(provider) || (state !== "ok" && state !== "signed-out" && state !== "failing")) continue;
+		const prose = typeof reason === "string" ? scrubSecrets(reason.slice(0, 400)).replace(/[^\p{L}\p{N} .,:;()'@~/+_…-]/gu, "").trim().slice(0, 160) : "";
+		out[provider] = { state, ...(prose !== "" && { reason: prose }) };
+	}
+	return out;
 }
 
 /** A git name may hold any letters (it becomes the commit author, nothing else); an email, the usual characters. */
@@ -2419,6 +2437,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			return;
 		}
+		if (frame.type === "relay") return this.relayChanged(socket, runnerId, attachment, link, frame);
 		if (frame.type === "notes-request") return void (await this.sendNotes(socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
@@ -2426,6 +2445,26 @@ export class AgentDO extends DurableObject<Env> {
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error }));
 		link.handle(frame);
+	}
+
+	/**
+	 * The runner's re-check found other relayed models or sign-ins (a login with `pi`, or one that stopped refreshing):
+	 * its hello takes them, stored and in the socket's attachment as a hello's are, without the hello's notes sync.
+	 * Models that came back release the work waiting for the Mac.
+	 */
+	private async relayChanged(socket: WebSocket, runnerId: string, attachment: RunnerAttachment, link: RunnerLink, frame: RelayFrame): Promise<void> {
+		const previous = attachment.hello;
+		if (previous === undefined) return; // a hello comes first; it carries the same
+		const { models, signIns } = sanitizeHello({ ...previous, models: frame.models, signIns: frame.signIns ?? {} });
+		const hello: RunnerHello = { ...previous, models, signIns };
+		this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
+		socket.serializeAttachment({ ...attachment, hello } satisfies RunnerAttachment);
+		link.handle(hello);
+		this.clients.broadcastRunners();
+		if (runnerId === DEFAULT_RUNNER && models?.some((model) => !previous.models?.includes(model))) {
+			await this.jobs.macConnected();
+			await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
+		}
 	}
 
 	async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
@@ -3461,9 +3500,13 @@ export class AgentDO extends DurableObject<Env> {
 		return { code, messages: plan.messages.length, repeating: plan.repeating.length, first: plan.first, last: plan.last, agentCopies: plan.agentCopies };
 	}
 
-	/** The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while the Mac can't. */
+	/**
+	 * The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while the Mac
+	 * can't, and its provider's sign-in as the Mac last reported it (stored with its hello, so kept while it sleeps).
+	 */
 	private modelChoices(): ModelChoice[] {
 		const relayed = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
+		const signIns = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.signIns;
 		const label = (ref: ModelRef) => MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId)?.label ?? ref.modelId;
 		const fallbacks = this.fallbackModels.filter((ref) => this.registry?.getModel(ref.provider, ref.modelId) !== undefined).map(label);
 		return MODEL_CHOICES.filter((choice) => this.registry?.getModel(choice.provider, choice.modelId) !== undefined).map((choice) => ({
@@ -3471,6 +3514,7 @@ export class AgentDO extends DurableObject<Env> {
 			label: choice.label,
 			viaMac: relayed.has(choice.provider),
 			...(relayed.has(choice.provider) && { fallbacks }),
+			...(relayed.has(choice.provider) && signIns?.[choice.provider] !== undefined && { signIn: signIns[choice.provider] }),
 		}));
 	}
 
