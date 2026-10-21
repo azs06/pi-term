@@ -5141,6 +5141,7 @@ body:not([data-tab="agent"]) .agent-more {
 	color: var(--muted);
 }
 .agent-form input[type="text"],
+.agent-form input[type="time"],
 .agent-form textarea,
 .agent-form select {
 	font: var(--type-text);
@@ -5230,6 +5231,71 @@ body:not([data-tab="agent"]) .agent-more {
 	height: 18px;
 	margin: 0;
 	accent-color: var(--live);
+}
+/* When it runs: a radio a row, the interval's and time's fields beside theirs, the day chips under the daily one. */
+.agent-runs {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	gap: 8px;
+}
+.agent-runs > legend {
+	padding: 0;
+	margin-bottom: 5px;
+}
+.agent-runs-choice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+	min-height: 40px;
+	font: var(--type-text);
+}
+.agent-runs-choice input[type="radio"] {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--live);
+}
+.agent-runs-choice > label {
+	cursor: pointer;
+}
+.agent-form .agent-runs-choice .agent-runs-count {
+	width: 64px;
+}
+.agent-form .agent-runs-choice select {
+	width: auto;
+}
+.agent-form .agent-runs-choice .agent-runs-time {
+	width: 120px;
+}
+.agent-form .agent-runs-choice select:disabled {
+	opacity: 0.45;
+}
+.agent-days {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-left: 28px;
+}
+.agent-form .agent-day {
+	width: 36px;
+	min-width: 36px;
+	height: 36px;
+	padding: 0;
+	justify-content: center;
+}
+.agent-runs .agent-field {
+	margin-top: 4px;
+}
+.agent-runs-summary {
+	display: grid;
+	gap: 2px;
+}
+.agent-runs-summary small {
+	font: var(--type-hint);
+	color: var(--muted);
 }
 .agent-limits {
 	display: grid;

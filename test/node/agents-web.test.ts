@@ -9,6 +9,7 @@ import {
 	agentPayload,
 	agentPreview,
 	agentRows,
+	agentRunsLine,
 	agentsFlag,
 	agentState,
 	agentStatusLine,
@@ -18,7 +19,11 @@ import {
 	emptyState,
 	inSightOf,
 	markUnread,
+	nearTime,
 	nextAgentColor,
+	previewText,
+	scheduleWords,
+	tickDivider,
 	openedFallsBack,
 	parseRoute,
 	reduce,
@@ -193,6 +198,8 @@ describe("the New agent form", () => {
 				whenMacSleeps: "fallback",
 				dailyUsd: 1.25,
 				runsPerDay: 24,
+				schedule: null,
+				gate: null,
 				briefFromMain: true,
 			},
 		});
@@ -387,5 +394,110 @@ describe("unread with the server's seen markers", () => {
 		state.focus = { kind: "temp", title: "" };
 		expect(seenToSend(state, 9, new Map())).toBeUndefined();
 		expect(seenToSend({ ...emptyState(), focusId: 9 }, 9, new Map())).toBeUndefined();
+	});
+});
+
+describe("when an agent runs (PR 12)", () => {
+	const record = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
+	const filled = (extra: Record<string, unknown> = {}) => ({ ...agentFormFields(undefined), name: "Scout", purpose: "p", model: "faux/chat", ...extra });
+
+	it("starts on When you message it, every 2 hours or daily at 08:00 every day a tap away, and sends schedule null", () => {
+		expect(agentFormFields(undefined)).toMatchObject({ runs: "message", everyCount: "2", everyUnit: "hours", dailyAt: "08:00", days: [0, 1, 2, 3, 4, 5, 6], watch: "" });
+		// A watch typed and then left with no schedule isn't sent: it only matters with one.
+		expect(agentPayload(filled({ watch: "https://example.com" })).body).toMatchObject({ schedule: null, gate: null });
+	});
+
+	it("sends every N hours or minutes as minutes, and a time with its days (none when all seven)", () => {
+		expect(agentPayload(filled({ runs: "every", everyCount: "2" })).body).toMatchObject({ schedule: { every: 120 }, gate: null });
+		expect(agentPayload(filled({ runs: "every", everyCount: "30", everyUnit: "minutes", watch: "https://example.com/p" })).body).toMatchObject({ schedule: { every: 30 }, gate: { url: "https://example.com/p" } });
+		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30" })).body).toMatchObject({ schedule: { daily: "07:30" } });
+		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30", days: [5, 1, 2, 3, 4] })).body?.schedule).toEqual({ daily: "07:30", days: [1, 2, 3, 4, 5] });
+		// A path starting with "/" is GitHub's API.
+		expect(agentPayload(filled({ runs: "daily", watch: " /repos/o/r/issues " })).body?.gate).toEqual({ github: "/repos/o/r/issues" });
+	});
+
+	it("refuses what the server would, under When it runs or the watch", () => {
+		expect(agentPayload(filled({ runs: "every", everyCount: "30", everyUnit: "minutes" })).errors).toEqual({ schedule: expect.stringMatching(/every hour without a watch/) });
+		expect(agentPayload(filled({ runs: "every", everyCount: "10", everyUnit: "minutes", watch: "https://x.dev" })).errors.schedule).toMatch(/15 minutes/);
+		expect(agentPayload(filled({ runs: "every", everyCount: "15", everyUnit: "minutes", watch: "https://x.dev" })).errors).toEqual({});
+		expect(agentPayload(filled({ runs: "every", everyCount: "1.5" })).errors.schedule).toBeDefined();
+		expect(agentPayload(filled({ runs: "every", everyCount: "169" })).errors.schedule).toMatch(/week/);
+		expect(agentPayload(filled({ runs: "daily", dailyAt: "25:00" })).errors.schedule).toMatch(/08:00/);
+		expect(agentPayload(filled({ runs: "daily", days: [] })).errors.schedule).toMatch(/day/);
+		expect(agentPayload(filled({ runs: "daily", watch: "example.com" })).errors.gate).toBeDefined();
+		expect(agentPayload(filled({ runs: "daily", watch: "//repos" })).errors.gate).toBeDefined();
+	});
+
+	it("shows the server's schedule refusals by their field", () => {
+		expect(agentErrorField("schedule.every (minutes) must be a whole number of at least 60 for a schedule without a gate")).toBe("schedule");
+		expect(agentErrorField("schedule.daily must be a 24-hour time like \"09:00\"")).toBe("schedule");
+		expect(agentErrorField("days must name at least one weekday")).toBe("schedule");
+		expect(agentErrorField("a gate needs a schedule (when it runs)")).toBe("schedule");
+		expect(agentErrorField("gate.url must be an http(s) URL")).toBe("gate");
+		expect(agentErrorField("GitHub access is not set up, so gate.github can't be used")).toBe("gate");
+	});
+
+	it("fills settings from each kind of schedule, and a save left as it is changes nothing", () => {
+		for (const [schedule, gate] of [
+			[null, null],
+			[{ every: 120 }, null],
+			[{ every: 30 }, { url: "https://x.dev" }],
+			[{ every: 15 }, { github: "/repos/o/r/pulls" }],
+			[{ daily: "08:00" }, null],
+			[{ daily: "08:00", days: [5, 1, 2, 3, 4] }, null],
+		] as const) {
+			const stored = { ...record, schedule, gate };
+			expect(agentChanges(stored, agentPayload(agentFormFields(stored)).body!)).toEqual({});
+		}
+		expect(agentFormFields({ ...record, schedule: { every: 30 }, gate: { url: "https://x.dev" } })).toMatchObject({ runs: "every", everyCount: "30", everyUnit: "minutes", watch: "https://x.dev" });
+		expect(agentFormFields({ ...record, schedule: { daily: "09:15", days: [1, 3] }, gate: null })).toMatchObject({ runs: "daily", dailyAt: "09:15", days: [1, 3] });
+		// All seven days ticked is the same as none stored.
+		expect(agentChanges({ ...record, schedule: { daily: "08:00", days: [0, 1, 2, 3, 4, 5, 6] }, gate: null }, agentPayload(filled({ runs: "daily" })).body!)).not.toHaveProperty("schedule");
+	});
+
+	it("PATCHes the schedule only when it changed, and a watch alone by itself", () => {
+		const stored = { ...record, schedule: { every: 120 }, gate: { url: "https://x.dev" } };
+		const body = (extra: Record<string, unknown>) => agentPayload({ ...agentFormFields(stored), ...extra }).body!;
+		expect(agentChanges(stored, body({ name: "Scout 2" }))).toEqual({ name: "Scout 2" });
+		expect(agentChanges(stored, body({ watch: "/repos/o/r" }))).toEqual({ gate: { github: "/repos/o/r" } });
+		expect(agentChanges(stored, body({ everyCount: "3" }))).toEqual({ schedule: { every: 180 } });
+		// Back to When you message it removes both.
+		expect(agentChanges(stored, body({ runs: "message" }))).toEqual({ schedule: null, gate: null });
+	});
+
+	it("says when it runs in words", () => {
+		expect(scheduleWords(null)).toBe("When you message it");
+		expect(scheduleWords({ every: 60 })).toBe("Every hour");
+		expect(scheduleWords({ every: 120 }, { url: "https://x.dev" })).toBe("Every 2 hours, when https://x.dev changes");
+		expect(scheduleWords({ every: 30 }, { github: "/repos/o/r" })).toBe("Every 30 minutes, when GitHub /repos/o/r changes");
+		expect(scheduleWords({ daily: "08:00" })).toBe("Every day at 8:00");
+		expect(scheduleWords({ daily: "08:00", days: [5, 4, 3, 2, 1] })).toBe("Every day at 8:00, Mon–Fri");
+		expect(scheduleWords({ daily: "18:30", days: [0, 6] })).toBe("Every day at 18:30, Sun, Sat");
+		expect(scheduleWords({ daily: "08:00", days: [0, 1, 2, 3, 4, 5, 6] })).toBe("Every day at 8:00");
+	});
+
+	it("says settings' next and last check, and the bar's next one", () => {
+		const now = new Date(2026, 9, 22, 12, 0).getTime();
+		const tomorrow = new Date(2026, 9, 23, 8, 0).getTime();
+		const earlier = new Date(2026, 9, 22, 7, 58).getTime();
+		expect(nearTime(tomorrow, now)).toBe("tomorrow 8:00");
+		expect(nearTime(earlier, now)).toBe("7:58");
+		expect(nearTime(new Date(2026, 9, 22, 14, 0).getTime(), now)).toBe("today 14:00");
+		const scheduled = { ...agent("a1"), schedule: { daily: "08:00", days: [1, 2, 3, 4, 5] }, gate: null, nextAt: tomorrow, checking: false, lastRun: { at: earlier, outcome: "answered", cost: 0.01 } };
+		expect(agentRunsLine(scheduled, now)).toEqual({ text: "Every day at 8:00, Mon–Fri", next: "next: tomorrow 8:00", last: "last: 7:58 · reported" });
+		expect(agentRunsLine({ ...scheduled, checking: true, lastRun: { at: earlier, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } }, now)).toEqual({ text: "Every day at 8:00, Mon–Fri", next: "checking now", last: "last: 7:58 · skipped (the Mac stayed asleep)" });
+		expect(agentRunsLine({ ...scheduled, paused: true }, now).next).toBe("paused");
+		expect(agentRunsLine(agent("a2"), now)).toEqual({ text: "When you message it" });
+		expect(agentStatusLine(scheduled, now)).toBe("$0.00 of $0.50 today · next tomorrow 8:00");
+		expect(agentStatusLine({ ...scheduled, checking: true }, now)).toBe("$0.00 of $0.50 today · checking");
+		expect(agentStatusLine(agent("a2"), now)).toBe("$0.00 of $0.50 today");
+	});
+
+	it("shows a scheduled check's input as a divider with its time, and its preview as pi-term's", () => {
+		const text = "[pi-term, not the user: scheduled check, 2026-10-22 14:00 (Asia/Dhaka)]\nThis is your scheduled check: …";
+		expect(tickDivider(text)).toBe("Scheduled check · 14:00");
+		const state = { ...emptyState(), entries: [{ id: 3, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text }] }] }] };
+		expect(transcript(state)).toEqual([{ kind: "divider", id: 3, text: "Scheduled check · 14:00" }]);
+		expect(previewText({ text, from: "user", at: 1 })).toBe("Scheduled check · 14:00");
 	});
 });

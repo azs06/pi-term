@@ -26,7 +26,7 @@
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
- * @typedef {{ id: string, name: string, avatar: string, color?: string, paused: boolean, pausedReason?: string } & Omit<AgentLimits, "id"> } SummaryAgent
+ * @typedef {{ id: string, name: string, avatar: string, color?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, agent?: SummaryAgent }} Summary
  */
 
@@ -342,6 +342,9 @@ export function transcript(state) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
 			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
+		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
+			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
+			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
 		} else if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
@@ -429,6 +432,19 @@ export function agentMessageFor(text) {
 	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
 	return { name: match[1], id: match[2], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
+}
+
+/** How a scheduled check's input starts: src/jobs/jobs.ts TICK_INPUT_PREFIX, which this must match. */
+const TICK_INPUT_PREFIX = "[pi-term, not the user: scheduled check";
+
+/**
+ * A scheduled check's divider: "Scheduled check · 14:00", the time from its header ("…, 2026-10-22 14:00 (Zone)]",
+ * the deployment's clock), or without one when the header has none.
+ * @param {string} text
+ */
+export function tickDivider(text) {
+	const match = /^\[pi-term, not the user: scheduled check, \d{4}-\d{2}-\d{2} (\d{1,2}):(\d{2})/.exec(String(text ?? ""));
+	return match ? `Scheduled check · ${Number(match[1])}:${match[2]}` : "Scheduled check";
 }
 
 /** How every brief request starts (a sidebar preview cut short still does). */
@@ -1477,6 +1493,8 @@ export function previewText(last) {
 	if (sent) return `${sent.name}: ${sent.text}`;
 	// pi-term asking Main for an agent's brief is in Main's chat as a user message, but isn't the user's words.
 	if (last.from === "user" && last.text.startsWith(BRIEF_REQUEST_PREFIX)) return briefRequestTitle(last.text);
+	// An agent's scheduled check is pi-term's input, not the user's.
+	if (last.from === "user" && last.text.startsWith(TICK_INPUT_PREFIX)) return tickDivider(last.text);
 	return last.from === "user" ? `You: ${last.text}` : last.text;
 }
 
@@ -1536,14 +1554,19 @@ export function dollars(usd) {
 
 /**
  * The line under an agent's name in the bar: "Paused", else the day's spend against its limit ("$0.12 of $0.50
- * today"), or with none ("$0.12 today · no limit").
+ * today"), or with none ("$0.12 today · no limit"); on a schedule, then its next check ("· next 14:00", "· checking").
  * @param {SummaryAgent | undefined} agent
+ * @param {number} [now]
  */
-export function agentStatusLine(agent) {
+export function agentStatusLine(agent, now = Date.now()) {
 	if (!agent) return "";
 	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
-	return agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
+	const day = agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
+	// A scheduled agent's next check (or the one underway), after the day.
+	if (agent.schedule && agent.checking) return `${day} · checking`;
+	if (agent.schedule && Number.isFinite(agent.nextAt)) return `${day} · next ${nearTime(agent.nextAt, now)}`;
+	return day;
 }
 
 /** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */
@@ -1636,7 +1659,7 @@ const SETTING_LABELS = { purpose: "What it's for", model: "Model", extensions: "
 /**
  * The rows of Main's proposal of a new agent (an `approvals` card of kind "agent" with `agent`, docs/threads.md §18.2),
  * as the mockup has them (Proposal.dc.html): Model, Runs, Tools (chips: the extensions, then connectors), Limits and
- * Preferences. Runs is always "When you message it" until schedules come to agents (PR 12).
+ * Preferences. Runs is when it runs on its own, in the words settings uses (`scheduleWords`).
  * @param {any} agent the card's `agent`
  * @param {{ value: string, label: string }[]} [choices] the model picker's
  * @returns {{ label: string, text?: string, chips?: string[] }[]}
@@ -1646,7 +1669,7 @@ export function agentProposalRows(agent, choices = []) {
 	const chips = [...(agent.extensions ?? []).map(extensionLabel), ...(agent.connectors ?? [])];
 	return [
 		{ label: "Model", text: modelRefLabel(agent.model, choices) },
-		{ label: "Runs", text: "When you message it" },
+		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
 		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
@@ -1655,17 +1678,35 @@ export function agentProposalRows(agent, choices = []) {
 
 /**
  * The rows of Main's proposed edit of an agent (a card of kind "agent" with `edit`, §18.9): each setting it changes,
- * before and after, in the card's words. Only widening edits get a card; narrowing ones were applied already.
- * @param {{ before: Record<string, unknown>, after: Record<string, unknown> }} edit
+ * before and after, in the card's words. Only widening edits get a card; narrowing ones were applied already. A
+ * changed schedule or gate is one Runs row: a side that doesn't name the schedule (only the gate changed) has the one
+ * the agent has now (`current`, its record or summary), else the server's words for it (`scheduleText`).
+ * @param {{ before: Record<string, any>, after: Record<string, any> }} edit
  * @param {{ value: string, label: string }[]} [choices]
+ * @param {{ schedule?: any, gate?: any }} [current] the agent as it is now
  * @returns {{ label: string, before: string, after: string }[]}
  */
-export function agentEditRows(edit, choices = []) {
-	return Object.keys(edit.after ?? {}).map((field) => ({
-		label: SETTING_LABELS[field] ?? field,
-		before: settingText(field, edit.before?.[field] ?? (field === "connectors" ? [] : null), choices),
-		after: settingText(field, edit.after[field], choices),
-	}));
+export function agentEditRows(edit, choices = [], current) {
+	const after = edit.after ?? {};
+	const before = edit.before ?? {};
+	const rows = Object.keys(after)
+		.filter((field) => field !== "schedule" && field !== "gate" && field !== "scheduleText")
+		.map((field) => ({
+			label: SETTING_LABELS[field] ?? field,
+			before: settingText(field, before[field] ?? (field === "connectors" ? [] : null), choices),
+			after: settingText(field, after[field], choices),
+		}));
+	if ("schedule" in after || "gate" in after) {
+		const known = current !== undefined && "schedule" in current;
+		const was = "schedule" in before ? before.schedule : known ? current.schedule : undefined;
+		const wasGate = "gate" in before ? before.gate : (current?.gate ?? null);
+		const side = (schedule, gate, text) => (schedule === undefined ? (text ?? "") : scheduleWords(schedule, gate));
+		// Removing the schedule (null) removes the gate with it.
+		const now = "schedule" in after ? after.schedule : was;
+		const nowGate = after.schedule === null ? null : "gate" in after ? after.gate : wasGate;
+		rows.push({ label: "Runs", before: side(was, wasGate, before.scheduleText), after: side(now, nowGate, after.scheduleText) });
+	}
+	return rows;
 }
 
 /**
@@ -1677,6 +1718,171 @@ export function agentEditRows(edit, choices = []) {
  */
 export function cardWait(approval, now) {
 	return Math.max(0, (approval.expiresAt ?? now) - now);
+}
+
+/* ---------- When an agent runs on its own (docs/threads.md §18.6, PR 12) ---------- */
+
+/** The shortest interval with a watch (a gate) and without one, as src/jobs/schedule.ts checks them; and the longest. */
+export const SCHEDULE_LIMITS = { gated: 15, ungated: 60, most: 7 * 24 * 60 };
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** The form's day chips, Sunday first (0 = Sunday, as the server counts them). */
+export const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+
+/**
+ * A schedule as the server stores and compares it: days sorted and none when all seven are on (absent is every day), so
+ * the same schedule sent again reads as the same and doesn't make it due at once.
+ * @param {any} schedule
+ */
+function normalSchedule(schedule) {
+	if (!schedule) return null;
+	if (schedule.every !== undefined) return { every: schedule.every };
+	const days = schedule.days === undefined ? undefined : [...new Set(schedule.days)].sort((a, b) => a - b);
+	return { daily: schedule.daily, ...(days === undefined || days.length === 7 ? {} : { days }) };
+}
+
+/** "8:00" from "08:00"; the minutes kept. */
+function clockText(daily) {
+	const match = /^(\d{1,2}):(\d{2})$/.exec(String(daily ?? ""));
+	return match ? `${Number(match[1])}:${match[2]}` : String(daily ?? "");
+}
+
+/** Weekdays in words: "Mon–Fri" for a run of three or more, else "Mon, Wed". */
+function daysText(days) {
+	const sorted = [...new Set(days)].sort((a, b) => a - b);
+	const parts = [];
+	for (let i = 0; i < sorted.length; ) {
+		let j = i;
+		while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+		if (j - i >= 2) parts.push(`${DAY_NAMES[sorted[i]]}–${DAY_NAMES[sorted[j]]}`);
+		else for (let k = i; k <= j; k++) parts.push(DAY_NAMES[sorted[k]]);
+		i = j + 1;
+	}
+	return parts.join(", ");
+}
+
+/**
+ * When an agent runs, in the words the form, settings and Main's cards share: "When you message it", "Every 2 hours",
+ * "Every 30 minutes", "Every day at 8:00, Mon–Fri", and the watch after it (", when <url> changes").
+ * @param {any} schedule `{every}` | `{daily, days?}` | null
+ * @param {any} [gate] `{url}` | `{github}` | null
+ */
+export function scheduleWords(schedule, gate) {
+	const normal = normalSchedule(schedule);
+	if (!normal) return "When you message it";
+	let when;
+	if (normal.every !== undefined) {
+		const hours = normal.every / 60;
+		when = normal.every % 60 === 0 ? (hours === 1 ? "Every hour" : `Every ${hours} hours`) : `Every ${normal.every} minutes`;
+	} else when = `Every day at ${clockText(normal.daily)}${normal.days ? `, ${daysText(normal.days)}` : ""}`;
+	if (gate?.url) return `${when}, when ${gate.url} changes`;
+	if (gate?.github) return `${when}, when GitHub ${gate.github} changes`;
+	return when;
+}
+
+/**
+ * A time near now as a schedule line says it, on the device's clock: "today 14:00" (just "7:58" once past),
+ * "tomorrow 8:00", "yesterday 7:58", a weekday within the week either way, and a date beyond.
+ * @param {number} at
+ * @param {number} [now]
+ */
+export function nearTime(at, now = Date.now()) {
+	const date = new Date(at);
+	const clock = `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+	const day = (t) => {
+		const d = new Date(t);
+		d.setHours(0, 0, 0, 0);
+		return d.getTime();
+	};
+	const days = Math.round((day(at) - day(now)) / 86_400_000);
+	// Later today says so ("next: today 14:00"); earlier today is just the time ("last: 7:58").
+	if (days === 0) return at > now ? `today ${clock}` : clock;
+	if (days === 1) return `tomorrow ${clock}`;
+	if (days === -1) return `yesterday ${clock}`;
+	if (Math.abs(days) < 7) return `${DAY_NAMES[date.getDay()]} ${clock}`;
+	return `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${clock}`;
+}
+
+/** How a scheduled check went, in a word: answered in its chat is "reported" (as the mockup has it). */
+function outcomeText(last) {
+	if (last.outcome === "answered" || last.outcome === "reported") return "reported";
+	if (last.outcome === "quiet") return "nothing new";
+	if (last.outcome === "skipped") return last.text ? `skipped (${last.text})` : "skipped";
+	return "failed";
+}
+
+/**
+ * Settings' "When it runs" row: the schedule in words, then when it is next due (or that a check is underway, or that
+ * it is paused) and how the last check went, each when there is one.
+ * @param {any} agent GET /agents/<id>, or a summary's `agent`
+ * @param {number} [now]
+ * @returns {{ text: string, next?: string, last?: string }}
+ */
+export function agentRunsLine(agent, now = Date.now()) {
+	const text = scheduleWords(agent?.schedule ?? null, agent?.gate ?? null);
+	/** @type {{ text: string, next?: string, last?: string }} */
+	const line = { text };
+	if (agent?.schedule) {
+		if (agent.checking) line.next = "checking now";
+		else if (agent.paused || agent.status === "paused") line.next = "paused";
+		else if (Number.isFinite(agent.nextAt)) line.next = `next: ${nearTime(agent.nextAt, now)}`;
+	}
+	if (agent?.lastRun && Number.isFinite(agent.lastRun.at)) line.last = `last: ${nearTime(agent.lastRun.at, now)} · ${outcomeText(agent.lastRun)}`;
+	return line;
+}
+
+/** The form's watch field as a gate: a path starting with "/" is GitHub's API, anything else a page. */
+function gateOf(text) {
+	const watch = String(text ?? "").trim();
+	if (!watch) return null;
+	return watch.startsWith("/") ? { github: watch } : { url: watch };
+}
+
+/**
+ * The form's "When it runs" fields, checked as src/jobs/schedule.ts and gate.ts check them, as the body's `schedule`
+ * and `gate`. "When you message it" sends `schedule: null` (and no watch, which only matters with a schedule).
+ * @param {any} form
+ * @param {Record<string, string>} errors filled by field: "schedule" or "gate"
+ * @returns {{ schedule: any, gate: any }}
+ */
+function schedulePayload(form, errors) {
+	if (form.runs !== "every" && form.runs !== "daily") return { schedule: null, gate: null };
+	const gate = gateOf(form.watch);
+	if (gate?.url !== undefined && !/^https?:\/\/[^\s/]+/i.test(gate.url)) errors.gate = "A page's address (https://…) or a GitHub API path (/repos/owner/repo/issues).";
+	else if (gate?.github !== undefined && gate.github.startsWith("//")) errors.gate = "A GitHub API path starts with a single /.";
+	if (form.runs === "every") {
+		const typed = String(form.everyCount ?? "").trim();
+		const count = /^\d+$/.test(typed) ? Number(typed) : Number.NaN;
+		const every = form.everyUnit === "minutes" ? count : count * 60;
+		const least = gate ? SCHEDULE_LIMITS.gated : SCHEDULE_LIMITS.ungated;
+		if (!Number.isSafeInteger(every) || every <= 0) errors.schedule = "A whole number.";
+		else if (every < least) errors.schedule = gate ? "At most every 15 minutes." : "At most every hour without a watch (every 15 minutes with one).";
+		else if (every > SCHEDULE_LIMITS.most) errors.schedule = "At least once a week.";
+		return { schedule: { every }, gate };
+	}
+	const daily = String(form.dailyAt ?? "").trim();
+	if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(daily)) errors.schedule = "A time like 08:00.";
+	const days = [...new Set(form.days ?? [])].filter((day) => Number.isInteger(day) && day >= 0 && day <= 6).sort((a, b) => a - b);
+	if (days.length === 0) errors.schedule = "Pick at least one day.";
+	return { schedule: { daily, ...(days.length === 7 ? {} : { days }) }, gate };
+}
+
+/**
+ * A schedule and gate (a record's, or a card's `agent`) as the form's fields: how it runs, the interval in hours when
+ * it is whole hours (else minutes), the time and days, and the watch as typed.
+ * @param {any} schedule
+ * @param {any} gate
+ */
+function scheduleFields(schedule, gate) {
+	const every = schedule?.every;
+	return {
+		runs: schedule?.every !== undefined ? "every" : schedule?.daily !== undefined ? "daily" : "message",
+		everyCount: every === undefined ? "2" : String(every % 60 === 0 ? every / 60 : every),
+		everyUnit: every !== undefined && every % 60 !== 0 ? "minutes" : "hours",
+		dailyAt: schedule?.daily ?? "08:00",
+		days: schedule?.daily !== undefined && schedule.days !== undefined ? [...schedule.days].sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6],
+		watch: gate?.url ?? gate?.github ?? "",
+	};
 }
 
 /** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
@@ -1707,10 +1913,10 @@ export function agentNotesConflict(error) {
 /**
  * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
- * the dollar field takes "$0.50" or "0.5".
+ * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
  * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
- *   noRunLimit: boolean }} form
+ *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
  * never sends it.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
@@ -1744,6 +1950,7 @@ export function agentPayload(form) {
 		else if (runsPerDay > AGENT_LIMITS.maxRuns) errors.runsPerDay = `At most ${AGENT_LIMITS.maxRuns} a day, or tick No limit.`;
 	}
 	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
+	const { schedule, gate } = schedulePayload(form, errors);
 	if (Object.keys(errors).length > 0) return { errors };
 	return {
 		errors,
@@ -1760,6 +1967,8 @@ export function agentPayload(form) {
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
 			dailyUsd,
 			runsPerDay,
+			schedule,
+			gate,
 			...(form.briefFromMain === undefined ? {} : { briefFromMain: Boolean(form.briefFromMain) }),
 		},
 	};
@@ -1772,6 +1981,9 @@ export function agentPayload(form) {
  */
 export function agentErrorField(message) {
 	const text = String(message ?? "");
+	// The schedule's first: "GitHub access is not set up, so gate.github …" isn't about the tools.
+	if (/\bgate\.(url|github)\b|^gate must/.test(text)) return "gate";
+	if (/^schedule\b|^days\b|a gate needs a schedule/.test(text)) return "schedule";
 	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
 	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
@@ -1806,6 +2018,8 @@ export function agentFormFields(record) {
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,
 		runsPerDay: record?.runsPerDay === null || record?.runsPerDay === undefined ? (record ? "" : String(AGENT_LIMITS.runsPerDay)) : String(record.runsPerDay),
 		noRunLimit: record !== undefined && record?.runsPerDay === null,
+		// When it runs on its own: only when messaged unless a schedule is set.
+		...scheduleFields(record?.schedule, record?.gate),
 	};
 }
 
@@ -1818,7 +2032,8 @@ function usdField(usd) {
  * What a save of the settings sheet changes (PATCH /agents/<id>'s body): only the fields that differ from the record the
  * sheet was opened on, so a save of a rename doesn't put back a model or limit changed since on another device (a field
  * left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
- * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused.
+ * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused. The
+ * schedule and gate are sent only when they changed, so a save of anything else leaves its next check where it is.
  * @param {any} record the agent as GET /agents/<id> gave it
  * @param {Record<string, unknown>} body agentPayload's body
  * @returns {Record<string, unknown>}
@@ -1831,6 +2046,9 @@ export function agentChanges(record, body) {
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// None given is stored as none (undefined) and typed as [].
 		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
+		// As the server compares them: days in any order, and all seven the same as none given.
+		schedule: (a, b) => JSON.stringify(normalSchedule(a)) === JSON.stringify(normalSchedule(b)),
+		gate: (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
 	};
 	for (const [key, value] of Object.entries(body)) {
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).

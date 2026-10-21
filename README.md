@@ -186,6 +186,7 @@ A scheduled job is a prompt pi-term runs on its own: every N minutes, or daily a
 - **Gates.** A job may watch a page (`watch_url`, a plain fetch whose text is hashed) or a GitHub GET path (`watch_github`). The model runs only when that changed, and sees the text before and after. Gated jobs may run every 15 min, others every 60 min at least.
 - **Reports.** A run ends with `job_report`. Only a report with `notify` reaches the main chat, as a card the agent also remembers; a quiet run leaves the chat alone.
 - **Limits.** A run stops at $0.05 or 10 min. All jobs together spend at most `JOBS_DAILY_CAP_USD` a day (wrangler var; 0.25), counting Brave searches at $0.005; past it, runs are skipped until midnight and you are told once. A job is paused, with a note in the chat, after 3 runs in a row go wrong.
+- **Dedicated agents on a schedule.** An agent's form and settings have **When it runs**: when you message it (the default), every N hours or minutes, or every day at a time on the days ticked, optionally only when a page or a GitHub path changed (the same 15/60-minute floors). Its checks run in the agent's own chat, on its model and under its limits, not the jobs' ($0.05, 10 min, `JOBS_DAILY_CAP_USD`); each shows there as a "Scheduled check · 14:00" divider, settings shows the next and last check, and the bar the next one. Main can propose a schedule (`agents propose_agent`/`propose_edit`), which needs your card; removing one applies at once (`docs/threads.md` §18.14, PR 12).
 
 ## Reminders
 
