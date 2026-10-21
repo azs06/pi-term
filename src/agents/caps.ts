@@ -12,8 +12,8 @@ import type { AgentRecord, Agents } from "./agents.ts";
  * started on its own. Both count only unattended work: the user's own turns are never refused, and never counted as
  * runs (the user is the one spending), though their spend counts toward the day's.
  *
- * Unattended work is anything that would start a run in an agent's chat with nobody asking (today a background
- * helper's report; ticks and messages from other agents later). It goes through `deliver`, which refuses it while the
+ * Unattended work is anything that would start a run in an agent's chat with nobody asking (a background
+ * helper's report, a message from Main or another agent; ticks later). It goes through `deliver`, which refuses it while the
  * agent is paused or over a limit, holds it while the agent waits for a sleeping Mac (`when_mac_sleeps: 'wait'`, up to
  * 6 h, then skips it), and otherwise counts the run, reserves `AGENT_PER_RUN_RESERVE_USD` of the day for it (as jobs
  * reserve `PER_RUN_CAP_USD`, src/jobs/jobs.ts) and submits it as a follow-up. What is refused or skipped isn't lost:
@@ -88,6 +88,14 @@ const seqKey = (agentId: string) => `agent-run-seq:${agentId}`;
 /** Work admitted (counted) on a day, by its requestId: a replay of it is the same run, counted once, settled or not. */
 const admittedPrefix = (agentId: string) => `agent-admitted:${agentId}:`;
 const HELD_PREFIX = "agent-held:";
+/**
+ * Work written down without a run (refused, or skipped after its wait), by its requestId: a replay of its deliver (a
+ * message's call rerun after the receiver resumed) is told the same again, and submits nothing. Kept a week, and while
+ * a record under that requestId is (src/agents/messages.ts keeps a message's while its call may rerun).
+ */
+const outcomePrefix = (agentId: string) => `agent-outcome:${agentId}:`;
+const OUTCOME_KEEP_MS = 7 * 24 * 3_600_000;
+type Outcome = { readonly text: string; readonly note: string; readonly at: number };
 const failuresKey = (agentId: string) => `agent-failures:${agentId}`;
 const capDayKey = (agentId: string) => `agent-cap-day:${agentId}`;
 /** The agent a helper's conversation works for (its spend counts against that agent, §18.11), until the purge takes it. */
@@ -100,6 +108,25 @@ export const conversationAgentKey = (conversationId: number) => `conversation-ag
 type Attribution = { readonly agentId: string; readonly unattended?: true; readonly reader?: true };
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
+
+/**
+ * Forget (docs/threads.md §18.10) reaching the words unattended work carries until it runs: a message, a helper's
+ * report, held for the Mac (`agent-held:`) or admitted and not settled yet (`agent-run:`), each with `erase` applied to
+ * its content. The copy in the agent's chat is forgotten with its entries (src/memory/erase.ts). How many changed.
+ */
+export function forgetInWork(kv: SyncKvStorage, erase: (text: string) => string): number {
+	let changed = 0;
+	for (const prefix of [HELD_PREFIX, "agent-run:"]) {
+		for (const [key, work] of kv.list<{ readonly content?: unknown }>({ prefix })) {
+			if (typeof work?.content !== "string") continue;
+			const content = erase(work.content);
+			if (content === work.content) continue;
+			kv.put(key, { ...work, content });
+			changed++;
+		}
+	}
+	return changed;
+}
 
 /** An agent with a daily spend limit. */
 type SpendCapped = AgentRecord & { readonly dailyUsd: number };
@@ -221,18 +248,27 @@ export class AgentCaps {
 		const reserveKey = `${reservePrefix(agent.id)}${work.requestId}`;
 		// Admitted already (a rerun after a crash, settled or not): the submit's requestId makes it the same run, counted once.
 		if (kv.get(`${admittedPrefix(agent.id)}${work.requestId}`) === undefined) {
+			// Written down without a run before (a replay): the same again, whatever its pause or limit say now. Its note
+			// again too, deduped by its requestId, in case the replay is of a crash before it was written.
+			const outcomeKey = `${outcomePrefix(agent.id)}${work.requestId}`;
+			const settled = kv.get<Outcome>(outcomeKey);
+			if (settled !== undefined) {
+				await this.note(agent, settled.text, settled.note, work.content);
+				kv.delete(heldKey);
+				return "refused";
+			}
 			// Paused for the limit, the limit is why (`current` lifted it if it no longer holds).
 			const refused = agent.status === "paused" && agent.pausedReason !== "cap" ? { why: `${agent.name} is paused`, day: false } : this.refusal(agent);
 			if (refused !== undefined) {
 				if (agent.status === "active" && refused.day) await this.capReached(agent);
-				await this.note(agent, `${refused.why}, so ${work.what} came in without starting a run.`, `agent-refused:${work.requestId}`, work.content);
+				await this.writtenDown(agent, outcomeKey, `${refused.why}, so ${work.what} came in without starting a run.`, `agent-refused:${work.requestId}`, work.content);
 				kv.delete(heldKey);
 				return "refused";
 			}
 			// Held past its wait: skipped, even if the Mac is back now (an alarm late, or cut short, didn't skip it in time).
 			const held = heldAt ?? kv.get<Held>(heldKey)?.heldAt;
 			if (held !== undefined && this.now() - held >= capsTiming.macWaitMs) {
-				await this.note(agent, `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`, `agent-skipped:${work.requestId}`, work.content);
+				await this.writtenDown(agent, outcomeKey, `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`, `agent-skipped:${work.requestId}`, work.content);
 				kv.delete(heldKey);
 				return "refused";
 			}
@@ -274,6 +310,21 @@ export class AgentCaps {
 		kv.delete(heldKey);
 		await this.deps.started(conversation.id);
 		return "submitted";
+	}
+
+	/** Work refused or skipped: its outcome recorded before its note, so a replay finds it (`Outcome`), and old ones go. */
+	private async writtenDown(record: AgentRecord, outcomeKey: string, text: string, note: string, detail: string): Promise<void> {
+		const kv = this.deps.kv;
+		const now = this.now();
+		const prefix = outcomePrefix(record.id);
+		for (const [key, outcome] of kv.list<Outcome>({ prefix })) if ((outcome?.at ?? 0) < now - OUTCOME_KEEP_MS && kv.get(key.slice(prefix.length)) === undefined) kv.delete(key);
+		kv.put(outcomeKey, { text, note, at: now } satisfies Outcome);
+		await this.note(record, text, note, detail);
+	}
+
+	/** Whether work for an agent, by its requestId, is held for the Mac or admitted and not yet settled. */
+	pending(agentId: string, requestId: string): boolean {
+		return this.deps.kv.get(`${HELD_PREFIX}${requestId}`) !== undefined || this.deps.kv.get(`${reservePrefix(agentId)}${requestId}`) !== undefined;
 	}
 
 	/**
@@ -486,7 +537,7 @@ export class AgentCaps {
 	/** An agent was deleted: what these kept for it goes (its held work is dropped; its helpers' records go with the purge). */
 	forget(agentId: string): void {
 		const kv = this.deps.kv;
-		for (const prefix of [`agent-runs:${agentId}:`, reservePrefix(agentId), admittedPrefix(agentId)]) for (const [key] of kv.list({ prefix })) kv.delete(key);
+		for (const prefix of [`agent-runs:${agentId}:`, reservePrefix(agentId), admittedPrefix(agentId), outcomePrefix(agentId)]) for (const [key] of kv.list({ prefix })) kv.delete(key);
 		kv.delete(seqKey(agentId));
 		for (const [key, held] of kv.list<Held>({ prefix: HELD_PREFIX })) if (held.agentId === agentId) kv.delete(key);
 		kv.delete(failuresKey(agentId));

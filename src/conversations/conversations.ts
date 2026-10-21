@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { type AgentChange, AgentDoc, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Harness, LiveDoc, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { parseMessage } from "../agents/messages.ts";
 
 /**
  * The user's other chats (docs/threads.md): threads are ownerless pi-durable conversations in the root AgentDO, like a
@@ -30,6 +31,11 @@ export type LastMessage = {
 	readonly from: "user" | "assistant";
 	/** Its transcript entry: a client keeps the newest it has shown, and a reply past it is unread. */
 	readonly entryId: number;
+	/**
+	 * A message from another agent or Main (docs/threads.md §18.5): who sent it, its header left out of `text`. It came in
+	 * as an input, so `from` is "user"; the row shows "<name>: …", not "You: …".
+	 */
+	readonly agent?: { readonly id: string; readonly name: string };
 };
 
 /**
@@ -250,7 +256,11 @@ export function lastOf(entry: EntryRecord): LastMessage | undefined {
 	if (from === "assistant" && message.stopReason === "error") return undefined;
 	const at = Number(message.timestamp) || Date.now();
 	const entryId = entry.id as unknown as number;
-	const text = lastLine(from === "assistant" ? plainText(entryText(entry)) : entryText(entry));
+	const said = entryText(entry);
+	// Its header parsed before the line is cut, which would cut the words and keep the header.
+	const sent = from === "user" ? parseMessage(said) : undefined;
+	if (sent !== undefined) return { text: lastLine(sent.body), at, from, entryId, agent: { id: sent.id, name: sent.name } };
+	const text = lastLine(from === "assistant" ? plainText(said) : said);
 	if (text !== "") return { text, at, from, entryId };
 	const photo = from === "user" && Array.isArray(message.content) && message.content.some((part) => part?.type === "image");
 	return photo ? { text: "Photo", at, from, entryId } : undefined;

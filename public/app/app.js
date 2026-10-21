@@ -1215,6 +1215,12 @@ function renderItem(item) {
 			strip.append(...item.images.map((src, i) => Object.assign(document.createElement("img"), { src, alt: `Photo ${i + 1}`, loading: "lazy" })));
 			li.append(strip);
 		}
+	} else if (item.kind === "agent-message") {
+		// A message from another agent or Main (Main.dc.html): "from <name>" over a bordered bubble, on the left. Plain
+		// text: it is another agent's words, which may quote what it read.
+		li.innerHTML = `<span class="from-label"></span><div class="body"></div>`;
+		li.querySelector(".from-label").textContent = `from ${item.name}`;
+		li.querySelector(".body").textContent = item.text;
 	} else if (item.kind === "assistant") {
 		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;
 	} else if (item.kind === "thinking") {
@@ -1234,7 +1240,9 @@ function renderItem(item) {
 		li.dataset.error = String(Boolean(item.isError));
 		li.innerHTML = `<details class="tool-card"><summary><span class="tool-name"></span><span class="tool-cmd"></span><span class="tool-state"></span></summary><pre class="tool-output"></pre></details>`;
 		li.querySelector(".tool-name").textContent = item.name;
-		li.querySelector(".tool-cmd").textContent = toolSummary(item.name, item.args);
+		// message_agent's receiver by name, from the sidebar's agent rows.
+		const names = new Map(state.summaries.flatMap((row) => (row.agent ? [[row.agent.id, row.agent.name]] : [])));
+		li.querySelector(".tool-cmd").textContent = toolSummary(item.name, item.args, names);
 		li.querySelector(".tool-state").textContent = stateLabel;
 		const pre = li.querySelector(".tool-output");
 		pre.textContent = output || "(no output)";
