@@ -134,6 +134,10 @@ const EDGE_PX = 24;
 const FLICK_MS = 100;
 let swipe;
 
+function typingInField() {
+	const el = document.activeElement;
+	return !!el && el.matches("input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=file]), textarea, select, [contenteditable]:not([contenteditable=false])");
+}
 // The move and end listeners exist only during a swipe: a page-wide touchmove listener that may cancel would make every
 // scroll of the chat wait for this code first.
 function swipeStart(event) {
@@ -141,6 +145,8 @@ function swipeStart(event) {
 	const touch = event.touches[0];
 	const open = document.body.dataset.sidebar === "open";
 	if (open ? !event.target.closest("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
+	// With the keyboard up (a field has focus) an edge swipe stays with the page: it can't pull the drawer open.
+	if (!open && typingInField()) return;
 	swipe = { open, x: touch.clientX, y: touch.clientY, dx: 0, dragging: false, last: { x: touch.clientX, t: event.timeStamp }, velocity: 0 };
 	document.addEventListener("touchmove", swipeMove, { passive: false });
 	document.addEventListener("touchend", swipeEnd);
