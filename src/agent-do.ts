@@ -923,7 +923,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 				};
 			});
-			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf) : undefined;
+			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.agentCaps.attribute(helper, parent, context), stopFor: (helper) => this.agentCaps.helperStop(helper) });
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
@@ -1022,7 +1022,7 @@ export class AgentDO extends DurableObject<Env> {
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
 			};
-			// A job's run gets no memory, sharing, or scheduling, and files and shell only when the job asked for a machine.
+			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job asked for a machine.
 			const jobAgent = (job: { machine: string }): AgentChange => ({
 				model: jobModel,
 				thinkingLevel: "low",
@@ -1035,6 +1035,7 @@ export class AgentDO extends DurableObject<Env> {
 					...(approvals === undefined ? [] : [approvals]),
 					...(githubTools === undefined ? [] : [githubTools]),
 					...(emailTools === undefined ? [] : [emailTools]),
+					...(appTools === undefined ? [] : [appTools]),
 					jobRun,
 				],
 			});
