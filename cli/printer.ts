@@ -3,10 +3,16 @@
  * loads) so tests can drive them.
  */
 // @ts-expect-error plain JS module shared with the browser
-import { reduce, toolSummary } from "../public/app/state.js";
+import { reduce, toolSummary, transcript } from "../public/app/state.js";
 
 /** Where the printer writes, and how it colours: the terminal's, or plain text in tests. */
-export type PrinterOutput = { readonly write: (text: string) => void; readonly dim: (text: string) => string; readonly amber: (text: string) => string; readonly red: (text: string) => string };
+export type PrinterOutput = { readonly write: (text: string) => void; readonly bold: (text: string) => string; readonly dim: (text: string) => string; readonly amber: (text: string) => string; readonly red: (text: string) => string };
+
+/** The entry a transcript item comes from (`12`, `"12:0"`), or none for the live answer's (`"live:0"`). */
+const entryOf = (item: Item): number => (typeof item.id === "number" ? item.id : Number(String(item.id).split(":")[0]));
+
+/** The newest entry's id, `since` if none is newer. */
+const newest = (entries: readonly any[], since: number): number => entries.reduce((max: number, entry) => (Number.isInteger(entry?.id) && entry.id > max ? entry.id : max), since);
 
 /**
  * Prints live activity append-only. It applies each event to the shared reducer and prints only what is new since the
@@ -20,6 +26,8 @@ export class LivePrinter {
 	/** That answer's `timestamp`, which its committed entry keeps: how a resync finds it once it has ended. */
 	private printedStamp: number | undefined;
 	private printedOutput = new Map<string, number>();
+	/** The newest entry printed, or passed by the printer: entries after it came in a resync's gap. */
+	private seen = 0;
 	private readonly out: PrinterOutput;
 
 	constructor(out: PrinterOutput) {
@@ -52,33 +60,57 @@ export class LivePrinter {
 		});
 		this.printedStamp = state.live?.timestamp;
 		this.printedOutput.clear();
+		this.seen = newest(state.entries ?? [], 0);
 	}
 
 	/**
 	 * The same chat's snapshot again (a resync, or reopening the chat shown): print what came in the gap. The answer
 	 * printed in part is found by its timestamp: still live, its new tail prints; ended in the gap, the rest of its
-	 * committed entry prints. Then a live answer that began in the gap prints whole.
+	 * committed entry prints. Then what else was committed in the gap prints whole (an answer begun and ended there, a
+	 * message, a tool's call), as history prints it, and a live answer that began in the gap prints whole.
 	 */
 	resynced(state: any): void {
 		const live = state.live;
+		const entries: any[] = state.entries ?? [];
+		let ended: any;
 		if (this.printedText.size > 0) {
 			if (live && (this.printedStamp === undefined || live.timestamp === undefined || live.timestamp === this.printedStamp)) {
 				this.flushText(live);
+				this.unseen(state, undefined);
 				return;
 			}
-			const ended = this.committed(state.entries ?? []);
-			if (ended) this.flushText(ended);
+			ended = this.committed(entries);
+			if (ended) this.flushText(ended.model[0]);
 			this.printedText.clear();
 		}
+		this.unseen(state, ended?.id);
 		this.printedStamp = live?.timestamp;
 		if (live) this.flushText(live);
 	}
 
-	/** The committed entry of the answer printed in part: the one with its timestamp, or (none known) the last answer. */
+	/** Print the transcript's items from entries after the newest seen, but the text of `partial` (printed as it ended). */
+	private unseen(state: any, partial: number | undefined): void {
+		const after = this.seen;
+		this.seen = newest(state.entries ?? [], after);
+		const items = (transcript(state) as Item[]).filter((item) => {
+			const entry = entryOf(item);
+			if (!(entry > after)) return false;
+			return entry !== partial || !(item.kind === "assistant" || item.kind === "thinking" || item.kind === "divider");
+		});
+		const { bold, dim, amber, red } = this.out;
+		for (const item of items) {
+			const text = itemText(item, { bold, dim, amber, red });
+			if (text !== undefined) this.line(text);
+		}
+	}
+
+	/** The committed entry of the answer printed in part, among those not seen: the one with its timestamp, or (none known) the last answer. */
 	private committed(entries: readonly any[]): any {
 		for (let at = entries.length - 1; at >= 0; at--) {
-			const message = entries[at]?.kind === "pi.assistant" ? entries[at].model?.[0] : undefined;
-			if (message && (this.printedStamp === undefined || message.timestamp === this.printedStamp)) return message;
+			const entry = entries[at];
+			if (!(entry?.id > this.seen)) break;
+			const message = entry?.kind === "pi.assistant" ? entry.model?.[0] : undefined;
+			if (message && (this.printedStamp === undefined || message.timestamp === this.printedStamp)) return entry;
 		}
 		return undefined;
 	}
@@ -104,6 +136,7 @@ export class LivePrinter {
 	event(state: any, event: any): any {
 		const { dim, amber, red } = this.out;
 		const next = reduce(state, { type: "events", events: [event] });
+		if (Number.isInteger(event.entry?.id)) this.seen = newest([event.entry], this.seen);
 		switch (event.type) {
 			case "message_start":
 				if (event.message?.role === "assistant") this.printedStamp = event.message.timestamp;

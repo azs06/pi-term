@@ -303,6 +303,55 @@ describe("switching chats while attached", () => {
 		rl.close();
 	});
 
+	/** "appr" typed, then `moved` (the server refusing a chat), then "ove", Enter, and "hello" typed in the chat shown. */
+	const draftAcross = async (focus: ChatFocus, moved: () => void) => {
+		const input = new PassThrough();
+		const rl = createInterface({ input, terminal: false });
+		focus.composing = composing(rl, input);
+		const lines: { text: string; stale: boolean }[] = [];
+		rl.on("line", (text) => lines.push({ text, stale: focus.stale(focus.ticket()) }));
+		const tick = () => new Promise((resolve) => setImmediate(resolve));
+		input.write("appr");
+		await tick();
+		moved();
+		input.write("ove\nhello\n");
+		await tick();
+		rl.close();
+		return lines;
+	};
+
+	it("doesn't send a line half typed during a switch the server refused, once Enter is pressed in Main", async () => {
+		// `/chat 999`, then "approve" begun while it opens: the server refuses and shows the main chat.
+		const focus = inWriter();
+		const switched = focus.open(gateFor({ id: 999 }, "r1", true));
+		const lines = await draftAcross(focus, () => {
+			focus.frame({ type: "error", requestId: "r1", message: "can't open that chat (unknown conversation); showing the main chat" });
+			focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" });
+			focus.frame(snapshot(1));
+		});
+		expect(await settles(switched)).toBe(true);
+		expect(focus.conversationId).toBe(1);
+		expect(lines).toEqual([
+			{ text: "approve", stale: true },
+			{ text: "hello", stale: false },
+		]);
+	});
+
+	it("doesn't send a line half typed while `--chat` opens a chat the server falls back from", async () => {
+		const focus = new ChatFocus(gateFor({ id: 999 }, "r0", false));
+		const lines = await draftAcross(focus, () => {
+			focus.frame(snapshot(1));
+			focus.frame({ type: "error", message: "can't open that chat (unknown conversation); showing the main chat" });
+			focus.frame({ type: "opened", conversationId: 1, kind: "main" });
+			focus.frame(snapshot(1));
+		});
+		expect(focus.conversationId).toBe(1);
+		expect(lines).toEqual([
+			{ text: "approve", stale: true },
+			{ text: "hello", stale: false },
+		]);
+	});
+
 	it("tells a half typed line on a terminal by what readline holds", () => {
 		const input = new PassThrough();
 		const rl = createInterface({ input, output: new PassThrough(), terminal: true });
@@ -318,7 +367,7 @@ describe("the live printer", () => {
 	const plain = (text: string) => text;
 	const printer = () => {
 		let printed = "";
-		return { printed: () => printed, printer: new LivePrinter({ write: (text) => (printed += text), dim: plain, amber: plain, red: plain }) };
+		return { printed: () => printed, printer: new LivePrinter({ write: (text) => (printed += text), bold: plain, dim: plain, amber: plain, red: plain }) };
 	};
 	const snapshot = (conversationId: number, live?: string) => ({
 		type: "snapshot",
@@ -389,6 +438,37 @@ describe("the live printer", () => {
 		expect(two.printed()).toBe("\nHello there\n\nNext");
 		state = two.printer.event(state, delta(" one"));
 		expect(two.printed()).toBe("\nHello there\n\nNext one");
+	});
+
+	it("prints an answer begun and ended in a resync's gap, and what else was committed there, once", () => {
+		const answer = (text: string, timestamp: number) => ({ role: "assistant", content: [{ type: "text", text }], timestamp });
+		const resync = (entries: any[]) => ({ ...snapshot(1), snapshot: { type: "snapshot", entries } });
+		const asked = { id: 3, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "Earlier" }] }] };
+		const { printed, printer: live } = printer();
+		// Idle, with one message already shown.
+		let state = reduce(emptyState(), resync([asked]));
+		live.shown(state);
+		// In the gap: the app sends a message and the whole answer to it is committed; nothing is live.
+		const sent = { id: 4, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "From the app" }] }] };
+		state = reduce(state, resync([asked, sent, { id: 5, kind: "pi.assistant", model: [answer("Whole", 100)] }]));
+		live.resynced(state);
+		expect(printed()).toBe("\nyou  From the app\n\nWhole\n");
+		// The same snapshot again prints nothing more.
+		live.resynced(state);
+		expect(printed()).toBe("\nyou  From the app\n\nWhole\n");
+	});
+
+	it("doesn't print again on a resync what streamed and ended before it", () => {
+		const { printed, printer: live } = printer();
+		let state = reduce(emptyState(), snapshot(1));
+		live.shown(state);
+		const begin = { type: "message_start", message: { role: "assistant", content: [], timestamp: 100 } };
+		for (const event of [begin, block, delta("Done")]) state = live.event(state, event);
+		const entry = { id: 6, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "Done" }], timestamp: 100 }] };
+		state = live.event(state, { type: "message_end", message: entry.model[0], entry });
+		const before = printed();
+		live.resynced(reduce(state, { ...snapshot(1), snapshot: { type: "snapshot", entries: [entry] } }));
+		expect(printed()).toBe(before);
 	});
 });
 

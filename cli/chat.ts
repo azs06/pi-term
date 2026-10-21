@@ -310,7 +310,8 @@ export class ChatFocus {
 			if (!this.gate.settled) {
 				const step = this.gate.frame(message);
 				if (step.step === "ready") this.focus(step.conversationId);
-				else if (step.step === "fail") this.moves++;
+				// Refused: lines typed for the chat asked for, the one half typed among them, are stale in the one shown instead.
+				else if (step.step === "fail") this.move();
 				return step;
 			}
 			// Failed: the next snapshot is of the chat the server shows instead (the main chat).
@@ -328,7 +329,7 @@ export class ChatFocus {
 		return undefined;
 	}
 
-	/** The chat moved unasked: lines typed so far, the one half typed among them, were meant for another. */
+	/** The chat moved unasked (or not as asked): lines typed so far, the one half typed among them, were meant for another. */
 	private move(): void {
 		if (this.draft === undefined && this.composing()) this.draft = this.moves;
 		this.moves++;

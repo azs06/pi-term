@@ -39,7 +39,7 @@ const dim = style("2");
 const bold = style("1");
 const amber = style("33");
 const red = style("31");
-const terminal = { write: (text: string) => void process.stdout.write(text), dim, amber, red };
+const terminal = { write: (text: string) => void process.stdout.write(text), bold, dim, amber, red };
 
 function authHeaders(): Record<string, string> {
 	const { CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: secret } = process.env;
@@ -241,8 +241,15 @@ async function attach(chat?: string): Promise<void> {
 	// one after another, and each waits for a switch before it, so a message typed after `/agent Writer` goes to Writer
 	// even while its lookup and open are under way. Each line takes a ticket as it is typed: one typed before the chat
 	// moved unasked (a switch that failed, the chat deleted) was meant for another chat and is not sent.
+	// `/quit` is read as it is entered, outside that queue: a switch the server never answers can't hold it.
 	let handling = Promise.resolve();
+	let quitting = false;
 	rl.on("line", (line) => {
+		const word = line.trim().split(" ")[0];
+		if (word === "/quit" || word === "/exit") {
+			quitting = true;
+			return rl.close();
+		}
 		const ticket = focus.ticket();
 		handling = handling.then(() => handle(line, ticket));
 	});
@@ -250,8 +257,6 @@ async function attach(chat?: string): Promise<void> {
 		const text = line.trim();
 		const [command, ...rest] = text.split(" ");
 		const argument = rest.join(" ");
-		// Quitting needs no chat, so it doesn't wait for one to be shown.
-		if (command === "/quit" || command === "/exit") return rl.close();
 		await session.ready;
 		await focus.ready;
 		if (!text) {
@@ -298,8 +303,8 @@ async function attach(chat?: string): Promise<void> {
 	};
 	rl.on("close", async () => {
 		inputClosed = true;
-		// Lines piped in before the end of input are sent first (each waits for the chat to be shown).
-		await handling.catch(() => {});
+		// Lines piped in before the end of input are sent first (each waits for the chat to be shown); `/quit` doesn't wait.
+		if (!quitting) await handling.catch(() => {});
 		session.socket.close();
 		process.exit(0);
 	});
@@ -353,6 +358,12 @@ async function sendOnce(text: string, chat?: string): Promise<void> {
 			const outcome = submissionOutcome(event);
 			if (outcome !== undefined) settle(outcome.id, outcome.code);
 		}
+	});
+	// On from connecting: our submission's outcome exits first, so a close that gets here means none came (or none was
+	// sent, closed before the chat asked for was shown), never a success.
+	session.socket.addEventListener("close", () => {
+		console.error(red(into === undefined ? "disconnected; nothing was sent" : "disconnected before the answer finished"));
+		process.exit(1);
 	});
 	await session.ready;
 }
