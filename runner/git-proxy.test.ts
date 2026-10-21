@@ -100,7 +100,7 @@ let ciApproval: ((repo: string, review: CiReview) => Promise<CiRequest>) | undef
 let saved: Record<string, string[]> = {};
 const pushed: { repo: string; branches: string[] }[] = [];
 const branchRules: BranchRules = { protect: (repo) => saved[repo], onPushed: async (repo, branches) => void pushed.push({ repo, branches }) };
-const workerSeen: { url: string; authorization: string | undefined }[] = [];
+const workerSeen: { url: string; authorization: string | undefined; run?: string }[] = [];
 
 const ARTIFACTS_REMOTE = "https://acct.artifacts.cloudflare.net/git/pi-term/";
 const artifactsSeen: { method: string; url: string; authorization: string | null }[] = [];
@@ -119,7 +119,7 @@ const artifactsRemote = (async (input: RequestInfo | URL, init?: RequestInit) =>
 const worker = (async (input: RequestInfo | URL, init?: RequestInit) => {
 	const request = new Request(input, init);
 	const url = new URL(request.url);
-	workerSeen.push({ url: request.url, authorization: request.headers.get("authorization") ?? undefined });
+	workerSeen.push({ url: request.url, authorization: request.headers.get("authorization") ?? undefined, run: request.headers.get("x-pi-term-run") ?? undefined });
 	if (request.headers.get("authorization") !== "Bearer runner-token") return new Response("unauthorized runner", { status: 403 });
 	if (url.pathname.startsWith("/runner/artifacts/")) {
 		const route = artifactsGitRoute(url.pathname.slice("/runner/artifacts/".length));
@@ -131,10 +131,10 @@ const worker = (async (input: RequestInfo | URL, init?: RequestInit) => {
 	return proxyGit(request, route, "ghs_app", github.fetcher, checkedCi, ciApproval, branchRules);
 }) as typeof fetch;
 
-function git(args: string[], cwd = join(dir, "repo")) {
+function git(args: string[], cwd = join(dir, "repo"), runKey?: string) {
 	return run("git", args, {
 		cwd,
-		env: { ...process.env, ...gitConfigEnv(proxy.base), GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+		env: { ...process.env, ...gitConfigEnv(proxy.base, runKey), GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
 	});
 }
 
@@ -188,6 +188,29 @@ describe("the agent's git to its Artifacts repos, through the runner and the Wor
 		expect(post?.url).toBe(`${ARTIFACTS_REMOTE}dumps.git/git-receive-pack`);
 		expect(artifactsSeen.every((request) => request.authorization === "Bearer art_write")).toBe(true);
 		expect(workerSeen.at(-1)?.url).toContain("/runner/artifacts/dumps.git/git-receive-pack");
+	});
+});
+
+describe("the run's git key", () => {
+	const key = `1.${"ab".repeat(16)}`;
+	it("reaches the Worker on every request of a command that carries it, and on none of one that doesn't", async () => {
+		workerSeen.length = 0;
+		await git(["push", "https://github.com/me/repo.git", "pi/fix"], join(dir, "repo"), key);
+		await git(["push", "https://artifacts.pi-term/dumps.git", "main"], join(dir, "repo"), key);
+		expect(workerSeen.length).toBeGreaterThan(2);
+		expect(workerSeen.every((request) => request.run === key)).toBe(true);
+		workerSeen.length = 0;
+		await git(["push", "https://github.com/me/repo.git", "pi/fix"]);
+		expect(workerSeen.length).toBeGreaterThan(0);
+		expect(workerSeen.every((request) => request.run === undefined)).toBe(true);
+	});
+
+	it("is a header for the forwarder only, after the rewrite the push probe reads first; anything but a key is left out", () => {
+		const env = gitConfigEnv("http://127.0.0.1:9/s/", key);
+		expect(env.GIT_CONFIG_KEY_0).toBe("url.http://127.0.0.1:9/s/.insteadOf");
+		expect(env.GIT_CONFIG_KEY_4).toBe("http.http://127.0.0.1:9/s/.extraHeader");
+		expect(env.GIT_CONFIG_VALUE_4).toBe(`x-pi-term-run: ${key}`);
+		expect(gitConfigEnv("http://127.0.0.1:9/s/", `${key}\nx-other: 1`)).toEqual(gitConfigEnv("http://127.0.0.1:9/s/"));
 	});
 });
 

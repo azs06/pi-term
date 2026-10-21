@@ -36,3 +36,16 @@ export async function waitForRunnerGone(stub: DurableObjectStub, hostname: strin
 	}
 	throw new Error(`runner ${hostname} never went away`);
 }
+
+/**
+ * Give conversations these current runs (undefined: between runs), as the harness would report them, and mint the git
+ * key a command of `conversationId`'s run on `runnerId` carries (src/runner/git-run.ts). The stub lasts until eviction.
+ */
+export async function gitRunKey(stub: DurableObjectStub, runs: Record<number, number | undefined>, conversationId?: number, runnerId = "mac"): Promise<string | undefined> {
+	const inside = (await import("cloudflare:test")).runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any) => Promise<T>) => Promise<T>;
+	return inside(stub, async (instance) => {
+		instance.currentRun = async (id: number) => runs[id];
+		if (conversationId === undefined) return undefined;
+		return ((await instance.gitRunEnv(conversationId, runnerId)) as Record<string, string> | undefined)?.PI_TERM_GIT_RUN;
+	});
+}

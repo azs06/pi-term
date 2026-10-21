@@ -45,6 +45,22 @@ onMac("runs a command in the call's cwd and streams output before the result", a
 	expect(frames.at(-1)?.type).toBe("result"); // output never trails the result
 });
 
+onMac("turns a command's run key into the run's git settings, never a variable of its own", async () => {
+	setShellEnv({ GIT_CONFIG_COUNT: "1" }, (run) => ({ GIT_CONFIG_COUNT: "2", GIT_CONFIG_VALUE_1: run }));
+	try {
+		const { done } = call("exec", 'echo "count=$GIT_CONFIG_COUNT key=$GIT_CONFIG_VALUE_1 var=${PI_TERM_GIT_RUN-unset} own=$OWN"', { streamOutput: true, env: { PI_TERM_GIT_RUN: "1.abc", OWN: "kept" } });
+		await done;
+		const first = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
+		expect(first).toContain("count=2 key=1.abc var=unset own=kept\n");
+		// Without one, the shared settings.
+		frames = [];
+		await call("exec", 'echo "count=$GIT_CONFIG_COUNT key=$GIT_CONFIG_VALUE_1"', { streamOutput: true }).done;
+		expect(frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("")).toContain("count=1 key=\n");
+	} finally {
+		setShellEnv({});
+	}
+});
+
 onMac("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
 	process.env.PI_TERM_TEST_TOKEN = "secret";
 	setShellEnv({ GIT_CONFIG_COUNT: "1" });

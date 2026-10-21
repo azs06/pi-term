@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { LentRemote } from "../src/artifacts/git-proxy.ts";
-import { mintRunnerToken } from "./helpers.ts";
+import { gitRunKey, mintRunnerToken } from "./helpers.ts";
 
 const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", active: ["CI"], versions: [], links: [] });
 
@@ -489,10 +489,13 @@ describe("waiting for the user", () => {
 		expect(((await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] }).pending).toEqual([]);
 	}
 
-	type Lender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write"): Promise<LentRemote> };
-	const lend = async (name: string, scope: "read" | "write") => {
+	type Lender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
+	/** A git request from the main chat's run on the Mac (its git key), as during its push; `ended`: after that run. */
+	const lend = async (name: string, scope: "read" | "write", ended = false) => {
 		const stub = env.AGENT.get(env.AGENT.idFromName(name));
-		return (stub as unknown as Lender).artifactsRemote("mac", await mintRunnerToken(stub), "dumps", scope);
+		const key = await gitRunKey(stub, { 1: 10 }, 1);
+		if (ended) await gitRunKey(stub, {});
+		return (stub as unknown as Lender).artifactsRemote("mac", await mintRunnerToken(stub), "dumps", scope, key);
 	};
 
 	it("runs the call once the user approves", async () => {
@@ -503,7 +506,10 @@ describe("waiting for the user", () => {
 		expect(text()).not.toContain("approval");
 		// Just after: past the approval check (no binding in tests, so 503 from the next one).
 		expect(await lend("approve", "write")).toMatchObject({ status: 503 });
+		// Once the run that pushes has ended, nothing covers its write (a process the run left behind, say).
+		expect(await lend("approve", "write", true)).toMatchObject({ status: 403 });
 	});
+
 
 	it("stops asking for plain pushes once the user answers Always, until it is revoked", async () => {
 		await run("always", true, true);
@@ -646,10 +652,11 @@ describe("approvals of other conversations", () => {
 		});
 	});
 
-	it("records a repository approval under the conversation that pushed, the main chat when none other is running", async () => {
+	it("records a repository approval under the conversation that pushed: the run its git key names", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("approval-ci-conversation"));
-		const ci = stub as unknown as { githubCiApproval(runnerId: string, token: string, repo: string, review: unknown): Promise<string> };
-		expect(await ci.githubCiApproval("mac", await mintRunnerToken(stub), "me/repo", review(["a"]))).toBe("requested");
+		const ci = stub as unknown as { githubCiApproval(runnerId: string, token: string, repo: string, review: unknown, run?: string): Promise<string> };
+		const key = await gitRunKey(stub, { 1: 10 }, 1);
+		expect(await ci.githubCiApproval("mac", await mintRunnerToken(stub), "me/repo", review(["a"]), key)).toBe("requested");
 		const { pending } = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: Approval[] };
 		expect(pending).toMatchObject([{ what: "Allow agent pushes to me/repo", conversationId: "1" }]);
 		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-ci-id")), (_instance, state) => {

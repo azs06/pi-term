@@ -255,6 +255,11 @@ export type ApprovalDeps = {
 	readonly resume?: (approval: Approval) => void;
 	/** The machine a shell call of this conversation runs on (chosen now if the run has not chosen yet). */
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
+	/**
+	 * The machine an approved shell call will run on: the run's pin, chosen (and the cloud machine started) now if the run
+	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there.
+	 */
+	readonly pin?: (conversationId: string) => Promise<string | undefined>;
 	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
 	readonly parkedNote?: (runnerId: string | undefined) => string;
 	/** What `pushProbe` printed for a plain push, run on its machine without starting one (undefined if it can't tell). */
@@ -285,6 +290,20 @@ export class Approvals {
 		return this.deps.agentOf?.(conversationId) ?? MAIN_SCOPE;
 	}
 
+	/**
+	 * Whose record this is: its stored agent, else its conversation's server-owned attribution, so a card asked before
+	 * scopes (no `agentId`) in an agent's chat stays that agent's and never answers, or grants, as Main's.
+	 */
+	private ownerOf(approval: Pick<Approval, "agentId" | "conversationId">): string {
+		return approval.agentId ?? this.scopeOf(approval.conversationId);
+	}
+
+	/** A record as the app and the matching see it: its owner filled in when it was stored without one. */
+	private owned(approval: Approval): Approval {
+		const owner = this.ownerOf(approval);
+		return owner === MAIN_SCOPE || approval.agentId !== undefined ? approval : { ...approval, agentId: owner };
+	}
+
 	/** A repository approval of this scope, or Main's from before scopes. */
 	private ciGrant(scope: string, repo: string): CiRepository | undefined {
 		return this.deps.kv.get<CiRepository>(`${CI_PREFIX}${scope}:${repo}`) ?? (scope === MAIN_SCOPE ? this.deps.kv.get<CiRepository>(CI_PREFIX + repo) : undefined);
@@ -306,7 +325,7 @@ export class Approvals {
 	}
 
 	pending(): Approval[] {
-		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => a)
+		return Array.from(this.deps.kv.list<Approval>({ prefix: PREFIX }), ([, a]) => this.owned(a))
 			.filter((a) => a.decision === undefined && !this.expired(a) && !this.stale(a) && !this.orphaned(a) && this.deps.gone?.(a.conversationId) !== true)
 			.sort((a, b) => a.at - b.at);
 	}
@@ -318,9 +337,21 @@ export class Approvals {
 	 */
 	cancel(conversationIds: readonly string[]): void {
 		const ids = new Set(conversationIds);
+		this.cancelWhere((approval) => ids.has(approval.conversationId));
+	}
+
+	/**
+	 * An agent's permissions narrowed: its cards for what it may no longer do (`obsolete`, given the card with its owner)
+	 * go at once, and a call still waiting on one is denied. (The call is checked again as it runs, too.)
+	 */
+	cancelFor(scope: string, obsolete: (approval: Approval) => boolean): void {
+		this.cancelWhere((approval) => this.ownerOf(approval) === scope && obsolete(this.owned(approval)));
+	}
+
+	private cancelWhere(cancels: (approval: Approval) => boolean): void {
 		let cancelled = false;
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (approval.decision !== undefined || !ids.has(approval.conversationId)) continue;
+			if (approval.decision !== undefined || !cancels(approval)) continue;
 			this.deps.kv.delete(key);
 			for (const wake of this.waiters.get(approval.id) ?? []) wake("denied");
 			this.waiters.delete(approval.id);
@@ -342,7 +373,7 @@ export class Approvals {
 		this.prune();
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
 			// Each scope is asked on its own: Main's card can't answer an agent's push, nor one agent's another's.
-			if (approval.ci?.repo !== repo || (approval.agentId ?? MAIN_SCOPE) !== scope) continue;
+			if (approval.ci?.repo !== repo || this.ownerOf(approval) !== scope) continue;
 			const same = approval.ci.workflows === review.workflows && JSON.stringify(approval.ci.trees) === JSON.stringify(review.trees);
 			if (same && approval.decision === "denied") return "denied";
 			if (same && approval.decision === undefined && !this.expired(approval)) return "pending";
@@ -373,7 +404,7 @@ export class Approvals {
 			const taskId = key.slice(PUSH_RUNNING_PREFIX.length);
 			const live = this.now() - running.at < PUSH_RUNNING_MAX_MS && (await (this.deps.toolRunning?.(running.conversationId, taskId) ?? Promise.resolve(true)));
 			if (!live) this.deps.kv.delete(key);
-			else if ((running.scope ?? MAIN_SCOPE) === scope && (running.runnerId === undefined || running.runnerId === runnerId)) return true;
+			else if ((running.scope ?? this.scopeOf(running.conversationId)) === scope && (running.runnerId === undefined || running.runnerId === runnerId)) return true;
 		}
 		return false;
 	}
@@ -395,8 +426,10 @@ export class Approvals {
 		const running = this.deps.kv.get<RunningPush>(PUSH_RUNNING_PREFIX + taskId);
 		if (running === undefined) return;
 		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
-		if (running.scope === undefined) this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
-		else this.openPushWindow(running.scope, running.runnerId);
+		// One from before scopes is its conversation's owner's: Main's on any machine, as before; an agent's on none it can name.
+		const scope = running.scope ?? this.scopeOf(running.conversationId);
+		if (running.scope === undefined && scope === MAIN_SCOPE) this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
+		else this.openPushWindow(scope, running.runnerId);
 	}
 
 	/** A scope's records under `prefix`: its own (`<prefix><scope>:<name>`), and for Main those from before scopes (no colon). */
@@ -419,7 +452,7 @@ export class Approvals {
 		this.deps.kv.delete(`${CI_PREFIX}${scope}:${repo}`);
 		if (scope === MAIN_SCOPE) this.deps.kv.delete(CI_PREFIX + repo);
 		for (const [key, approval] of this.deps.kv.list<Approval>({ prefix: PREFIX })) {
-			if (approval.ci?.repo === repo && (approval.agentId ?? MAIN_SCOPE) === scope) this.deps.kv.delete(key);
+			if (approval.ci?.repo === repo && this.ownerOf(approval) === scope) this.deps.kv.delete(key);
 		}
 		this.deps.announce(this.pending());
 	}
@@ -461,10 +494,10 @@ export class Approvals {
 		const grant = this.grantOf(found);
 		// What was recorded, not what was asked: an approval that can't go on any more is denied, and grants nothing.
 		if (found.decision === "approved" && always && grant !== undefined) {
-			const scope = found.agentId ?? MAIN_SCOPE;
+			const scope = this.ownerOf(found);
 			this.deps.kv.put(`${GRANT_PREFIX}${scope}:${grant.key}`, { kind: grant.key, label: grant.label, at: this.now() } satisfies Grant);
 			// Calls like it still being waited on in that scope go now; a parked one (nobody waiting) keeps its card, so one
-			// answer starts one task. Another scope's are never answered by this one.
+			// answer starts one task. Another scope's are never answered by this one (`pending` names each card's owner).
 			for (const other of this.pending()) {
 				if ((other.agentId ?? MAIN_SCOPE) === scope && this.grantOf(other)?.key === grant.key && other.ci === undefined && other.parkedAt === undefined) this.answer(other.id, true);
 			}
@@ -483,7 +516,7 @@ export class Approvals {
 		this.deps.kv.put(PREFIX + id, { ...found, decision, decidedAt: this.now() } satisfies Approval);
 		if (approve && found.ci !== undefined) {
 			const { repo, workflows, trees } = found.ci;
-			this.deps.kv.put(`${CI_PREFIX}${found.agentId ?? MAIN_SCOPE}:${repo}`, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
+			this.deps.kv.put(`${CI_PREFIX}${this.ownerOf(found)}:${repo}`, { repo, workflows, trees, at: this.now() } satisfies CiRepository);
 		}
 		const waiting = this.waiters.get(id);
 		for (const wake of waiting ?? []) wake(decision);
@@ -620,9 +653,9 @@ export class Approvals {
 		const grant = grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
-			// The Artifacts write window opens for its few minutes only, for this scope on this machine: a command kept
-			// running can't hold it open.
-			if (grant?.key === "push") this.openPushWindow(scope, runnerId);
+			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
+			// command kept running can't hold it open.
+			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
 			return undefined;
 		}
 		const asked = {
@@ -635,7 +668,10 @@ export class Approvals {
 		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
 		if (answer === "approved") {
-			this.pushStarted(call, String(api.taskId), conversationId, scope, runnerId);
+			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken since): the
+			// window opens where it really runs, which the pin decides from now on.
+			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId)) ?? runnerId) : runnerId;
+			this.pushStarted(call, String(api.taskId), conversationId, scope, runsOn);
 			return undefined;
 		}
 		const parked = this.deps.parks?.(conversationId) === true;

@@ -8,6 +8,7 @@ import {
 	decode,
 	ENV_METHODS,
 	encode,
+	GIT_RUN_ENV,
 	RUNNER_METHODS,
 	type FromRunner,
 	type ModelFrame,
@@ -29,10 +30,13 @@ const MAX_CACHED_ENVS = 64;
 const envs = new Map<string, NodeExecutionEnv>();
 /** Variables added to every command's environment (the git settings that route GitHub through the runner). */
 let shellExtras: Record<string, string> = {};
+/** The same for a command that carries its run's git key (`GIT_RUN_ENV`): the git settings with that key's header. */
+let runExtras: ((run: string) => Record<string, string>) | undefined;
 
 /** Set the variables added to every command's environment; commands started afterwards get them. */
-export function setShellEnv(extras: Record<string, string>): void {
+export function setShellEnv(extras: Record<string, string>, forRun?: (run: string) => Record<string, string>): void {
 	shellExtras = extras;
+	runExtras = forRun;
 	envs.clear();
 }
 
@@ -267,8 +271,13 @@ export class RunnerServer {
 	}
 
 	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context): Promise<ResultFrame> {
-		const [command, rawOptions] = args as [string, (Record<string, unknown> & { streamOutput?: boolean }) | undefined];
+		const [command, rawOptions] = args as [string, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
 		const { streamOutput, ...options } = rawOptions ?? {};
+		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
+		if (options.env !== undefined && GIT_RUN_ENV in options.env) {
+			const { [GIT_RUN_ENV]: run, ...env } = options.env;
+			options.env = { ...env, ...(typeof run === "string" ? runExtras?.(run) : undefined) };
+		}
 		let buffer = "";
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const flush = () => {
