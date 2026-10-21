@@ -3239,6 +3239,10 @@ button.primary.danger {
 	border-radius: var(--radius-lg);
 	box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 	transform: translateX(calc(-100% - 16px));
+	/* Its own compositing layer: a card that clips (overflow, radius) and holds a scroller is repainted in step with
+	   its transform while a finger drags it, not left half-drawn beside itself (iOS Safari). */
+	will-change: transform;
+	backface-visibility: hidden;
 	/* Hidden once it has slid away, so its shadow doesn't darken the screen's edge. */
 	visibility: hidden;
 	transition:

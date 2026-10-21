@@ -193,6 +193,11 @@ function swipeEnd(event) {
 	// A flick decides it; a slow drag goes by which side of halfway it let go on. Both slide on from where the finger left
 	// them (the stylesheet's transitions take over from the inline position).
 	const open = event.type === "touchcancel" ? drag.open : Math.abs(velocity) > 0.4 ? velocity > 0 : drag.progress > 0.5;
+	// Settle from where the finger left it: put the transitions back, commit that frame (iOS Safari otherwise keeps
+	// painting the dragged layer beside the settling one, a ghost of the drawer), and only then hand over to the
+	// stylesheet's open or shut position.
+	for (const el of [sidebar.el, sidebar.backdrop]) el.style.transition = "";
+	void sidebar.el.offsetWidth;
 	for (const el of [sidebar.el, sidebar.backdrop]) el.removeAttribute("style");
 	setSidebar(open);
 	if (open) refreshGitSoon();
