@@ -453,6 +453,10 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentFormFields({ ...record, schedule: { daily: "09:15", days: [1, 3] }, gate: null })).toMatchObject({ runs: "daily", dailyAt: "09:15", days: [1, 3] });
 		// All seven days ticked is the same as none stored.
 		expect(agentChanges({ ...record, schedule: { daily: "08:00", days: [0, 1, 2, 3, 4, 5, 6] }, gate: null }, agentPayload(filled({ runs: "daily" })).body!)).not.toHaveProperty("schedule");
+		// A time stored unpadded ("9:00", which the server once kept as sent) is shown, and saved, as "09:00".
+		const unpadded = { ...record, schedule: { daily: "9:00" }, gate: null };
+		expect(agentFormFields(unpadded)).toMatchObject({ dailyAt: "09:00" });
+		expect(agentPayload(agentFormFields(unpadded))).toMatchObject({ errors: {}, body: { schedule: { daily: "09:00" } } });
 	});
 
 	it("PATCHes the schedule only when it changed, and a watch alone by itself", () => {

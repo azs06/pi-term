@@ -52,6 +52,11 @@ export type Job = {
 	readonly waitingSince?: number;
 	/** The dedicated agent whose scheduled checks this is (one job an agent); its title is the agent's name, its prompt empty. */
 	readonly agentId?: string;
+	/**
+	 * Bumped each time its settings are saved (`store`): a check that read the job before an await goes on only while
+	 * the job is still this revision, so a schedule removed or replaced meanwhile isn't written back, nor ticked.
+	 */
+	readonly revision?: number;
 };
 
 /** What the user or the agent asks for; `id` replaces an existing job's settings. */
@@ -119,6 +124,8 @@ export type JobsDeps = {
 	readonly alarmBy: (at: number) => Promise<void>;
 	/** Called when the proposals waiting for the user change, so the app can redraw its Approve buttons. */
 	readonly onProposals?: () => void;
+	/** Called when an agent's job changes (next check, a check in flight, its last): its sidebar row and settings show these. */
+	readonly onAgentChanged?: () => void;
 	/** Dedicated agents, for jobs that target one; none, and such a job is dropped when it comes due. */
 	readonly agents?: AgentTicks;
 	readonly now?: () => number;
@@ -183,7 +190,14 @@ export class Jobs {
 
 	private put(job: Job): Job {
 		this.deps.kv.put(jobKey(job.id), job);
+		if (job.agentId !== undefined) this.deps.onAgentChanged?.();
 		return job;
+	}
+
+	/** The job as stored now, if it is still the one `job` was read as: not removed, nor its settings saved again since. */
+	private still(job: Job): Job | undefined {
+		const now = this.get(job.id);
+		return now !== undefined && (now.revision ?? 0) === (job.revision ?? 0) ? now : undefined;
 	}
 
 	/** The job a side conversation runs, if it is one. */
@@ -324,6 +338,7 @@ export class Jobs {
 			gate: draft.gate,
 			machine: draft.machine ?? "none",
 			...(draft.agentId === undefined ? {} : { agentId: draft.agentId }),
+			revision: (existing?.revision ?? 0) + 1,
 			status: "active",
 			pausedReason: undefined,
 			failures: 0,
@@ -357,6 +372,7 @@ export class Jobs {
 			this.deps.kv.delete(jobKey(job.id));
 			this.deps.kv.delete(excerptKey(job.id));
 			this.deps.kv.delete(reportKey(job.id));
+			this.deps.onAgentChanged?.();
 		}
 	}
 
@@ -387,8 +403,10 @@ export class Jobs {
 		const job = this.get(id);
 		if (job === undefined) return undefined;
 		const nextAt = nextRun(job.schedule, this.now(), this.deps.timeZone);
+		// Stored before the await: a job removed meanwhile isn't written back.
+		const resumed = this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
 		await this.deps.alarmBy(nextAt);
-		return this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
+		return resumed;
 	}
 
 	/** Run an active job now, outside its schedule (still gated and capped). Throws for a paused one. */
@@ -397,8 +415,9 @@ export class Jobs {
 		if (job === undefined) return undefined;
 		if (job.status === "paused") throw new Error(`"${job.title}" is paused; resume it first`);
 		const now = this.now();
+		const due = this.put({ ...job, nextAt: now });
 		await this.deps.alarmBy(now);
-		return this.put({ ...job, nextAt: now });
+		return due;
 	}
 
 	/**
@@ -437,6 +456,8 @@ export class Jobs {
 		await this.settleAgentRuns().catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
 		const now = this.now();
 		const checks: Promise<void>[] = [];
+		// Plain jobs' runs started by this look, each counted at its full allowance; agents' checks and notices aren't.
+		let admitted = 0;
 		const reserved = this.reserved();
 		for (let job of this.list()) {
 			if (job.status !== "active") continue;
@@ -451,6 +472,7 @@ export class Jobs {
 			if (job.waitingSince !== undefined) {
 				if (this.deps.macOnline()) {
 					this.put({ ...job, waitingSince: undefined });
+					admitted++;
 					checks.push(this.check(job.id));
 				} else if (now - job.waitingSince >= jobTiming.macWaitMs) {
 					this.put({ ...job, waitingSince: undefined, last: { at: now, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } });
@@ -461,7 +483,7 @@ export class Jobs {
 			if (job.nextAt > now) continue;
 			job = this.put({ ...job, nextAt: nextRun(job.schedule, now, this.deps.timeZone) });
 			if (this.running(job.id)) continue; // the last run is still going; this one is skipped
-			if (this.spentToday() + reserved + checks.length * PER_RUN_CAP_USD >= this.deps.dailyCapUsd) {
+			if (this.spentToday() + reserved + admitted * PER_RUN_CAP_USD >= this.deps.dailyCapUsd) {
 				checks.push(this.capReached());
 				continue;
 			}
@@ -469,6 +491,7 @@ export class Jobs {
 				this.put({ ...job, waitingSince: now });
 				continue;
 			}
+			admitted++;
 			checks.push(this.check(job.id));
 		}
 		await Promise.allSettled(checks);
@@ -501,6 +524,10 @@ export class Jobs {
 			let reading: GateReading | undefined;
 			if (job.gate !== undefined) {
 				reading = await readGate(job.gate, this.deps.gate);
+				// Removed, its settings saved again, or paused while the gate was read: this check is the old job's, and ends.
+				const current = this.still(job);
+				if (current === undefined || current.status !== "active") return;
+				job = current;
 				if (reading.hash === job.gateHash) {
 					this.put({ ...job, lastCheckAt: this.now() });
 					return;
@@ -508,8 +535,8 @@ export class Jobs {
 			}
 			await (job.agentId === undefined ? this.start(job, reading) : this.tick(job, reading));
 		} catch (error) {
-			job = this.get(id);
-			if (job !== undefined) await this.failed(job, error instanceof Error ? error.message : String(error), 0);
+			const current = this.still(job);
+			if (current !== undefined) await this.failed(current, error instanceof Error ? error.message : String(error), 0);
 		}
 	}
 
@@ -566,20 +593,27 @@ export class Jobs {
 		let conversation = job.conversationId === undefined ? undefined : await harness.conversation(job.conversationId, context);
 		if (conversation === undefined) {
 			conversation = await harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(job) }, context);
+			// Each await may see the job removed or saved again (`still`): what it was read as isn't written back.
+			const current = this.still(job);
+			if (current === undefined) return;
 			this.deps.kv.put(conversationKey(conversation.id), job.id);
-			job = this.put({ ...job, conversationId: conversation.id });
+			job = this.put({ ...current, conversationId: conversation.id });
 		} else {
 			await conversation.configure(this.deps.agentFor(job), context);
 		}
 		// Every run starts from nothing: the run's input carries what it needs, and the context never grows.
 		await conversation.reset(undefined, context);
+		const usageAtStart = await this.spentBy(conversation.id);
+		const current = this.still(job);
+		if (current === undefined) return;
+		job = current;
 		const run: ActiveRun = {
 			jobId: job.id,
 			conversationId: conversation.id,
 			requestId: `job:${job.id}:${job.runs + 1}`,
 			input: this.input(job, reading),
 			startedAt: this.now(),
-			usageAtStart: await this.spentBy(conversation.id),
+			usageAtStart,
 			reading,
 		};
 		this.deps.kv.put(runKey(job.id), run);
@@ -612,6 +646,11 @@ export class Jobs {
 			return;
 		}
 		const conversationId = agent.conversationId as unknown as ConversationId;
+		const usageAtStart = await this.spentBy(conversationId);
+		// Its schedule removed or set again (or the agent deleted) while the spend was read: no tick of the old one.
+		const current = this.still(job);
+		if (current === undefined) return;
+		job = current;
 		const run: ActiveRun = {
 			jobId: job.id,
 			agentId: agent.id,
@@ -619,7 +658,7 @@ export class Jobs {
 			requestId: `${TICK_PREFIX}${job.id}:${job.runs + 1}`,
 			input: this.input(job, reading),
 			startedAt: this.now(),
-			usageAtStart: await this.spentBy(conversationId),
+			usageAtStart,
 			reading,
 		};
 		this.deps.kv.put(runKey(job.id), run);
@@ -654,7 +693,12 @@ export class Jobs {
 		if (!this.agentRuns().some((run) => run.conversationId === conversationId)) return;
 		for (const input of inputs) {
 			const run = this.tickRun((await this.statusOf(input))?.requestId);
-			if (run !== undefined) this.deps.kv.put(runKey(run.jobId), { ...run, usageAtStart: await this.spentBy(conversationId) } satisfies ActiveRun);
+			if (run === undefined) continue;
+			const usageAtStart = await this.spentBy(conversationId);
+			// Its end may have been handled during that read (the run's end and the alarm's sweep don't wait for this):
+			// a tick finished already isn't recorded again.
+			const current = this.tickRun(run.requestId);
+			if (current !== undefined) this.deps.kv.put(runKey(run.jobId), { ...current, usageAtStart } satisfies ActiveRun);
 		}
 	}
 

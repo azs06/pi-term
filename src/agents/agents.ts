@@ -421,6 +421,8 @@ function scheduleOf(input: AgentInput, choices: AgentChoices, before: AgentSched
 	}
 	const problem = scheduleProblem(schedule, gate !== undefined, SCHEDULE_NAMES);
 	if (problem !== undefined) fail(problem);
+	// "9:00" is taken, and kept as "09:00": the form's time field shows only that spelling.
+	if ("daily" in schedule) schedule = { ...schedule, daily: schedule.daily.padStart(5, "0") };
 	return { schedule, ...(gate === undefined ? {} : { gate }) };
 }
 

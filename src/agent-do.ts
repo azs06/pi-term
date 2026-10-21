@@ -90,7 +90,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem } from "./jobs/gate.ts";
-import { type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_PREFIX } from "./jobs/jobs.ts";
+import { type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
 import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
@@ -108,7 +108,7 @@ import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, 
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
-import { KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
+import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
@@ -1420,6 +1420,8 @@ export class AgentDO extends DurableObject<Env> {
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
 				alarmBy: (at) => this.alarmBy(at),
 				onProposals: () => this.clients.broadcastApprovals(this.pendingWithProposals()),
+				// An agent's next check, check in flight or last check moved: its sidebar row and bar (coalesced, sent on a change).
+				onAgentChanged: () => this.clients.broadcastSummaries(),
 				// A job targeting an agent (docs/threads.md §18.6): its tick is the agent's unattended work, under its limits.
 				agents: {
 					live: (agentId) => {
@@ -1450,7 +1452,7 @@ export class AgentDO extends DurableObject<Env> {
 						if (event.type === "run_end") void this.jobs.runEnded(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
 					}
 				},
-				onAnswer: (conversationId, text, inputs) => this.pushAnswer(conversationId, text, inputs),
+				onAnswer: (conversationId, text, run) => this.pushAnswer(conversationId, text, run),
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
 					const chat = this.chatSource(conversationId) ?? { source: "thread" as const };
@@ -5216,10 +5218,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * A thread's or agent's run ended with this answer: pushed unless the user is looking at it already (`viewing`), or it
 	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat.
 	 */
-	private async pushAnswer(conversationId: ConversationId, answer: string, inputs?: readonly string[]): Promise<void> {
+	private async pushAnswer(conversationId: ConversationId, answer: string, run?: AnsweredRun): Promise<void> {
 		const row = this.conversations.live(conversationId as unknown as number);
 		// An agent's answer to its scheduled checks alone is pushed only when it asked (`agent_report`, docs/threads.md §18.6).
-		if (row?.kind === "agent" && inputs !== undefined && !(await this.pushesAnswer(conversationId, inputs))) return;
+		if (row?.kind === "agent" && run !== undefined && !(await this.pushesAnswer(conversationId, run))) return;
 		if (row === undefined || this.clients.viewing(conversationId)) return;
 		// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
 		if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
@@ -5240,11 +5242,21 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Whether an agent's run that answered `inputs` pushes its answer: unless every one of them was a scheduled check
-	 * (a `tick:` requestId) and it didn't ask to (`pushWanted`). Its inputs' marks go now.
+	 * (a `tick:` requestId) and it didn't ask to (`pushWanted`). Its inputs' marks go now. A run's end found unhandled
+	 * (after a restart, or behind an overflow) has no inputs: what was said to it in the entries its end covers tells
+	 * instead (only checks, each starting with TICK_INPUT_PREFIX), and any mark left is taken as its asking.
 	 */
-	private async pushesAnswer(conversationId: ConversationId, inputs: readonly string[]): Promise<boolean> {
+	private async pushesAnswer(conversationId: ConversationId, run: AnsweredRun): Promise<boolean> {
 		const kv = this.ctx.storage.kv;
 		const wanted = kv.get<string[]>(agentPushKey(conversationId)) ?? [];
+		if (run.inputs === undefined) {
+			const said = this.conversations.texts(conversationId as unknown as number, "user", run.after, run.upTo);
+			if (said.length === 0 || said.some((text) => !text.startsWith(TICK_INPUT_PREFIX))) return true;
+			if (wanted.length === 0) return false;
+			kv.delete(agentPushKey(conversationId));
+			return true;
+		}
+		const inputs = run.inputs;
 		const asked = inputs.some((input) => wanted.includes(input));
 		if (asked) kv.put(agentPushKey(conversationId), wanted.filter((input) => !inputs.includes(input)));
 		if (asked || inputs.length === 0) return true;

@@ -1879,7 +1879,8 @@ function scheduleFields(schedule, gate) {
 		runs: schedule?.every !== undefined ? "every" : schedule?.daily !== undefined ? "daily" : "message",
 		everyCount: every === undefined ? "2" : String(every % 60 === 0 ? every / 60 : every),
 		everyUnit: every !== undefined && every % 60 !== 0 ? "minutes" : "hours",
-		dailyAt: schedule?.daily ?? "08:00",
+		// An agent saved before times were kept as "HH:MM" may have "9:00": shown, and sent back, as "09:00".
+		dailyAt: schedule?.daily === undefined ? "08:00" : String(schedule.daily).replace(/^(\d):/, "0$1:"),
 		days: schedule?.daily !== undefined && schedule.days !== undefined ? [...schedule.days].sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6],
 		watch: gate?.url ?? gate?.github ?? "",
 	};

@@ -16,12 +16,15 @@ const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }, { id: 
 
 let page: string;
 let gateFetches: number;
+/** While set, a gate's fetch waits for it: a check is held part-way, between reading the job and starting its run. */
+let gateHold: Promise<void> | undefined;
 let starts: { token: string }[];
 let jobModel: string;
 
 beforeEach(() => {
 	page = "<html><body><h1>Status</h1><p>All green</p><script>var t=1</script></body></html>";
 	gateFetches = 0;
+	gateHold = undefined;
 	starts = [];
 	jobModel = "small";
 	cloudTiming.startMs = 5_000;
@@ -39,6 +42,7 @@ beforeEach(() => {
 			web: { fetchPage: async () => ({ markdown: page, via: "test" }) },
 			gateFetch: (async () => {
 				gateFetches++;
+				await gateHold;
 				return new Response(page, { headers: { "content-type": "text/html" } });
 			}) as unknown as typeof fetch,
 		};
@@ -634,5 +638,155 @@ describe("agents' scheduled checks", () => {
 			return { run: state.storage.kv.get("job-run:gone") ?? null, conversation: state.storage.kv.get(`job-conversation:${other.conversationId}`) ?? null };
 		});
 		expect(purge).toEqual({ run: null, conversation: null });
+	});
+
+	it("a schedule removed or set again while its gate is read isn't written back, and nothing of the old one is delivered", async () => {
+		const stub = agent("agent-ticks-stale");
+		main.setResponses([fauxAssistantMessage("First look.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 }, gate: { url: "https://status.example.com" } });
+		await checked(stub, made.id, since);
+		// A check of what changed on the page, held while its gate is read.
+		page = "<html><body><p>Outage</p></body></html>";
+		// Set again to a daily time (not due at once), then removed.
+		for (const change of [{ schedule: { daily: "03:00" } }, { schedule: null }]) {
+			let release!: () => void;
+			gateHold = new Promise((resolve) => (release = resolve));
+			const fetched = gateFetches;
+			const firing = dueNow(stub, made.id);
+			await until(async () => gateFetches, (n) => n > fetched);
+			expect((await patch(stub, made.id, change)).status).toBe(200);
+			release();
+			await firing;
+			gateHold = undefined;
+			const job = await inside(stub, (instance) => instance.jobs.ofAgent(made.id) ?? null);
+			if (change.schedule === null) expect(job).toBeNull();
+			else expect(job).toMatchObject({ schedule: { daily: "03:00" }, runs: 1 });
+			expect(await inside(stub, (instance, state) => Array.from(state.storage.kv.list({ prefix: "job-run:" })).length)).toBe(0);
+		}
+		// Only the first check ran: none of the old schedule's was delivered.
+		expect((await read(stub, made.id)).today.runs).toBe(1);
+		expect(await chat(stub, made.conversationId)).not.toContain("changed since the last check");
+	});
+
+	it("doesn't count agents' checks against the jobs' budget: five paused agents and a plain job, due together", async () => {
+		const stub = agent("agent-ticks-budget");
+		cheap.setResponses([report(false, "All fine.")]);
+		const agents: { id: string }[] = [];
+		for (let i = 0; i < 5; i++) agents.push(await makeAgent(stub, { name: `Scout ${i}` }));
+		for (const made of agents) expect((await patch(stub, made.id, { paused: true })).status).toBe(200);
+		const since = Date.now();
+		const plain = await inside(stub, async (instance) => {
+			for (const made of agents) instance.jobs.scheduleAgent(made.id, made.id, { every: 60 }, undefined);
+			const job = instance.jobs.store({ title: "Status", prompt: "Check the status page.", schedule: { every: 60 } }, "user");
+			// Looked at after the agents' (jobs go oldest first).
+			instance.ctx.storage.kv.put(`job:${job.id}`, { ...job, createdAt: Date.now() + 60_000 });
+			await instance.jobs.fireDue();
+			return job.id;
+		});
+		const done = await settle(stub, plain, since);
+		expect(done.last).toMatchObject({ outcome: "quiet" });
+		for (const made of agents) expect((await read(stub, made.id)).lastRun).toMatchObject({ outcome: "skipped" });
+		expect((await reports(stub)).map((r) => r.text).join("\n")).not.toContain("limit for scheduled jobs");
+	});
+
+	it("a run's start read after its end was handled doesn't bring the tick back to be counted again", async () => {
+		const stub = agent("agent-ticks-start-end");
+		main.setResponses([fauxAssistantMessage("Checked.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		await checked(stub, made.id, since);
+		const after = await inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(made.id);
+			const requestId = `tick:${job.id}:1`;
+			const conversation = await instance.harness.conversation(made.conversationId, BACKGROUND_CONTEXT);
+			const submission = await conversation.commit((tx: any) => tx.submissionByRequest(made.conversationId, requestId), BACKGROUND_CONTEXT);
+			state.storage.kv.put(`job-run:${job.id}`, { jobId: job.id, agentId: made.id, conversationId: made.conversationId, requestId, input: "x", startedAt: Date.now(), usageAtStart: 0 });
+			// The start's spend read is held while the end is handled.
+			let release!: () => void;
+			const hold = new Promise<void>((resolve) => (release = resolve));
+			let entered!: () => void;
+			const reading = new Promise<void>((resolve) => (entered = resolve));
+			const spentBy = instance.jobs.spentBy;
+			instance.jobs.spentBy = async () => {
+				entered();
+				await hold;
+				return 0;
+			};
+			const started = instance.jobs.runStarted(made.conversationId, [submission.id]);
+			await reading;
+			instance.jobs.spentBy = spentBy;
+			await instance.jobs.finished(job.id, "failed", 0, "x");
+			release();
+			await started;
+			const run = state.storage.kv.get(`job-run:${job.id}`) ?? null;
+			await instance.jobs.settleAgentRuns();
+			return { run, failures: instance.jobs.ofAgent(made.id).failures };
+		});
+		expect(after).toEqual({ run: null, failures: 1 });
+	});
+
+	it("a quiet check's answer found unhandled after a restart isn't pushed; one the user asked, or agent_report asked for, is", async () => {
+		const stub = agent("agent-ticks-recover-push");
+		main.setResponses([fauxAssistantMessage("Nothing new."), fauxAssistantMessage("Here you go.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		await checked(stub, made.id, since);
+		await inside(stub, (instance) => instance.threads.settled());
+		// The run's end handled again as a restart finds it: no inputs, only the entries its end covers.
+		const pushes = (extra?: (instance: any, state: DurableObjectState) => void) =>
+			inside(stub, async (instance, state) => {
+				const pushed: unknown[] = [];
+				const notify = instance.push.notify;
+				instance.push.notify = async (message: unknown) => void pushed.push(message);
+				extra?.(instance, state);
+				await instance.pushAnswer(made.conversationId, "Nothing new.", { after: 0, upTo: Number.MAX_SAFE_INTEGER });
+				instance.push.notify = notify;
+				return pushed.length;
+			});
+		expect(await pushes()).toBe(0);
+		// agent_report {push: true} left its mark: pushed, and the mark goes.
+		expect(await pushes((_instance, state) => state.storage.kv.put(`agent-push:${made.conversationId}`, ["s1"]))).toBe(1);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-push:${made.conversationId}`) ?? null)).toBeNull();
+		// Something the user said in the run's entries: pushed.
+		await call(stub, `/wait?submission=${await ask(stub, made.conversationId, "What's new?")}`);
+		await inside(stub, (instance) => instance.threads.settled());
+		expect(await pushes()).toBe(1);
+	});
+
+	it("tells connected apps when a check moves its next time, with nothing said in the chat: skipped while paused, or an unchanged watch", async () => {
+		const stub = agent("agent-ticks-broadcast");
+		main.setResponses([fauxAssistantMessage("First look.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 }, gate: { url: "https://status.example.com" } });
+		await checked(stub, made.id, since);
+		const broadcasts = () =>
+			inside(stub, async (instance) => {
+				let count = 0;
+				const broadcast = instance.clients.broadcastSummaries;
+				instance.clients.broadcastSummaries = () => void count++;
+				const job = instance.jobs.ofAgent(made.id);
+				instance.ctx.storage.kv.put(`job:${job.id}`, { ...job, nextAt: Date.now() - 1 });
+				await instance.jobs.fireDue();
+				instance.clients.broadcastSummaries = broadcast;
+				return { count, job: instance.jobs.ofAgent(made.id) };
+			});
+		// The page as it was: the gate's check ends without a run.
+		const unchanged = await broadcasts();
+		expect(unchanged.count).toBeGreaterThan(0);
+		expect(unchanged.job.nextAt).toBeGreaterThan(Date.now());
+		expect((await read(stub, made.id)).today.runs).toBe(1);
+		expect((await patch(stub, made.id, { paused: true })).status).toBe(200);
+		const paused = await broadcasts();
+		expect(paused.count).toBeGreaterThan(0);
+		expect(paused.job.last).toMatchObject({ outcome: "skipped" });
+	});
+
+	it("keeps a daily time given as \"9:00\" as \"09:00\"", async () => {
+		const stub = agent("agent-ticks-daily-pad");
+		const made = await makeAgent(stub);
+		const scheduled = await patch(stub, made.id, { schedule: { daily: "9:00" } });
+		expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(200);
+		expect(scheduled.body.schedule).toEqual({ daily: "09:00" });
 	});
 });

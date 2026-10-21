@@ -45,6 +45,9 @@ export function cleanTitle(text: string): string {
 	return shortTitle(line.replace(/^(title:\s*)/i, "").replace(/^[#*\s"'“”‘’`]+|[*\s"'“”‘’`]+$/g, "").replace(/[.。]$/, ""));
 }
 
+/** The run whose answer `onAnswer` hands on: its inputs when its end was seen, and the entries its end covers. */
+export type AnsweredRun = { readonly inputs?: readonly string[]; readonly after: number; readonly upTo: number };
+
 export type ThreadWatchersDeps = {
 	readonly harness: () => Harness;
 	readonly conversations: Conversations;
@@ -54,10 +57,11 @@ export type ThreadWatchersDeps = {
 	/** Every batch of a thread's events (push notifications of entries). */
 	readonly onEvents: (conversationId: ConversationId, events: readonly AgentEvent[]) => void;
 	/**
-	 * A run's end was handled: its last answer, for a push. `inputs`: the submissions the run answered, when its
-	 * `run_end` was seen (an end found unhandled after a restart or an overflow has none).
+	 * A run's end was handled: its last answer, for a push. `run.inputs`: the submissions the run answered, when its
+	 * `run_end` was seen (an end found unhandled after a restart or an overflow has none); `after` and `upTo`: the
+	 * entries the run's end covers, whose words say what it answered when its inputs are unknown.
 	 */
-	readonly onAnswer: (conversationId: ConversationId, text: string, inputs?: readonly string[]) => Promise<void>;
+	readonly onAnswer: (conversationId: ConversationId, text: string, run: AnsweredRun) => Promise<void>;
 	/** Read the thread's transcript for calls the usage hook missed. */
 	readonly reconcile: (conversation: Conversation) => Promise<void>;
 	/** The title call's spend, for the usage ledger. */
@@ -232,7 +236,7 @@ export class ThreadWatchers {
 			: this.deps.conversations.lastText(id, "assistant", row.handledTo, upTo);
 		const work: Promise<unknown>[] = [];
 		// Delivered before the run counts as handled, so a restart before the push sends it then.
-		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer, inputs));
+		if (answer !== undefined) work.push(this.deps.onAnswer(conversation.id, answer, { inputs, after: row.handledTo, upTo }));
 		// The first run's end (handled again, after a restart cut it short: named again), or the first since a temporary
 		// chat with nothing said was kept. A temporary chat gets no title.
 		if (!temp && row.titleAuto && (row.handledTo === 0 || row.title === "")) {

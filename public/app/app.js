@@ -5140,6 +5140,7 @@ function renderAgents(tab) {
 	renderBarAgent(tab);
 	if (!agentsOn) return;
 	refreshBriefShown();
+	refreshRunsShown();
 	const shown = tab === "agent" ? state.focusId : undefined;
 	const rows = agentRows(state.summaries, state.approvals ?? []).map((row) => ({ ...row, ...chatSummary(row.id, row), state: row.state }));
 	const now = Date.now();
@@ -5968,6 +5969,22 @@ function refreshBriefShown() {
 		})
 		.catch(() => {})
 		.finally(() => (sheet.reloading = false));
+}
+
+/**
+ * An open settings summary draws its "When it runs" row again when the live row's next check, check in flight or last
+ * check moved (a summaries frame after a scheduled check, with nothing said in the chat).
+ */
+function refreshRunsShown() {
+	const sheet = agentSheet;
+	if (sheet?.mode !== "settings" || !sheet.record || sheet.editing) return;
+	const live = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent;
+	if (live === undefined) return;
+	const shown = JSON.stringify([live.nextAt, live.checking, live.lastRun, live.schedule, live.gate, live.paused]);
+	if (sheet.runsShown === undefined) sheet.runsShown = shown;
+	if (sheet.runsShown === shown) return;
+	sheet.runsShown = shown;
+	drawAgentForm();
 }
 
 /** Back from the fields to the summary (Cancel, or a save done). */
