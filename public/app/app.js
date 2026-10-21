@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, agentComposerHint, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1242,11 +1242,22 @@ function renderItem(item) {
 		pre.hidden = !output && item.status !== "done";
 		// Running commands open so their output streams in view; finished ones fold away.
 		if (item.status !== "done" || item.isError) li.querySelector("details").open = true;
+	} else if (item.kind === "ask") {
+		// An agent's question to Main's memory (Main.dc.html): one folded line, "Asked Main: …", the answer under it.
+		li.dataset.status = item.status;
+		li.dataset.error = String(Boolean(item.isError));
+		li.innerHTML = `<details class="ask-card"><summary><svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 4l6 6-6 6" /></svg><span class="ask-question"></span><span class="ask-state"></span></summary><div class="body"></div></details>`;
+		li.querySelector(".ask-question").textContent = `Asked Main: ${item.question}`;
+		li.querySelector(".ask-state").textContent = `· ${askState(item)}`;
+		// The reader answers in Markdown, as any reply does: rendered (and sanitized) like one.
+		const body = askBody(item);
+		if ("markdown" in body) li.querySelector(".body").innerHTML = markdown(body.markdown);
+		else li.querySelector(".body").textContent = body.text;
 	} else if (item.kind === "divider" || item.kind === "notice") {
 		li.textContent = item.text;
-	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "ticker") {
-		// A job report, a note or a GitHub event folds to one line, its label and the first line of its text; a tap
-		// shows the rest.
+	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "ticker" || item.kind === "brief") {
+		// A job report, a note, a GitHub event or pi-term's brief request to Main folds to one line, its label and the
+		// first line of its text; a tap shows the rest.
 		li.innerHTML = `<details class="card"><summary><span class="item-label"></span><span class="card-peek"></span></summary><div class="body"></div></details>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 		const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
@@ -4855,7 +4866,8 @@ agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked)
  * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
  * Its chat has its tile, name and day in the bar, the model pill, and a ⋯ menu (Settings, Pause or Resume, Delete).
  * New agent opens the form (NewAgent.dc.html); Settings opens the same fields in a side sheet (Settings.dc.html). On a
- * phone both are bottom sheets. What it runs on its own (a schedule, PR 12) and Main's brief (PR 8) aren't in either yet.
+ * phone both are bottom sheets. The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the
+ * notes the agent keeps (editable). What it runs on its own (a schedule, PR 12) isn't in either yet.
  */
 const agentUi = {
 	rows: $("agent-rows"),
@@ -4945,6 +4957,7 @@ function renderAgents(tab) {
 	agentUi.add.hidden = !agentsOn;
 	renderBarAgent(tab);
 	if (!agentsOn) return;
+	refreshBriefShown();
 	const shown = tab === "agent" ? state.focusId : undefined;
 	const rows = agentRows(state.summaries, state.approvals ?? []).map((row) => ({ ...row, ...chatSummary(row.id, row), state: row.state }));
 	const now = Date.now();
@@ -5093,7 +5106,10 @@ function confirmAgentDelete(id, name) {
  */
 /**
  * `editing`: settings shows the agent as a summary first (Settings.dc.html), its fields once Edit is tapped.
- * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean } | undefined}
+ * `notesEditing`: the summary's notes, as typed in place (their own Save), with the notes the edit started from
+ * (`before`) and, once a save found the agent had written new ones, those (`theirs`). `reloading`: the record is read
+ * again for a new brief.
+ * @type {{ mode: "new" | "settings", id?: string, record?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean } | undefined}
  */
 let agentSheet;
 
@@ -5306,6 +5322,14 @@ function drawAgentForm() {
 	}
 	parts.push(tools);
 
+	// The New agent form only: Main is asked for a brief once the agent is made (docs/threads.md §18.4).
+	if (!settings) {
+		const brief = Object.assign(document.createElement("input"), { type: "checkbox", checked: fields.briefFromMain !== false });
+		brief.addEventListener("change", () => (fields.briefFromMain = brief.checked));
+		const briefRow = el("label", "agent-check");
+		briefRow.append(brief, el("span", "", "Main writes it a short brief of what it already knows about this"));
+		parts.push(briefRow);
+	}
 	const share = Object.assign(document.createElement("input"), { type: "checkbox", checked: fields.shareUserMd });
 	share.addEventListener("change", () => (fields.shareUserMd = share.checked));
 	const shareRow = el("label", "agent-check");
@@ -5374,11 +5398,20 @@ function drawAgentSummary(sheet, el) {
 			["Tools", record.extensions.length > 0 ? record.extensions.map(extensionLabel).join(", ") : "None"],
 			["Today", agentTodayLine(live)],
 			["When the Mac sleeps", record.whenMacSleeps === "wait" ? "Waits for the Mac" : "Uses the paid model"],
-			["Preferences", record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"],
 		];
 		const grid = el("dl", "agent-summary");
 		for (const [term, value] of rows) grid.append(el("dt", "", term), el("dd", "", value));
-		parts.push(purpose, grid);
+		// Preferences: a switch that saves at once (PATCH {shareUserMd}); off, the agent's prompt has no USER.md.
+		const share = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: record.shareUserMd, disabled: sheet.busy });
+		share.setAttribute("role", "switch");
+		share.setAttribute("aria-label", "Share my preferences (USER.md)");
+		share.addEventListener("change", () => void saveAgentField(sheet, { shareUserMd: share.checked }, share.checked ? "It sees your USER.md from its next message." : "It no longer sees your USER.md."));
+		const shareLine = el("label", "agent-switch");
+		shareLine.append(el("span", "", record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"), share);
+		const shareCell = el("dd", "");
+		shareCell.append(shareLine);
+		grid.append(el("dt", "", "Preferences"), shareCell);
+		parts.push(purpose, agentBriefSection(sheet, el), agentNotesSection(sheet, el), grid);
 	}
 	if (sheet.errors.form) {
 		const line = el("p", "agent-error agent-form-error", sheet.errors.form);
@@ -5409,6 +5442,159 @@ function drawAgentSummary(sheet, el) {
 	actions.append(pause, edit, el("span", "actions-gap"), remove);
 	parts.push(actions);
 	agentUi.form.replaceChildren(...parts);
+}
+
+/** Settings' Brief (Settings.dc.html): Main's, read-only, with its date, and "Ask Main to refresh". */
+function agentBriefSection(sheet, el) {
+	const record = sheet.record;
+	const head = agentBriefHead(record);
+	const section = el("section", "agent-summary-purpose agent-memory");
+	const top = el("div", "agent-memory-head");
+	const refresh = el("button", "link-button", head.asked ? "Asked Main…" : record.brief ? "Ask Main to refresh" : "Ask Main for one");
+	refresh.type = "button";
+	refresh.disabled = sheet.busy || head.asked;
+	refresh.addEventListener("click", async () => {
+		refresh.disabled = true;
+		try {
+			const updated = await api(`/agents/${encodeURIComponent(sheet.id)}/brief`, { method: "POST", body: JSON.stringify({ requestId: crypto.randomUUID() }) });
+			agentRecords.set(updated.id, updated);
+			toast("info", "Asked Main. The brief updates here once Main writes it.");
+			if (agentSheet !== sheet) return;
+			sheet.record = updated;
+			drawAgentForm();
+		} catch (error) {
+			refresh.disabled = false;
+			toast("error", `Couldn't ask Main: ${error.message ?? error}`);
+		}
+	});
+	top.append(el("h3", "agent-section", head.title), refresh);
+	section.append(top, el("p", record.brief ? "agent-brief-text" : "agent-summary-note", record.brief || (head.asked ? "Main is writing it." : "None yet.")));
+	// A long brief (up to 4,000 characters) folds to a few lines, so the rest of settings stays in reach on a phone.
+	if (agentBriefFolds(record.brief)) {
+		const text = section.querySelector(".agent-brief-text");
+		text.classList.toggle("folded", !sheet.briefOpen);
+		const more = el("button", "link-button agent-brief-more", sheet.briefOpen ? "Show less" : "Show all");
+		more.type = "button";
+		more.setAttribute("aria-expanded", String(Boolean(sheet.briefOpen)));
+		more.addEventListener("click", () => {
+			sheet.briefOpen = !sheet.briefOpen;
+			drawAgentForm();
+		});
+		section.append(more);
+	}
+	return section;
+}
+
+/** Settings' Notes: the agent's own, which the user can read and rewrite (PATCH {notes}). */
+function agentNotesSection(sheet, el) {
+	const record = sheet.record;
+	const section = el("section", "agent-summary-purpose agent-memory");
+	const top = el("div", "agent-memory-head");
+	top.append(el("h3", "agent-section", "Its notes"));
+	if (!sheet.notesEditing) {
+		const edit = el("button", "link-button", "Edit");
+		edit.type = "button";
+		edit.disabled = sheet.busy;
+		edit.addEventListener("click", () => {
+			sheet.notesEditing = { text: record.notes ?? "", before: record.notes ?? "" };
+			drawAgentForm();
+			agentUi.form.querySelector(".agent-notes-input")?.focus();
+		});
+		top.append(edit);
+		section.append(top, el("p", record.notes ? "" : "agent-summary-note", record.notes || "None yet. It writes them as it works."));
+		return section;
+	}
+	const editing = sheet.notesEditing;
+	const input = Object.assign(document.createElement("textarea"), { className: "agent-notes-input", value: editing.text, rows: 6, maxLength: 8000 });
+	input.setAttribute("aria-label", "Its notes");
+	input.addEventListener("input", () => (editing.text = input.value));
+	const actions = el("div", "agent-actions");
+	const cancel = el("button", "ghost", "Cancel");
+	cancel.type = "button";
+	cancel.addEventListener("click", () => {
+		sheet.notesEditing = undefined;
+		drawAgentForm();
+	});
+	const save = el("button", "primary", "Save notes");
+	save.type = "button";
+	save.disabled = sheet.busy;
+	save.addEventListener("click", async () => {
+		const { error, body } = agentNotesPayload(editing.text, editing.before);
+		editing.error = error;
+		if (error) return drawAgentForm();
+		const saved = await saveAgentField(sheet, body, "Saved its notes.", (failure) => {
+			if (!agentNotesConflict(failure)) return false;
+			// The agent wrote new notes since the edit began: show them, keep the edit, and a second Save replaces them.
+			editing.theirs = failure.record?.notes ?? "";
+			editing.before = editing.theirs;
+			editing.error = "It wrote new notes since you opened these (shown above). Save again to replace them with yours.";
+			return true;
+		});
+		if (saved) {
+			sheet.notesEditing = undefined;
+			drawAgentForm();
+		}
+	});
+	actions.append(el("span", "actions-gap"), cancel, save);
+	section.append(top);
+	if (editing.theirs !== undefined) section.append(el("p", "agent-summary-note agent-notes-theirs", editing.theirs || "(It cleared them.)"));
+	section.append(input);
+	if (editing.error) {
+		const line = el("small", "agent-error", editing.error);
+		line.setAttribute("role", "alert");
+		section.append(line);
+	}
+	section.append(actions);
+	return section;
+}
+
+/**
+ * Save one setting from the summary (PATCH /agents/<id>), then show the record the server gave back. `refused`: a
+ * refusal the caller shows itself (given the error, with the record read again), returning true when it did.
+ */
+async function saveAgentField(sheet, changes, done, refused) {
+	sheet.busy = true;
+	drawAgentForm();
+	try {
+		const record = await api(`/agents/${encodeURIComponent(sheet.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+		agentRecords.set(record.id, record);
+		if (agentSheet !== sheet) return true;
+		sheet.record = record;
+		toast("info", done);
+		return true;
+	} catch (error) {
+		if (refused && error.status === 400) {
+			const record = await api(`/agents/${encodeURIComponent(sheet.id)}`).catch(() => undefined);
+			if (record) {
+				agentRecords.set(record.id, record);
+				if (agentSheet === sheet) sheet.record = record;
+			}
+			if (refused(Object.assign(error, { record }))) return false;
+		}
+		toast("error", `Couldn't save: ${error.message ?? error}`);
+		return false;
+	} finally {
+		sheet.busy = false;
+		if (agentSheet === sheet) drawAgentForm();
+	}
+}
+
+/** An open settings sheet reads its agent again when Main has set a new brief (a summary's `briefAt` moved). */
+function refreshBriefShown() {
+	const sheet = agentSheet;
+	if (sheet?.mode !== "settings" || !sheet.record || sheet.reloading) return;
+	const briefAt = state.summaries.find((r) => r.agent?.id === sheet.id)?.agent?.briefAt;
+	if (briefAt === undefined || briefAt === sheet.record.briefAt) return;
+	sheet.reloading = true;
+	api(`/agents/${encodeURIComponent(sheet.id)}`)
+		.then((record) => {
+			agentRecords.set(record.id, record);
+			if (agentSheet !== sheet) return;
+			sheet.record = record;
+			drawAgentForm();
+		})
+		.catch(() => {})
+		.finally(() => (sheet.reloading = false));
 }
 
 /** Back from the fields to the summary (Cancel, or a save done). */

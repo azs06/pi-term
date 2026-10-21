@@ -84,7 +84,13 @@ export type MemoryExtensionDeps = {
 	 * Propose forgetting memory messages from..from+n-1; the AgentDO records it with a code the user must send back
 	 * ("confirm forget <code>") before anything is erased.
 	 */
-	readonly propose?: (from: number, n: number) => { code: string; messages: number; repeating: number; first: number; last: number };
+	readonly propose?: (from: number, n: number) => { code: string; messages: number; repeating: number; first: number; last: number; agentCopies?: number };
+	/**
+	 * Whether a conversation is an agent's `ask_main` reader (src/agents/profile.ts), which may read Main's memory with
+	 * recall, zoom and date too (docs/threads.md §18.4). Nothing else of the memory is a reader's: not its prompt, the
+	 * request rewrite, or forget.
+	 */
+	readonly memoryReader?: (conversationId: ConversationId) => boolean;
 };
 
 const ZoomParameters = Type.Object({
@@ -110,9 +116,14 @@ function day(ms: number): string {
 	return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 }
 
-/** The OptChat memory for the root conversation: prompt, tools, and the request rewrite. Other conversations are untouched. */
-export function memoryExtension({ memory, harness, root, propose, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
+/**
+ * The OptChat memory for the root conversation: prompt, tools, and the request rewrite. Other conversations are untouched,
+ * but for an agent's reader, which may read it (`memoryReader`).
+ */
+export function memoryExtension({ memory, harness, root, propose, memoryReader = () => false, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
+	/** Who may read the memory: the main chat, and an agent's reader. */
+	const reads = (conversationId: ConversationId) => isRoot(conversationId) || memoryReader(conversationId);
 
 	/** The root conversation's run underway, and the transcript entry it starts at (its first message). */
 	async function runUnderway(api: Pick<HookApi, "snapshot" | "conversationId">, context: ChordContext) {
@@ -130,7 +141,7 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 		parameters: ZoomParameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (!isRoot(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
 			return { content: [{ type: "text", text: memory().zoom(args.id, args.n) }] };
 		},
 	});
@@ -141,7 +152,7 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 		parameters: DateParameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (!isRoot(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
 			return { content: [{ type: "text", text: memory().date(args.id) }] };
 		},
 	});
@@ -152,8 +163,10 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 		parameters: RecallParameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			if (!isRoot(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
-			const { firstEntry } = await runUnderway(api, context);
+			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			// The main chat's run is in its request word for word, so recall leaves it out. A reader's run is its own: cut
+			// at it, recall would lose Main's newest messages (store.ts `firstIndexFromEntry`), so it reads all of them.
+			const firstEntry = isRoot(api.conversationId) ? (await runUnderway(api, context)).firstEntry : undefined;
 			const runEntry = firstEntry as unknown as number | undefined;
 			const text = memory().recall(args.query, { kind: args.kind as LogKind | undefined, since: args.since, until: args.until, olderThan: args.older_than, limit: args.limit, runEntry });
 			return { content: [{ type: "text", text }] };
@@ -170,7 +183,8 @@ export function memoryExtension({ memory, harness, root, propose, log = (m) => c
 			try {
 				const plan = propose(args.id, args.n);
 				const repeated = plan.repeating > 0 ? `, plus ${plan.repeating} later message${plan.repeating === 1 ? "" : "s"} repeating it word for word` : "";
-				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}. Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; pi-term restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
+				const agents = (plan.agentCopies ?? 0) > 0 ? ` Copies in the user's agents (${plan.agentCopies} in their chats, briefs or notes) are erased too, leaving the rest of what they say.` : "";
+				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; pi-term restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
 				return { content: [{ type: "text", text }] };
 			} catch (error) {
 				return { content: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };

@@ -166,7 +166,7 @@ describe("creating and editing agents", () => {
 		await refused({ ...scout, thinkingLevel: "loud" }, /thinking level/);
 		await refused({ ...scout, whenMacSleeps: "sleep" }, /whenMacSleeps/);
 		await refused({ ...scout, schedule: { every: "2h" } }, /schedule/);
-		await refused({ ...scout, briefFromMain: true }, /brief/);
+		await refused({ ...scout, briefFromMain: "yes" }, /briefFromMain/);
 		// An extension of the menu this deployment hasn't set up is refused too.
 		const missing = await inside(stub, (instance) => AGENT_EXTENSIONS.filter((name) => !instance.agentOffer.extensions.has(name)));
 		if (missing.length > 0) await refused({ ...scout, extensions: [missing[0]] }, /isn't set up/);

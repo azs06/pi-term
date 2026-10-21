@@ -92,8 +92,12 @@ const failuresKey = (agentId: string) => `agent-failures:${agentId}`;
 const capDayKey = (agentId: string) => `agent-cap-day:${agentId}`;
 /** The agent a helper's conversation works for (its spend counts against that agent, §18.11), until the purge takes it. */
 export const conversationAgentKey = (conversationId: number) => `conversation-agent:${conversationId}`;
-/** A helper's agent, and whether the run that started it was one the agent started on its own (its limits hold it too). */
-type Attribution = { readonly agentId: string; readonly unattended?: true };
+/**
+ * A helper's agent, and whether the run that started it was one the agent started on its own (its limits hold it too).
+ * `reader`: the conversation is an `ask_main` reader (src/agents/profile.ts), the only kind that may read Main's memory
+ * besides Main (`memoryReader`, docs/threads.md §18.4). Only the server writes this record, when it makes the reader.
+ */
+type Attribution = { readonly agentId: string; readonly unattended?: true; readonly reader?: true };
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
@@ -493,11 +497,18 @@ export class AgentCaps {
 	 * A helper's conversation was made for one of the user's (from the run in it that called for the helper): if that is
 	 * an agent's, it is that agent's too, and work the agent started on its own when that run was.
 	 */
-	async attribute(helper: ConversationId | number, parent: ConversationId | number, ctx: Context = context): Promise<void> {
+	async attribute(helper: ConversationId | number, parent: ConversationId | number, ctx: Context = context, options: { readonly reader?: boolean } = {}): Promise<void> {
 		const agentId = this.agentFor(parent);
 		if (agentId === undefined) return;
 		const unattended = this.deps.agentOf(parent) !== undefined && (await this.unattendedRun(parent as unknown as ConversationId, ctx));
-		this.deps.kv.put(conversationAgentKey(helper as unknown as number), { agentId, ...(unattended ? { unattended: true } : {}) } satisfies Attribution);
+		this.deps.kv.put(conversationAgentKey(helper as unknown as number), { agentId, ...(unattended ? { unattended: true } : {}), ...(options.reader === true ? { reader: true } : {}) } satisfies Attribution);
+	}
+
+	/** The agent an `ask_main` reader answers for; none for any other conversation (an agent's own is never one). */
+	readerFor(conversationId: ConversationId | number): string | undefined {
+		if (this.deps.agentOf(conversationId) !== undefined) return undefined;
+		const attributed = this.deps.kv.get<Attribution>(conversationAgentKey(conversationId as unknown as number));
+		return attributed?.reader === true ? attributed.agentId : undefined;
 	}
 
 	/** The agent a conversation's spend counts against: its own, or the one its helper works for. */
@@ -595,27 +606,9 @@ export class AgentCaps {
 		return [];
 	}
 
-	/**
-	 * This request's task stopped before the request goes out: its abort isn't waited for (it joins this invocation, which
-	 * the hook is part of), only its signal, after which the hook's throw ends the invocation without the request.
-	 * `then`, once the task has ended (a line written while it ran would wait for a boundary it never reaches). Whether
-	 * it was signalled; if not, the request goes, and the abort cancels it.
-	 */
-	private async stopTask(api: HookApi, then?: () => Promise<void>): Promise<boolean> {
-		const harness = this.deps.harness();
-		const abort = harness.abortTask(api.taskId, context);
-		void abort
-			.then(async (result) => {
-				if (result === "marked") await harness.waitForTask(api.taskId, context);
-				await then?.();
-			})
-			.catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
-		// The task's runtime, which the hook gets as its api.
-		const signal = (api as HookApi & { readonly signal?: AbortSignal }).signal;
-		if (signal === undefined) return false;
-		const signalled = new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
-		await Promise.race([signalled, abort.then(() => undefined, () => undefined)]);
-		return signal.aborted;
+	/** `stopBeforeRequest` with this object's harness. */
+	private stopTask(api: HookApi, then?: () => Promise<void>): Promise<boolean> {
+		return stopBeforeRequest(this.deps.harness(), api, then);
 	}
 
 	/**
@@ -694,4 +687,26 @@ export class AgentCaps {
 			],
 		});
 	}
+}
+
+/**
+ * A request's task stopped before the request goes out (a `beforeRequest` hook's): its abort isn't waited for (it joins
+ * this invocation, which the hook is part of), only its signal, after which the hook's throw ends the invocation without
+ * the request. `then`, once the task has ended (a line written while it ran would wait for a boundary it never
+ * reaches). Whether it was signalled; if not, the request goes, and the abort cancels it.
+ */
+export async function stopBeforeRequest(harness: Harness, api: HookApi, then?: () => Promise<void>): Promise<boolean> {
+	const abort = harness.abortTask(api.taskId, context);
+	void abort
+		.then(async (result) => {
+			if (result === "marked") await harness.waitForTask(api.taskId, context);
+			await then?.();
+		})
+		.catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+	// The task's runtime, which the hook gets as its api.
+	const signal = (api as HookApi & { readonly signal?: AbortSignal }).signal;
+	if (signal === undefined) return false;
+	const signalled = new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+	await Promise.race([signalled, abort.then(() => undefined, () => undefined)]);
+	return signal.aborted;
 }

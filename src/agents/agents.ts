@@ -10,9 +10,11 @@ import type { ModelRef } from "@earendil-works/pi-durable";
  * again any agent whose edit was cut short (`AgentDO.reapplyAgents`). Deleting sets `deleted_at` and queues the
  * conversation for the purge, which removes this row with it (src/conversations/purge.ts).
  *
- * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). Stored here for later PRs,
- * unused so far: `brief`/`brief_at`/`notes` (PR 8), `share_user_md` (PR 8) and `connectors` (the per-agent allowlist,
- * PR 10).
+ * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). `brief`/`brief_at` (Main's,
+ * by `set_brief`), `notes` (the agent's own, by `agent_notes`, or the user's edit) and `share_user_md` are the agent's
+ * memory (src/agents/profile.ts, docs/threads.md §18.4); none of them bumps `rev` when the server or the agent writes
+ * it, since the prompt section reads them live. Stored for a later PR, unused so far: `connectors` (the per-agent
+ * allowlist, PR 10).
  */
 
 /**
@@ -36,6 +38,21 @@ export const AGENT_NAME_CHARS = 60;
 /** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
 export const AGENT_PURPOSE_CHARS = 2_000;
+/** Main's brief for an agent, and the agent's own notes, at most (docs/threads.md §18.4). */
+export const AGENT_BRIEF_CHARS = 4_000;
+export const AGENT_NOTES_CHARS = 8_000;
+/** A notes edit refused because the agent wrote new ones since it started (`notesBefore`): the app shows those. */
+export const NOTES_CHANGED = "its notes changed since you opened them";
+/** When Main was last asked for an agent's brief (KV), until it sets one: settings shows it is on it. */
+export const briefAskedKey = (agentId: string) => `agent-brief-asked:${agentId}`;
+/**
+ * The requestIds of the brief requests last submitted for an agent (KV, newest last, at most `BRIEF_REQUESTS_KEPT`): a
+ * retry of any of them isn't asked again, even after a newer one.
+ */
+export const briefRequestKey = (agentId: string) => `agent-brief-request:${agentId}`;
+export const BRIEF_REQUESTS_KEPT = 20;
+/** Past this, a brief request Main never answered no longer shows as pending, and settings offers to ask again. */
+export const BRIEF_ASK_MS = 60 * 60_000;
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -90,11 +107,18 @@ export type AgentInput = {
 	readonly connectors?: unknown;
 	readonly dailyUsd?: unknown;
 	readonly runsPerDay?: unknown;
+	/** The agent's notes, as the user edits them in settings (the agent writes its own with `agent_notes`). */
+	readonly notes?: unknown;
+	/**
+	 * With `notes`: the notes the edit started from. If the agent has written others since, the edit is refused
+	 * (`NOTES_CHANGED`) rather than replacing them unseen.
+	 */
+	readonly notesBefore?: unknown;
 	/** PATCH only: pause or resume. */
 	readonly paused?: unknown;
 	/** Not yet: a schedule is a job row targeting the agent (PR 12). */
 	readonly schedule?: unknown;
-	/** Not yet: the brief request to Main (PR 8). */
+	/** A create only: once it is made, Main is asked to write its brief (docs/threads.md §18.4). */
 	readonly briefFromMain?: unknown;
 };
 
@@ -104,6 +128,8 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
 	readonly pausedReason: PausedReason | undefined;
+	/** Given only when the input sets them: the agent writes its own at any time, and an edit mustn't put back older ones. */
+	readonly notes?: string;
 };
 
 /** What a deployment offers an agent, for validation. */
@@ -157,7 +183,9 @@ function avatarOf(value: unknown): string {
 export function checkAgent(input: AgentInput, choices: AgentChoices, current?: AgentRecord): AgentFields {
 	if (input === null || typeof input !== "object") fail("expected an object");
 	if (input.schedule !== undefined && input.schedule !== null) fail("an agent's schedule can't be set yet");
-	if (input.briefFromMain !== undefined && input.briefFromMain !== false) fail("a brief from Main can't be asked for yet");
+	if (input.briefFromMain !== undefined && typeof input.briefFromMain !== "boolean") fail("briefFromMain must be true or false");
+	// Asked once, as it is made; later, "Ask Main to refresh" (POST /agents/<id>/brief) asks again.
+	if (current !== undefined && input.briefFromMain === true) fail("briefFromMain is for a new agent: ask Main to refresh the brief instead");
 	if (current === undefined && input.paused !== undefined) fail("a new agent can't be paused");
 	const given = <K extends keyof AgentInput>(key: K) => input[key] !== undefined;
 
@@ -241,6 +269,16 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		runsPerDay = input.runsPerDay as number;
 	}
 
+	let notes: string | undefined;
+	if (given("notes")) {
+		if (typeof input.notes !== "string") fail("notes must be text");
+		const text = (input.notes as string).trim();
+		if (text.length > AGENT_NOTES_CHARS) fail(`notes can be at most ${AGENT_NOTES_CHARS} characters`);
+		if (input.notesBefore !== undefined && typeof input.notesBefore !== "string") fail("notesBefore must be text");
+		if (current !== undefined && typeof input.notesBefore === "string" && input.notesBefore.trim() !== current.notes.trim()) fail(NOTES_CHANGED);
+		notes = text;
+	}
+
 	let whenMacSleeps = current?.whenMacSleeps ?? "fallback";
 	if (given("whenMacSleeps")) {
 		if (input.whenMacSleeps !== "fallback" && input.whenMacSleeps !== "wait") fail("whenMacSleeps must be fallback or wait");
@@ -275,6 +313,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		avatar: given("avatar") ? avatarOf(input.avatar) : (current?.avatar ?? ""),
 		color,
 		purpose: purpose!,
+		...(notes === undefined ? {} : { notes }),
 		model: model!,
 		thinkingLevel,
 		whenMacSleeps,
@@ -457,7 +496,7 @@ export class Agents {
 			id,
 			conversationId,
 			brief: "",
-			notes: "",
+			notes: fields.notes ?? "",
 			createdBy,
 			rev: 1,
 			appliedRev: 1,
@@ -469,14 +508,15 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, purpose, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, purpose, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
 			record.avatar,
 			record.color,
 			record.purpose,
+			record.notes,
 			modelKey(record.model),
 			record.thinkingLevel ?? null,
 			record.whenMacSleeps,
@@ -499,12 +539,13 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, purpose = ?, model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
 			fields.color,
 			fields.purpose,
+			fields.notes ?? null,
 			modelKey(fields.model),
 			fields.thinkingLevel ?? null,
 			fields.whenMacSleeps,
@@ -542,6 +583,18 @@ export class Agents {
 	 */
 	setPause(id: string, status: AgentStatus, reason: PausedReason | undefined): AgentRecord | undefined {
 		this.sql("UPDATE pt_agents SET status = ?, paused_reason = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", status, reason ?? null, this.now(), id);
+		return this.live(id);
+	}
+
+	/** Main's brief (`set_brief`), dated now: no rev, since the prompt section reads it live. */
+	setBrief(id: string, brief: string): AgentRecord | undefined {
+		this.sql("UPDATE pt_agents SET brief = ?, brief_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", brief, this.now(), this.now(), id);
+		return this.live(id);
+	}
+
+	/** The agent's own notes (`agent_notes`), replaced whole: no rev, as for the brief. */
+	setNotes(id: string, notes: string): AgentRecord | undefined {
+		this.sql("UPDATE pt_agents SET notes = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", notes, this.now(), id);
 		return this.live(id);
 	}
 

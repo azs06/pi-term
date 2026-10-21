@@ -67,6 +67,8 @@ export type ConversationSummary = {
 		/** Its limits (docs/threads.md §18.3); null for none. */
 		readonly dailyUsd: number | null;
 		readonly runsPerDay: number | null;
+		/** When Main last set its brief (docs/threads.md §18.4); none before. */
+		readonly briefAt?: number;
 		/** Its day so far (docs/threads.md §18.3): spend, the runs it started on its own, and whether it is over a limit. */
 		readonly today?: { readonly usd: number; readonly runs: number; readonly overLimit: boolean };
 	};

@@ -44,7 +44,7 @@ function text(value: string, isError = false) {
 }
 
 /** A conversation's spend, summed over its models and tools, as one Usage. */
-async function spendOf(harness: Harness, id: ConversationId, context: Context): Promise<Usage> {
+export async function spendOf(harness: Harness, id: ConversationId, context: Context): Promise<Usage> {
 	const usage = await harness.snapshot(UsageDoc, id, context);
 	const sum: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	for (const u of [...Object.values(usage?.models ?? {}), ...Object.values(usage?.tools ?? {})] as Partial<Usage>[]) {
@@ -59,7 +59,7 @@ async function spendOf(harness: Harness, id: ConversationId, context: Context): 
 }
 
 /** The helper's last answer: the text of its newest assistant entry. */
-async function answerOf(harness: Harness, id: ConversationId, context: Context): Promise<string> {
+export async function answerOf(harness: Harness, id: ConversationId, context: Context): Promise<string> {
 	const conversation = await harness.conversation(id, context);
 	const page = await conversation?.entries({}, 50, undefined, context);
 	for (const entry of page?.items ?? []) {

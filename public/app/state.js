@@ -334,7 +334,11 @@ export function transcript(state) {
 	const answering = { key: undefined };
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
-		if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
+		if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
+			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
+			const text = userText(message);
+			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
+		} else if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
@@ -396,6 +400,70 @@ function attachReactions(items, byEntry) {
 		const shown = [...emojis].filter(([, who]) => who.user || who.agent).map(([emoji, who]) => ({ emoji, ...who }));
 		if (item && shown.length > 0) item.reactions = shown;
 	}
+}
+
+/**
+ * The agent a brief request to Main is for (src/agent-do.ts `requestBrief`: "[pi-term, not the user: the user asked for
+ * a brief for their new agent <name> (<id>), …]"), or undefined for any other message.
+ * @param {string} text
+ */
+export function briefRequestFor(text) {
+	const match = /^\[pi-term, not the user: the user asked for (?:a fresh brief for their agent|a brief for their new agent) (.+) \(a[a-z0-9]+\), from /.exec(String(text ?? ""));
+	return match?.[1];
+}
+
+/** How every brief request starts (a sidebar preview cut short still does). */
+const BRIEF_REQUEST_PREFIX = "[pi-term, not the user: the user asked for ";
+
+/**
+ * A brief request's card title and sidebar preview: a first brief or a refresh, for which agent ("an agent" when a
+ * preview is cut before the name ends).
+ * @param {string} text
+ */
+export function briefRequestTitle(text) {
+	const name = briefRequestFor(text) ?? "an agent";
+	return String(text).startsWith(`${BRIEF_REQUEST_PREFIX}a fresh brief`) ? `Brief refresh asked for ${name}` : `Brief asked for ${name}`;
+}
+
+/**
+ * What the "Asked Main" card shows opened: the answer (Markdown, rendered like a reply), or a line while there is none.
+ * @param {{ status?: string, result?: string, output?: string }} item
+ * @returns {{ markdown: string } | { text: string }}
+ */
+export function askBody(item) {
+	const output = item.result ?? item.output ?? "";
+	if (output) return { markdown: output };
+	return { text: item.status === "done" ? "(no answer)" : "Main's memory is looking…" };
+}
+
+/**
+ * The "Asked Main" card's state words: answered, not answered (an error: a timeout, its limit), or still asking.
+ * @param {{ status?: string, isError?: boolean }} item
+ */
+export function askState(item) {
+	if (item.status !== "done") return "asking…";
+	return item.isError ? "no answer" : "answered";
+}
+
+/**
+ * Settings' Brief heading: "Brief from Main · Oct 18", or that there is none; and whether Main is writing one now (asked
+ * since the last one: `briefAskedAt`, src/agent-do.ts).
+ * @param {{ brief?: string, briefAt?: number, briefAskedAt?: number }} record
+ * @returns {{ title: string, asked: boolean }}
+ */
+export function agentBriefHead(record) {
+	const day = (at) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+	const has = Boolean(record?.brief) && Number.isFinite(record?.briefAt);
+	return { title: has ? `Brief from Main · ${day(record.briefAt)}` : "Brief from Main", asked: Number.isFinite(record?.briefAskedAt) };
+}
+
+/**
+ * Whether settings folds a brief to a few lines (with "Show all"): a long one, by length or lines.
+ * @param {string | undefined} brief
+ */
+export function agentBriefFolds(brief) {
+	const text = String(brief ?? "");
+	return text.length > 360 || text.split("\n").length > 6;
 }
 
 /** A model's name as the picker shows it (`openai/gpt-6.1-sol` → "GPT-6.1 Sol"), else its id. */
@@ -462,6 +530,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		else if (block.type === "thinking" && block.thinking) items.push({ kind: "thinking", id: key, text: block.thinking, live });
 		// A reaction shows on the message it is for, not as work.
 		else if (block.type === "toolCall" && block.name === "react") return;
+		// An agent's question to Main's memory (src/agents/profile.ts): a card of its own, "Asked Main: …", not a burst of work.
+		else if (block.type === "toolCall" && block.name === "ask_main") {
+			const item = { kind: "ask", id: key, callId: block.id, question: String(block.arguments?.question ?? ""), status: live ? "pending" : "running", output: "" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
 		else if (block.type === "toolCall") {
 			const item = { kind: "tool", id: key, callId: block.id, name: block.name, args: block.arguments, status: live ? "pending" : "running", output: "" };
 			items.push(item);
@@ -477,6 +551,7 @@ export function toolSummary(name, args) {
 	if (name === "bash" && typeof args.command === "string") return args.command;
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
 	if (name === "date" && Number.isInteger(args.id)) return `message ${args.id}`;
+	if (name === "ask_main" && typeof args.question === "string") return args.question;
 	if (typeof args.path === "string") return args.path;
 	const first = Object.values(args).find((v) => typeof v === "string");
 	return typeof first === "string" ? first : name;
@@ -490,6 +565,7 @@ const TOOL_PHRASES = [
 	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`],
 	[["web_fetch"], (n) => `read ${n} web page${n === 1 ? "" : "s"}`],
 	[["helper"], (n) => `${n} helper${n === 1 ? "" : "s"}`],
+	[["ask_main"], (n) => `asked Main ${n === 1 ? "once" : `${n} times`}`],
 ];
 
 /** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style. */
@@ -548,7 +624,8 @@ export function meter(state) {
 		if (entry.kind === "pi.assistant" && entry.model?.[0]?.usage) last = entry.model[0];
 	}
 	const u = last?.usage;
-	const memory = state.memorySpend ?? 0;
+	// Memory's summaries are the main chat's: another chat (a thread, an agent's) doesn't carry their spend.
+	const memory = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION ? (state.memorySpend ?? 0) : 0;
 	return {
 		total: totalCost(state.usage) + memory,
 		models,
@@ -1274,6 +1351,8 @@ export function unreadOf(mark, row) {
 /** A row's preview line: the last thing said, "You: " before the user's own. */
 export function previewText(last) {
 	if (!last?.text) return "";
+	// pi-term asking Main for an agent's brief is in Main's chat as a user message, but isn't the user's words.
+	if (last.from === "user" && last.text.startsWith(BRIEF_REQUEST_PREFIX)) return briefRequestTitle(last.text);
 	return last.from === "user" ? `You: ${last.text}` : last.text;
 }
 
@@ -1322,9 +1401,10 @@ export function agentRows(summaries, approvals = []) {
 		.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || active(b) - active(a) || b.id - a.id);
 }
 
-/** "$0.12": an agent's spend, always to the cent (the bar's line is read at a glance). */
+/** "$0.12": an agent's spend, always to the cent (the bar's line is read at a glance); some spend under half a cent is "<$0.01", not "$0.00". */
 export function dollars(usd) {
-	return `$${(Number.isFinite(usd) ? Math.max(0, usd) : 0).toFixed(2)}`;
+	const value = Number.isFinite(usd) ? Math.max(0, usd) : 0;
+	return value > 0 && value < 0.005 ? "<$0.01" : `$${value.toFixed(2)}`;
 }
 
 /**
@@ -1393,14 +1473,39 @@ export function extensionLabel(name) {
 }
 
 /** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
-export const AGENT_LIMITS = { name: 60, purpose: 2000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
+export const AGENT_LIMITS = { name: 60, purpose: 2000, notes: 8000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
+
+/**
+ * The notes as edited in settings: checked as the server will, and PATCH /agents/<id>'s body. `before` is the notes the
+ * edit started from: the server refuses the save if the agent has written others since (agentNotesConflict).
+ * @param {string} text
+ * @param {string} before
+ * @returns {{ error?: string, body?: { notes: string, notesBefore: string } }}
+ */
+export function agentNotesPayload(text, before) {
+	const notes = String(text ?? "").trim();
+	if (notes.length > AGENT_LIMITS.notes) return { error: `At most ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters (these are ${notes.length.toLocaleString("en-US")}).` };
+	return { body: { notes, notesBefore: String(before ?? "") } };
+}
+
+/**
+ * Whether a refused notes save was refused because the agent wrote new notes meanwhile (src/agents/agents.ts
+ * NOTES_CHANGED), so settings shows them rather than replacing them unseen.
+ * @param {unknown} error
+ */
+export function agentNotesConflict(error) {
+	return /its notes changed since you opened them/.test(String(error?.message ?? error ?? ""));
+}
 
 /**
  * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5".
  * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[],
- *   shareUserMd: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string, noRunLimit: boolean }} form
+ *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
+ *   noRunLimit: boolean }} form
+ * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
+ * never sends it.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
  */
 export function agentPayload(form) {
@@ -1446,6 +1551,7 @@ export function agentPayload(form) {
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
 			dailyUsd,
 			runsPerDay,
+			...(form.briefFromMain === undefined ? {} : { briefFromMain: Boolean(form.briefFromMain) }),
 		},
 	};
 }
@@ -1481,6 +1587,8 @@ export function agentFormFields(record) {
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
+		// A new agent's form only: Main writes it a brief unless the user unticks it.
+		...(record === undefined ? { briefFromMain: true } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
