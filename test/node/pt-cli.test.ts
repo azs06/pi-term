@@ -19,10 +19,12 @@ function frame(opcode: number, payload: Buffer): Buffer {
 	return Buffer.concat([head, payload]);
 }
 
-function fakeServer(onClient: (client: Client, fake: Fake) => void): Promise<Fake> {
+function fakeServer(onClient: (client: Client, fake: Fake) => void, refuse = false): Promise<Fake> {
 	const server = createServer();
 	const fake: Fake = { url: "", received: [], server, listeners: new Map() };
 	server.on("upgrade", (request, socket: Socket) => {
+		// As Access answers a request not signed in.
+		if (refuse) return void socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
 		const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
 		socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
 		const client: Client = {
@@ -104,6 +106,13 @@ function pt(fake: Fake, args: string[], within = 5000) {
 }
 
 describe("pt send", () => {
+	it("says it couldn't connect, and exits 1, when the socket never opens", async () => {
+		const fake = await fakeServer(() => {}, true);
+		const result = await pt(fake, ["send", "hi"]).exited;
+		expect(result.code, result.err).toBe(1);
+		expect(result.err).toContain("could not connect to");
+	});
+
 	it("exits 1, saying nothing was sent, when the socket closes before the chat asked for opens", async () => {
 		const fake = await fakeServer((client) => client.close());
 		const result = await pt(fake, ["--chat", "12", "send", "hi"]).exited;
@@ -127,6 +136,13 @@ describe("pt send", () => {
 });
 
 describe("pt attached", () => {
+	it("says it couldn't connect, and exits 1, when the socket never opens", async () => {
+		const fake = await fakeServer(() => {}, true);
+		const result = await pt(fake, []).exited;
+		expect(result.code, result.err).toBe(1);
+		expect(result.out).toContain("could not connect to");
+	});
+
 	it("quits on /quit while a switch the server never answers is under way", async () => {
 		let run!: ReturnType<typeof pt>;
 		const fake = await fakeServer((client, server) => {

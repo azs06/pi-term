@@ -84,7 +84,10 @@ function printItem(item: Item): void {
 
 /* ---------- Connection ---------- */
 
-type Session = { socket: WebSocket; state: any; ready: Promise<void> };
+/** `connected` once the socket opened: a close before it is a connection that failed (signed out, unreachable). */
+type Session = { socket: WebSocket; state: any; ready: Promise<void>; connected: boolean };
+
+const cantConnect = () => `could not connect to ${baseUrl} (signed in?)`;
 
 /**
  * Connect, with `query` choosing the chat to stream first (`?c=<id>`), and `first` sent as soon as the socket is open
@@ -92,7 +95,8 @@ type Session = { socket: WebSocket; state: any; ready: Promise<void> };
  */
 function open(onMessage: (message: any, session: Session) => void, query = "", first?: Record<string, unknown>): Session {
 	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client${query}`, { headers } as never);
-	const session: Session = { socket, state: emptyState(), ready: undefined as never };
+	const session: Session = { socket, state: emptyState(), ready: undefined as never, connected: false };
+	socket.addEventListener("open", () => (session.connected = true));
 	if (first !== undefined) socket.addEventListener("open", () => sendMessage(session, first));
 	session.ready = new Promise((resolve, reject) => {
 		socket.addEventListener("message", (event) => {
@@ -102,7 +106,7 @@ function open(onMessage: (message: any, session: Session) => void, query = "", f
 			if (message.type === "snapshot") resolve();
 			onMessage(message, session);
 		});
-		socket.addEventListener("error", () => reject(new Error(`could not connect to ${baseUrl} (signed in?)`)));
+		socket.addEventListener("error", () => reject(new Error(cantConnect())));
 	});
 	return session;
 }
@@ -218,7 +222,7 @@ async function attach(chat?: string): Promise<void> {
 	focus = new ChatFocus(gate);
 	// On from the start: a socket closed before the chat asked for is shown would leave every line waiting for it.
 	session.socket.addEventListener("close", () => {
-		printer.line(red("disconnected"));
+		printer.line(red(session.connected ? "disconnected" : cantConnect()));
 		process.exit(1);
 	});
 	let inputClosed = false;
@@ -362,7 +366,7 @@ async function sendOnce(text: string, chat?: string): Promise<void> {
 	// On from connecting: our submission's outcome exits first, so a close that gets here means none came (or none was
 	// sent, closed before the chat asked for was shown), never a success.
 	session.socket.addEventListener("close", () => {
-		console.error(red(into === undefined ? "disconnected; nothing was sent" : "disconnected before the answer finished"));
+		console.error(red(!session.connected ? `${cantConnect()}; nothing was sent` : into === undefined ? "disconnected; nothing was sent" : "disconnected before the answer finished"));
 		process.exit(1);
 	});
 	await session.ready;
