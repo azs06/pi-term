@@ -864,6 +864,103 @@ it("an approval stays spent after later wakes: its call run again starts nothing
 	expect(await cards(stub)).toEqual([]);
 });
 
+it("a parked card approved late allows one start: its rerun's start and the parked call run again share it", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-parked-replay"));
+	approvalTiming.waitMs = 300;
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	const first = script([cloudMachine("start")]);
+	expect((await wait(stub, await submit(stub, "wake it"))).status).toBe("done");
+	expect(text(first[0])).toContain("The request still waits in the app");
+	const parked = await card(stub, true);
+	const task = parked.id.slice("cloud-wake:".length);
+
+	// Approved late: the chat starts again, and its rerun of the call goes through (its own record) and makes the start.
+	startError = "still no capacity";
+	const later = script([cloudMachine("start")]);
+	await answer(stub, parked.id, true);
+	for (let i = 0; i < 300 && later.length === 0; i++) await sleep(10);
+	expect(text(later[0])).toContain("still did not start: still no capacity");
+	expect(starts).toHaveLength(1);
+
+	// The parked call run again (a restart before its result was kept): the same decision, so its start was made.
+	startError = undefined;
+	const again = await run(stub, (instance) => instance.askWake(0, task, BACKGROUND_CONTEXT) as Promise<{ text: string }>);
+	expect(starts).toHaveLength(1);
+	expect(again.text).toContain("its one start was made, but the cloud machine did not start");
+	expect(await cards(stub)).toEqual([]);
+});
+
+it("a parked card approved late stays spent once that card is pruned: its rerun run again starts nothing", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-parked-pruned"));
+	approvalTiming.waitMs = 300;
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	script([cloudMachine("start")]);
+	expect((await wait(stub, await submit(stub, "wake it"))).status).toBe("done");
+	const parked = await card(stub, true);
+	startError = "still no capacity";
+	const later = script([cloudMachine("start")]);
+	await answer(stub, parked.id, true);
+	for (let i = 0; i < 300 && later.length === 0; i++) await sleep(10);
+	expect(starts).toHaveLength(1);
+
+	// The parked card was decided first, so a day on it is pruned while its rerun's record (decided later) is kept.
+	const rerun = await run(stub, (instance, state) => {
+		const key = `approval:${parked.id}`;
+		state.storage.kv.put(key, { ...(state.storage.kv.get(key) as object), decidedAt: Date.now() - 86_400_001 });
+		instance.approvals.prune();
+		expect(instance.approvals.find(parked.id)).toBeUndefined();
+		const [kept] = [...state.storage.kv.list<{ id: string; resumedFrom?: { id: string } }>({ prefix: "approval:" })].map(([, a]) => a).filter((a) => a.resumedFrom?.id === parked.id);
+		return kept.id;
+	});
+
+	// The rerun run again (a restart before its result was kept): still the parked card's decision, its start made.
+	startError = undefined;
+	const again = await run(stub, (instance) => instance.askWake(0, rerun.slice("cloud-wake:".length), BACKGROUND_CONTEXT) as Promise<{ text: string }>);
+	expect(starts).toHaveLength(1);
+	expect(again.text).toContain("its one start was made, but the cloud machine did not start");
+	expect(await cards(stub)).toEqual([]);
+});
+
+it("a rerun's approval written before the parked card's time was kept is not read as spent: it makes its one start", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-legacy-resume"));
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	// As #144 wrote it: approved by a late answer, naming the parked card by id alone.
+	await run(stub, (_instance, state) => {
+		state.storage.kv.put("approval:cloud-wake:legacy", { id: "cloud-wake:legacy", what: "Wake the cloud machine again?", conversationId: "0", at: Date.now(), decision: "approved", decidedAt: Date.now(), resumedFrom: { id: "cloud-wake:parked" } });
+	});
+	await run(stub, (instance) => instance.askWake(0, "legacy", BACKGROUND_CONTEXT));
+	expect(starts).toHaveLength(1);
+});
+
+it("an approved wake is spent only once its start is asked of the Box: one that ends before (a restart, say) is made by the call run again", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-unspent"));
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	// Minting the start's credential is cut short, as a restart while it awaits would: the Box's start is never called.
+	await run(stub, (instance) => {
+		const mint = instance.tokens.mint.bind(instance.tokens);
+		instance.tokens.mint = () => {
+			instance.tokens.mint = mint;
+			return Promise.reject(new Error("restarted"));
+		};
+		instance.asked = instance.askWake(0, "unspent", BACKGROUND_CONTEXT);
+	});
+	await answer(stub, (await card(stub)).id, true);
+	expect((await run(stub, (instance) => instance.asked as Promise<{ text: string }>)).text).toContain("still did not start: restarted");
+	expect(starts).toEqual([]);
+	expect(await run(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "cloud-wake-attempt:" })])).toEqual([]);
+
+	// The call run again: its approval was never spent, so it makes its one start.
+	const again = run(stub, (instance) => instance.askWake(0, "unspent", BACKGROUND_CONTEXT) as Promise<{ text: string }>);
+	await cloudStarted(stub);
+	expect((await again).text).toContain("The cloud machine is up again");
+	expect(starts).toHaveLength(1);
+	expect(await markOf(stub)).toBeUndefined();
+});
+
 /**
  * The next start reports an error only after its machine said hello and was readied (the machine is ready, not failed):
  * held from now; the returned function connects the machine, waits for it to be ready, then lets the error through.
