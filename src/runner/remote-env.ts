@@ -27,6 +27,7 @@ import {
 	type NotesReport,
 	type NotesRequest,
 	type ReaderHandle,
+	type RelayFrame,
 	type RunnerHello,
 	type ToRunner,
 	type UploadResult,
@@ -138,8 +139,8 @@ export class RunnerLink {
 		}
 	}
 
-	/** Feed one frame from the runner (notes, instructions, and skills frames are the AgentDO's, not the link's). */
-	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame>): void {
+	/** Feed one frame from the runner (notes, instructions, skills, and relay frames are the AgentDO's, not the link's). */
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;
