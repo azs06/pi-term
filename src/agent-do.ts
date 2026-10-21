@@ -423,7 +423,7 @@ type Pin = {
 
 /** How a start of the cloud machine ended; `reason` is what the agent is told (no secrets). */
 type CloudStart = { readonly up: true } | { readonly up: false; readonly reason: string };
-/** How a restore of ~/cloud on a fresh machine ended (`error`: short, for the agent). */
+/** How a restore of ~/cloud on a fresh machine ended: `restored`, ready for use (`error`: short, for the agent). */
 type CloudRestore = { readonly restored: true } | { readonly restored: false; readonly error: string };
 /** How a check of a machine marked unavailable ended; `spent`: not started, the agents' checks are used up (that many). */
 type CloudCheck = CloudStart | { readonly up: false; readonly reason: string; readonly spent: number };
@@ -443,7 +443,7 @@ export const cloudRecheck = { ms: 30 * 60_000, checks: 3 };
 /**
  * The credential stamp of a start whose ~/cloud is not yet restored: set when the start mints it, cleared once the
  * machine that connects with it is ready (restored). Until then the machine is up but not usable: the agent's calls
- * wait (gateCloudCall), nothing is saved over the saved copy, and a failed-wake mark stays. A restore that fails cuts
+ * wait (gateCloudCall), nothing is saved over the saved copy, and a failed-wake mark stays. A restore that throws cuts
  * the machine off (it counts as not started: the next start replaces it). A reconnect of a machine already ready (same
  * credential) restores nothing.
  */
@@ -3968,7 +3968,8 @@ export class AgentDO extends DurableObject<Env> {
 				// It went (or was replaced) meanwhile: the next hello with this credential restores again.
 				if (this.tokens.stamp(CLOUD_RUNNER) !== stamp || !this.link(CLOUD_RUNNER)?.alive) return;
 				if (!restore.restored) {
-					// Not ready, and never used as it is: cut off (4003, so it does not reconnect), it counts as a start that
+					// The restore threw, half done perhaps (a full copy that won't unpack still counts as restored, with an empty
+					// ~/cloud): not ready, and never used as it is: cut off (4003, so it does not reconnect), it counts as a start that
 					// failed, and its failure and any failed-wake mark stay. The next start replaces it.
 					this.unrestorable = { stamp, error: restore.error };
 					kv.put(START_FAILED_KEY, { at: Date.now(), reason: this.unrestoredReason(stamp)! } satisfies StartFailure);
@@ -4371,8 +4372,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * in order, then /tmp's repositories back in place. Nothing saved is ever dropped for a restore that went wrong: a
 	 * full copy that won't unpack stops all saves (the next would replace it with a near-empty ~/cloud) until a start
 	 * restores it; a delta that won't unpack, and every one after it, is set aside and offered again at the next start,
-	 * into its own folder. Restored only when it says so: a full copy that won't unpack, or a restore that throws, leaves
-	 * the machine unusable (readyCloud).
+	 * into its own folder. A full copy that won't unpack still leaves the machine usable, with an empty ~/cloud (the agent
+	 * is told); only a restore that throws (half done, perhaps) leaves it unusable (readyCloud).
 	 */
 	private async restoreCloudWorkspace(): Promise<CloudRestore> {
 		this.restoringCloud = true;
@@ -4413,8 +4414,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (!restored.restored) {
 				console.warn(`~/cloud not restored: ${restored.error}`);
 				kv.put("cloud-restore-incomplete", true);
+				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}). It is still kept, and nothing here is saved over it until a later start restores it: tell the user, and don't redo work that depends on it yet.`);
 				this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${restored.error}); it is kept, and the next start tries again.`);
-				return { restored: false, error: restored.error ?? "unknown" };
+				// Ready all the same, with an empty ~/cloud: a later start would find the same copy, so failing this one gains nothing.
+				return { restored: true };
 			}
 		}
 		kv.delete("cloud-restore-incomplete");

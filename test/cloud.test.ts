@@ -119,7 +119,7 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 		socket.send(JSON.stringify({ type: "output", id: frame.id, text: `on ${hello.runnerId}\n` }));
 		socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
 	});
-	// Cut off by pi-term (its ~/cloud would not restore) before the test saw it connected.
+	// Cut off by pi-term (its ~/cloud restore threw) before the test saw it connected.
 	socket.addEventListener("close", () => died());
 	socket.send(JSON.stringify(hello));
 	await Promise.race([waitForRunner(stub, hello.hostname), dead]); // it may die on a call sent as soon as it said hello
@@ -407,7 +407,7 @@ it("sets a delta that won't restore aside with every one after it, and unpacks t
 	expect(await env.FILES!.head(keys[1]!)).toBeNull();
 });
 
-it("never uses a machine whose full copy would not restore, says why, and saves nothing over it", async () => {
+it("uses a machine whose full copy would not restore with an empty ~/cloud, tells the agent, and saves nothing over it", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-base-fails"));
 	const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: unknown, state: DurableObjectState) => unknown) => Promise<unknown>;
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
@@ -415,14 +415,16 @@ it("never uses a machine whose full copy would not restore, says why, and saves 
 	const submitted = submit(stub, "carry on");
 	const cloud = await cloudStarted(stub, false, { fails: (command) => command.includes("--strip-components=1") });
 	expect((await wait(stub, await submitted)).status).toBe("done");
-	// The call never reached the unrestored machine: it was cut off, and the start counts as failed, with the reason.
-	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain("~/cloud could not be restored");
-	expect(cloud.all.map((frame) => String(frame.args[0]))).not.toContain("step 0");
-	expect(cloud.socket.readyState).not.toBe(WebSocket.OPEN);
-	expect(((await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))) as { reason: string }).reason).toContain("~/cloud could not be restored");
+	// The call ran there, and the agent was told ~/cloud is empty: another start would find the same broken copy.
+	expect(results[0].isError).toBeFalsy();
+	expect(cloud.calls.map((call) => String(call.args[0]))).toContain("step 0");
+	expect(text(results[0])).toContain("nothing here is saved over it");
+	expect(cloud.socket.readyState).toBe(WebSocket.OPEN);
+	// Not a failed start: no failure recorded, no mark.
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))).toBeUndefined();
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-unavailable"))).toBeUndefined();
 	const saved = (stub as unknown as { saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }> }).saveCloudWorkspace();
-	expect((await saved).saved).toBe(false);
+	expect(await saved).toEqual({ saved: false, error: "not restored" });
 	expect(cloud.all.map((frame) => String(frame.args[0])).some((command) => command.includes("-czf cloud/.pi-term-workspace.tgz"))).toBe(false);
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-restore-incomplete"))).toBe(true);
 });
@@ -960,7 +962,7 @@ it("leaves cloud_machine out for an agent whose allowlist keeps no machine tool"
 	expect(seen.read).not.toContain("bash");
 });
 
-it("a check whose machine's ~/cloud won't restore leaves the mark, with that reason", async () => {
+it("a check whose machine's full copy won't restore clears the mark: the machine is used with an empty ~/cloud", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-unrestored"));
 	cloudTiming.retryMs = 0;
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
@@ -969,13 +971,12 @@ it("a check whose machine's ~/cloud won't restore leaves the mark, with that rea
 	const submitted = submit(stub, "wake it");
 	const cloud = await cloudStarted(stub, false, { fails: (command) => command.includes("--strip-components=1") });
 	expect((await wait(stub, await submitted)).status).toBe("done");
-	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).not.toContain("up again");
-	expect((await markOf(stub))?.reason).toContain("~/cloud could not be restored");
-	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))).toBeDefined();
-	// Still marked: the next call doesn't run there.
-	expect(text(results[1])).toContain("No machine is available");
-	expect(commands(cloud)).not.toContain("ls");
+	expect(results[0].isError).toBeFalsy();
+	expect(text(results[0])).toContain("up again");
+	expect(await markOf(stub)).toBeUndefined();
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))).toBeUndefined();
+	expect(commands(cloud)).toContain("ls");
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-restore-incomplete"))).toBe(true);
 });
 
 it("a restore that throws leaves the machine unready: the call fails with why, and a failed-wake mark stays", async () => {

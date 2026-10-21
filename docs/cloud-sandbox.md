@@ -155,11 +155,13 @@ parser split off, so tool output must redact tokens (the build will pass them on
   recorded in KV (`cloud-start-failed`: when, and the error's first line or "no hello within N s"; cleared once the
   machine is ready) and appended to the offline error. **Up is not ready:** each start stores its credential's stamp
   (`cloud-unrestored`); the first hello with that credential, even one after its start gave up waiting, restores
-  `~/cloud` (`readyCloud`), and only once the restore reports success is the stamp dropped, the failure and any mark
+  `~/cloud` (`readyCloud`), and only once the restore has finished is the stamp dropped, the failure and any mark
   cleared. Until then `startCloud`'s already-up path waits, the agent's calls wait (`gateCloudCall`), and saves refuse
-  ("not restored"). A restore that fails (a full copy that won't unpack, or a restore that throws) leaves the machine
-  never used: it is cut off (close code 4003, so it does not reconnect), the start counts as failed with the reason
-  "~/cloud could not be restored (…)", a mark stays, and the next start replaces the container. A reconnect of a ready
+  ("not restored"). A full copy that won't unpack is a finished restore: the machine is used with an empty `~/cloud`,
+  the agent is told, `cloud-restore-incomplete` keeps saves off the saved copy, and it is not a failed start (no
+  failure, no mark: a check every 30 minutes would only find the same copy). A restore that throws (half done,
+  perhaps) leaves the machine never used: it is cut off (close code 4003, so it does not reconnect), the start counts
+  as failed with the reason "~/cloud could not be restored (…)", a mark stays, and the next start replaces the container. A reconnect of a ready
   machine (same credential) restores nothing. A caller already aborted starts nothing, and spends none of the run's
   starts or the agents' checks; one aborted while a shared start is under way leaves that start running. The pin tells a start that never came up (`up: false`) from a crash: the
   first is started again by a later call of the run, spaced (`cloudTiming.retryMs`, doubling) and `startAttempts` (3)
