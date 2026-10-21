@@ -814,8 +814,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * conversation: there is one machine, and only the conversation that restarted it is told it came back empty).
 	 */
 	private restartingCloud: Promise<void> | undefined;
-	/** The start of the cloud machine in progress, and since when (startCloud). */
-	private startingCloud: { since: number; done: Promise<CloudStart> } | undefined;
+	/**
+	 * The start of the cloud machine in progress, and since when (startCloud); `requested` once it called the Box's start,
+	 * and `spends`, what to record then for those waiting on it (an approved wake's one start).
+	 */
+	private startingCloud: { since: number; done: Promise<CloudStart>; requested: boolean; spends: (() => void)[] } | undefined;
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
@@ -3364,19 +3367,26 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		// Wake it: one start (shared with any other chat that waited on the card). An approval whose start was made already
 		// (a rerun of this call, or a chat that waited on the card and came to it late) joins that start, or hears how it went.
+		// A late approval's rerun is the parked card's decision, so both calls spend the parked card's one start: the rerun's
+		// record names it (id and `at`), and its spend is kept while either record is, the parked card's pruned first or not (listed
+		// whole first: `holds` lists the records too).
 		const kv = this.ctx.storage.kv;
-		for (const [key, at] of kv.list<number>({ prefix: WAKE_ATTEMPT_PREFIX })) if (this.approvals.find(key.slice(WAKE_ATTEMPT_PREFIX.length))?.at !== at) kv.delete(key);
-		const spent = WAKE_ATTEMPT_PREFIX + id;
-		const card = this.approvals.find(id);
-		if (card !== undefined && kv.get<number>(spent) === card.at) {
+		for (const [key, at] of [...kv.list<number>({ prefix: WAKE_ATTEMPT_PREFIX })]) if (!this.approvals.holds(key.slice(WAKE_ATTEMPT_PREFIX.length), at)) kv.delete(key);
+		const asked = this.approvals.find(id);
+		const card = asked?.resumedFrom ?? asked;
+		const spent = WAKE_ATTEMPT_PREFIX + (card?.id ?? id);
+		// A rerun's record from before the parked card's `at` was kept names none: never read as spent (two empties match).
+		if (card !== undefined && card.at !== undefined && kv.get<number>(spent) === card.at) {
 			if (this.startingCloud !== undefined) await this.startCloud(signal);
 			if (await this.cloudReady()) return this.backOnCloud(conversationId);
 			if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
 			const now = this.cloudUnavailable() ?? mark;
 			return { text: `The user approved a wake, and its one start was made, but the cloud machine did not start (at ${when(now.at)}: ${now.reason}). It is not tried again.${where} Tell the user, with the reason; ask again (cloud_machine with action "start") only if they want another try.`, isError: true };
 		}
-		kv.put(spent, card?.at ?? Date.now());
-		const started = await this.startCloud(signal);
+		// Spent once the start is asked of the Box, not before: a restart before that (minting its credential, say) or a call
+		// cancelled first leaves it unspent, and the call run again makes its one start.
+		const at = card?.at ?? Date.now();
+		const started = await this.startCloud(signal, () => kv.put(spent, at));
 		// Ready, though the start then reported an error: the wake worked (readying it cleared the mark).
 		if (await this.cloudReady()) return this.backOnCloud(conversationId);
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
@@ -4008,20 +4018,33 @@ export class AgentDO extends DurableObject<Env> {
 	 * Start the cloud machine unless it is already connected, and wait for its hello (or give up; tools then say offline).
 	 * One start at a time, whoever asks: a second would revoke the first's credential. An abort stops only this caller's
 	 * wait; the start goes on (it is already billed), and still restores ~/cloud once the machine says hello. A caller
-	 * already aborted starts nothing.
+	 * already aborted starts nothing. `spend` runs once the start is asked of the Box (at once if it was, or the machine
+	 * is up): never for a start that ends before it, so a restart meanwhile leaves nothing spent.
 	 */
-	private async startCloud(signal: AbortSignal | undefined): Promise<CloudStart> {
+	private async startCloud(signal: AbortSignal | undefined, spend?: () => void): Promise<CloudStart> {
 		if (signal?.aborted) return { up: false, reason: "stopped" };
 		const cloud = this.cloud!;
 		let done: Promise<CloudStart>;
 		if (this.link(CLOUD_RUNNER)?.alive) {
+			spend?.();
 			await cloud.touch();
 			if (!this.cloudUnrestored()) return { up: true };
 			// Up, but usable only once ready: ~/cloud is still being restored.
 			const stamp = this.tokens.stamp(CLOUD_RUNNER);
 			done = this.cloudReady().then((up) => (up ? { up: true } : { up: false, reason: this.unrestoredReason(stamp) ?? "it stopped while ~/cloud was restored", stamp }));
 		} else {
-			this.startingCloud ??= { since: Date.now(), done: this.bootCloud(cloud).finally(() => (this.startingCloud = undefined)) };
+			if (this.startingCloud === undefined) {
+				const requested = () => {
+					starting.requested = true;
+					for (const each of starting.spends.splice(0)) each();
+				};
+				const starting = { since: Date.now(), requested: false, spends: [] as (() => void)[], done: this.bootCloud(cloud, requested).finally(() => (this.startingCloud = undefined)) };
+				this.startingCloud = starting;
+			}
+			if (spend !== undefined) {
+				if (this.startingCloud.requested) spend();
+				else this.startingCloud.spends.push(spend);
+			}
 			done = this.startingCloud.done;
 		}
 		if (signal === undefined) return done;
@@ -4036,9 +4059,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * One start of the cloud machine; a failure is recorded (START_FAILED_KEY) for the agent to be told, and marks the
 	 * machine unavailable here, whether or not the caller that began it still waits (a cancelled run's start goes on, and
 	 * must not leave the next run free to start it again): unless a later start replaced its credential, or the machine
-	 * is up and ready after all.
+	 * is up and ready after all. `requested` runs just before the Box's start is called, with nothing awaited between.
 	 */
-	private async bootCloud(cloud: CloudMachine): Promise<CloudStart> {
+	private async bootCloud(cloud: CloudMachine, requested: () => void): Promise<CloudStart> {
 		const kv = this.ctx.storage.kv;
 		let mine = this.tokens.stamp(CLOUD_RUNNER);
 		const failed = (reason: string): CloudStart => {
@@ -4057,6 +4080,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
 			const home = kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "/root";
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
+			requested();
 			await cloud.start({ token, home, author: kv.get<GitIdentity>("git-identity") });
 		} catch (error) {
 			// Short, one line, and never the credential.

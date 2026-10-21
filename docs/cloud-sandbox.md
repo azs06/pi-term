@@ -192,9 +192,12 @@ parser split off, so tool output must redact tokens (the build will pass them on
   and why, but not where tools run, which only the card keeps current. The card (`cloudWakeView`, public/app/state.js) says
   when it failed (the device's local time) and why, where tools run meanwhile (the Mac as the device sees it now), and
   that a start bills about a minute; Wake it approves, Not now denies. Approved: one `startCloud` (shared by every
-  chat waiting on the card; `cloud-wake-attempt:<id>`, the card's `at`, is stored before it and kept as long as the
-  card's record, so a rerun of the call after a restart finds its approval spent, however many wakes came since: it
-  joins a start still under way, or reports the failure, and starts nothing); ready, `readyCloud` clears the mark and
+  chat waiting on the card; `cloud-wake-attempt:<id>`, the card's `at`, is stored when the start is asked of the Box,
+  just before `cloud.start` with nothing awaited between, or at once when it joins a start that already did, and kept as
+  long as the card's record, so a rerun of the call after a restart finds its approval spent, however many wakes came
+  since: it joins a start still under way, or reports the failure, and starts nothing. A start that ends before that,
+  a restart while its credential is minted, say, or a call cancelled first, spends nothing, and the call run again
+  makes its one start); ready, `readyCloud` clears the mark and
   `backOnCloud` repins this run to the cloud machine when it needs it (the Mac asleep), else says later runs use it
   (ready counts even if the start then reports an error). A start that fails renews the mark (`at`, `reason`) and
   returns: nothing retries, and a new card comes only when the agent asks again. A failed start marks the machine
@@ -203,7 +206,10 @@ parser split off, so tool output must redact tokens (the build will pass them on
   stays. A scheduled job can't ask (it is told to say so). Unanswered within `approvalTiming.waitMs`, the card parks
   for a lasting chat (main, thread, agent) as other approvals do; approving it later starts the chat again
   (`resumeApproved`), telling the agent to call `cloud_machine start`, whose ask goes through at once, with no second card (the
-  resume record matches the call's digest), so that is still one start. The second crash in a run (its one restart
+  resume record matches the call's digest; its approved record keeps the parked card's id and `at`, `resumedFrom`), so
+  that is still one start: the rerun and the parked call (run again after a restart) both spend the parked card's
+  `cloud-wake-attempt:<id>`, kept while either record is (`Approvals.holds`): the parked card, decided first, is pruned
+  first, and the rerun run again after that still finds the start made. The second crash in a run (its one restart
   spent) is not a failed start and marks nothing.
 - In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
   the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.

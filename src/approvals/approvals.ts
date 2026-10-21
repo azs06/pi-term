@@ -86,6 +86,8 @@ export type Grant = { readonly kind: string; readonly at: number; readonly label
 export type Grantable = { readonly key: string; readonly label: string };
 type Resume = {
 	readonly id: string;
+	/** The parked card's own `at`: with `id`, the decision the rerun goes through on. */
+	readonly at: number;
 	readonly what: string;
 	readonly detail: string;
 	readonly digest?: string;
@@ -135,6 +137,11 @@ export type Approval = {
 	readonly grant?: Grantable;
 	/** Server-owned, on a "cloud-wake" card: the failed start it asks about (when, and why). */
 	readonly wake?: { readonly at: number; readonly reason: string };
+	/**
+	 * Server-owned, on the record a late approval's rerun made: the parked approval it went through on (the same decision),
+	 * its id and `at`, kept here so the decision outlives the parked card's record (pruned first, decided earlier).
+	 */
+	readonly resumedFrom?: { readonly id: string; readonly at: number };
 };
 
 /**
@@ -530,6 +537,7 @@ export class Approvals {
 			const { what, detail, conversationId, kind, runnerId, digest, pushTo } = found;
 			const resume: Resume = {
 				id,
+				at: found.at,
 				what,
 				detail,
 				...(digest ? { digest } : {}),
@@ -549,7 +557,7 @@ export class Approvals {
 	 * on. The same whole call (its hash); or a plain push of the same branches to the same destination, resolved on the
 	 * machine both times, from another folder (the agent may have moved the work somewhere that survives a stop).
 	 */
-	private resumed(conversationId: string, call: Asked): boolean {
+	private resumed(conversationId: string, call: Asked): Resume | undefined {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
 			if (resume.until <= this.now() || resume.runnerId !== call.runnerId) continue;
 			const same = resume.digest !== undefined && resume.digest === call.digest;
@@ -561,9 +569,9 @@ export class Approvals {
 				plainPushTarget(resume.detail) === plainPushTarget(call.detail);
 			if (!same && !samePush) continue;
 			this.deps.kv.delete(key);
-			return true;
+			return resume;
 		}
-		return false;
+		return undefined;
 	}
 
 	/** Wait for the user's answer on this call (one record per tool task, so a rerun after a restart finds it). */
@@ -581,8 +589,9 @@ export class Approvals {
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
 			const { kind, runnerId, digest, pushTo, agentId, grant, wake } = call;
-			if (this.resumed(conversationId, { ...call, detail })) {
-				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now() } satisfies Approval);
+			const resume = this.resumed(conversationId, { ...call, detail });
+			if (resume !== undefined) {
+				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at } } satisfies Approval);
 				return "approved";
 			}
 			record = {
@@ -633,6 +642,16 @@ export class Approvals {
 	/** The stored record of `id`, asked or decided, until it is pruned. */
 	find(id: string): Approval | undefined {
 		return this.deps.kv.get<Approval>(PREFIX + id);
+	}
+
+	/**
+	 * The decision `id` (its record's `at`) still has a record: its own, or a late approval's rerun that went through on
+	 * it (which outlives the parked card's).
+	 */
+	holds(id: string, at: number): boolean {
+		if (this.find(id)?.at === at) return true;
+		for (const [, a] of this.deps.kv.list<Approval>({ prefix: PREFIX })) if (a.resumedFrom?.id === id && a.resumedFrom.at === at) return true;
+		return false;
 	}
 
 	/** Drop decided records older than a day, repository approvals nobody answered, stale or orphaned parked ones, and a deleted chat's. */
