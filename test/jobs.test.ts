@@ -414,7 +414,7 @@ describe("agents' scheduled checks", () => {
 		const twice = await inside(stub, async (instance, state) => {
 			const job = instance.jobs.ofAgent(made.id);
 			state.storage.kv.put(`job-run:${job.id}`, { jobId: job.id, agentId: made.id, conversationId: made.conversationId, requestId: `tick:${job.id}:7`, input: "x", startedAt: Date.now(), usageAtStart: 0 });
-			await Promise.all([instance.jobs.finished(job.id, "failed", 0, "x"), instance.jobs.finished(job.id, "failed", 0, "x")]);
+			await Promise.all([instance.jobs.finished(job.id, `tick:${job.id}:7`, "failed", 0, "x"), instance.jobs.finished(job.id, `tick:${job.id}:7`, "failed", 0, "x")]);
 			return instance.jobs.ofAgent(made.id).failures;
 		});
 		expect(twice).toBe(1);
@@ -716,7 +716,7 @@ describe("agents' scheduled checks", () => {
 			const started = instance.jobs.runStarted(made.conversationId, [submission.id]);
 			await reading;
 			instance.jobs.spentBy = spentBy;
-			await instance.jobs.finished(job.id, "failed", 0, "x");
+			await instance.jobs.finished(job.id, requestId, "failed", 0, "x");
 			release();
 			await started;
 			const run = state.storage.kv.get(`job-run:${job.id}`) ?? null;
@@ -780,6 +780,121 @@ describe("agents' scheduled checks", () => {
 		const paused = await broadcasts();
 		expect(paused.count).toBeGreaterThan(0);
 		expect(paused.job.last).toMatchObject({ outcome: "skipped" });
+	});
+
+	it("a look at a tick that awaited while the tick was finished and the next admitted leaves the next one's record alone", async () => {
+		const stub = agent("agent-ticks-stale-settle");
+		main.setResponses([fauxAssistantMessage("Checked.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 } });
+		await checked(stub, made.id, since);
+		const after = await inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(made.id);
+			const record = { jobId: job.id, agentId: made.id, conversationId: made.conversationId, input: "x", startedAt: Date.now(), usageAtStart: 0 };
+			// Tick 1's submission is done: the alarm's sweep finds it, and holds on its spend.
+			state.storage.kv.put(`job-run:${job.id}`, { ...record, requestId: `tick:${job.id}:1` });
+			let release!: () => void;
+			const hold = new Promise<void>((resolve) => (release = resolve));
+			let entered!: () => void;
+			const reading = new Promise<void>((resolve) => (entered = resolve));
+			const spentBy = instance.jobs.spentBy;
+			instance.jobs.spentBy = async () => {
+				entered();
+				await hold;
+				return 0;
+			};
+			const sweep = instance.jobs.settleAgentRuns();
+			await reading;
+			instance.jobs.spentBy = spentBy;
+			// Meanwhile the watcher finishes tick 1, and tick 2 is admitted.
+			await instance.jobs.finished(job.id, `tick:${job.id}:1`, "failed", 0, "x");
+			state.storage.kv.put(`job-run:${job.id}`, { ...record, requestId: `tick:${job.id}:2` });
+			release();
+			await sweep;
+			return { run: (state.storage.kv.get(`job-run:${job.id}`) as any)?.requestId ?? null, failures: instance.jobs.ofAgent(made.id).failures, last: instance.jobs.ofAgent(made.id).last };
+		});
+		expect(after).toMatchObject({ failures: 1, last: { outcome: "failed" } });
+		expect(after.run).toMatch(/:2$/);
+	});
+
+	it("a check that finishes after its gate was changed leaves the new watch without a baseline", async () => {
+		const stub = agent("agent-ticks-gate-changed");
+		main.setResponses([fauxAssistantMessage("First look.")]);
+		const since = Date.now();
+		const made = await makeAgent(stub, { schedule: { every: 60 }, gate: { url: "https://status.example.com" } });
+		await checked(stub, made.id, since);
+		const after = await inside(stub, async (instance, state) => {
+			const job = instance.jobs.ofAgent(made.id);
+			const record = { jobId: job.id, agentId: made.id, conversationId: made.conversationId, input: "x", startedAt: Date.now(), usageAtStart: 0, reading: { hash: "old", excerpt: "Old source" } };
+			// A check of the old gate is running when the gate is changed.
+			state.storage.kv.put(`job-run:${job.id}`, { ...record, requestId: `tick:${job.id}:5`, gate: job.gate });
+			instance.jobs.scheduleAgent(made.id, "Scout", { every: 60 }, { url: "https://other.example.com" });
+			await instance.jobs.finished(job.id, `tick:${job.id}:5`, "answered", 0);
+			const changed = { hash: instance.jobs.ofAgent(made.id).gateHash ?? null, excerpt: state.storage.kv.get(`job-excerpt:${job.id}`) ?? null };
+			// One of the gate it has now sets the baseline.
+			state.storage.kv.put(`job-run:${job.id}`, { ...record, requestId: `tick:${job.id}:6`, gate: instance.jobs.ofAgent(made.id).gate });
+			await instance.jobs.finished(job.id, `tick:${job.id}:6`, "answered", 0);
+			return { changed, same: { hash: instance.jobs.ofAgent(made.id).gateHash ?? null, excerpt: state.storage.kv.get(`job-excerpt:${job.id}`) ?? null } };
+		});
+		expect(after).toEqual({ changed: { hash: null, excerpt: null }, same: { hash: "old", excerpt: "Old source" } });
+	});
+
+	it("an agent deleted while its answer is classified pushes nothing", async () => {
+		const stub = agent("agent-ticks-push-deleted");
+		const made = await makeAgent(stub);
+		await inside(stub, (instance) => {
+			instance.pushed = [];
+			instance.push.notify = async (message: unknown) => void instance.pushed.push(message);
+			const pushesAnswer = instance.pushesAnswer;
+			instance.pushesAnswer = async (...args: unknown[]) => {
+				instance.classifying();
+				await instance.classified;
+				return pushesAnswer.apply(instance, args);
+			};
+			instance.classified = new Promise<void>((resolve) => (instance.release = resolve));
+			const classifying = new Promise<void>((resolve) => (instance.classifying = resolve));
+			instance.pushing = instance.pushAnswer(made.conversationId, "Done.", { inputs: ["s1"], after: 0, upTo: Number.MAX_SAFE_INTEGER });
+			return classifying;
+		});
+		expect((await call(stub, `/agents/${made.id}`, { method: "DELETE" })).status).toBe(200);
+		const pushed = await inside(stub, async (instance) => {
+			instance.release();
+			await instance.pushing;
+			return instance.pushed.length;
+		});
+		expect(pushed).toBe(0);
+	});
+
+	it("agent_report's push asked for survives a restart between classifying the answer and sending it", async () => {
+		const stub = agent("agent-ticks-push-restart");
+		const made = await makeAgent(stub);
+		const result = await inside(stub, async (instance, state) => {
+			const key = `agent-push:${made.conversationId}`;
+			state.storage.kv.put(key, ["s1"]);
+			// The push is classified, and its send is cut short (as a restart would).
+			let sending!: () => void;
+			const sent = new Promise<void>((resolve) => (sending = resolve));
+			let release!: () => void;
+			const hold = new Promise<void>((resolve) => (release = resolve));
+			instance.push.notify = async () => {
+				sending();
+				await hold;
+			};
+			const first = instance.pushAnswer(made.conversationId, "Outage.", { inputs: ["s1"], after: 0, upTo: Number.MAX_SAFE_INTEGER });
+			await sent;
+			const during = state.storage.kv.get(key) ?? null;
+			// The restarted object finds the run's end unhandled, with no inputs: the mark left says it asked.
+			const pushed: unknown[] = [];
+			instance.push.notify = async (message: unknown) => void pushed.push(message);
+			const texts = instance.conversations.texts;
+			instance.conversations.texts = () => ["[pi-term, not the user: scheduled check, now]"];
+			await instance.pushAnswer(made.conversationId, "Outage.", { after: 0, upTo: Number.MAX_SAFE_INTEGER });
+			instance.conversations.texts = texts;
+			release();
+			await first;
+			return { during, pushed: pushed.length, after: state.storage.kv.get(key) ?? null };
+		});
+		expect(result).toEqual({ during: ["s1"], pushed: 1, after: null });
 	});
 
 	it("keeps a daily time given as \"9:00\" as \"09:00\"", async () => {

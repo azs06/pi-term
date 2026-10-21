@@ -82,6 +82,8 @@ type ActiveRun = {
 	readonly submissionId?: string;
 	/** What the gate saw; it becomes the job's baseline once the run finishes well. */
 	readonly reading?: GateReading;
+	/** The gate it was read through: one changed while the run went on starts its baseline again (`baseline`). */
+	readonly gate?: Gate;
 	/** An agent's tick: in the agent's own conversation, followed by its thread watcher (`runEnded`), not by `follow`. */
 	readonly agentId?: string;
 };
@@ -615,6 +617,7 @@ export class Jobs {
 			startedAt: this.now(),
 			usageAtStart,
 			reading,
+			gate: job.gate,
 		};
 		this.deps.kv.put(runKey(job.id), run);
 		this.put({ ...job, runs: job.runs + 1 });
@@ -660,13 +663,14 @@ export class Jobs {
 			startedAt: this.now(),
 			usageAtStart,
 			reading,
+			gate: job.gate,
 		};
 		this.deps.kv.put(runKey(job.id), run);
 		this.put({ ...job, runs: job.runs + 1 });
 		this.delivering.add(job.id);
 		try {
 			const delivered = await agents.deliver(agent.id, { content: run.input, requestId: run.requestId, what: "a scheduled check" });
-			if (delivered === "refused") await this.finished(job.id, "skipped", 0, `${agent.name} is paused or over its limit`);
+			if (delivered === "refused") await this.finished(job.id, run.requestId, "skipped", 0, `${agent.name} is paused or over its limit`);
 		} finally {
 			this.delivering.delete(job.id);
 		}
@@ -714,7 +718,7 @@ export class Jobs {
 			const run = this.tickRun(status?.requestId);
 			if (run === undefined || run.conversationId !== conversationId || status === undefined) continue;
 			const settled = this.settledAs(status);
-			if (settled !== undefined) await this.finished(run.jobId, settled.outcome, (await this.spentBy(conversationId)) - run.usageAtStart, settled.why);
+			if (settled !== undefined) await this.finished(run.jobId, run.requestId, settled.outcome, (await this.spentBy(conversationId)) - run.usageAtStart, settled.why);
 		}
 		return inputs.length > 0 && ticks === inputs.length;
 	}
@@ -748,11 +752,11 @@ export class Jobs {
 			const found = conversation === undefined ? undefined : await conversation.commit((tx) => tx.submissionByRequest(run.conversationId, run.requestId), context);
 			if (found !== undefined) {
 				const settled = this.settledAs(found);
-				if (settled !== undefined) await this.finished(run.jobId, settled.outcome, (await this.spentBy(run.conversationId)) - run.usageAtStart, settled.why);
+				if (settled !== undefined) await this.finished(run.jobId, run.requestId, settled.outcome, (await this.spentBy(run.conversationId)) - run.usageAtStart, settled.why);
 				continue;
 			}
 			if (conversation !== undefined && this.deps.agents?.pending(run.agentId!, run.requestId) === true) continue;
-			await this.finished(run.jobId, "skipped", 0, conversation === undefined ? "its agent is gone" : "the check didn't start a run");
+			await this.finished(run.jobId, run.requestId, "skipped", 0, conversation === undefined ? "its agent is gone" : "the check didn't start a run");
 		}
 	}
 
@@ -762,10 +766,12 @@ export class Jobs {
 	 * limits, stopped, the Mac asleep) aren't failures. Nothing goes into the main chat: the answer is in the agent's.
 	 * Once per tick: its record goes first, before anything is awaited, so a second look at once (the watcher's run end
 	 * and the alarm's sweep) finds none and counts nothing. A crash before its outcome is stored loses only `last`.
+	 * `requestId` is the tick's that was looked at: a look that awaited (its spend) while the tick was finished and the
+	 * next one admitted finds that one's record, which isn't its to finish.
 	 */
-	async finished(jobId: string, outcome: Outcome, cost: number, why?: string): Promise<void> {
+	async finished(jobId: string, requestId: string, outcome: Outcome, cost: number, why?: string): Promise<void> {
 		const run = this.deps.kv.get<ActiveRun>(runKey(jobId));
-		if (run?.agentId === undefined) return;
+		if (run?.agentId === undefined || run.requestId !== requestId) return;
 		this.deps.kv.delete(runKey(jobId));
 		const job = this.get(jobId);
 		const at = this.now();
@@ -773,13 +779,23 @@ export class Jobs {
 		if (job === undefined) {
 			// Its schedule was removed, or its agent deleted, while it ran.
 		} else if (outcome === "answered") {
-			if (run.reading !== undefined) this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
-			this.put({ ...job, failures: 0, gateHash: run.reading?.hash ?? job.gateHash, lastCheckAt: at, last: { at, outcome, cost: spent } });
+			this.put({ ...job, failures: 0, gateHash: this.baseline(job, run), lastCheckAt: at, last: { at, outcome, cost: spent } });
 		} else if (outcome === "failed") {
 			await this.failed(job, why ?? "the run failed", spent);
 		} else {
 			this.put({ ...job, last: { at, outcome, cost: spent, ...(why === undefined ? {} : { text: why }) } });
 		}
+	}
+
+	/**
+	 * The gate's hash a run that finished well leaves on its job, with the excerpt kept beside it: what its gate saw,
+	 * unless the job's gate was changed while it ran (`store` cleared the baseline, and the new watch starts from its
+	 * own first look, not from text of the old source).
+	 */
+	private baseline(job: Job, run: ActiveRun): string | undefined {
+		if (run.reading === undefined || JSON.stringify(run.gate) !== JSON.stringify(job.gate)) return job.gateHash;
+		this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
+		return run.reading.hash;
 	}
 
 	/** A conversation's spend so far, in dollars. */
@@ -861,11 +877,10 @@ export class Jobs {
 			await this.failed(job, reason, cost, answered ? "no-report" : "failed");
 		} else {
 			// It finished well: what the gate saw is the baseline for the next check.
-			if (run.reading !== undefined) this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
 			this.put({
 				...job,
 				failures: 0,
-				gateHash: run.reading?.hash ?? job.gateHash,
+				gateHash: this.baseline(job, run),
 				lastCheckAt: this.now(),
 				last: { at: this.now(), outcome: mine.notify ? "reported" : "quiet", cost, text: mine.message },
 			});

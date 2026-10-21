@@ -5216,17 +5216,25 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A thread's or agent's run ended with this answer: pushed unless the user is looking at it already (`viewing`), or it
-	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat.
+	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat. The chat and its agent are
+	 * read again after its answer is classified (which awaits submissions): one deleted meanwhile pushes nothing.
 	 */
 	private async pushAnswer(conversationId: ConversationId, answer: string, run?: AnsweredRun): Promise<void> {
-		const row = this.conversations.live(conversationId as unknown as number);
 		// An agent's answer to its scheduled checks alone is pushed only when it asked (`agent_report`, docs/threads.md §18.6).
-		if (row?.kind === "agent" && run !== undefined && !(await this.pushesAnswer(conversationId, run))) return;
-		if (row === undefined || this.clients.viewing(conversationId)) return;
-		// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
-		if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
-		const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
-		await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
+		const asked = this.conversations.live(conversationId as unknown as number)?.kind === "agent" && run !== undefined ? await this.pushesAnswer(conversationId, run) : undefined;
+		try {
+			if (asked?.push === false) return;
+			const row = this.conversations.live(conversationId as unknown as number);
+			if (row === undefined || this.clients.viewing(conversationId)) return;
+			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
+			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
+			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
+			if (row.kind === "agent" && agent === undefined) return;
+			await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(conversationId) });
+		} finally {
+			// Its marks go once the push is sent (or not wanted): a restart before then finds them, and pushes it then.
+			asked?.done();
+		}
 	}
 
 	/**
@@ -5242,29 +5250,37 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Whether an agent's run that answered `inputs` pushes its answer: unless every one of them was a scheduled check
-	 * (a `tick:` requestId) and it didn't ask to (`pushWanted`). Its inputs' marks go now. A run's end found unhandled
-	 * (after a restart, or behind an overflow) has no inputs: what was said to it in the entries its end covers tells
-	 * instead (only checks, each starting with TICK_INPUT_PREFIX), and any mark left is taken as its asking.
+	 * (a `tick:` requestId) and it didn't ask to (`pushWanted`). A run's end found unhandled (after a restart, or behind
+	 * an overflow) has no inputs: what was said to it in the entries its end covers tells instead (only checks, each
+	 * starting with TICK_INPUT_PREFIX), and any mark left is taken as its asking. Its marks are cleared by `done`, which
+	 * the caller calls once the push is sent, so a restart between this and the push still finds them.
 	 */
-	private async pushesAnswer(conversationId: ConversationId, run: AnsweredRun): Promise<boolean> {
+	private async pushesAnswer(conversationId: ConversationId, run: AnsweredRun): Promise<{ readonly push: boolean; readonly done: () => void }> {
 		const kv = this.ctx.storage.kv;
 		const wanted = kv.get<string[]>(agentPushKey(conversationId)) ?? [];
+		const keep = () => {};
 		if (run.inputs === undefined) {
 			const said = this.conversations.texts(conversationId as unknown as number, "user", run.after, run.upTo);
-			if (said.length === 0 || said.some((text) => !text.startsWith(TICK_INPUT_PREFIX))) return true;
-			if (wanted.length === 0) return false;
-			kv.delete(agentPushKey(conversationId));
-			return true;
+			if (said.length === 0 || said.some((text) => !text.startsWith(TICK_INPUT_PREFIX))) return { push: true, done: keep };
+			if (wanted.length === 0) return { push: false, done: keep };
+			return { push: true, done: () => kv.delete(agentPushKey(conversationId)) };
 		}
 		const inputs = run.inputs;
-		const asked = inputs.some((input) => wanted.includes(input));
-		if (asked) kv.put(agentPushKey(conversationId), wanted.filter((input) => !inputs.includes(input)));
-		if (asked || inputs.length === 0) return true;
+		if (inputs.some((input) => wanted.includes(input))) {
+			// Read again when it is cleared: a later run may have marked its own inputs meanwhile.
+			const done = () => {
+				const left = (kv.get<string[]>(agentPushKey(conversationId)) ?? []).filter((input) => !inputs.includes(input));
+				if (left.length > 0) kv.put(agentPushKey(conversationId), left);
+				else kv.delete(agentPushKey(conversationId));
+			};
+			return { push: true, done };
+		}
+		if (inputs.length === 0) return { push: true, done: keep };
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
-			if (requestId === undefined || !requestId.startsWith(TICK_PREFIX)) return true;
+			if (requestId === undefined || !requestId.startsWith(TICK_PREFIX)) return { push: true, done: keep };
 		}
-		return false;
+		return { push: false, done: keep };
 	}
 
 	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
