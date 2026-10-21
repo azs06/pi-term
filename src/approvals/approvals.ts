@@ -75,6 +75,8 @@ export const RESUME_WINDOW_MS = 60 * 60_000;
 
 /** A kind of call the user may always allow in Main: only plain pushes. */
 export type GrantKind = "push";
+/** What a card is: a call the user may always allow (a plain push), or a request to wake the cloud machine after a failed start. */
+export type ApprovalKind = GrantKind | "cloud-wake";
 /**
  * What the user chose to always allow: `kind` is the grant's key (`push`, or an agent's `mcp:<server>:<tool>` or
  * `github_comment:<repo>`), `label` how settings names it.
@@ -87,7 +89,7 @@ type Resume = {
 	readonly what: string;
 	readonly detail: string;
 	readonly digest?: string;
-	readonly kind?: GrantKind;
+	readonly kind?: ApprovalKind;
 	readonly runnerId?: string;
 	readonly pushTo?: string;
 	readonly until: number;
@@ -117,8 +119,8 @@ export type Approval = {
 	readonly expiresAt?: number;
 	readonly decision?: "approved" | "denied";
 	readonly decidedAt?: number;
-	/** Server-owned: the call is a plain push, so the user may answer "always". */
-	readonly kind?: GrantKind;
+	/** Server-owned: the call is a plain push, so the user may answer "always"; or a request to wake the cloud machine. */
+	readonly kind?: ApprovalKind;
 	/** When the agent stopped waiting; still answerable (the main chat, threads and agents), and approving starts the task again. */
 	readonly parkedAt?: number;
 	/** The machine a shell call was asked on: approving it late goes back there, and its rerun goes through only there. */
@@ -131,6 +133,8 @@ export type Approval = {
 	readonly agentId?: string;
 	/** Server-owned: what "Always allow for <agent>" would grant; only on an agent's card, and only for a call it may be given for. */
 	readonly grant?: Grantable;
+	/** Server-owned, on a "cloud-wake" card: the failed start it asks about (when, and why). */
+	readonly wake?: { readonly at: number; readonly reason: string };
 };
 
 /**
@@ -270,7 +274,7 @@ export type ApprovalDeps = {
 };
 
 /** What a call is, for matching it to a late approval. */
-type Asked = { readonly detail: string; readonly kind?: GrantKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
+type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
 /** An approved push still running: its scope and machine (none from before scopes: Main's, on any machine). */
@@ -478,9 +482,9 @@ export class Approvals {
 		return this.deps.kv.get<Grant>(`${GRANT_PREFIX}${scope}:${kind}`) !== undefined || (scope === MAIN_SCOPE && this.deps.kv.get<Grant>(GRANT_PREFIX + kind) !== undefined);
 	}
 
-	/** What "always" on this record grants: its stored grant, or a plain push's from before agents. */
+	/** What "always" on this record grants: its stored grant, or a plain push's from before agents (a wake grants nothing). */
 	private grantOf(approval: Approval): Grantable | undefined {
-		return approval.grant ?? (approval.kind === undefined ? undefined : { key: approval.kind, label: "Plain pushes" });
+		return approval.grant ?? (approval.kind === "push" ? { key: approval.kind, label: "Plain pushes" } : undefined);
 	}
 
 	/**
@@ -569,14 +573,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"] } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake } = call;
 			if (this.resumed(conversationId, { ...call, detail })) {
 				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now() } satisfies Approval);
 				return "approved";
@@ -593,6 +597,7 @@ export class Approvals {
 				...(pushTo ? { pushTo } : {}),
 				...(agentId ? { agentId } : {}),
 				...(grant ? { grant } : {}),
+				...(wake ? { wake } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -623,6 +628,11 @@ export class Approvals {
 			clearTimeout(timer);
 			set.delete(wake);
 		}
+	}
+
+	/** The stored record of `id`, asked or decided, until it is pruned. */
+	find(id: string): Approval | undefined {
+		return this.deps.kv.get<Approval>(PREFIX + id);
 	}
 
 	/** Drop decided records older than a day, repository approvals nobody answered, stale or orphaned parked ones, and a deleted chat's. */

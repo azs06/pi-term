@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, cardWait, cloudWakeAnswerError, cloudWakeView } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1603,11 +1603,12 @@ const dismissedApprovals = new Set();
 function renderApprovals() {
 	const pending = (state.approvals ?? []).filter((a) => !dismissedApprovals.has(a.id));
 	// A card that parks (the agent stopped waiting) is drawn again, with its note; an agent proposal's, when the agents
-	// flag (which shows its Edit) changes.
-	const signature = `${agentsOn}|${pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join()}`;
+	// flag (which shows its Edit) changes; a cloud wake's, when the Mac comes or goes (its line says where tools run).
+	const macOnline = macRunner(state) !== undefined;
+	const signature = `${agentsOn}|${macOnline}|${pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join()}`;
 	if (signature === approvalsSignature) return;
 	approvalsSignature = signature;
-	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked) || (card.agentsOn !== undefined && card.agentsOn !== agentsOn)) approvalCards.delete(id);
+	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked) || (card.agentsOn !== undefined && card.agentsOn !== agentsOn) || (card.macOnline !== undefined && card.macOnline !== macOnline)) approvalCards.delete(id);
 	els.approvals.hidden = pending.length === 0;
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
@@ -1619,6 +1620,7 @@ function renderApprovals() {
 
 function approvalCard(approval) {
 	if (approval.kind === "agent") return agentProposalCard(approval);
+	if (approval.kind === "cloud-wake") return cloudWakeCard(approval);
 	const ci = approval.ci;
 	const card = document.createElement("article");
 	card.className = ci ? "approval approval-ci" : "approval";
@@ -1738,6 +1740,58 @@ function approvalCard(approval) {
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
 	// server refuses a late answer and the card turns into this notice then).
 	if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - approval.at));
+	return card;
+}
+
+/**
+ * The agent asks to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): one card whichever chat
+ * asked, with when and why it failed, where tools run meanwhile, and Wake it / Not now (`POST /approvals/<id>`).
+ */
+function cloudWakeCard(approval) {
+	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
+	const macOnline = macRunner(state) !== undefined;
+	const view = cloudWakeView(approval, macOnline);
+	const card = el("article", "approval approval-open approval-wake");
+	const title = el("p", "approval-what", view.title);
+	const [wake, notNow] = view.buttons.map(({ action, label }) => {
+		const button = el("button", action === "once" ? "primary" : "ghost approval-deny", label);
+		button.type = "button";
+		return button;
+	});
+	const actions = el("div", "approval-actions");
+	actions.append(notNow, wake);
+	const row = el("div", "approval-row");
+	row.append(title, actions);
+	const lines = view.lines.map((line, i) => el("p", i === 0 ? "approval-note" : "approval-note approval-muted", line));
+	const parked = approval.parkedAt ? el("p", "approval-note approval-muted", "The agent stopped waiting. Wake it picks the task up again.") : undefined;
+	card.append(row, ...lines, ...(parked ? [parked] : []));
+	const gone = () => {
+		if (card.classList.contains("approval-gone")) return;
+		card.classList.add("approval-gone");
+		title.textContent = "No longer waiting for an answer.";
+		for (const node of [...lines, parked]) node?.remove();
+		const dismiss = el("button", "ghost", "Dismiss");
+		dismiss.type = "button";
+		dismiss.addEventListener("click", () => {
+			dismissedApprovals.add(approval.id);
+			renderApprovals();
+		});
+		actions.replaceChildren(dismiss);
+	};
+	const decide = (yes) => async () => {
+		wake.disabled = notNow.disabled = true;
+		const headers = { "content-type": "application/json", ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}) };
+		const response = await fetch(`/approvals/${encodeURIComponent(approval.id)}`, { method: "POST", headers, body: JSON.stringify({ approve: yes }) }).catch(() => undefined);
+		if (response?.status === 404) gone();
+		else if (!response?.ok) {
+			wake.disabled = notNow.disabled = false;
+			toast("error", cloudWakeAnswerError(response?.status));
+		}
+	};
+	wake.addEventListener("click", decide(true));
+	notNow.addEventListener("click", decide(false));
+	card.parked = Boolean(approval.parkedAt);
+	card.macOnline = macOnline;
 	return card;
 }
 

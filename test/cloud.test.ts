@@ -4,7 +4,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message as ModelMessage, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
-import { cloudRecheck, cloudTaskTiming, cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { cloudTaskTiming, cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { approvalTiming } from "../src/approvals/approvals.ts";
 import { DELTA_PREFIX } from "../src/cloud/workspace.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
@@ -17,16 +18,14 @@ const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 let starts: { token: string; home: string }[];
 /** Set to make the fake cloud machine's starts throw, as a Box that could not start its container does. */
 let startError: string | undefined;
-/** How many times the fake cloud machine was asked to stop (a re-check that woke it does). */
-let stops: number;
+/** Set to hold the fake cloud machine's starts (and any error they throw) until it settles: a start that reports late. */
+let startHeld: Promise<void>;
 
 beforeEach(() => {
 	starts = [];
 	startError = undefined;
-	stops = 0;
-	cloudRecheck.ms = 30 * 60_000;
+	startHeld = Promise.resolve();
 	cloudTiming.startMs = 5_000;
-	cloudTiming.retryMs = 15_000;
 	cloudTaskTiming.idleMs = 24 * 3_600_000;
 	cloudTaskTiming.maxMs = 72 * 3_600_000;
 	approvalTiming.waitMs = 30 * 60_000;
@@ -41,10 +40,10 @@ beforeEach(() => {
 			cloud: {
 				start: async (options) => {
 					starts.push(options);
+					await startHeld;
 					if (startError !== undefined) throw new Error(startError);
 				},
 				touch: async () => {},
-				stop: async () => void stops++,
 			},
 		};
 	});
@@ -437,7 +436,9 @@ it("reports the cloud machine offline when it does not come up", async () => {
 
 	expect(starts).toHaveLength(1);
 	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain("The cloud machine is offline");
+	// Its one start failed, so it is not tried again, and with the Mac asleep no machine is left.
+	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
+	expect(text(results[0])).toContain("(no hello within 0.2 s)");
 });
 
 it("does not start the cloud machine for a message that needs no tools", async () => {
@@ -530,98 +531,67 @@ function script(calls: { name: string; args: Record<string, string>; held?: Prom
 const bash = (command: string) => ({ name: "bash", args: { command } });
 const cloudMachine = (action: "status" | "start") => ({ name: "cloud_machine", args: { action } });
 
-it("tries a failed start again in the same run, and the call goes ahead once it is up", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-retry"));
-	cloudTiming.startMs = 200;
-	cloudTiming.retryMs = 0;
-	const results = scriptBash(1);
-	const run = submit(stub, "write a note");
-	// The first start never says hello; the call starts it again, and that one does.
-	const second = await cloudStarted(stub, false, { nth: 2 });
-	expect((await wait(stub, await run)).status).toBe("done");
+const run = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+const markOf = (stub: DurableObjectStub) => run(stub, (_instance, state) => state.storage.kv.get<{ at: number; reason: string }>("cloud-unavailable"));
+const mark = (stub: DurableObjectStub, ago: number, reason = "container failed to start") => run(stub, (_instance, state) => state.storage.kv.put("cloud-unavailable", { at: Date.now() - ago, reason }));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const commands = (machine: { all: CallFrame[] }) => machine.all.map((frame) => String(frame.args[0]));
 
-	expect(starts).toHaveLength(2);
-	expect(results[0].isError).toBeFalsy();
-	expect(text(results[0])).toContain("on cloud");
-	expect(second.calls).toHaveLength(1);
-	// It never came up for this run before: not a crash, so no crash notice.
-	expect(text(results[0])).not.toContain("stopped responding");
-});
+type Card = { id: string; kind?: string; what?: string; detail?: string; conversationId: string; parkedAt?: number; decision?: string; wake?: { at: number; reason: string } };
+const cards = async (stub: DurableObjectStub) => ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Card[] }).pending.filter((card) => card.kind === "cloud-wake");
+/** The cloud wake card, once one is asked (and, with `parked`, once nobody waits on it any more). */
+async function card(stub: DurableObjectStub, parked = false): Promise<Card> {
+	for (let i = 0; i < 500; i++) {
+		const [found] = await cards(stub);
+		if (found !== undefined && (!parked || found.parkedAt !== undefined)) return found;
+		await sleep(10);
+	}
+	throw new Error("no cloud wake card");
+}
+const answer = (stub: DurableObjectStub, id: string, approve: boolean) => stub.fetch(`https://agent/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ approve }) });
 
-it("tries a failed start at most three times a run, says why it failed, then stops using the cloud machine", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-bounded"));
+it("tries one start a run: a failed one says why, marks the machine at once, and nothing tries it again", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-once"));
 	cloudTiming.startMs = 100;
-	cloudTiming.retryMs = 0;
 	startError = "no capacity in this region";
-	const results = scriptBash(4);
+	const results = scriptBash(3);
 	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
 
-	expect(starts).toHaveLength(3);
+	expect(starts).toHaveLength(1);
 	expect(results.every((result) => result.isError)).toBe(true);
-	expect(text(results[0])).toContain("The cloud machine is offline");
-	expect(text(results[0])).toContain("Its last start failed");
 	expect(text(results[0])).toContain("no capacity in this region");
-	expect(text(results[0])).toContain('cloud_machine with action \\"start\\"');
-	// The third failed start marks it unavailable; the call after it doesn't start it again.
-	expect(text(results[2])).toContain("No machine is available: the cloud machine failed to start at");
-	expect(text(results[3])).toContain("No machine is available");
+	// The agent is told to tell the user, and how to ask for another start.
+	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
+	expect(text(results[0])).toContain('ask with cloud_machine with action \\"start\\" (once; the user approves)');
+	expect((await markOf(stub))?.reason).toBe("no capacity in this region");
+	// No card until the agent asks.
+	expect(await cards(stub)).toEqual([]);
 
 	// The next run doesn't try the cloud machine: with the Mac asleep, its tools fail at once, saying why.
 	startError = undefined;
 	const next = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
-	expect(starts).toHaveLength(3);
+	expect(starts).toHaveLength(1);
 	expect(next[0].isError).toBe(true);
 	expect(text(next[0])).toMatch(/No machine is available: the cloud machine failed to start at 20\d\d-[^ ]+ \(no capacity in this region\) and the computer is asleep/);
 });
 
-it("records a start that never says hello, and spaces the next try", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-spaced"));
+it("records a start that never says hello, with the reason", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-no-hello"));
 	cloudTiming.startMs = 200;
 	const results = scriptBash(2);
 	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
-
-	// Calls right after the failure don't start it again: the next try waits retryMs (cloud_machine start waits it out).
 	expect(starts).toHaveLength(1);
 	expect(text(results[0])).toContain("no hello within 0.2 s");
-	expect(text(results[1])).toContain("cloud_machine with action");
-});
-
-it("cloud_machine start waits out the spacing and wakes the machine; bash then runs there", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tool-start"));
-	cloudTiming.startMs = 200;
-	cloudTiming.retryMs = 300;
-	const mac = await runner(stub, MAC);
-	// The chat's work is on the cloud machine, so it stays there with the Mac awake.
-	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
-	expect((await wait(stub, await submit(stub, "back to the cloud work"))).status).toBe("done");
-
-	startError = "container failed to start";
-	const results = script([bash("git status"), cloudMachine("start"), bash("ls")]);
-	const run = submit(stub, "push it");
-	for (let i = 0; i < 500 && starts.length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-	startError = undefined;
-	const cloud = await cloudStarted(stub, false, { nth: 2 });
-	expect((await wait(stub, await run)).status).toBe("done");
-
-	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain("container failed to start");
-	// The [warn] line says to try cloud_machine before giving up.
-	expect(text(results[0])).toContain("which did not start (container failed to start). Call cloud_machine with action");
-	expect(results[1].isError).toBeFalsy();
-	expect(text(results[1])).toContain("The cloud machine is up");
-	expect(text(results[2])).toContain("on cloud");
-	expect(cloud.calls).toHaveLength(1);
-	expect(mac.calls).toHaveLength(0);
-	expect(starts).toHaveLength(2);
+	expect((await markOf(stub))?.reason).toBe("no hello within 0.2 s");
 });
 
 it("cloud_machine status says what the machine is doing without starting it, and start wakes it", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tool-status"));
 	const results = script([cloudMachine("status"), cloudMachine("start"), cloudMachine("status")]);
-	const run = submit(stub, "is the cloud up?");
+	const submitted = submit(stub, "is the cloud up?");
 	const cloud = await cloudStarted(stub);
-	expect((await wait(stub, await run)).status).toBe("done");
+	expect((await wait(stub, await submitted)).status).toBe("done");
 
 	expect(text(results[0])).toContain("The cloud machine is stopped");
 	expect(text(results[0])).toContain("No tool has run on a machine yet in this run; they would use the cloud machine");
@@ -631,6 +601,8 @@ it("cloud_machine status says what the machine is doing without starting it, and
 	expect(text(results[2])).toContain("This run's tools use the cloud machine");
 	expect(starts).toHaveLength(1);
 	expect(cloud.calls).toHaveLength(0);
+	// Before any start failed, start needs no card.
+	expect(await cards(stub)).toEqual([]);
 });
 
 it("cloud_machine start refuses a run whose tools use the user's computer", async () => {
@@ -676,34 +648,27 @@ it("offers cloud_machine with the machine tools only", async () => {
 	expect(seen.web).not.toContain("bash");
 });
 
-const run = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
-const markOf = (stub: DurableObjectStub) => run(stub, (_instance, state) => state.storage.kv.get<{ at: number; reason: string; checkedAt: number }>("cloud-unavailable"));
-const mark = (stub: DurableObjectStub, ago: number, reason = "container failed to start") =>
-	run(stub, (_instance, state) => state.storage.kv.put("cloud-unavailable", { at: Date.now() - ago, reason, checkedAt: Date.now() - ago }));
-
-it("after a failed wake, the task pinned to the cloud moves to the Mac at once, and later runs skip the cloud", async () => {
+it("after a failed start, the task pinned to the cloud moves to the Mac at once, and later runs skip the cloud", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-moves"));
 	cloudTiming.startMs = 100;
-	cloudTiming.retryMs = 0;
 	const mac = await runner(stub, MAC);
 	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
 	expect((await wait(stub, await submit(stub, "back to the cloud work"))).status).toBe("done");
 
 	startError = "container failed to start";
-	const results = scriptBash(3);
+	const results = scriptBash(2);
 	expect((await wait(stub, await submit(stub, "push it"))).status).toBe("done");
-	expect(starts).toHaveLength(3);
+	expect(starts).toHaveLength(1);
+	// The one start fails: the machine is marked, and the task's next call runs on the Mac, without its cloud work.
 	expect(results[0].isError).toBe(true);
-	// The third start fails: the machine is marked, and the task's next call runs on the Mac, without its cloud work.
-	expect(text(results[1])).toContain("Tools use the user's computer (online) instead, from the next call");
-	expect(results.slice(1).map(text).join("")).toContain("so pi-term stops using it until a check starts it");
-	expect(results[2].isError).toBeFalsy();
-	expect(text(results[2])).toContain("on mac");
+	expect(text(results[0])).toContain("Tools use the user's computer (online) instead, from the next call");
+	expect(results.map(text).join("")).toContain("so pi-term stops using it, and does not try it again by itself");
+	expect(results[1].isError).toBeFalsy();
+	expect(text(results[1])).toContain("on mac");
 	expect(mac.calls).toHaveLength(1);
-	const marked = await markOf(stub);
-	expect(marked?.reason).toBe("container failed to start");
-	// It armed the re-check.
-	expect(await run(stub, (_instance, state) => state.storage.getAlarm())).toBeLessThanOrEqual(marked!.checkedAt + cloudRecheck.ms);
+	expect((await markOf(stub))?.reason).toBe("container failed to start");
+	// Nothing is armed to check it later.
+	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
 	// The task ended as stay_on_cloud stay=false ends it.
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-task"))).toBeUndefined();
 
@@ -712,34 +677,41 @@ it("after a failed wake, the task pinned to the cloud moves to the Mac at once, 
 	const later = script([bash("ls"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, cloudMachine("status")]);
 	expect((await wait(stub, await submit(stub, "and now"))).status).toBe("done");
 	expect(text(later[0])).toContain("on mac");
-	expect(text(later[1])).toContain("pi-term does not use it until a check starts it");
-	expect(text(later[2])).toContain("pi-term is not using it: a wake failed");
+	expect(text(later[1])).toContain("pi-term does not use it until the user approves a wake");
+	expect(text(later[2])).toContain("pi-term is not using it: its last start failed");
 	expect(text(later[2])).toContain("container failed to start");
-	expect(text(later[2])).toContain("the next automatic check is at");
 	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(false);
-	expect(starts).toHaveLength(3);
+	expect(starts).toHaveLength(1);
 	expect(mac.calls).toHaveLength(2);
 });
 
-it("a failing cloud_machine start marks the cloud machine; a later one that starts it clears the mark, and the run goes on there", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-wake"));
+it("after a failed start, cloud_machine start asks the user; Wake it starts once, clears the mark, and the run goes on there", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-approved"));
 	cloudTiming.startMs = 200;
-	cloudTiming.retryMs = 0;
 	startError = "no capacity";
 	let release!: () => void;
 	const held = new Promise<void>((resolve) => (release = resolve));
 	const results = script([cloudMachine("start"), bash("ls"), { ...cloudMachine("start"), held }, bash("ls")]);
 	const submitted = submit(stub, "work while the Mac sleeps");
-	// The tool's start (choosing the machine starts it) fails: marked at once, though the run had starts left.
-	for (let i = 0; i < 500 && results.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	// The tool's start (choosing the machine starts it) fails: that was the run's one start, and the machine is marked.
+	for (let i = 0; i < 500 && results.length < 2; i++) await sleep(10);
 	expect(starts).toHaveLength(1);
 	expect(results[0].isError).toBe(true);
 	expect(text(results[0])).toContain("The cloud machine did not start. Its start failed at");
 	expect(text(results[1])).toContain("No machine is available: the cloud machine failed to start");
 	expect((await markOf(stub))?.reason).toBe("no capacity");
-	// The agent's check is the one start allowed while marked.
+	expect(await cards(stub)).toEqual([]);
+
+	// Asked again, it starts nothing: it raises a card, and waits for the user.
 	startError = undefined;
 	release();
+	const asked = await card(stub);
+	expect(asked).toMatchObject({ id: expect.stringMatching(/^cloud-wake:/), wake: { reason: "no capacity" } });
+	// Its push says when (the user's clock) and why, and not where tools run, which only the card can keep current.
+	expect(asked.detail).toMatch(/^It failed to start at \d\d:\d\d: no capacity\.\nA start bills about a minute of machine time\.$/);
+	await sleep(100);
+	expect(starts).toHaveLength(1);
+	expect((await answer(stub, asked.id, true)).status).toBe(200);
 	const cloud = await cloudStarted(stub, false, { nth: 2 });
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(text(results[2])).toContain("The cloud machine is up again: this run's tools use it from now on");
@@ -748,48 +720,240 @@ it("a failing cloud_machine start marks the cloud machine; a later one that star
 	expect(cloud.calls).toHaveLength(1);
 	expect(await markOf(stub)).toBeUndefined();
 	expect(starts).toHaveLength(2);
+	expect(await cards(stub)).toEqual([]);
 });
 
-it("re-checks a cloud machine marked unavailable at most every 30 minutes, and stops it again when nothing needs it", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-recheck"));
-	cloudTiming.startMs = 200;
-	cloudTiming.retryMs = 0;
-	// Not yet due: nothing is started.
-	await mark(stub, 10 * 60_000);
-	await run(stub, (instance) => instance.recheckCloud());
-	expect(starts).toHaveLength(0);
-	expect(await run(stub, (instance) => instance.nextDue())).toBe((await markOf(stub))!.checkedAt + cloudRecheck.ms);
-
-	// Due, and it fails again: the mark is renewed with the new reason, and the next check is 30 minutes on.
-	await mark(stub, 31 * 60_000);
-	startError = "still no capacity";
-	await run(stub, (instance) => instance.recheckCloud());
-	expect(starts).toHaveLength(1);
-	const renewed = await markOf(stub);
-	expect(renewed?.reason).toBe("still no capacity");
-	expect(Date.now() - renewed!.checkedAt).toBeLessThan(5_000);
-	await run(stub, (instance) => instance.recheckCloud());
-	expect(starts).toHaveLength(1);
-
-	// Due, and it starts: the mark is cleared, and the machine stopped again since no run uses it.
-	await mark(stub, 31 * 60_000);
-	startError = undefined;
-	const checked = run(stub, (instance) => instance.recheckCloud());
-	await cloudStarted(stub, false, { nth: 2 });
-	await checked;
-	expect(await markOf(stub)).toBeUndefined();
-	expect(stops).toBe(1);
-	expect(await run(stub, (instance) => instance.recheckDue())).toBeUndefined();
-});
-
-it("the alarm runs the cloud re-check", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-alarm"));
+it("Wake it whose start fails keeps the mark with the new reason, and nothing tries again, not even the alarm", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-fails"));
 	cloudTiming.startMs = 100;
-	startError = "no capacity";
-	await mark(stub, 31 * 60_000);
+	await mark(stub, 60_000, "no capacity");
+	startError = "still no capacity";
+	const results = script([cloudMachine("start"), bash("ls")]);
+	const submitted = submit(stub, "wake it");
+	await answer(stub, (await card(stub)).id, true);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(starts).toHaveLength(1);
+	expect(results[0].isError).toBe(true);
+	expect(text(results[0])).toContain("The user approved a wake, but the cloud machine still did not start: still no capacity. It is not tried again.");
+	expect(text(results[1])).toContain("No machine is available");
+	const marked = await markOf(stub);
+	expect(marked?.reason).toBe("still no capacity");
+	expect(Date.now() - marked!.at).toBeLessThan(5_000);
+
+	// Long after, the alarm starts nothing: only another approved wake does.
+	await mark(stub, 2 * 3_600_000, "still no capacity");
 	await run(stub, (instance) => instance.alarm());
 	expect(starts).toHaveLength(1);
+	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
+
+	// The agent asking again raises a new card.
+	script([cloudMachine("start")]);
+	const again = submit(stub, "try once more");
+	const second = await card(stub);
+	await answer(stub, second.id, false);
+	expect((await wait(stub, await again)).status).toBe("done");
+	expect(starts).toHaveLength(1);
+});
+
+it("Not now starts nothing; the mark stays and the agent hears the user declined", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-declined"));
+	await mark(stub, 60_000, "no capacity");
+	const results = script([cloudMachine("start")]);
+	const submitted = submit(stub, "wake it");
+	const asked = await card(stub);
+	expect((await answer(stub, asked.id, false)).status).toBe(200);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(results[0].isError).toBe(true);
+	expect(text(results[0])).toContain('The user chose not to wake the cloud machine now (\\"Not now\\"): nothing was started');
+	expect(text(results[0])).toContain("don't ask again unless the user asks");
+	expect(starts).toEqual([]);
 	expect((await markOf(stub))?.reason).toBe("no capacity");
+	expect(await cards(stub)).toEqual([]);
+});
+
+it("one card at a time: a second chat's request waits on the first's, and Wake it starts the machine once for both", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-shared"));
+	await mark(stub, 60_000, "no capacity");
+	const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Builder", avatar: "B", purpose: "test", model: { provider: "faux", modelId: "tools" }, extensions: ["coding-tools"] }) });
+	const { conversationId } = (await response.json()) as { conversationId: number };
+	// Both chats call cloud_machine start, then answer with what they were told (the faux provider's script is shared).
+	const results: Message[] = [];
+	const answered = (context: { messages: unknown[] }) => {
+		results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+		return fauxAssistantMessage("done");
+	};
+	const start = fauxAssistantMessage([fauxToolCall("cloud_machine", { action: "start" })], { stopReason: "toolUse" });
+	faux.setResponses([start, start, answered, answered]);
+	const main = submit(stub, "wake it");
+	const asked = await card(stub);
+	const other = await stub.fetch(`https://agent/submit?conversation=${conversationId}`, { method: "POST", body: JSON.stringify({ text: "wake it too" }) });
+	const otherId = ((await other.json()) as { submissionId: number }).submissionId;
+	await sleep(300);
+	expect(await cards(stub)).toHaveLength(1);
+	expect((await cards(stub))[0]!.id).toBe(asked.id);
+	await answer(stub, asked.id, true);
+	await cloudStarted(stub);
+	expect((await wait(stub, await main)).status).toBe("done");
+	expect((await wait(stub, otherId)).status).toBe("done");
+	expect(starts).toHaveLength(1);
+	expect(results).toHaveLength(2);
+	expect(results.every((result) => text(result).includes("The cloud machine is up again"))).toBe(true);
+	expect(await markOf(stub)).toBeUndefined();
+});
+
+it("two chats asking at the same moment share one card: Not now on it answers both", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-race"));
+	await mark(stub, 60_000, "no capacity");
+	const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Builder", avatar: "B", purpose: "test", model: { provider: "faux", modelId: "tools" }, extensions: ["coding-tools"] }) });
+	const { conversationId } = (await response.json()) as { conversationId: number };
+	// Both ask in the same turn of the event loop, neither having seen the other's card.
+	await run(stub, (instance) => {
+		instance.raced = Promise.all([instance.askWake(0, "race-a", BACKGROUND_CONTEXT), instance.askWake(conversationId, "race-b", BACKGROUND_CONTEXT)]);
+	});
+	const asked = await card(stub);
+	await sleep(100);
+	expect(await cards(stub)).toHaveLength(1);
+	await answer(stub, asked.id, false);
+	const answers = await run(stub, (instance) => instance.raced as Promise<{ text: string }[]>);
+	expect(answers.map((a) => a.text.includes("Not now"))).toEqual([true, true]);
+	expect(starts).toEqual([]);
+});
+
+it("an approved wake is spent by its one start: the call run again (a restart before its result was kept) starts nothing", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-replay"));
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	startError = "still no capacity";
+	await run(stub, (instance) => {
+		instance.asked = instance.askWake(0, "replayed", BACKGROUND_CONTEXT);
+	});
+	await answer(stub, (await card(stub)).id, true);
+	const failed = await run(stub, (instance) => instance.asked as Promise<{ text: string }>);
+	expect(failed.text).toContain("still did not start: still no capacity");
+	expect(starts).toHaveLength(1);
+
+	// The harness reruns the same call (same task): its approval stands, but its start was made.
+	startError = undefined;
+	const again = await run(stub, (instance) => instance.askWake(0, "replayed", BACKGROUND_CONTEXT) as Promise<{ text: string }>);
+	expect(starts).toHaveLength(1);
+	expect(again.text).toContain("its one start was made, but the cloud machine did not start");
+	expect(again.text).toContain("still no capacity");
+	expect((await markOf(stub))?.reason).toBe("still no capacity");
+	expect(await cards(stub)).toEqual([]);
+});
+
+it("an approval stays spent after later wakes: its call run again starts nothing, though another card's start came since", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-replay-later"));
+	cloudTiming.startMs = 100;
+	await mark(stub, 60_000, "no capacity");
+	startError = "still no capacity";
+	for (const task of ["first", "second"]) {
+		await run(stub, (instance) => {
+			instance.asked = instance.askWake(0, task, BACKGROUND_CONTEXT);
+		});
+		await answer(stub, (await card(stub)).id, true);
+		expect((await run(stub, (instance) => instance.asked as Promise<{ text: string }>)).text).toContain("still did not start");
+	}
+	expect(starts).toHaveLength(2);
+
+	// The first call run again: its approval stands, but its start was made, before the second's.
+	startError = undefined;
+	const again = await run(stub, (instance) => instance.askWake(0, "first", BACKGROUND_CONTEXT) as Promise<{ text: string }>);
+	expect(starts).toHaveLength(2);
+	expect(again.text).toContain("its one start was made, but the cloud machine did not start");
+	expect(await cards(stub)).toEqual([]);
+});
+
+/**
+ * The next start reports an error only after its machine said hello and was readied (the machine is ready, not failed):
+ * held from now; the returned function connects the machine, waits for it to be ready, then lets the error through.
+ */
+function lateStartError(stub: DurableObjectStub) {
+	let release!: () => void;
+	startHeld = new Promise<void>((resolve) => (release = resolve));
+	startError = "the start call timed out";
+	return async () => {
+		await cloudStarted(stub);
+		for (let i = 0; i < 200 && !(await run(stub, (instance) => instance.cloudReady())); i++) await sleep(10);
+		expect(await run(stub, (instance) => instance.cloudReady())).toBe(true);
+		release();
+	};
+}
+
+it("a start that errors after its machine is ready doesn't mark it: the run's next call uses it", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-late-error"));
+	const results = scriptBash(2);
+	const ready = lateStartError(stub);
+	const submitted = submit(stub, "write a note");
+	await ready();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(await markOf(stub)).toBeUndefined();
+	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(true);
+	expect(text(results[1])).toContain("on cloud");
+	expect(starts).toHaveLength(1);
+});
+
+it("a wake whose start errors after its machine is ready worked: the mark stays cleared", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-late-error"));
+	await mark(stub, 60_000, "no capacity");
+	await run(stub, (instance) => {
+		instance.asked = instance.askWake(0, "late", BACKGROUND_CONTEXT);
+	});
+	const ready = lateStartError(stub);
+	await answer(stub, (await card(stub)).id, true);
+	await ready();
+	expect((await run(stub, (instance) => instance.asked as Promise<{ text: string }>)).text).toContain("The cloud machine is up again");
+	expect(await markOf(stub)).toBeUndefined();
+	expect(starts).toHaveLength(1);
+});
+
+it("a start whose run gave up waiting still marks the machine when it fails, so no later run starts it again", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-cancelled"));
+	cloudTiming.startMs = 150;
+	await run(stub, async (instance) => {
+		const controller = new AbortController();
+		const chosen = instance.machineFor(0, controller.signal);
+		for (let i = 0; i < 500 && instance.startingCloud === undefined; i++) await sleep(5);
+		const boot = instance.startingCloud.done;
+		controller.abort();
+		await chosen;
+		await boot;
+	});
+	expect(starts).toHaveLength(1);
+	expect((await markOf(stub))?.reason).toBe("no hello within 0.15 s");
+
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
+	expect(starts).toHaveLength(1);
+	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
+});
+
+it("an unanswered card parks; approving it later has the agent ask again, which starts the machine once without a second card", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-parked"));
+	approvalTiming.waitMs = 300;
+	await mark(stub, 60_000, "no capacity");
+	const results = script([cloudMachine("start")]);
+	expect((await wait(stub, await submit(stub, "wake it"))).status).toBe("done");
+	expect(text(results[0])).toContain("The request still waits in the app");
+	expect(text(results[0])).toContain("don't ask again");
+	const parked = await card(stub, true);
+	expect(starts).toEqual([]);
+
+	// Asked meanwhile, from the same chat: no second card.
+	const meanwhile = script([cloudMachine("start")]);
+	expect((await wait(stub, await submit(stub, "wake it now"))).status).toBe("done");
+	expect(text(meanwhile[0])).toContain("a request to wake it already waits in the app");
+	expect(await cards(stub)).toHaveLength(1);
+	expect(starts).toEqual([]);
+
+	const later = script([cloudMachine("start")]);
+	expect((await answer(stub, parked.id, true)).status).toBe(200);
+	await cloudStarted(stub);
+	for (let i = 0; i < 300 && later.length === 0; i++) await sleep(10);
+	expect(text(later[0])).toContain("The cloud machine is up again");
+	expect(starts).toHaveLength(1);
+	expect(await cards(stub)).toEqual([]);
+	expect(await markOf(stub)).toBeUndefined();
 });
 
 it("an agent's run skips a cloud machine marked unavailable too: with the Mac asleep its tools fail at once", async () => {
@@ -806,9 +970,6 @@ it("an agent's run skips a cloud machine marked unavailable too: with the Mac as
 	expect(starts).toHaveLength(0);
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const commands = (machine: { all: CallFrame[] }) => machine.all.map((frame) => String(frame.args[0]));
-
 it("a hello after its start gave up restores ~/cloud before the machine counts as up, and only then clears a failed wake", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-late-hello"));
 	cloudTiming.startMs = 200;
@@ -816,7 +977,7 @@ it("a hello after its start gave up restores ~/cloud before the machine counts a
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
 	expect(text(results[0])).toContain("no hello within 0.2 s");
-	await mark(stub, 60_000);
+	expect(await markOf(stub)).toBeDefined();
 
 	// The machine says hello late; its restore is held.
 	const late = await runner(stub, CLOUD, starts[0].token, true);
@@ -855,92 +1016,6 @@ it("a run's call waits for a late-hello machine's restore, and goes ahead once ~
 	expect(starts).toHaveLength(1);
 });
 
-it("a retry waiting out its spacing does not start a machine marked unavailable meanwhile", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-retry-marked"));
-	cloudTiming.startMs = 100;
-	cloudTiming.retryMs = 800;
-	startError = "no capacity";
-	const results = script([bash("ls"), cloudMachine("start")]);
-	const submitted = submit(stub, "work");
-	for (let i = 0; i < 500 && results.length < 1; i++) await sleep(10);
-	// cloud_machine start is waiting out the spacing when another conversation's wake fails.
-	await sleep(250);
-	await mark(stub, 0, "failed elsewhere");
-	expect((await wait(stub, await submitted)).status).toBe("done");
-	expect(starts).toHaveLength(1);
-	expect(results[1].isError).toBe(true);
-	expect(text(results[1])).toContain("failed elsewhere");
-});
-
-it("a check waiting out its spacing does not put back a mark that a ready machine cleared meanwhile", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-stale-mark"));
-	cloudTiming.startMs = 200;
-	scriptBash(1);
-	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
-	cloudTiming.retryMs = 800;
-	await mark(stub, 0);
-	const results = script([cloudMachine("start")]);
-	const submitted = submit(stub, "is it up?");
-	await sleep(300);
-	// The earlier start's machine says hello late, while the check waits: ready, it clears the mark.
-	await runner(stub, CLOUD, starts[0].token);
-	for (let i = 0; i < 200 && (await markOf(stub)) !== undefined; i++) await sleep(10);
-	expect((await wait(stub, await submitted)).status).toBe("done");
-	expect(text(results[0])).toContain("The cloud machine is up again");
-	expect(await markOf(stub)).toBeUndefined();
-	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(true);
-	expect(starts).toHaveLength(1);
-});
-
-it("the agents' checks of a machine marked unavailable are bounded until the automatic one, whoever asks", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-budget"));
-	cloudTiming.startMs = 100;
-	cloudTiming.retryMs = 0;
-	startError = "no capacity";
-	await mark(stub, 60_000);
-	const results = script(Array.from({ length: 5 }, () => cloudMachine("start")));
-	expect((await wait(stub, await submit(stub, "wake it"))).status).toBe("done");
-	expect(starts).toHaveLength(cloudRecheck.checks);
-	expect(results.slice(0, 3).every((result) => text(result).includes("still did not start"))).toBe(true);
-	expect(text(results[3])).toContain("as many as pi-term allows");
-	expect(text(results[4])).toContain("The next automatic check is at");
-	// Another conversation's run gets no more.
-	const again = script([cloudMachine("start")]);
-	expect((await wait(stub, await submit(stub, "and now?"))).status).toBe("done");
-	expect(text(again[0])).toContain("as many as pi-term allows");
-	expect(starts).toHaveLength(cloudRecheck.checks);
-
-	// The automatic check still runs when due, and the agents' checks count afresh from it.
-	await run(stub, (_instance, state) => {
-		const marked = state.storage.kv.get<{ at: number; reason: string; checkedAt: number }>("cloud-unavailable")!;
-		state.storage.kv.put("cloud-unavailable", { ...marked, checkedAt: Date.now() - 31 * 60_000 });
-	});
-	await run(stub, (instance) => instance.recheckCloud());
-	expect(starts).toHaveLength(cloudRecheck.checks + 1);
-	expect((await run(stub, (_instance, state) => state.storage.kv.get<{ checks?: number }>("cloud-unavailable")))?.checks).toBe(0);
-});
-
-it("spaces the agents' checks of a machine marked unavailable further each time", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-spaced"));
-	cloudTiming.startMs = 50;
-	cloudTiming.retryMs = 100;
-	startError = "no capacity";
-	await mark(stub, 60_000);
-	const at: number[] = [];
-	const results = script(Array.from({ length: 3 }, () => cloudMachine("start")));
-	const submitted = submit(stub, "wake it");
-	for (let i = 0; i < 500 && starts.length < 3; i++) {
-		if (starts.length > at.length) at.push(Date.now());
-		await sleep(5);
-	}
-	at.push(Date.now());
-	expect((await wait(stub, await submitted)).status).toBe("done");
-	expect(results).toHaveLength(3);
-	// 100 ms after the second failure, then 200 ms after the third.
-	expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(140);
-	expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(240);
-});
-
 it("leaves cloud_machine out for an agent whose allowlist keeps no machine tool", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tool-allowlist"));
 	const make = async (tools: string[]) => {
@@ -962,13 +1037,13 @@ it("leaves cloud_machine out for an agent whose allowlist keeps no machine tool"
 	expect(seen.read).not.toContain("bash");
 });
 
-it("a check whose machine's full copy won't restore clears the mark: the machine is used with an empty ~/cloud", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-unrestored"));
-	cloudTiming.retryMs = 0;
+it("a wake whose machine's full copy won't restore clears the mark: the machine is used with an empty ~/cloud", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-unrestored"));
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
 	await mark(stub, 60_000);
 	const results = script([cloudMachine("start"), bash("ls")]);
 	const submitted = submit(stub, "wake it");
+	await answer(stub, (await card(stub)).id, true);
 	const cloud = await cloudStarted(stub, false, { fails: (command) => command.includes("--strip-components=1") });
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(results[0].isError).toBeFalsy();
@@ -979,7 +1054,7 @@ it("a check whose machine's full copy won't restore clears the mark: the machine
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-restore-incomplete"))).toBe(true);
 });
 
-it("a restore that throws leaves the machine unready: the call fails with why, and a failed-wake mark stays", async () => {
+it("a restore that throws leaves the machine unready: the wake fails with why, and the mark stays", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-restore-throws"));
 	await run(stub, (instance) => {
 		instance.restoreCloudWorkspaceNow = async () => {
@@ -987,9 +1062,9 @@ it("a restore that throws leaves the machine unready: the call fails with why, a
 		};
 	});
 	await mark(stub, 60_000);
-	cloudTiming.retryMs = 0;
 	const results = script([cloudMachine("start")]);
 	const submitted = submit(stub, "wake it");
+	await answer(stub, (await card(stub)).id, true);
 	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(results[0].isError).toBe(true);
@@ -997,28 +1072,23 @@ it("a restore that throws leaves the machine unready: the call fails with why, a
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-restore-incomplete"))).toBe(true);
 	expect(cloud.socket.readyState).not.toBe(WebSocket.OPEN);
 	expect(await run(stub, (instance) => instance.cloudReady())).toBe(false);
+	expect(starts).toHaveLength(1);
 });
 
-it("an already-cancelled check starts nothing and spends no check; one that finds a start under way leaves it running", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-check-aborted"));
-	cloudTiming.retryMs = 0;
-	await mark(stub, 60_000);
+it("an already-cancelled start starts nothing; a cancelled caller of a start under way leaves it running", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-aborted"));
 	const cancelled = () => {
 		const controller = new AbortController();
 		controller.abort();
 		return controller.signal;
 	};
-	expect(await run(stub, (instance) => instance.checkCloud(cancelled(), true))).toEqual({ up: false, reason: "stopped" });
 	expect(await run(stub, (instance) => instance.startCloud(cancelled()))).toEqual({ up: false, reason: "stopped" });
 	expect(starts).toHaveLength(0);
-	expect((await run(stub, (_instance, state) => state.storage.kv.get<{ checks?: number }>("cloud-unavailable")))?.checks).toBeUndefined();
 
-	// A start already under way (the automatic check's): a cancelled caller returns, and the start goes on.
-	const checking = run(stub, (instance) => instance.checkCloud(undefined, false));
+	const starting = run(stub, (instance) => instance.startCloud(undefined));
 	for (let i = 0; i < 200 && starts.length < 1; i++) await sleep(10);
-	expect(await run(stub, (instance) => instance.checkCloud(cancelled(), true))).toEqual({ up: false, reason: "stopped" });
+	expect(await run(stub, (instance) => instance.startCloud(cancelled()))).toEqual({ up: false, reason: "stopped" });
 	await runner(stub, CLOUD, starts[0]!.token);
-	expect(await checking).toEqual({ up: true });
+	expect(await starting).toEqual({ up: true });
 	expect(starts).toHaveLength(1);
-	expect(await markOf(stub)).toBeUndefined();
 });
