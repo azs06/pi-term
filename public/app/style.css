@@ -1548,6 +1548,94 @@ button.project-add:hover {
 	white-space: normal;
 }
 
+/* Main's proposal of an agent, or of new settings for one (Proposal.dc.html): the tile and what it is, its settings in
+   two columns, Main's brief folded, then Approve, Edit and Reject. */
+.agent-proposal {
+	padding: 14px 16px;
+	gap: 12px;
+}
+.agent-proposal-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.agent-proposal-words {
+	display: grid;
+	min-width: 0;
+}
+.agent-proposal-kicker {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.agent-proposal-name {
+	font: var(--type-label);
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.agent-proposal-purpose {
+	font: var(--type-text);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.agent-proposal-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr);
+	gap: 6px 12px;
+	font: var(--type-hint);
+	overflow-wrap: anywhere;
+}
+.agent-proposal-label {
+	color: var(--muted);
+}
+.agent-proposal-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.agent-proposal-chip {
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	padding: 1px 10px;
+}
+.agent-proposal-before {
+	color: var(--muted);
+}
+.agent-proposal-arrow {
+	color: var(--muted);
+}
+.agent-proposal-brief {
+	font: var(--type-hint);
+}
+.agent-proposal-brief summary {
+	cursor: pointer;
+	color: var(--live);
+}
+.agent-proposal-brief p {
+	margin: 8px 0 0;
+	color: var(--muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 14em;
+	overflow-y: auto;
+}
+.agent-proposal-note {
+	margin: 0;
+}
+.agent-proposal-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.agent-proposal-actions button {
+	min-height: 36px;
+	padding: 6px 14px;
+}
+.agent-proposal-reject {
+	color: var(--danger);
+}
+
 /* Live tickers (src/ticker/), pinned under the bar: a scoreboard card each; the chevron folds one to its headline. */
 .tickers {
 	display: grid;

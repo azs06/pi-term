@@ -1,4 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { AGENT_ANSWER_KIND, type AgentAnswerData } from "../agents/drafts.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
@@ -60,6 +61,11 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 			? [{ kind: "talk", text: `(GitHub notice, posted on its own; names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
 			: [];
 	}
+	if (entry.kind === AGENT_ANSWER_KIND) {
+		// How the user answered Main's proposal for an agent (docs/threads.md §18.2), on its card.
+		const { text } = (entry.data ?? {}) as Partial<AgentAnswerData>;
+		return typeof text === "string" && text.trim() ? [{ kind: "user", text: `(the user answered your proposal on its card in the app; not a request) ${text.trim()}` }] : [];
+	}
 	if (entry.kind === REACTION_KIND) {
 		const { emoji, on, excerpt } = (entry.data ?? {}) as Partial<ReactionData>;
 		// A forgotten reaction keeps its shape with its words erased: nothing to log.
@@ -96,6 +102,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 		// because it quotes the user, misattribute) old text as new. Record only that lines were opened or found.
 		if (message.toolName === "zoom") return [{ kind: "echo", text: "(zoom output: lines already in memory)" }];
 		if (message.toolName === "recall") return [{ kind: "echo", text: "(recall output: messages already in memory)" }];
+		// What an agent's chat said (`agents read`, docs/threads.md §18.9) is the agent's and what it read, not new facts
+		// from the user. The result doesn't say which action made it, so none of the tool's output is logged: the call
+		// above it (logged as a `tool` line) already says what Main did.
+		if (message.toolName === "agents") return [{ kind: "echo", text: "(agents output: an agent's chat, list or answer; not new memory)" }];
 		const text = capText(textOf(message.content));
 		return [{ kind: "echo", text: message.isError ? `(failed) ${text}` : text }];
 	}

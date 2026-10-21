@@ -31,8 +31,9 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, type Today } from "./agents/caps.ts";
+import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension } from "./agents/extension.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
@@ -400,6 +401,8 @@ export const cloudTaskTiming = { idleMs: 24 * 3_600_000, maxMs: 72 * 3_600_000 }
 const PIN_PREFIX = "pinned-runner";
 /** CI checks that failed last on a branch, so a later pass is news: `github-ci:<repo>|<branch>|<check>`. */
 const GITHUB_CI_PREFIX = "github-ci:";
+/** The requestId an approved draft creates its agent under: an Approve sent again finds that agent (`Agents.madeFor`). */
+const draftRequest = (code: string) => `agent-draft:${code.toLowerCase()}`;
 const pinKey = (conversationId: ConversationId) => (conversationId === ROOT_CONVERSATION_ID ? PIN_PREFIX : `${PIN_PREFIX}:${conversationId}`);
 const pinned = (key: string) => (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : Number(key.slice(PIN_PREFIX.length + 1))) as ConversationId;
 
@@ -610,6 +613,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly conversations: Conversations;
 	/** The user's dedicated agents (docs/threads.md §18, src/agents/agents.ts): what each one is. */
 	private readonly agents: Agents;
+	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
+	private readonly drafts: AgentDrafts;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
@@ -620,6 +625,8 @@ export class AgentDO extends DurableObject<Env> {
 	private defaultModel: ModelRef = DEFAULT_MODEL;
 	/** Agents being made for a requestId now, so one sent again (another socket, a retried POST) waits for it. */
 	private readonly makingAgents = new Map<string, Promise<AgentRecord>>();
+	/** Approvals of Main's drafts being carried out now, by code, so the same Approve sent again waits for it. */
+	private readonly approvingDrafts = new Map<string, Promise<AgentRecord>>();
 	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
 	private agentWrites: Promise<unknown> = Promise.resolve();
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
@@ -696,6 +703,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
 		this.agents = new Agents(ctx.storage);
+		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
@@ -997,11 +1005,23 @@ export class AgentDO extends DurableObject<Env> {
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
-				// Main's `agents` tool (§18.9): so far, set_brief.
+				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
 					isRoot: (conversationId) => conversationId === this.root.id,
 					live: (agentId) => this.agents.live(agentId),
+					list: () => this.agents.list().map((record) => this.withToday(record)),
+					drafts: () => this.drafts.list(),
+					entries: async (agent, query, limit, cursor) => {
+						const conversation = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
+						if (conversation === undefined) throw new Error(`${agent.name}'s chat isn't there`);
+						return await conversation.entries(query, limit, cursor, context);
+					},
+					timeZone: () => this.reminders.timeZone,
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
+					message: (agent, content, requestId) => this.messageAgent(agent, content, requestId),
+					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
+					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
+					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
@@ -1610,6 +1630,12 @@ export class AgentDO extends DurableObject<Env> {
 				}
 				return fail("not found", 404);
 			}
+			// The card's answer to what Main proposed (§18.2).
+			if (rest.startsWith("/drafts/")) {
+				const code = decodeURIComponent(rest.slice("/drafts/".length));
+				if (request.method !== "POST" || code === "" || code.includes("/")) return fail("not found", 404);
+				return await this.decideDraft(code, (await request.json().catch(() => ({}))) as { decision?: unknown; agent?: unknown });
+			}
 			const brief = rest.endsWith("/brief");
 			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : undefined));
 			if (brief) {
@@ -1742,6 +1768,198 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.broadcastSummaries();
 	}
 
+	/**
+	 * Main's `agents message` (§18.5, §18.9): Main's words, framed as from Main, into the agent's chat as unattended work,
+	 * under its limits (`AgentCaps.deliver`, which also waits for the Mac when the agent is set to). A paused agent or one
+	 * over today's limit is refused at send time, with nothing written into its chat, so Main can tell the user why.
+	 * `requestId` is the tool call's: a rerun submits nothing new. The hop and chain records of messages between agents
+	 * are PR 11's.
+	 */
+	private async messageAgent(agent: AgentRecord, content: string, requestId: string): Promise<string> {
+		const current = this.agentCaps.current(agent);
+		if (current.status === "paused") throw new AgentInputError(`${agent.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages. Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.`);
+		if (this.agentCaps.today(current).overLimit) throw new AgentInputError(`${agent.name} is over today's limit, so it takes no messages until midnight. The user can raise its limit in its settings.`);
+		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: "a message from Main" });
+		if (delivered === "held") return `Sent. ${agent.name} waits for the Mac to answer (up to 6 hours), in its own chat.`;
+		if (delivered === "refused") return `${agent.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
+		return `Sent to ${agent.name}. It will answer in its own chat; read it with agents read.`;
+	}
+
+	/**
+	 * Main's `agents pause` and `resume` (§18.15, 6): no card. A pause is Main's (`paused_reason='main'`); a resume lifts
+	 * the user's or Main's, but not a limit's (it lifts by itself at midnight, or when the user raises the limit) or
+	 * failed runs' (only the user clears those, §18.3).
+	 */
+	private pauseByMain(agent: AgentRecord, paused: boolean): string {
+		const current = this.agentCaps.current(agent);
+		if (paused) {
+			if (current.status === "paused" && current.pausedReason !== "cap") return `${agent.name} is paused already.`;
+			this.agents.setPause(agent.id, "paused", "main");
+			this.clients.broadcastSummaries();
+			return `Paused ${agent.name}: it starts nothing on its own until it is resumed. The user can still chat with it.`;
+		}
+		if (current.status === "active") return `${agent.name} isn't paused.`;
+		if (current.pausedReason === "cap") throw new AgentInputError(`${agent.name} is paused for today's limit: it resumes at midnight, or when the user raises the limit in its settings.`);
+		if (current.pausedReason === "failures") throw new AgentInputError(`${agent.name} was paused after its runs failed: only the user can resume it, in its settings.`);
+		this.agents.setPause(agent.id, "active", undefined);
+		this.clients.broadcastSummaries();
+		return `Resumed ${agent.name}.`;
+	}
+
+	/**
+	 * Main's `propose_agent` (§18.2): checked as the form's create is, so Main hears now what this deployment can't
+	 * give, then kept as a draft for the user's card. Nothing is made. No model means the deployment's; no colour, the
+	 * first no other agent has (as the New agent form picks one).
+	 */
+	private proposeAgent(input: AgentInput, brief: string, requestId: string): AgentDraft {
+		// A rerun of the tool call finds what the first did, before anything is checked: its agent, made since, has the name.
+		const made = this.drafts.made(requestId);
+		if (made !== undefined) return made;
+		const color = input.color ?? nextAgentColor(this.agents.list().map((agent) => agent.color));
+		const full = { ...input, model: input.model ?? this.defaultModel, color };
+		checkAgent(full, this.agentChoices());
+		const draft = this.drafts.add({ kind: "create", input: full, brief }, requestId);
+		this.clients.broadcastApprovals(this.pendingWithProposals());
+		return draft;
+	}
+
+	/**
+	 * Main's `propose_edit` (§18.9, §18.15, 6): checked as a PATCH is; when every change narrows the agent it is applied
+	 * at once (an edit, as the user's PATCH), else the whole edit waits for the user's card, which shows it as a diff.
+	 * Decided in turn with the other edits, against the agent as the edits before it left it: a user's lower limit
+	 * queued ahead makes Main's higher one a widening. A rerun of the tool call finds what the first run did.
+	 */
+	private proposeEdit(agent: AgentRecord, changes: AgentInput, requestId: string): Promise<{ readonly applied: AgentRecord } | { readonly draft: AgentDraft }> {
+		const unknown = Object.keys(changes).filter((key) => !(EDIT_FIELDS as readonly string[]).includes(key));
+		if (unknown.length > 0) throw new AgentInputError(`propose_edit can't change ${unknown.join(", ")}`);
+		return this.oneAgentWrite(async () => {
+			const made = this.drafts.made(requestId);
+			if (made !== undefined) {
+				const current = this.agents.live(agent.id);
+				return made.decided?.decision === "applied" && current !== undefined ? { applied: current } : { draft: made };
+			}
+			const current = this.agents.live(agent.id);
+			if (current === undefined) throw new AgentInputError("unknown agent");
+			const patch = this.narrowedTools(current, changes);
+			checkAgent(patch, this.agentChoices(current.id), current);
+			if (EDIT_FIELDS.every((field) => changes[field] === undefined || narrows(field, changes[field], current))) {
+				// Kept with the edit, it supersedes an edit card waiting for this agent, which the clients then drop.
+				const applied = await this.writeEdit(current.id, patch, () => {
+					this.drafts.add({ kind: "edit", agentId: current.id, changes }, requestId, { decision: "applied", at: Date.now(), agentId: current.id });
+					this.clients.broadcastApprovals(this.pendingWithProposals());
+				});
+				return { applied };
+			}
+			const draft = this.drafts.add({ kind: "edit", agentId: current.id, changes }, requestId);
+			this.clients.broadcastApprovals(this.pendingWithProposals());
+			return { draft };
+		});
+	}
+
+	/**
+	 * An edit of an agent's extensions, with its tool allowlist (if it has one, set outside the form) following: tools of
+	 * extensions taken away leave it, and those of extensions added join it, so the edit neither keeps a removed tool nor
+	 * gives an added extension none of its tools.
+	 */
+	private narrowedTools(agent: AgentRecord, changes: AgentInput): AgentInput {
+		if (agent.tools === undefined || !Array.isArray(changes.extensions)) return changes;
+		const toolsOf = (names: readonly string[]) => new Set(names.flatMap((name) => this.agentOffer?.toolsOf(name) ?? []));
+		const kept = toolsOf(changes.extensions as string[]);
+		const added = toolsOf((changes.extensions as string[]).filter((name) => !agent.extensions.includes(name)));
+		return { ...changes, tools: [...new Set([...agent.tools.filter((tool) => kept.has(tool)), ...added])] };
+	}
+
+	/**
+	 * `POST /agents/drafts/<code> {decision: "approve" | "reject", agent?}`, the card's buttons (§18.2). Approving a new
+	 * agent makes it as the form does (`createAgent`, Main's brief set, `created_by='main'`), with `agent` (the form's
+	 * body, from the card's Edit) in place of what Main proposed when given; approving an edit applies it as a PATCH,
+	 * in turn with the other edits.
+	 *
+	 * The answer is stored before anything is awaited (`AgentDrafts.decide`), so a second answer from another tab finds
+	 * it: the same Approve sent again gets the agent the first made or changed (waiting for it, while it is being done),
+	 * and anything else is a 404, which the card shows as gone. An approval that fails is taken back, so the card waits
+	 * again. One cut short by a restart is too: a create is found by its requestId (the draft's code), and an edit's
+	 * outcome is stored with the edit itself. Main hears how it was answered (`tellMain`).
+	 */
+	private async decideDraft(code: string, body: { decision?: unknown; agent?: unknown }): Promise<Response> {
+		if (body.decision !== "approve" && body.decision !== "reject") return Response.json({ error: 'decision must be "approve" or "reject"' }, { status: 400 });
+		const gone = (error = "that proposal expired or was already answered") => Response.json({ error }, { status: 404 });
+		const answered = (record: AgentRecord | undefined) => (record === undefined ? gone("that agent was deleted") : Response.json({ agent: this.withToday(record) }));
+		let draft = this.drafts.find(code);
+		if (draft === undefined) return gone();
+		const approving = this.approvingDrafts.get(draft.code);
+		if (approving !== undefined) return body.decision === "approve" ? answered(this.agents.live((await approving).id)) : gone();
+		// An approval cut short by a restart: a create made (found by its requestId) is finished; anything else waits again.
+		if (draft.decided?.decision === "approve" && draft.decided.agentId === undefined) {
+			const made = draft.kind === "create" ? this.agents.madeFor(draftRequest(draft.code)) : undefined;
+			this.drafts.decide(draft.code, made === undefined ? undefined : { ...draft.decided, agentId: made });
+			draft = this.drafts.find(draft.code)!;
+		}
+		if (draft.decided !== undefined) {
+			if (body.decision === "approve" && draft.decided.decision === "approve") return answered(this.agents.live(draft.decided.agentId!));
+			if (body.decision === "reject" && draft.decided.decision === "reject") return Response.json({ rejected: true });
+			return gone();
+		}
+		const what = draft.kind === "create" ? `Main's proposed agent ${String(draft.input.name)}` : `Main's new settings for ${this.agents.live(draft.agentId)?.name ?? draft.agentId} (${Object.keys(draft.changes).join(", ")})`;
+		this.drafts.decide(draft.code, { decision: body.decision, at: Date.now() });
+		this.clients.broadcastApprovals(this.pendingWithProposals());
+		if (body.decision === "reject") {
+			await this.tellMain(`Rejected ${what}.`, draft.code);
+			return Response.json({ rejected: true });
+		}
+		const decided = draft;
+		const approve = async (): Promise<AgentRecord> => {
+			if (decided.kind === "create") {
+				const edited = body.agent !== undefined && body.agent !== null && typeof body.agent === "object" ? (body.agent as AgentInput) : undefined;
+				// The brief is Main's, set as it is made: the form's "Main writes it a brief" would ask Main again.
+				const input = { ...(edited ?? decided.input), briefFromMain: undefined };
+				const record = await this.createAgent(input, draftRequest(decided.code), { createdBy: "main", brief: decided.brief });
+				this.drafts.decide(decided.code, { decision: "approve", at: Date.now(), agentId: record.id });
+				return record;
+			}
+			// Against the agent as the edits before it leave it; its outcome is stored with the edit.
+			return await this.oneAgentWrite(async () => {
+				const current = this.agents.live(decided.agentId);
+				if (current === undefined) throw new AgentInputError("that agent was deleted");
+				return await this.writeEdit(current.id, this.narrowedTools(current, decided.changes), () => this.drafts.decide(decided.code, { decision: "approve", at: Date.now(), agentId: current.id }));
+			});
+		};
+		const approval = approve();
+		this.approvingDrafts.set(decided.code, approval);
+		let record: AgentRecord;
+		try {
+			record = await approval;
+		} catch (error) {
+			// An edit stored before its configure failed stands, as the user's PATCH does (configured again at the next
+			// start, `reapplyAgents`): reopening its card would let a Reject leave the approved settings in place.
+			const stored = this.drafts.find(decided.code)?.decided;
+			if (stored?.decision === "approve" && stored.agentId !== undefined) {
+				await this.tellMain(`Approved ${what}.`, decided.code);
+				throw error;
+			}
+			const deleted = decided.kind === "edit" && this.agents.live(decided.agentId) === undefined;
+			this.drafts.decide(decided.code, deleted ? { decision: "deleted", at: Date.now() } : undefined);
+			this.clients.broadcastApprovals(this.pendingWithProposals());
+			if (deleted) return gone("that agent was deleted");
+			throw error;
+		} finally {
+			this.approvingDrafts.delete(decided.code);
+		}
+		const changed = decided.kind === "create" && record.name !== decided.input.name ? `, changed in the New agent form, as ${record.name}` : "";
+		await this.tellMain(`Approved ${what}${decided.kind === "create" ? `: made${changed} (id ${record.id})` : ""}.`, decided.code);
+		return Response.json({ agent: this.withToday(record) });
+	}
+
+	/**
+	 * Tell Main how the user answered its proposal (§18.2): a line in the main chat, shown as pi-term's ("Approved
+	 * Main's proposed agent …"), which Main's memory logs as the user's answer, not a request (src/memory/log.ts), and no
+	 * run. A failure is only logged: the answer stands.
+	 */
+	private async tellMain(text: string, code: string): Promise<void> {
+		const data: AgentAnswerData = { text, at: Date.now() };
+		await this.root.submit({ type: "write", entry: { kind: AGENT_ANSWER_KIND, data }, requestId: `agent-draft-answer:${code}` }, context).catch((error: unknown) => console.warn(`agent draft ${code}: Main wasn't told: ${String(error)}`));
+	}
+
 	/** What an agent may be given here, for `checkAgent`. */
 	private agentChoices(except?: string) {
 		if (this.agentOffer === undefined) throw new Error("not started yet");
@@ -1759,7 +1977,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * A requestId sent again within a day gets the agent the first one made, not another. The form is the user's
 	 * approval: nothing more is asked.
 	 */
-	private async createAgent(input: AgentInput, requestId?: string): Promise<AgentRecord> {
+	private async createAgent(input: AgentInput, requestId?: string, from: { readonly createdBy: "user" | "main"; readonly brief?: string } = { createdBy: "user" }): Promise<AgentRecord> {
 		if (requestId !== undefined) {
 			const made = this.agents.madeFor(requestId);
 			if (made !== undefined) {
@@ -1774,11 +1992,13 @@ export class AgentDO extends DurableObject<Env> {
 			const fields = checkAgent(input, this.agentChoices());
 			const id = this.agents.newId();
 			// Its conversation id isn't known until it is made: the record's other fields are what the agent is made of.
-			const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.agentChange(this.agents.draft(id, 0, fields, "user")) }, context);
-			const record = this.agents.draft(id, conversation.id as unknown as number, fields, "user");
+			const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.agentChange(this.agents.draft(id, 0, fields, from.createdBy)) }, context);
+			const record = this.agents.draft(id, conversation.id as unknown as number, fields, from.createdBy);
 			this.ctx.storage.transactionSync(() => {
 				this.conversations.insertAgent(record.conversationId, id, record.name);
 				this.agents.insert(record);
+				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
+				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
 			});
 			this.conversations.changed();
@@ -1798,15 +2018,22 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** An edit (PATCH /agents/<id>, Pause and Resume too): stored with its rev bumped, configured at once, then marked applied. */
 	private editAgent(id: string, input: AgentInput): Promise<AgentRecord> {
-		return this.oneAgentWrite(async () => {
-			const current = this.agents.live(id);
-			if (current === undefined) throw new AgentInputError("unknown agent");
-			const record = this.agents.update(id, checkAgent(input, this.agentChoices(id), current));
-			if (record.name !== current.name) this.conversations.retitle(record.conversationId, record.name);
-			await this.applyAgent(record);
-			this.conversations.changed();
-			return this.agents.get(id)!;
-		});
+		return this.oneAgentWrite(() => this.writeEdit(id, input));
+	}
+
+	/**
+	 * `editAgent`'s write, for one already in turn (`oneAgentWrite`). `stored` runs as the edit is stored, before
+	 * anything is awaited, so what it writes goes with the edit (a restart keeps both or neither).
+	 */
+	private async writeEdit(id: string, input: AgentInput, stored?: () => void): Promise<AgentRecord> {
+		const current = this.agents.live(id);
+		if (current === undefined) throw new AgentInputError("unknown agent");
+		const record = this.agents.update(id, checkAgent(input, this.agentChoices(id), current));
+		stored?.();
+		if (record.name !== current.name) this.conversations.retitle(record.conversationId, record.name);
+		await this.applyAgent(record);
+		this.conversations.changed();
+		return this.agents.get(id)!;
 	}
 
 	/**
@@ -1841,6 +2068,11 @@ export class AgentDO extends DurableObject<Env> {
 		if (record === undefined) throw new AgentInputError("unknown agent");
 		this.agents.markDeleted(id);
 		this.agentCaps.forget(id);
+		// Main's proposed edits of it go with it (their cards too).
+		if (this.drafts.list().some((draft) => draft.kind === "edit" && draft.agentId === id)) {
+			this.drafts.forgetAgent(id);
+			this.clients.broadcastApprovals(this.pendingWithProposals());
+		}
 		this.ctx.storage.kv.delete(briefAskedKey(id));
 		this.ctx.storage.kv.delete(briefRequestKey(id));
 		if (this.conversations.has(record.conversationId)) await this.endChat(record.conversationId);
@@ -2999,7 +3231,35 @@ export class AgentDO extends DurableObject<Env> {
 	/** Approvals waiting, plus schedule proposals, which the app shows as cards with Approve and Deny buttons. */
 	private pendingWithProposals(pending: readonly unknown[] = this.approvals.pending()): unknown[] {
 		// One line and two buttons: the agent's message already says what the job does.
-		const cards = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `Schedule "${p.draft.title}", ${describeSchedule(p.draft.schedule)}?`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
+		const cards: unknown[] = this.jobs.proposals().map((p) => ({ id: `schedule:${p.code}`, kind: "schedule", what: `Schedule "${p.draft.title}", ${describeSchedule(p.draft.schedule)}?`, at: p.at, expiresAt: this.jobs.expiresAt(p), code: p.code }));
+		// What Main proposed for agents (§18.2, §18.9): every field of a new one, or an edit's fields before and after.
+		for (const draft of this.drafts.list()) {
+			const card = { id: `agent:${draft.code}`, kind: "agent", at: draft.at, expiresAt: this.drafts.expiresAt(draft), code: draft.code };
+			if (draft.kind === "create") {
+				const input = draft.input;
+				const agent = {
+					name: input.name,
+					avatar: input.avatar ?? "",
+					color: input.color ?? "",
+					purpose: input.purpose,
+					model: input.model,
+					extensions: input.extensions,
+					connectors: input.connectors ?? [],
+					dailyUsd: input.dailyUsd === undefined ? AGENT_DEFAULT_DAILY_USD : input.dailyUsd,
+					runsPerDay: input.runsPerDay === undefined ? AGENT_DEFAULT_RUNS : input.runsPerDay,
+					whenMacSleeps: input.whenMacSleeps ?? "fallback",
+					shareUserMd: input.shareUserMd ?? true,
+					brief: draft.brief,
+				};
+				cards.push({ ...card, what: `New agent: ${String(input.name)}`, agent });
+				continue;
+			}
+			const record = this.agents.live(draft.agentId);
+			if (record === undefined) continue;
+			const fields = Object.keys(draft.changes) as (keyof AgentRecord & keyof AgentInput)[];
+			const before = Object.fromEntries(fields.map((field) => [field, field === "connectors" ? (record.connectors ?? []) : record[field]]));
+			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after: draft.changes } });
+		}
 		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing.
 		const titled = pending.map((approval) => {
 			const asked = (approval as Partial<Approval>).conversationId;
