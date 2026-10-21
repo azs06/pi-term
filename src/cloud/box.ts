@@ -107,6 +107,11 @@ export class Box extends DurableObject<Env> {
 		await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
 	}
 
+	/** Stop it now if no run uses it, through the idle stop (workspace pushed, ~/cloud saved): a re-check's start. */
+	async stopSoon(): Promise<void> {
+		await this.ctx.storage.setAlarm(Date.now());
+	}
+
 	async alarm(): Promise<void> {
 		const container = this.ctx.container;
 		if (container === undefined || !container.running) return;

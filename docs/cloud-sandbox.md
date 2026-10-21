@@ -150,6 +150,39 @@ parser split off, so tool output must redact tokens (the build will pass them on
   (`DeferredExecutionEnv`) at the first file or command call. A chat turn never starts the container.
 - The pin stores the run it belongs to (the run's first input), so the next run chooses again without depending on
   event timing.
+- **Starts that fail.** `AgentDO.startCloud` runs one start at a time (a second would revoke the first's credential);
+  a caller's abort stops only its own wait. A start that throws, or gets no hello within `cloudTiming.startMs`, is
+  recorded in KV (`cloud-start-failed`: when, and the error's first line or "no hello within N s"; cleared once the
+  machine is ready) and appended to the offline error. **Up is not ready:** each start stores its credential's stamp
+  (`cloud-unrestored`); the first hello with that credential, even one after its start gave up waiting, restores
+  `~/cloud` (`readyCloud`), and only once the restore reports success is the stamp dropped, the failure and any mark
+  cleared. Until then `startCloud`'s already-up path waits, the agent's calls wait (`gateCloudCall`), and saves refuse
+  ("not restored"). A restore that fails (a full copy that won't unpack, or a restore that throws) leaves the machine
+  never used: it is cut off (close code 4003, so it does not reconnect), the start counts as failed with the reason
+  "~/cloud could not be restored (…)", a mark stays, and the next start replaces the container. A reconnect of a ready
+  machine (same credential) restores nothing. A caller already aborted starts nothing, and spends none of the run's
+  starts or the agents' checks; one aborted while a shared start is under way leaves that start running. The pin tells a start that never came up (`up: false`) from a crash: the
+  first is started again by a later call of the run, spaced (`cloudTiming.retryMs`, doubling) and `startAttempts` (3)
+  times a run; the second keeps its one restart and its notice. The agent's `cloud_machine` tool (in the `machine`
+  extension, so wherever `stay_on_cloud` is) gives `status` (up/starting/stopped and since when, the last failure,
+  the run's pin, the Mac) and `start` (wakes the machine for a run whose tools use it, waiting out the spacing, within
+  the same starts; absent without a cloud machine, and for an agent whose tool allowlist keeps no machine tool).
+  A retry waiting out its spacing looks again afterwards (run, pin, mark, a start in flight) before it spends a start. The Box's idle stop and 2-hour limit are unchanged.
+- **A failed wake marks it unavailable** (the user's decision): when a run's starts run out, or the agent's
+  `cloud_machine start` fails, `cloud-unavailable` is stored (`at`, `reason`, `checkedAt`). `wouldUseCloud` (the one
+  predicate `choose` and `machineOf` share) then never picks the cloud machine, for the main chat, threads, agents and
+  jobs alike, and `restartCloud` starts nothing. The main chat's `cloud-task` is dropped (as `stay_on_cloud` stay=false
+  does) with a notice; a run pinned to the cloud is repinned to the Mac once it is online (`leaveCloud`), and its
+  `DeferredExecutionEnv` resolves again at the next call (`moved`), so the move is immediate. With the Mac asleep, both
+  envs' offline error is "No machine is available: the cloud machine failed to start at <time> (<reason>) and the
+  computer is asleep". The mark goes only when a check gets the machine ready: `cloud_machine start` (allowed while
+  marked, from any conversation `cloudRecheck.checks` (3) times until the next automatic check, counted in the mark's
+  `checks`, spaced `retryMs` after the last failure and doubling; one that finds a start in flight waits for it instead;
+  it puts this run back on the machine when the Mac is asleep), or `recheckCloud` from the alarm, due `cloudRecheck.ms` (30 min) after the last check (`nextDue`), which
+  starts it only to test it and then calls the Box's `stopSoon` (the idle-stop path: flush, save, destroy) unless
+  `cloudBusy`, and resets `checks`. A failed check renews the mark and its 30 minutes, but only the mark it went by: one
+  a ready machine cleared meanwhile is not put back. The second crash in a run (its one restart spent) is
+  not a failed wake and marks nothing.
 - In the container, `access.jsonc` uses `"shell": "container"` (no macOS sandbox there) and `"shellUser": "agent"`:
   the runner runs as root, commands as `agent`, which cannot read `/proc/1/environ` or the runner's state folder.
   `~/workspace` and `~/cloud` are setgid `root:agent` with umask 002, so files either side creates stay editable by
