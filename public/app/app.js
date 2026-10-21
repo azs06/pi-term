@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
+import { acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, money, nextAgentColor, openedFallsBack, parseRoute, PENDING_END_PREFIX, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -5361,6 +5361,8 @@ function drawAgentForm() {
 		tools.append(picked);
 	}
 	tools.append(el("small", "", "Sending, posting or pushing asks you first."));
+	const shellNote = agentShellNote(fields.extensions);
+	if (shellNote) tools.append(el("small", "agent-warning", shellNote));
 	// A narrower tool list set outside the form (by tool name) is cleared by a change here (state.js agentChanges).
 	if (settings && Array.isArray(sheet.record?.tools)) tools.append(el("small", "", `Only ${sheet.record.tools.length} of these tools' functions are allowed; changing the tools here allows all of theirs.`));
 	if (sheet.errors.extensions) {

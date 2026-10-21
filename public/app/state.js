@@ -1715,7 +1715,20 @@ export function agentGrantsNote(grants, failed = false) {
  */
 export function agentToolToggle(extensions, name) {
 	const on = extensions.includes(name);
-	return { extensions: on ? extensions.filter((each) => each !== name) : [...extensions, name], redraw: name === "connectors" };
+	return { extensions: on ? extensions.filter((each) => each !== name) : [...extensions, name], redraw: name === "connectors" || SHELL_EXTENSIONS.includes(name) };
+}
+
+/** The tools that run commands on the user's machine, as the user (docs/threads.md §18.7, "What grants can't hold"). */
+const SHELL_EXTENSIONS = ["coding-tools", "claude-code"];
+
+/**
+ * The form's warning under Tools when the agent may run commands: it runs them as the user, beside Main's, so it is
+ * trusted as Main is (its grants keep its own actions apart, not what a command it leaves running can read).
+ * @param {string[]} extensions
+ */
+export function agentShellNote(extensions) {
+	if (!extensions.some((name) => SHELL_EXTENSIONS.includes(name))) return undefined;
+	return "With Files & shell or Claude Code it runs commands as you on your machine, beside Main, so it can read what Main can. Give them only to an agent you'd trust as you trust Main.";
 }
 
 /**

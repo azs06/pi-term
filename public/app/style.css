@@ -5047,6 +5047,9 @@ body:not([data-tab="agent"]) .agent-more {
 .agent-form .agent-error {
 	color: var(--danger);
 }
+.agent-form .agent-warning {
+	color: var(--text);
+}
 .agent-form-error {
 	font: var(--type-text);
 	margin: 0;
