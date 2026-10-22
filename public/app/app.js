@@ -5467,7 +5467,8 @@ function openAgentMenu(row, at) {
 	});
 	rows.push(pin);
 	// Only a reply can be unread again, and only one not unread already.
-	if (row.last?.from === "assistant" && !(row.unread > 0)) {
+	const reply = state.summaries.find((each) => each.id === row.id)?.last;
+	if (reply?.from === "assistant" && Number.isSafeInteger(reply.entryId) && !(row.unread > 0)) {
 		const unread = artifactMenuRow(BELL_ICON, "Mark as unread");
 		unread.addEventListener("click", () => {
 			messageMenu.hidePopover();
@@ -5510,11 +5511,19 @@ async function patchAgentChat(conversationId, change, failed) {
  * this device's mark does too, once the server took it (a mark lowered first would be raised again by the rows in between).
  */
 async function markAgentUnread(row) {
-	if (!(await patchAgentChat(row.id, { unread: true }, "Not marked unread"))) return;
-	marks = { ...marks, [row.id]: { seen: row.last.entryId - 1, n: 1, counted: row.last.entryId } };
-	// The chat on screen stays unread until the user leaves it and comes back (trackUnread), as Slack does; shown
-	// again then, it says so to the server afresh.
+	// The server's row names the reply's entry: the one drawn for the chat on screen is made from its transcript, without it.
+	const reply = state.summaries.find((each) => each.id === row.id)?.last;
+	if (reply?.from !== "assistant" || !Number.isSafeInteger(reply.entryId)) return;
+	// The chat on screen stays unread until the user leaves it and comes back (trackUnread), as Slack does; held before
+	// the request, so the server's reset arriving ahead of its answer isn't read (and reported seen) at once.
+	const held = !heldUnread.has(row.id);
 	heldUnread.add(row.id);
+	if (!(await patchAgentChat(row.id, { unread: true }, "Not marked unread"))) {
+		if (held) heldUnread.delete(row.id);
+		return;
+	}
+	marks = { ...marks, [row.id]: { seen: reply.entryId - 1, n: 1, counted: reply.entryId } };
+	// Shown again later, the chat says so to the server afresh.
 	seenSent.delete(row.id);
 	scheduleRender();
 }
