@@ -3217,8 +3217,7 @@ button.primary.danger {
 
 /*
  * The sidebar: the views and pages, then the machines, background runs and repos, and Settings along its foot. Kept out of the
- * page's column so the chat keeps its height: a floating card over the chat on a phone, docked beside it on a wide
- * screen.
+ * page's column so the chat keeps its height: a drawer over the chat on a phone, docked beside it on a wide screen.
  */
 :root {
 	--sidebar-w: 300px;
@@ -3226,20 +3225,17 @@ button.primary.danger {
 .sidebar {
 	position: fixed;
 	z-index: 20;
-	/* A phone's drawer fills the screen; from 960px up it docks as a column (below). */
-	inset: 0;
-	width: 100%;
+	/* Flat against the left edge, full height. On a phone a strip of the chat stays in view beside it, as in the
+	   ChatGPT and Claude apps: tapping or swiping it closes the drawer. From 960px up it docks as a column (below). */
+	inset: 0 auto 0 0;
+	width: min(calc(100% - 56px), 360px);
 	display: flex;
 	flex-direction: column;
-	padding: calc(8px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
+	padding: calc(8px + env(safe-area-inset-top)) 8px env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
 	overflow: hidden;
 	background: var(--surface);
 	border: 0;
 	transform: translateX(-100%);
-	/* Its own compositing layer: a card that clips (overflow, radius) and holds a scroller is repainted in step with
-	   its transform while a finger drags it, not left half-drawn beside itself (iOS Safari). */
-	will-change: transform;
-	backface-visibility: hidden;
 	/* Hidden once it has slid away. */
 	visibility: hidden;
 	transition:
@@ -3270,6 +3266,14 @@ body[data-sidebar="open"] .sidebar {
 	pointer-events: auto;
 	transition: opacity 0.2s ease;
 }
+@media (max-width: 959px) {
+	/* Only the drawer a finger drags: its own compositing layer, repainted in step with its transform (iOS Safari). The
+	   docked column never moves under a finger, so it keeps no layer. */
+	.sidebar {
+		will-change: transform;
+		backface-visibility: hidden;
+	}
+}
 @media (min-width: 960px) {
 	body {
 		transition: padding-left 0.2s ease;
@@ -3277,16 +3281,10 @@ body[data-sidebar="open"] .sidebar {
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
 	}
-	/* Docked: flat against the edge, a column beside the chat rather than a card over it. */
+	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. */
 	.sidebar {
-		top: 0;
-		left: 0;
-		bottom: 0;
 		width: var(--sidebar-w);
-		padding-top: calc(8px + env(safe-area-inset-top));
-		border: 0 solid var(--rule);
-		border-right-width: 1px;
-		transform: translateX(-100%);
+		border-right: 1px solid var(--rule);
 	}
 }
 
