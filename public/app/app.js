@@ -134,6 +134,28 @@ const EDGE_PX = 24;
 const FLICK_MS = 100;
 let swipe;
 
+/** The tallest the viewport has been at each width (an orientation), learned as it resizes. */
+const tallest = new Map();
+function viewportHeight() {
+	const height = window.visualViewport?.height ?? window.innerHeight;
+	tallest.set(window.innerWidth, Math.max(tallest.get(window.innerWidth) ?? 0, height));
+	return height;
+}
+window.visualViewport?.addEventListener("resize", viewportHeight);
+viewportHeight();
+
+/**
+ * Whether the on-screen keyboard is up. Focus alone doesn't say: a select keeps focus once its picker closes (and never
+ * raises a keyboard), Back on Android drops the keyboard but not the focus, and iOS keeps the composer focused after a
+ * tap on the chat. The keyboard shrinks the viewport (the visual one on iOS; the page on Android, which this page asks
+ * for with interactive-widget=resizes-content), so it is up when a text field has focus and the viewport is well short
+ * of the tallest it has been at this width. Safari's toolbars change it by less than 120px.
+ */
+function keyboardUp() {
+	const el = document.activeElement;
+	const text = !!el && el.matches("input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=file]), textarea, [contenteditable]:not([contenteditable=false])");
+	return text && tallest.get(window.innerWidth) - viewportHeight() > 120;
+}
 // The move and end listeners exist only during a swipe: a page-wide touchmove listener that may cancel would make every
 // scroll of the chat wait for this code first.
 function swipeStart(event) {
@@ -141,6 +163,8 @@ function swipeStart(event) {
 	const touch = event.touches[0];
 	const open = document.body.dataset.sidebar === "open";
 	if (open ? !event.target.closest("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
+	// With the keyboard up an edge swipe stays with the page: it can't pull the drawer open.
+	if (!open && keyboardUp()) return;
 	swipe = { open, x: touch.clientX, y: touch.clientY, dx: 0, dragging: false, last: { x: touch.clientX, t: event.timeStamp }, velocity: 0 };
 	document.addEventListener("touchmove", swipeMove, { passive: false });
 	document.addEventListener("touchend", swipeEnd);
@@ -167,7 +191,7 @@ function swipeMove(event) {
 			return;
 		}
 		swipe.dragging = true;
-		swipe.travel = sidebar.el.offsetWidth + 16;
+		swipe.travel = sidebar.el.offsetWidth; // shut, it sits one width off screen (translateX(-100%))
 		sidebar.el.style.transition = "none";
 		sidebar.el.style.visibility = "visible";
 		sidebar.backdrop.style.transition = "none";
