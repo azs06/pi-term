@@ -461,7 +461,7 @@ const COLUMNS =
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
- * which SQLite can't alter, so it is rebuilt with them nullable and every row copied (as `allowAgentKind` does). One
+ * which SQLite can't alter, so it is rebuilt with them nullable and every row copied (as `allowNewKinds` does). One
  * transaction: one cut short leaves the old table, and the next start does it again.
  */
 export function allowNoLimit(storage: DurableObjectStorage): void {

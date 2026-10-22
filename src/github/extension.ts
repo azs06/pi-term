@@ -105,7 +105,7 @@ export function githubExtension(
 	github: () => GitHubApp | undefined,
 	options: {
 		comments: boolean;
-		onOpened?: (pr: { repo: string; number: number; title: string; url: string; head: string }) => void;
+		onOpened?: (pr: { repo: string; number: number; title: string; url: string; head: string }, conversationId: ConversationId) => void;
 		/**
 		 * Whether this conversation may open pull requests and post comments (`tool` names which): the main chat, and a
 		 * dedicated agent whose record lists the tool (docs/threads.md §18.3). By default the main chat only.
@@ -121,7 +121,7 @@ export function githubExtension(
 		async execute(args, api, context) {
 			// An unattended run (a scheduled job, which may have read untrusted pages) must not act on GitHub on its own. An
 			// agent the user gave GitHub may: it reads untrusted text too, but what it opens is a proposal.
-			if (!allowed(api.conversationId, "github_pr")) return error("Pull requests can only be opened from the main chat, or by an agent given GitHub.");
+			if (!allowed(api.conversationId, "github_pr")) return error("Pull requests can only be opened from the main chat, a coding session, or by an agent given GitHub.");
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);
@@ -140,14 +140,14 @@ export function githubExtension(
 			});
 			if (created.ok) {
 				const pr = (await created.json()) as { html_url: string; number: number; title?: string };
-				options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head });
+				options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head }, api.conversationId);
 				return { content: [{ type: "text", text: `Opened pull request #${pr.number}: ${pr.html_url}` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			const why = await message(created);
 			if (created.status === 422 && /already exists/i.test(why)) {
 				const open = await app.api(`/repos/${args.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${args.head}`)}`, { signal: context.abortSignal });
 				const [pr] = open.ok ? ((await open.json()) as { html_url: string; number: number; title?: string }[]) : [];
-				if (pr !== undefined) options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head });
+				if (pr !== undefined) options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head }, api.conversationId);
 				if (pr !== undefined) return { content: [{ type: "text", text: `A pull request is already open for ${args.head}: #${pr.number} ${pr.html_url}. Pushing to the branch updates it.` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			return error(`GitHub refused the pull request: ${why}`);
@@ -161,7 +161,7 @@ export function githubExtension(
 		async execute(args, api, context) {
 			// Like a pull request: something the world sees, so never from a job's run. An agent given GitHub may, and the
 			// user approves each comment (or always allows that agent's on one repo).
-			if (!allowed(api.conversationId, "github_comment")) return error("Comments can only be posted from the main chat, or by an agent given GitHub.");
+			if (!allowed(api.conversationId, "github_comment")) return error("Comments can only be posted from the main chat, a coding session, or by an agent given GitHub.");
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!REPO.test(args.repo)) return error(`Not an owner/name repo: ${args.repo}`);

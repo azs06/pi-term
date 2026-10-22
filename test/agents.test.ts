@@ -631,7 +631,7 @@ describe("the kind migration", () => {
 		await inside(stub, (_instance, state) =>
 			state.storage.transactionSync(() => {
 				const sql = state.storage.sql;
-				const old = (sql.exec("SELECT sql FROM sqlite_master WHERE name = 'pt_conversations'").one().sql as string).replace("'thread','temp','agent'", "'thread','temp'").replace("pt_conversations", "pt_conversations_old");
+				const old = (sql.exec("SELECT sql FROM sqlite_master WHERE name = 'pt_conversations'").one().sql as string).replace("'thread','temp','agent','session'", "'thread','temp'").replace("pt_conversations", "pt_conversations_old");
 				sql.exec(old);
 				sql.exec("INSERT INTO pt_conversations_old SELECT * FROM pt_conversations");
 				sql.exec("DROP TABLE pt_conversations");
@@ -648,6 +648,7 @@ describe("the kind migration", () => {
 			leftover: state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'pt_conversations_new'").toArray().length,
 		}));
 		expect(schema.table).toContain("'agent'");
+		expect(schema.table).toContain("'session'"); // and coding sessions (docs/coding-sessions.md §2)
 		expect(schema).toMatchObject({ index: 1, leftover: 0 });
 		expect((await call(stub, "/conversations")).body.conversations).toEqual([expect.objectContaining({ id: thread.id, title: "Old thread", pinned: true })]);
 		expect((await call(stub, "/agents", "POST", scout)).status).toBe(201);
