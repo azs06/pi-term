@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, sessionCard } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1296,7 +1296,7 @@ function renderItem(item) {
 		li.querySelector(".ask-state").textContent = ` · ${card.state}${card.detail ? ` · ${card.detail}` : ""}`;
 		const open = li.querySelector(".session-open");
 		if (card.sessionId !== undefined) {
-			open.href = chatHash(card.sessionId);
+			open.href = sessionHash(card.sessionId);
 			open.hidden = false;
 		}
 	} else if (item.kind === "divider" || item.kind === "notice") {
@@ -3023,7 +3023,11 @@ async function loadProjects() {
 	// A GitHub project's page lists all its sessions, fetched afresh with each listing; other projects' full lists go.
 	// (The list holding the session on screen stays too: its chip reads it.)
 	for (const [id, list] of projectSessions) if (id !== projectShown && !list.some((each) => each.conversationId === state.focusId)) projectSessions.delete(id);
-	if (projects.list.some((p) => p.id === projectShown && p.kind === "github")) await fetchProjectSessions(projectShown);
+	// Every list kept (the shown project's, and the one with the session on screen) is fetched afresh, so a session's
+	// title, PR and state reach its chip and the page as they reach the sidebar.
+	const kept = new Set(projectSessions.keys());
+	if (projects.list.some((p) => p.id === projectShown && p.kind === "github")) kept.add(projectShown);
+	await Promise.all([...kept].map(fetchProjectSessions));
 }
 
 /** Lists a folder's files (or its trash) once, for a page that opened without them, then draws it again. */
@@ -3107,7 +3111,7 @@ const SIDEBAR_SESSIONS = 3;
 /** A GitHub project's latest coding sessions, under its row: each to its chat, marked while it is on screen. */
 function sessionRows(project) {
 	return (project.sessions ?? []).slice(0, SIDEBAR_SESSIONS).map((session) => {
-		const row = Object.assign(document.createElement("a"), { className: "side-row session-link", href: chatHash(session.conversationId) });
+		const row = Object.assign(document.createElement("a"), { className: "side-row session-link", href: sessionHash(session.conversationId) });
 		row.title = `${session.title || "Untitled session"}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`;
 		if (state.focus?.kind === "session" && state.focusId === session.conversationId) row.setAttribute("aria-current", "page");
 		row.append(tag("span", "git-name", session.title || "Untitled session"), tag("span", "git-leader", ""), tag("span", "git-clean", session.pr ? `#${session.pr}${session.prState && session.prState !== "open" ? ` ${session.prState}` : ""}` : ago(session.updatedAt)));
@@ -3401,7 +3405,7 @@ function drawSessions(project) {
 	drawCard(card, ["sessions", id, sessions, sessionStarting.has(id), Math.floor(Date.now() / 60_000)], () => {
 		const list = tag("ul", "session-list");
 		for (const session of sessions) {
-			const row = Object.assign(document.createElement("a"), { className: "session-row", href: chatHash(session.conversationId) });
+			const row = Object.assign(document.createElement("a"), { className: "session-row", href: sessionHash(session.conversationId) });
 			const pr = session.pr ? ` · PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : "";
 			row.append(tag("span", "session-title", session.title || "Untitled session"), tag("span", "session-meta", `${session.branch}${pr} · ${ago(session.updatedAt)}`));
 			const item = document.createElement("li");
@@ -3440,7 +3444,7 @@ async function startSession(project, task) {
 		sessionDrafts.delete(project.id);
 		await Promise.all([loadProjects(), fetchProjectSessions(project.id)]);
 		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
-		if (location.hash === hash) location.hash = chatHash(body.session.conversationId);
+		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
 	} catch (error) {
 		toast("error", `The session didn't start: ${error.message}`);
 	} finally {
@@ -4856,7 +4860,7 @@ function opened(message) {
 	}
 	const hash = focusHash(state);
 	const named = parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) });
-	const onChat = named.kind === "main" || named.kind === "thread" || named.kind === "temp";
+	const onChat = named.kind === "main" || named.kind === "thread" || named.kind === "session" || named.kind === "temp";
 	// The temporary chat is #temp, never its id; it gets no entry in the history of its own.
 	if (message.kind === "temp") {
 		if (onChat && named.kind !== "temp") history.replaceState(null, "", location.pathname + location.search + hash);
@@ -4868,7 +4872,7 @@ function opened(message) {
 		// One that wasn't made (the main chat is shown instead) gets none: the URL follows below, replaced.
 		if (onChat && message.kind === "thread") return history.pushState(null, "", location.pathname + location.search + hash);
 	}
-	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.kind === "thread" ? named.id : undefined) !== id) {
+	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.kind === "thread" || named.kind === "session" ? named.id : undefined) !== id) {
 		// The server showed another chat than the URL names (that one was deleted): the URL follows, replaced.
 		history.replaceState(null, "", location.pathname + location.search + hash);
 	}
@@ -6633,7 +6637,8 @@ function route() {
 		chat = { kind: "main" };
 	}
 	if (chat.kind === "temp" && document.body.dataset.tab !== "agent") showTab("agent");
-	if (chat.kind === "main" || chat.kind === "thread") {
+	// A coding session (#s/<id>) opens like a thread, whatever the experimental settings.
+	if (chat.kind === "main" || chat.kind === "thread" || chat.kind === "session") {
 		const id = chat.kind === "main" ? MAIN_CONVERSATION : chat.id;
 		if (id !== state.focusId) openChat(id);
 		if (document.body.dataset.tab !== "agent") showTab("agent");

@@ -260,6 +260,23 @@ describe("coding sessions", () => {
 	});
 });
 
+describe("session checkouts and branches", () => {
+	it("prepares a checkout once for tool calls side by side, and counts a session's branch as the agent's", async () => {
+		const stub = agent("sessions-once-checkout");
+		const mac = await runner(stub, MAC);
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { branch: "feature/x" });
+		const id = started.body.session.conversationId;
+		const dirs = await inside(stub, (instance) => Promise.all([instance.sessionCheckout(id, "mac"), instance.sessionCheckout(id, "mac")]));
+		expect(dirs[0]).toBe(dirs[1]);
+		expect(mac.prepared).toHaveLength(1);
+		// A branch not named pi/, never pushed through pi-term: its GitHub news still gets past the webhook's filter.
+		expect(await inside(stub, (instance) => instance.agentBranch("me/app", "feature/x"))).toBe(true);
+		expect(await inside(stub, (instance) => instance.agentBranch("me/app", "someone-else"))).toBe(false);
+	});
+});
+
 describe("session helpers", () => {
 	it("accepts git's branch names and nothing that could leave the checkout folder", () => {
 		for (const ok of ["pi/fix", "feature/a-b_c.1", "main"]) expect(validBranch(ok)).toBe(true);

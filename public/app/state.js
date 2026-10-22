@@ -831,6 +831,12 @@ export function parseRoute(hash, known = {}) {
 		if (Number.isSafeInteger(id) && id > MAIN_CONVERSATION) return { kind: "thread", id };
 		if (id === MAIN_CONVERSATION) return { kind: "main" };
 	}
+	// A coding session (docs/coding-sessions.md §6): a chat by id, as a thread's, but no experimental setting hides it.
+	const session = /^s\/(\d{1,15})$/.exec(name);
+	if (session) {
+		const id = Number(session[1]);
+		if (Number.isSafeInteger(id) && id > MAIN_CONVERSATION) return { kind: "session", id };
+	}
 	// A project's id has the server's shape (src/projects/projects.ts PROJECT_ID); whether it still exists is the app's to find.
 	const project = /^p\/([A-Za-z0-9_-]{16})$/.exec(name);
 	if (project) return { kind: "project", id: project[1] };
@@ -844,6 +850,11 @@ export function parseRoute(hash, known = {}) {
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
 export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
+}
+
+/** The hash that shows a coding session's chat: `#s/<id>`, which no experimental setting turns into the main chat. */
+export function sessionHash(id) {
+	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#s/${id}` : "";
 }
 
 /** The hash that shows an added project's page. */
@@ -894,7 +905,7 @@ export function projectWhere(project, uploading) {
  * @param {State} state
  */
 export function focusHash(state) {
-	return state.focus?.kind === "temp" ? "#temp" : chatHash(state.focusId);
+	return state.focus?.kind === "temp" ? "#temp" : state.focus?.kind === "session" ? sessionHash(state.focusId) : chatHash(state.focusId);
 }
 
 /**
@@ -1424,7 +1435,7 @@ export function draftOnOpened(state, message, pendingId) {
  * @param {ReturnType<typeof parseRoute>} route
  */
 export function leavesTemp(route) {
-	return route.kind === "main" || route.kind === "thread";
+	return route.kind === "main" || route.kind === "thread" || route.kind === "session";
 }
 
 /* ---------- Unread, from the summaries frame ---------- */
