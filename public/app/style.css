@@ -4668,6 +4668,24 @@ label.setting {
 .agents-toggle[aria-expanded="false"] .agents-chevron {
 	transform: rotate(-90deg);
 }
+/* The heading and New agent's compact + beside it. */
+.agents-head {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+.agents-head .agents-toggle {
+	flex: 1;
+	min-width: 0;
+}
+.agent-add {
+	min-width: 36px;
+	min-height: 36px;
+}
+.agent-add[hidden] {
+	display: none;
+}
 .agent-list {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -5073,23 +5091,6 @@ a.agent-row {
 .agent-item[data-state="paused"] .agent-name,
 .agent-item[data-state="paused"] .agent-avatar {
 	opacity: 0.6;
-}
-.agent-new {
-	color: var(--muted);
-	border-radius: var(--radius);
-}
-.agent-new:hover {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-.agent-new .agent-name {
-	font-weight: 500;
-}
-.agent-avatar-new {
-	background: transparent;
-	color: inherit;
-	border: 1.5px dashed var(--muted);
-	font-size: 18px;
 }
 /* A row's glyph: paused (⏸), over today's limit ($), or a dot while an approval waits. */
 .agent-glyph {
