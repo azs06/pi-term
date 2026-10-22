@@ -1292,7 +1292,8 @@ function renderItem(item) {
 		li.dataset.error = String(Boolean(item.isError));
 		li.innerHTML = `<div class="ask-card session-card"><span class="ask-question"></span><span class="ask-state"></span><a class="session-open" hidden>Open</a></div>`;
 		li.querySelector(".ask-question").textContent = `Coding session: ${card.title}`;
-		li.querySelector(".ask-state").textContent = ` · ${card.state}${card.detail && card.sessionId !== undefined ? ` · ${card.detail}` : ""}`;
+		// Where it went (repo · branch), or why it didn't: the card is the only place the user sees either.
+		li.querySelector(".ask-state").textContent = ` · ${card.state}${card.detail ? ` · ${card.detail}` : ""}`;
 		const open = li.querySelector(".session-open");
 		if (card.sessionId !== undefined) {
 			open.href = chatHash(card.sessionId);

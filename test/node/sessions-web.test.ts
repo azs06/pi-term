@@ -10,11 +10,16 @@ describe("the coding session card", () => {
 		expect(sessionCard({ args: { action: "continue", session: 12, message: "Also" }, status: "done", result: 'Session 12 "Drawer swipe" (me/app · pi/x): your message went in.' }).state).toBe("message sent");
 	});
 
-	it("shows the task's first line while it starts, and no link for one that failed", () => {
+	it("shows the task's first line while it starts, and why one failed, with no link", () => {
 		expect(sessionCard({ args: { action: "start", task: "Fix it\nmore" }, status: "running" })).toEqual({ title: "Fix it", state: "starting…", detail: "" });
-		const failed = sessionCard({ args: { action: "start", task: "Fix it" }, status: "done", isError: true, result: "No GitHub project \"x\"." });
-		expect(failed.sessionId).toBeUndefined();
-		expect(failed.state).toBe("not started");
+		const failed = sessionCard({ args: { action: "start", task: "Fix it" }, status: "done", isError: true, result: 'No GitHub project "x".' });
+		expect(failed).toEqual({ title: "Fix it", state: "not started", detail: 'No GitHub project "x".' });
+		expect(sessionCard({ args: { action: "continue", session: 3, message: "Hi" }, status: "done", isError: true, result: "No live coding session 3." }).state).toBe("not sent");
+	});
+
+	it("reads a title with quotes in it whole", () => {
+		const card = sessionCard({ args: { action: "start", task: "x" }, status: "done", result: `Session 4 ${JSON.stringify('Fix the "Open" button')} (me/app · pi/fix) started: it works on its own.` });
+		expect(card).toMatchObject({ title: 'Fix the "Open" button', sessionId: 4, state: "started" });
 	});
 
 	it("is a card of its own in the transcript, but a list call stays a plain tool call", () => {

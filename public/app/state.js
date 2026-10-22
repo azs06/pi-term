@@ -479,11 +479,19 @@ export function askBody(item) {
  */
 export function sessionCard(item) {
 	const result = item.result ?? "";
-	const named = /^Session (\d+) "([^"]*)" \(([^)]*)\)/.exec(result);
+	// The title is a JSON string, so one with quotes in it reads back whole.
+	const named = /^Session (\d+) ("(?:[^"\\]|\\.)*") \(([^)]*)\)/.exec(result);
+	let quoted = "";
+	try {
+		quoted = named ? String(JSON.parse(named[2])) : "";
+	} catch {
+		quoted = "";
+	}
 	const task = typeof item.args?.task === "string" ? item.args.task : typeof item.args?.message === "string" ? item.args.message : "";
-	const title = named?.[2] || item.args?.title || task.split("\n")[0].slice(0, 80) || "Coding session";
-	const state = item.status !== "done" ? "starting…" : item.isError || !named ? "not started" : item.args?.action === "continue" ? "message sent" : /started:/.test(result) ? "started" : "continued";
-	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: named?.[3] ?? result };
+	const title = quoted || item.args?.title || task.split("\n")[0].slice(0, 80) || "Coding session";
+	const failed = item.status === "done" && (item.isError || !named);
+	const state = item.status !== "done" ? "starting…" : failed ? (item.args?.action === "continue" ? "not sent" : "not started") : item.args?.action === "continue" ? "message sent" : /started:/.test(result) ? "started" : "continued";
+	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: failed ? result : (named?.[3] ?? "") };
 }
 
 /**

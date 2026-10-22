@@ -2480,6 +2480,15 @@ button.project-add:hover {
 .item.session[data-error="true"] .ask-state {
 	color: var(--danger);
 }
+/* Why a start failed can be long: it wraps under the title rather than pushing Open off the card. */
+.session-card {
+	flex-wrap: wrap;
+}
+.session-card .ask-state {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
 .session-open {
 	flex: none;
 	margin-left: auto;

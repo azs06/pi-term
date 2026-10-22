@@ -391,6 +391,25 @@ describe("Main's coding_session", () => {
 	});
 });
 
+describe("Main's coding_session for a pull request", () => {
+	it("links the session it starts for a PR to that PR, and refuses a PR from a fork", async () => {
+		const stub = agent("sessions-main-pr");
+		const project = await addRepo(stub);
+		github["/repos/me/app/pulls/5"] = { head: { ref: "feature/x", repo: { full_name: "me/app" } }, state: "open", merged_at: null };
+		github["/repos/me/app/pulls/6"] = { head: { ref: "main", repo: { full_name: "someone/app" } }, state: "open", merged_at: null };
+		scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Address the review on #5.", pr: 5 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Fix #6.", pr: 6 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		]);
+		await ask(stub, "address the review on PR 5 and fix PR 6");
+		const sessions = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
+		expect(sessions).toEqual([expect.objectContaining({ branch: "feature/x", pr: 5 })]);
+		const results = (await entriesOf(stub, 1)).filter((entry) => entry.message?.role === "toolResult").map((entry) => plain(entry.message as Message));
+		expect(results[1]).toContain("comes from a fork (someone/app)");
+	});
+});
+
 describe("GitHub news of a session", () => {
 	it("goes into the session; Main hears only that its PR was merged or closed", async () => {
 		const stub = agent("sessions-github");

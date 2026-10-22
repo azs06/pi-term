@@ -1228,6 +1228,7 @@ export class AgentDO extends DurableObject<Env> {
 				session: (id) => listed(this.sessions.listing(id)),
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
+				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
 				send: (session, text, requestId) => this.sendToSession(session, text, requestId),
 			});
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
@@ -4557,13 +4558,15 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** A pull request's head branch and state, read from GitHub (coding_session start with `pr`); none when it can't be. */
-	private async pullRequestHead(repo: string, number: number): Promise<{ head: string; state: "open" | "merged" | "closed" } | undefined> {
+	private async pullRequestHead(repo: string, number: number): Promise<{ head: string; headRepo: string; state: "open" | "merged" | "closed" } | undefined> {
 		if (this.github === undefined) return undefined;
 		const response = await this.github.api(`/repos/${repo}/pulls/${number}`).catch(() => undefined);
 		if (response === undefined || !response.ok) return undefined;
-		const pr = (await response.json().catch(() => undefined)) as { head?: { ref?: string }; state?: string; merged_at?: string | null } | undefined;
+		const pr = (await response.json().catch(() => undefined)) as { head?: { ref?: string; repo?: { full_name?: string } | null }; state?: string; merged_at?: string | null } | undefined;
 		if (typeof pr?.head?.ref !== "string" || !validBranch(pr.head.ref)) return undefined;
-		return { head: pr.head.ref, state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open" };
+		// A deleted fork has no repo: not this one, either way.
+		const headRepo = pr.head.repo?.full_name ?? "(a deleted fork)";
+		return { head: pr.head.ref, headRepo, state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open" };
 	}
 
 	/** `github_pr` opened a pull request: one from a coding session's own branch is linked to it (docs/coding-sessions.md §4). */
