@@ -2983,6 +2983,20 @@ const projectTrash = new Map();
 const projectDrafts = new Map();
 /** id → "Uploading 2 of 5…", while its files go up. */
 const projectUploads = new Map();
+
+/** Each GitHub project's full list of sessions (GET /projects/:id/sessions): /projects carries only the latest 20. */
+const projectSessions = new Map();
+
+async function fetchProjectSessions(id) {
+	try {
+		projectSessions.set(id, (await api(`/projects/${id}/sessions`)).sessions ?? []);
+	} catch {
+		// The capped list from /projects stands in.
+	}
+}
+
+/** A project's sessions: the full list once fetched, else the latest that /projects carried. */
+const sessionsOf = (project) => projectSessions.get(project.id) ?? project.sessions ?? [];
 /** When available last came back false; asked again after 5 minutes. */
 let projectsCheckedAt = 0;
 const PROJECTS_RECHECK_MS = 5 * 60_000;
@@ -3006,12 +3020,16 @@ async function loadProjects() {
 	for (const map of [projectFiles, projectTrash]) for (const id of map.keys()) if (id !== projectShown) map.delete(id);
 	const shown = projects.list.find((p) => p.id === projectShown && p.kind === "folder");
 	if (shown) await Promise.all([fetchProjectFiles(shown.id), fetchProjectTrash(shown.id)]);
+	// A GitHub project's page lists all its sessions, fetched afresh with each listing; other projects' full lists go.
+	// (The list holding the session on screen stays too: its chip reads it.)
+	for (const [id, list] of projectSessions) if (id !== projectShown && !list.some((each) => each.conversationId === state.focusId)) projectSessions.delete(id);
+	if (projects.list.some((p) => p.id === projectShown && p.kind === "github")) await fetchProjectSessions(projectShown);
 }
 
 /** Lists a folder's files (or its trash) once, for a page that opened without them, then draws it again. */
 const projectLoading = new Set();
 function loadOnce(map, load, id) {
-	const key = `${map === projectTrash ? "trash" : "files"}:${id}`;
+	const key = `${map === projectTrash ? "trash" : map === projectSessions ? "sessions" : "files"}:${id}`;
 	if (map.has(id) || projectLoading.has(key)) return;
 	projectLoading.add(key);
 	load(id).finally(() => {
@@ -3333,7 +3351,10 @@ function renderProjectPage() {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
 	projectUi.open.hidden = !folder;
 	projectUi.sessions.hidden = folder;
-	if (!folder) drawSessions(project);
+	if (!folder) {
+		loadOnce(projectSessions, fetchProjectSessions, id);
+		drawSessions(project);
+	}
 	// Open: the dot, and a tap closes it (the chat leaves the project); closed, a tap opens it.
 	projectUi.open.classList.toggle("is-open", project.open);
 	projectUi.open.replaceChildren(...(project.open ? [tag("span", "project-open-dot"), "Open in chat · Close"] : ["Open in chat"]));
@@ -3360,6 +3381,11 @@ function renderProjectPage() {
 const sessionDrafts = new Map();
 /** Projects whose New session is on its way. */
 const sessionStarting = new Set();
+/**
+ * Each project's New session not yet confirmed: its task and requestId. A retry of the same task after a failure (its
+ * answer lost, say) sends the same requestId, so the server gives back the session it made rather than a second one.
+ */
+const sessionRequests = new Map();
 
 /**
  * A GitHub project's coding sessions (docs/coding-sessions.md §6): each a row to its chat, with its branch, PR and when it
@@ -3371,9 +3397,10 @@ function drawSessions(project) {
 	const field = card.querySelector(".session-task");
 	// Not redrawn while the box has focus: the list would take the words being typed.
 	if (field && field.dataset.id === id && document.activeElement === field) return;
-	drawCard(card, ["sessions", id, project.sessions ?? [], sessionStarting.has(id), Math.floor(Date.now() / 60_000)], () => {
+	const sessions = sessionsOf(project);
+	drawCard(card, ["sessions", id, sessions, sessionStarting.has(id), Math.floor(Date.now() / 60_000)], () => {
 		const list = tag("ul", "session-list");
-		for (const session of project.sessions ?? []) {
+		for (const session of sessions) {
 			const row = Object.assign(document.createElement("a"), { className: "session-row", href: chatHash(session.conversationId) });
 			const pr = session.pr ? ` · PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : "";
 			row.append(tag("span", "session-title", session.title || "Untitled session"), tag("span", "session-meta", `${session.branch}${pr} · ${ago(session.updatedAt)}`));
@@ -3393,7 +3420,7 @@ function drawSessions(project) {
 		start.addEventListener("click", () => void startSession(project, task.value));
 		const form = tag("div", "session-new");
 		form.append(task, start);
-		return [cardHead("Coding sessions"), ...(project.sessions?.length ? [list] : [empty]), form];
+		return [cardHead("Coding sessions"), ...(sessions.length ? [list] : [empty]), form];
 	});
 }
 
@@ -3402,11 +3429,18 @@ async function startSession(project, task) {
 	if (sessionStarting.has(project.id)) return;
 	sessionStarting.add(project.id);
 	renderProjectPage();
+	// The same task tried again keeps its requestId; a changed one is a new start.
+	const pending = sessionRequests.get(project.id);
+	const request = pending?.task === task ? pending : { task, requestId: crypto.randomUUID() };
+	sessionRequests.set(project.id, request);
+	const hash = projectHash(project.id);
 	try {
-		const body = await api(`/projects/${project.id}/sessions`, { method: "POST", body: JSON.stringify({ task, requestId: crypto.randomUUID() }) });
+		const body = await api(`/projects/${project.id}/sessions`, { method: "POST", body: JSON.stringify({ task, requestId: request.requestId }) });
+		sessionRequests.delete(project.id);
 		sessionDrafts.delete(project.id);
-		await loadProjects();
-		location.hash = chatHash(body.session.conversationId);
+		await Promise.all([loadProjects(), fetchProjectSessions(project.id)]);
+		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
+		if (location.hash === hash) location.hash = chatHash(body.session.conversationId);
 	} catch (error) {
 		toast("error", `The session didn't start: ${error.message}`);
 	} finally {
@@ -3702,10 +3736,24 @@ const projectChip = { button: $("project-chip"), name: $("project-chip-name") };
 function shownSession() {
 	if (state.focus?.kind !== "session" || projects.available !== true) return undefined;
 	for (const project of projects.list) {
-		const session = project.sessions?.find((each) => each.conversationId === state.focusId);
+		const session = sessionsOf(project).find((each) => each.conversationId === state.focusId);
 		if (session) return { project, session };
 	}
 	return undefined;
+}
+
+/**
+ * A session the lists don't have (older than the latest 20, or started since): each GitHub project's full list is
+ * fetched, once per session asked for, and the chip drawn again.
+ */
+const sessionsAsked = new Set();
+async function findSession(id) {
+	if (sessionsAsked.has(id) || projects.available !== true) return;
+	sessionsAsked.add(id);
+	await loadProjects();
+	if (!shownSession()) await Promise.all(projects.list.filter((project) => project.kind === "github").map((project) => fetchProjectSessions(project.id)));
+	renderProjectChip();
+	renderGit();
 }
 
 function renderProjectChip() {
@@ -4800,7 +4848,7 @@ function opened(message) {
 	trackTemp(message);
 	// A coding session's chip names its project and branch; one started since the projects were listed lists them again.
 	renderProjectChip();
-	if (message.kind === "session" && !shownSession()) refreshGitSoon();
+	if (message.kind === "session" && !shownSession()) void findSession(id);
 	// A thread's link let through for an agent's (chatRoute) while the thread UI is off: the main chat instead.
 	if (openedFallsBack(message, { threads: threadsOn, agents: agentsOn })) {
 		history.replaceState(null, "", location.pathname + location.search);
