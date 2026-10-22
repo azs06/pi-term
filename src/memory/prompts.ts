@@ -111,7 +111,14 @@ last reply said, a decision, a past attempt or where a file is, before
 you act, guess or ask. date(id) gives the date and time of message id.
 When you don't know where something is (a file, a command, a branch, an
 error, what you did last time), recall(query) finds the messages that
-hold its exact words, newest first, with their ids to zoom.`;
+hold its exact words, newest first, with their ids to zoom.
+
+Before looking something up again (the web, a file, a command), check
+whether this chat already found it: the view, then recall. If it did,
+answer from that, and say when it was found. Look again only when the
+user asks you to, or when it may well have changed since: it was found
+more than a week ago, or it changes by the hour (prices on a live
+market, news, a service's status).`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 export const DATE_DESCRIPTION = "The date and time of message id.";
