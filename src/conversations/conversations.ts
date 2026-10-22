@@ -64,6 +64,11 @@ export type ConversationSummary = {
 	 * after it is unread. None until an app says it showed the conversation.
 	 */
 	readonly seen?: number;
+	/**
+	 * "Mark as unread" put `seen` back (KV `unread-mark:<id>`): `at` names that reset, so each device lowers its own mark
+	 * to `seen` once, though it had read further. Gone once any device shows the conversation past it.
+	 */
+	readonly unreadMark?: UnreadMark;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
 	readonly agent?: {
 		readonly id: string;
@@ -131,6 +136,9 @@ export const LAST_PREFIX = "pt.last:";
 export const lastKey = (id: number) => `${LAST_PREFIX}${id}`;
 /** The newest entry the user has seen in a conversation (`ConversationSummary.seen`). */
 export const SEEN_PREFIX = "seen:";
+/** "Mark as unread"'s reset of a conversation's seen marker, until it is seen past (ConversationSummary.unreadMark). */
+export type UnreadMark = { readonly at: number; readonly seen: number };
+export const unreadMarkKey = (id: number) => `unread-mark:${id}`;
 export const seenKey = (id: number) => `${SEEN_PREFIX}${id}`;
 /** Set once the markers kept before `markSeen` checked them were brought into range (`repairSeen`). */
 export const SEEN_CHECKED_KEY = "seen-checked";
@@ -541,6 +549,7 @@ export class Conversations {
 		const [agent, live] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context)]);
 		const last = row.kind === "temp" ? undefined : await this.last(id);
 		const seen = row.kind === "temp" ? undefined : this.seen(row.id);
+		const unreadMark = row.kind === "temp" ? undefined : this.deps.storage.kv.get<UnreadMark>(unreadMarkKey(row.id));
 		return {
 			id: row.id,
 			kind: row.kind,
@@ -552,6 +561,7 @@ export class Conversations {
 			busy: live?.run !== undefined,
 			...(last === undefined ? {} : { last }),
 			...(seen === undefined ? {} : { seen }),
+			...(unreadMark === undefined ? {} : { unreadMark }),
 		};
 	}
 
@@ -572,6 +582,20 @@ export class Conversations {
 			...(last === undefined ? {} : { last }),
 			...(seen === undefined ? {} : { seen }),
 		};
+	}
+
+	/**
+	 * "Mark as unread" (an agent's menu): the marker goes back to just before the conversation's last reply, so every
+	 * device counts that reply unread until it is shown again. False when the last message isn't a reply.
+	 */
+	markUnread(id: number): boolean {
+		const last = this.deps.storage.kv.get<LastMessage>(lastKey(id));
+		if (last === undefined || last.from !== "assistant") return false;
+		const seen = Math.max(0, last.entryId - 1);
+		this.deps.storage.kv.put(seenKey(id), seen);
+		// Every device lowers its own mark to it once (a device that read further keeps its mark otherwise).
+		this.deps.storage.kv.put(unreadMarkKey(id), { at: this.now(), seen } satisfies UnreadMark);
+		return true;
 	}
 
 	/** The newest entry the user has had on screen in a conversation, on any device; none until an app said so. */
@@ -595,6 +619,9 @@ export class Conversations {
 		const kept = this.seen(id);
 		if (kept !== undefined && kept <= newest && kept >= marker) return false;
 		this.deps.storage.kv.put(seenKey(id), marker);
+		// Shown past a "Mark as unread": that reset is over, on every device.
+		const reset = this.deps.storage.kv.get<UnreadMark>(unreadMarkKey(id));
+		if (reset !== undefined && marker > reset.seen) this.deps.storage.kv.delete(unreadMarkKey(id));
 		return true;
 	}
 

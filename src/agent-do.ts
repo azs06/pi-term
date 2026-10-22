@@ -104,7 +104,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey } from "./conversations/conversations.ts";
+import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -1876,11 +1876,14 @@ export class AgentDO extends DurableObject<Env> {
 			// A deleted thread can be deleted again until the purge takes it: a retry finishes a delete cut short.
 			const deletable = request.method === "DELETE" && Number.isSafeInteger(id) && id > 0 && ["thread", "session"].includes(this.conversations.row(id)?.kind ?? "");
 			if (!Number.isSafeInteger(id) || id <= 0 || (this.conversations.live(id) === undefined && !deletable)) return fail("unknown conversation", 404);
-			// An agent's chat is renamed and deleted with its record, so the two never part.
+			// An agent's chat is renamed and deleted with its record, so the two never part; it is pinned and marked unread
+			// as any chat is (its menu in the sidebar).
 			const agentId = this.conversations.row(id)?.agentId;
-			if (agentId !== undefined) return fail(`that is agent ${agentId}'s chat: change it at /agents/${agentId}`);
+			const body = request.method === "PATCH" ? ((await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown; unread?: unknown }) : {};
+			if (agentId !== undefined && (request.method !== "PATCH" || Object.keys(body).some((key) => key !== "pinned" && key !== "unread"))) {
+				return fail(`that is agent ${agentId}'s chat: change it at /agents/${agentId}`);
+			}
 			if (request.method === "PATCH") {
-				const body = (await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown };
 				// "Keep it as a chat": a temporary chat becomes a thread (first, so a title given with it is the user's).
 				if (body.kind !== undefined) {
 					if (body.kind !== "thread") return fail("kind can only become thread");
@@ -1889,6 +1892,8 @@ export class AgentDO extends DurableObject<Env> {
 				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
 				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
 				if (body.pinned !== undefined) this.conversations.pin(id, body.pinned === true);
+				// Every device's rows count its last reply unread again.
+				if (body.unread === true && this.conversations.markUnread(id)) this.clients.broadcastSummaries();
 				const row = this.conversations.live(id);
 				return Response.json(row === undefined ? { id } : await this.conversations.summary(row));
 			}
@@ -3256,6 +3261,7 @@ export class AgentDO extends DurableObject<Env> {
 					gitRunKey(id, CLOUD_RUNNER),
 					agentPushKey(id),
 					`job-conversation:${id}`,
+					unreadMarkKey(id),
 					// A coding session's cloud task and the notices its next tool result would have had.
 					`${CLOUD_TASK_KEY}:${id}`,
 					`session:${id}-notices`,

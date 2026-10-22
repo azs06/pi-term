@@ -1482,6 +1482,9 @@ export function markUnread(marks, list, inSight, options = {}) {
 			else if (mark === undefined || mark.counted === undefined || mark.counted <= shared) mark = { seen: shared, n: 0 };
 			else mark = { seen: shared, n: Math.min(mark.n, 1), counted: mark.counted };
 		}
+		// "Mark as unread" on any device (the server's reset): this device's mark comes down to it, once per reset.
+		const reset = options.seen ? row.unreadMark : undefined;
+		if (reset && mark?.resetAt !== reset.at && (mark === undefined || mark.seen > reset.seen)) mark = { seen: reset.seen, n: 1, counted: newest, resetAt: reset.at };
 		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
 		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
 		else if (last.from === "user") next[row.id] = { seen: newest, n: 0 };
@@ -2261,6 +2264,21 @@ export function agentPreview(row) {
  * @param {Map<number, number>} sent the newest entry sent for each conversation
  * @returns {{ type: "seen", conversationId: number, entryId: number } | undefined}
  */
+/**
+ * A "Mark as unread" made on any device (a row's `unreadMark` not met before): what this device last said it showed of
+ * that chat (`sent`) is forgotten, so showing it says so again and the server ends the reset, even at the same entry.
+ * @param {{ id: number, unreadMark?: { at: number } }[]} summaries
+ * @param {Map<number, number>} resets each chat's reset already met (its `at`)
+ * @param {Map<number, number>} sent seenToSend's
+ */
+export function forgetSentOnReset(summaries, resets, sent) {
+	for (const row of summaries) {
+		if (!row.unreadMark || resets.get(row.id) === row.unreadMark.at) continue;
+		resets.set(row.id, row.unreadMark.at);
+		sent.delete(row.id);
+	}
+}
+
 export function seenToSend(state, inSight, sent) {
 	if (inSight === undefined || state.focus?.kind === "temp" || inSight !== state.focusId) return undefined;
 	const newest = state.entries.at(-1)?.id;

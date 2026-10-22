@@ -811,3 +811,28 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(again, `/agents/${made.id}`)).body).toMatchObject({ id: made.id, name: "Reddit scout", color: "" });
 	});
 });
+
+describe("an agent's chat from its menu", () => {
+	it("is pinned and marked unread like any chat, and nothing else of it changes there", async () => {
+		const stub = agent("agents-menu");
+		const made = (await call(stub, "/agents", "POST", scout)).body;
+		const id = made.conversationId;
+		expect((await call(stub, `/conversations/${id}`, "PATCH", { pinned: true })).body).toMatchObject({ id, pinned: true });
+		// Its title is its name: renamed with its record only.
+		expect((await call(stub, `/conversations/${id}`, "PATCH", { title: "Other" })).status).toBe(400);
+		expect((await call(stub, `/conversations/${id}`, "DELETE")).status).toBe(400);
+		// Unread goes back to just before its last reply; with no reply there is nothing to mark.
+		expect(await inside(stub, (instance) => instance.conversations.markUnread(id))).toBe(false);
+		await inside(stub, (_instance, state) => state.storage.kv.put(`pt.last:${id}`, { text: "Found three", at: Date.now(), from: "assistant", entryId: 9 }));
+		await call(stub, `/conversations/${id}`, "PATCH", { unread: true });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`seen:${id}`))).toBe(8);
+		// Every device's row carries the reset until the chat is shown past it.
+		const reset = await inside(stub, async (instance) => (await instance.conversations.summary(instance.conversations.row(id))).unreadMark);
+		expect(reset).toMatchObject({ seen: 8 });
+		await inside(stub, async (instance) => {
+			instance.conversations.newestEntry = async () => 9;
+			await instance.conversations.markSeen(id, 9);
+		});
+		expect(await inside(stub, async (instance) => (await instance.conversations.summary(instance.conversations.row(id))).unreadMark)).toBeUndefined();
+	});
+});
