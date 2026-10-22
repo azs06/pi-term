@@ -233,10 +233,13 @@ export class Projects {
 		return true;
 	}
 
-	/** The open project's id, if one is open. */
+	/**
+	 * The open project's id, if one is open. Only a folder project opens in the chat: a GitHub project's work goes into
+	 * coding sessions (docs/coding-sessions.md §6), so one left open from before them counts as closed.
+	 */
 	openId(): string | undefined {
 		const id = this.kv.get<string>(OPEN_KEY);
-		return id !== undefined && this.get(id) !== undefined ? id : undefined;
+		return id !== undefined && this.get(id)?.kind === "folder" ? id : undefined;
 	}
 
 	opened(): Project | undefined {
@@ -246,7 +249,7 @@ export class Projects {
 
 	open(id: string): Project | undefined {
 		const project = this.get(id);
-		if (project === undefined) return undefined;
+		if (project?.kind !== "folder") return undefined;
 		const next: Project = { ...project, openedAt: this.now() };
 		this.kv.put(PROJECT_PREFIX + id, next);
 		this.kv.put(OPEN_KEY, id);

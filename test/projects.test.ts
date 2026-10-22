@@ -127,21 +127,33 @@ describe("projects: storage and the app's API", () => {
 		expect((await api(stub, "/projects", { method: "POST", json: { kind: "github", repo: "not a repo" } })).status).toBe(400);
 	});
 
-	it("caches the repo's CLAUDE.md, AGENTS.md and README when it is opened", async () => {
+	it("never opens a GitHub project in the chat; caches its CLAUDE.md, AGENTS.md and README when its first session starts", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("projects-context"));
 		const b64 = (text: string) => btoa(text).replace(/(.{20})/g, "$1\n");
 		github["/repos/me/app"] = { full_name: "me/app", default_branch: "main" };
 		github["/repos/me/app/contents/CLAUDE.md"] = { content: b64("Use tabs."), encoding: "base64" };
 		github["/repos/me/app/readme"] = { content: b64("# App\nIt does things."), encoding: "base64" };
+		// Its work goes into coding sessions (docs/coding-sessions.md §6): asking to open it opens nothing.
 		const added = (await (await api(stub, "/projects", { method: "POST", json: { kind: "github", repo: "me/app", open: true } })).json()) as { project: View };
-		let view: View | undefined;
-		for (let i = 0; i < 100 && !view?.context; i++) {
-			await new Promise((resolve) => setTimeout(resolve, 10));
-			view = ((await (await api(stub, "/projects")).json()) as { projects: View[] }).projects[0];
-		}
-		expect(view).toMatchObject({ id: added.project.id, open: true, context: { files: ["CLAUDE.md", "README"] } });
+		expect(added.project.open).toBe(false);
+		expect((await api(stub, `/projects/${added.project.id}/open`, { method: "POST" })).status).toBe(400);
+		const started = await api(stub, `/projects/${added.project.id}/sessions`, { method: "POST", json: { title: "Try" } });
+		expect(started.status).toBe(201);
+		const listed = (await (await api(stub, "/projects")).json()) as { open: string | null; projects: (View & { sessions: { branch: string }[] })[] };
+		expect(listed.open).toBeNull();
+		expect(listed.projects[0]).toMatchObject({ id: added.project.id, open: false, context: { files: ["CLAUDE.md", "README"] }, sessions: [{ branch: "pi/try" }] });
 		expect(githubCalls).toContain("/repos/me/app/contents/AGENTS.md");
-		expect(starts).toEqual([]); // opening never starts the cloud machine
+		expect(starts).toEqual([]); // starting a session with no task never starts the cloud machine
+	});
+
+	it("counts a GitHub project left open from before sessions as closed", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("projects-github-left-open"));
+		github["/repos/me/app"] = { full_name: "me/app", default_branch: "main" };
+		const added = (await (await api(stub, "/projects", { method: "POST", json: { kind: "github", repo: "me/app" } })).json()) as { project: View };
+		await run(stub, (_instance, state) => state.storage.kv.put("project-open", added.project.id));
+		const listed = (await (await api(stub, "/projects")).json()) as { open: string | null; projects: View[] };
+		expect(listed.open).toBeNull();
+		expect(listed.projects[0].open).toBe(false);
 	});
 
 	it("lists the repos the App reaches, newest push first, marking those already added", async () => {

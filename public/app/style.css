@@ -733,6 +733,16 @@ a.side-row:hover {
 a.side-row[aria-current="page"] {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
+/* A GitHub project's coding sessions under its row: indented past its icon, shorter, in the muted voice. */
+a.side-row.session-link {
+	min-height: 36px;
+	padding-left: 40px;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+a.side-row.session-link[aria-current="page"] {
+	color: var(--text);
+}
 .git-repo[open] summary {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
@@ -1021,6 +1031,50 @@ a.side-row[aria-current="page"] {
 	background: var(--surface);
 	border-radius: var(--radius-lg);
 	font: var(--type-text);
+}
+/* A GitHub project's coding sessions: a row each to its chat, then New session. */
+.session-list {
+	margin: 0 0 10px;
+	padding: 0;
+	list-style: none;
+}
+.session-row {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 8px 10px;
+	margin: 0 -10px;
+	border-radius: var(--radius);
+	color: inherit;
+	text-decoration: none;
+}
+.session-row:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.session-title {
+	overflow-wrap: anywhere;
+}
+.session-meta {
+	font: var(--type-hint);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.session-new {
+	display: flex;
+	gap: 8px;
+	align-items: flex-end;
+	margin-top: 8px;
+}
+.session-task {
+	flex: 1;
+	min-width: 0;
+	resize: vertical;
+	font: var(--type-text);
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 8px 10px;
 }
 .project-card-head {
 	display: flex;

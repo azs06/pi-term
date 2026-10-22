@@ -2781,7 +2781,7 @@ import { endSavedEdit, projectHash, projectRows, projectWhere, settleRestore, tr
 /** Tools whose end may have changed a repo. */
 const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
 /** Tools whose end may have changed a project's notes or files. */
-const PROJECT_TOOLS = new Set(["project_notes", "project_files"]);
+const PROJECT_TOOLS = new Set(["project_notes", "project_files", "coding_session"]);
 const gitBar = document.getElementById("git");
 const gitEmpty = document.getElementById("git-empty");
 let gitTimer;
@@ -2844,7 +2844,7 @@ function renderGit({ machine, repos = [], github = [] } = lastGit ?? {}) {
 	gitBar.replaceChildren(
 		Object.assign(document.createElement("h2"), { className: "sidebar-heading", textContent: "Projects" }),
 		// The added projects first, each with its clone and its PRs folded in; then the repos no project has.
-		...projectRows(added ? projects.list : [], repos, github).map((row) => (row.project ? addedProjectRow(row) : row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject))),
+		...projectRows(added ? projects.list : [], repos, github).flatMap((row) => (row.project ? [addedProjectRow(row), ...sessionRows(row.project)] : [row.repo ? repoRow(row.repo, machine) : githubRow(row.ghProject)])),
 		...(canAdd ? [addProjectRow()] : []),
 	);
 	for (const [path, files] of gitTrees) {
@@ -2983,6 +2983,20 @@ const projectTrash = new Map();
 const projectDrafts = new Map();
 /** id → "Uploading 2 of 5…", while its files go up. */
 const projectUploads = new Map();
+
+/** Each GitHub project's full list of sessions (GET /projects/:id/sessions): /projects carries only the latest 20. */
+const projectSessions = new Map();
+
+async function fetchProjectSessions(id) {
+	try {
+		projectSessions.set(id, (await api(`/projects/${id}/sessions`)).sessions ?? []);
+	} catch {
+		// The capped list from /projects stands in.
+	}
+}
+
+/** A project's sessions: the full list once fetched, else the latest that /projects carried. */
+const sessionsOf = (project) => projectSessions.get(project.id) ?? project.sessions ?? [];
 /** When available last came back false; asked again after 5 minutes. */
 let projectsCheckedAt = 0;
 const PROJECTS_RECHECK_MS = 5 * 60_000;
@@ -3006,12 +3020,16 @@ async function loadProjects() {
 	for (const map of [projectFiles, projectTrash]) for (const id of map.keys()) if (id !== projectShown) map.delete(id);
 	const shown = projects.list.find((p) => p.id === projectShown && p.kind === "folder");
 	if (shown) await Promise.all([fetchProjectFiles(shown.id), fetchProjectTrash(shown.id)]);
+	// A GitHub project's page lists all its sessions, fetched afresh with each listing; other projects' full lists go.
+	// (The list holding the session on screen stays too: its chip reads it.)
+	for (const [id, list] of projectSessions) if (id !== projectShown && !list.some((each) => each.conversationId === state.focusId)) projectSessions.delete(id);
+	if (projects.list.some((p) => p.id === projectShown && p.kind === "github")) await fetchProjectSessions(projectShown);
 }
 
 /** Lists a folder's files (or its trash) once, for a page that opened without them, then draws it again. */
 const projectLoading = new Set();
 function loadOnce(map, load, id) {
-	const key = `${map === projectTrash ? "trash" : "files"}:${id}`;
+	const key = `${map === projectTrash ? "trash" : map === projectSessions ? "sessions" : "files"}:${id}`;
 	if (map.has(id) || projectLoading.has(key)) return;
 	projectLoading.add(key);
 	load(id).finally(() => {
@@ -3081,6 +3099,24 @@ function addedProjectRow({ project, repo, ghProject }) {
 		goToProject(id);
 	});
 	return row;
+}
+
+/** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
+const SIDEBAR_SESSIONS = 3;
+
+/** A GitHub project's latest coding sessions, under its row: each to its chat, marked while it is on screen. */
+function sessionRows(project) {
+	return (project.sessions ?? []).slice(0, SIDEBAR_SESSIONS).map((session) => {
+		const row = Object.assign(document.createElement("a"), { className: "side-row session-link", href: chatHash(session.conversationId) });
+		row.title = `${session.title || "Untitled session"}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`;
+		if (state.focus?.kind === "session" && state.focusId === session.conversationId) row.setAttribute("aria-current", "page");
+		row.append(tag("span", "git-name", session.title || "Untitled session"), tag("span", "git-leader", ""), tag("span", "git-clean", session.pr ? `#${session.pr}${session.prState && session.prState !== "open" ? ` ${session.prState}` : ""}` : ago(session.updatedAt)));
+		row.addEventListener("click", (event) => {
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			closeDrawer();
+		});
+		return row;
+	});
 }
 
 /** Marks the row of the project whose page is shown, and only that one. */
@@ -3182,6 +3218,7 @@ const projectUi = {
 	barMore: $("bar-project-more"),
 	status: $("project-status"),
 	grid: $("project-grid"),
+	sessions: $("project-sessions"),
 	instructions: $("project-instructions"),
 	files: $("project-files"),
 	notes: $("project-notes"),
@@ -3311,6 +3348,13 @@ function renderProjectPage() {
 	projectUi.name.textContent = project.name;
 	projectUi.where.textContent = projectWhere(project, projectUploads.get(id));
 	projectUi.where.title = projectUi.where.textContent;
+	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
+	projectUi.open.hidden = !folder;
+	projectUi.sessions.hidden = folder;
+	if (!folder) {
+		loadOnce(projectSessions, fetchProjectSessions, id);
+		drawSessions(project);
+	}
 	// Open: the dot, and a tap closes it (the chat leaves the project); closed, a tap opens it.
 	projectUi.open.classList.toggle("is-open", project.open);
 	projectUi.open.replaceChildren(...(project.open ? [tag("span", "project-open-dot"), "Open in chat · Close"] : ["Open in chat"]));
@@ -3331,6 +3375,78 @@ function renderProjectPage() {
 	}
 	if (projectUi.trash.open) renderProjectTrash(project);
 	projectUi.panel.scrollTop = top;
+}
+
+/** What is typed in each project's New session box, kept across redraws (the list refreshes under it). */
+const sessionDrafts = new Map();
+/** Projects whose New session is on its way. */
+const sessionStarting = new Set();
+/**
+ * Each project's New session not yet confirmed: its task and requestId. A retry of the same task after a failure (its
+ * answer lost, say) sends the same requestId, so the server gives back the session it made rather than a second one.
+ */
+const sessionRequests = new Map();
+
+/**
+ * A GitHub project's coding sessions (docs/coding-sessions.md §6): each a row to its chat, with its branch, PR and when it
+ * was last active, then New session: a task box and Start, which opens the new session's chat.
+ */
+function drawSessions(project) {
+	const { id } = project;
+	const card = projectUi.sessions;
+	const field = card.querySelector(".session-task");
+	// Not redrawn while the box has focus: the list would take the words being typed.
+	if (field && field.dataset.id === id && document.activeElement === field) return;
+	const sessions = sessionsOf(project);
+	drawCard(card, ["sessions", id, sessions, sessionStarting.has(id), Math.floor(Date.now() / 60_000)], () => {
+		const list = tag("ul", "session-list");
+		for (const session of sessions) {
+			const row = Object.assign(document.createElement("a"), { className: "session-row", href: chatHash(session.conversationId) });
+			const pr = session.pr ? ` · PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : "";
+			row.append(tag("span", "session-title", session.title || "Untitled session"), tag("span", "session-meta", `${session.branch}${pr} · ${ago(session.updatedAt)}`));
+			const item = document.createElement("li");
+			item.append(row);
+			list.append(item);
+		}
+		const empty = tag("p", "project-note", "No sessions yet. Each piece of work gets one: its own chat and branch, then its pull request.");
+		const task = Object.assign(document.createElement("textarea"), { className: "session-task", rows: 2, placeholder: "What should this session do?" });
+		task.dataset.id = id;
+		task.value = sessionDrafts.get(id) ?? "";
+		task.setAttribute("aria-label", `New coding session in ${project.name}`);
+		task.addEventListener("input", () => sessionDrafts.set(id, task.value));
+		const start = tag("button", "primary session-start", sessionStarting.has(id) ? "Starting…" : "Start");
+		start.type = "button";
+		start.disabled = sessionStarting.has(id);
+		start.addEventListener("click", () => void startSession(project, task.value));
+		const form = tag("div", "session-new");
+		form.append(task, start);
+		return [cardHead("Coding sessions"), ...(sessions.length ? [list] : [empty]), form];
+	});
+}
+
+/** Start a session with the box's task (or none), then show its chat. */
+async function startSession(project, task) {
+	if (sessionStarting.has(project.id)) return;
+	sessionStarting.add(project.id);
+	renderProjectPage();
+	// The same task tried again keeps its requestId; a changed one is a new start.
+	const pending = sessionRequests.get(project.id);
+	const request = pending?.task === task ? pending : { task, requestId: crypto.randomUUID() };
+	sessionRequests.set(project.id, request);
+	const hash = projectHash(project.id);
+	try {
+		const body = await api(`/projects/${project.id}/sessions`, { method: "POST", body: JSON.stringify({ task, requestId: request.requestId }) });
+		sessionRequests.delete(project.id);
+		sessionDrafts.delete(project.id);
+		await Promise.all([loadProjects(), fetchProjectSessions(project.id)]);
+		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
+		if (location.hash === hash) location.hash = chatHash(body.session.conversationId);
+	} catch (error) {
+		toast("error", `The session didn't start: ${error.message}`);
+	} finally {
+		sessionStarting.delete(project.id);
+		renderGit();
+	}
 }
 
 /** The repo and PRs an added GitHub project took in (projectRows), from the bar's last listing. */
@@ -3354,7 +3470,7 @@ function drawInstructions(project) {
 	}
 	drawCard(card, ["instructions", id, saved, projectEditing.has(id)], () => {
 		const head = cardHead("Instructions");
-		const hint = tag("p", "project-hint", "Sent with every turn while the project is open");
+		const hint = tag("p", "project-hint", project.kind === "github" ? "Sent with every turn of its coding sessions" : "Sent with every turn while the project is open");
 		if (!projectEditing.has(id)) {
 			head.append(
 				textButton(saved ? "Edit" : "Add", () => {
@@ -3473,7 +3589,7 @@ function repoCard(project) {
 			"p",
 			"project-note",
 			!context
-				? "Context is fetched when the project opens."
+				? "Context is fetched when its first session starts."
 				: context.error
 					? `Context could not be read: ${context.error}`
 					: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt)})`,
@@ -3616,15 +3732,50 @@ projectUi.trash.addEventListener("click", (event) => event.target === projectUi.
 /** The top bar's chip: the open project's name; a tap shows its page. */
 const projectChip = { button: $("project-chip"), name: $("project-chip-name") };
 
+/** The coding session on screen, with its project, from the projects' last listing. */
+function shownSession() {
+	if (state.focus?.kind !== "session" || projects.available !== true) return undefined;
+	for (const project of projects.list) {
+		const session = sessionsOf(project).find((each) => each.conversationId === state.focusId);
+		if (session) return { project, session };
+	}
+	return undefined;
+}
+
+/**
+ * A session the lists don't have (older than the latest 20, or started since): each GitHub project's full list is
+ * fetched, once per session asked for, and the chip drawn again.
+ */
+const sessionsAsked = new Set();
+async function findSession(id) {
+	if (sessionsAsked.has(id) || projects.available !== true) return;
+	sessionsAsked.add(id);
+	await loadProjects();
+	if (!shownSession()) await Promise.all(projects.list.filter((project) => project.kind === "github").map((project) => fetchProjectSessions(project.id)));
+	renderProjectChip();
+	renderGit();
+}
+
 function renderProjectChip() {
+	// A coding session's chat: its project, branch and PR; a tap shows its project.
+	const inSession = shownSession();
+	if (inSession) {
+		const { project, session } = inSession;
+		projectChip.button.hidden = false;
+		projectChip.name.textContent = `${project.name} · ${session.branch}${session.pr ? ` · #${session.pr}` : ""}`;
+		projectChip.button.title = `A coding session in ${project.repo}, on ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` (${session.prState})` : ""}` : ""}`;
+		projectChip.button.dataset.project = project.id;
+		return;
+	}
 	const open = projects.available === true ? projects.list.find((p) => p.id === projects.open) : undefined;
 	projectChip.button.hidden = !open;
 	if (!open) return;
 	projectChip.name.textContent = open.name;
 	projectChip.button.title = `This chat works in ${open.name} (${open.path})`;
+	projectChip.button.dataset.project = open.id;
 }
 
-projectChip.button.addEventListener("click", () => projects.open && goToProject(projects.open));
+projectChip.button.addEventListener("click", () => projectChip.button.dataset.project && goToProject(projectChip.button.dataset.project));
 
 /* A folder's files: uploaded one at a time from the picker, downloaded and viewed as blobs (a plain link would carry no token before Access). */
 
@@ -4695,6 +4846,9 @@ function opened(message) {
 	if (message.requestId === undefined || message.requestId === pendingOpen?.requestId) pendingOpen = undefined;
 	const id = message.conversationId;
 	trackTemp(message);
+	// A coding session's chip names its project and branch; one started since the projects were listed lists them again.
+	renderProjectChip();
+	if (message.kind === "session" && !shownSession()) void findSession(id);
 	// A thread's link let through for an agent's (chatRoute) while the thread UI is off: the main chat instead.
 	if (openedFallsBack(message, { threads: threadsOn, agents: agentsOn })) {
 		history.replaceState(null, "", location.pathname + location.search);
