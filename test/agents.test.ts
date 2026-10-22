@@ -826,5 +826,13 @@ describe("an agent's chat from its menu", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put(`pt.last:${id}`, { text: "Found three", at: Date.now(), from: "assistant", entryId: 9 }));
 		await call(stub, `/conversations/${id}`, "PATCH", { unread: true });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`seen:${id}`))).toBe(8);
+		// Every device's row carries the reset until the chat is shown past it.
+		const reset = await inside(stub, async (instance) => (await instance.conversations.summary(instance.conversations.row(id))).unreadMark);
+		expect(reset).toMatchObject({ seen: 8 });
+		await inside(stub, async (instance) => {
+			instance.conversations.newestEntry = async () => 9;
+			await instance.conversations.markSeen(id, 9);
+		});
+		expect(await inside(stub, async (instance) => (await instance.conversations.summary(instance.conversations.row(id))).unreadMark)).toBeUndefined();
 	});
 });

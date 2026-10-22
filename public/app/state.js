@@ -1471,6 +1471,9 @@ export function markUnread(marks, list, inSight, options = {}) {
 			else if (mark === undefined || mark.counted === undefined || mark.counted <= shared) mark = { seen: shared, n: 0 };
 			else mark = { seen: shared, n: Math.min(mark.n, 1), counted: mark.counted };
 		}
+		// "Mark as unread" on any device (the server's reset): this device's mark comes down to it, once per reset.
+		const reset = options.seen ? row.unreadMark : undefined;
+		if (reset && mark?.resetAt !== reset.at && (mark === undefined || mark.seen > reset.seen)) mark = { seen: reset.seen, n: 1, counted: newest, resetAt: reset.at };
 		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
 		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
 		else if (last.from === "user") next[row.id] = { seen: newest, n: 0 };

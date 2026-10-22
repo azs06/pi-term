@@ -104,7 +104,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey } from "./conversations/conversations.ts";
+import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -3260,6 +3260,7 @@ export class AgentDO extends DurableObject<Env> {
 					gitRunKey(id, CLOUD_RUNNER),
 					agentPushKey(id),
 					`job-conversation:${id}`,
+					unreadMarkKey(id),
 					// A coding session's cloud task and the notices its next tool result would have had.
 					`${CLOUD_TASK_KEY}:${id}`,
 					`session:${id}-notices`,

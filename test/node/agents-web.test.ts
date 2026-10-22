@@ -505,3 +505,22 @@ describe("when an agent runs (PR 12)", () => {
 		expect(previewText({ text, from: "user", at: 1 })).toBe("Scheduled check · 14:00");
 	});
 });
+
+describe("Mark as unread from another device", () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const load = () => import("../../public/app/state.js");
+	const row = (extra = {}) => ({ id: 7, kind: "agent", agent: { id: "a" }, last: { entryId: 9, from: "assistant", text: "Found three", at: 1 }, seen: 8, ...extra });
+
+	it("lowers a mark that had read further, once per reset, and keeps it unread", async () => {
+		const { markUnread } = await load();
+		const read = { 7: { seen: 9, n: 0 } };
+		// Without a reset, a server marker below this device's is ignored: what was read here stays read.
+		expect(markUnread(read, [row()], undefined, { seen: true })[7]).toEqual({ seen: 9, n: 0 });
+		const reset = { at: 100, seen: 8 };
+		const after = markUnread(read, [row({ unreadMark: reset })], undefined, { seen: true });
+		expect(after[7]).toMatchObject({ seen: 8, n: 1, resetAt: 100 });
+		// The same reset again changes nothing; showing the chat reads it as before.
+		expect(markUnread(after, [row({ unreadMark: reset })], undefined, { seen: true })[7]).toEqual(after[7]);
+		expect(markUnread(after, [row({ unreadMark: reset })], 7, { seen: true })[7]).toEqual({ seen: 9, n: 0 });
+	});
+});

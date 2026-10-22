@@ -5336,7 +5336,8 @@ function renderAgents(tab) {
 	const shown = tab === "agent" ? state.focusId : undefined;
 	const rows = agentRows(state.summaries, state.approvals ?? []).map((row) => ({ ...row, ...chatSummary(row.id, row), state: row.state }));
 	const now = Date.now();
-	const signature = JSON.stringify([shown, rows.map((r) => [r.id, r.agent, r.state, r.busy, r.unread, r.last?.text, r.last?.from, relativeTime(r.last?.at, now)])]);
+	// Pinned too: its menu says Pin or Unpin from the row it was drawn with.
+	const signature = JSON.stringify([shown, rows.map((r) => [r.id, r.agent, r.state, r.busy, r.unread, r.pinned, r.last?.entryId, r.last?.text, r.last?.from, relativeTime(r.last?.at, now)])]);
 	if (signature === agentRowsSignature) return;
 	agentRowsSignature = signature;
 	agentUi.rows.replaceChildren(...rows.map((row) => agentRow(row, shown)));
@@ -5511,7 +5512,9 @@ async function patchAgentChat(conversationId, change, failed) {
 async function markAgentUnread(row) {
 	if (!(await patchAgentChat(row.id, { unread: true }, "Not marked unread"))) return;
 	marks = { ...marks, [row.id]: { seen: row.last.entryId - 1, n: 1, counted: row.last.entryId } };
-	// Shown again later, the chat says so to the server afresh.
+	// The chat on screen stays unread until the user leaves it and comes back (trackUnread), as Slack does; shown
+	// again then, it says so to the server afresh.
+	heldUnread.add(row.id);
 	seenSent.delete(row.id);
 	scheduleRender();
 }
@@ -6347,11 +6350,14 @@ agentUi.form.addEventListener("submit", async (event) => {
 let inSight;
 
 /** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
+/** Chats marked unread while on screen: not counted as read until the user has left them (markAgentUnread). */
+const heldUnread = new Set();
+
 function trackUnread() {
 	// Before the first frame nothing is known: no row is unread, and no mark is dropped.
 	inSight = undefined;
 	if (state.summaries.length === 0) return;
-	inSight = inSightOf({
+	const sight = inSightOf({
 		tab: document.body.dataset.tab,
 		visible: document.visibilityState === "visible",
 		loaded: loadedFocus,
@@ -6359,6 +6365,9 @@ function trackUnread() {
 		dialog: document.querySelector("dialog[open]") !== null,
 		drawer: document.body.dataset.sidebar === "open" && !wide.matches,
 	});
+	// A chat marked unread while in sight is held so until it is out of sight once.
+	for (const id of heldUnread) if (id !== sight) heldUnread.delete(id);
+	inSight = heldUnread.has(sight) ? undefined : sight;
 	// With dedicated agents on, what is unread is the server's (docs/threads.md §18.8): this device says what it showed,
 	// and every device's showing counts.
 	if (agentsOn && connected) {
