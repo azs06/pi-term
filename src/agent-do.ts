@@ -267,6 +267,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
 		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
+		checks: hello.checks === true ? true : undefined,
 	};
 }
 
@@ -355,8 +356,11 @@ function currentRunnerSocket(sockets: WebSocket[]): WebSocket | undefined {
 	return best?.socket;
 }
 
-/** Runner silence limits. The runner pings every 25s, so 70s means at least two missed heartbeats. Tests shorten them. */
-export const runnerTiming = { staleMs: 70_000, checkMs: 10_000 };
+/**
+ * Runner silence limits. The runner pings every 25s, so 70s means at least two missed heartbeats, and 30s one. A run
+ * picking the Mac checks it first unless heard from within 5s; a check waits 5s for an answer. Tests shorten them.
+ */
+export const runnerTiming = { staleMs: 70_000, checkMs: 10_000, freshMs: 5_000, quietMs: 30_000, answerMs: 5_000 };
 
 /** Tools that run on a machine; their results say which. */
 const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
@@ -380,7 +384,7 @@ function machineExtension(
 	const stay = defineTool({
 		name: "stay_on_cloud",
 		description:
-			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A task that went to the cloud machine stays there: set stay=false once its work there is pushed or no longer needed, or when the user asks to continue on their computer; set stay=true to go back to work left on the cloud machine. Takes effect from the next run: a run never changes machines midway.",
+			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A task that went to the cloud machine stays there: set stay=false once its work there is pushed or no longer needed, or when the user asks to continue on their computer; set stay=true to go back to work left on the cloud machine. Takes effect from the next run: a run changes machines midway only when its machine goes offline.",
 		parameters: Type.Object({ stay: Type.Boolean({ description: "true: later runs use the cloud machine; false: the user's computer when it is awake" }) }),
 		replay: "safe",
 		async execute(args, api) {
@@ -441,7 +445,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 		rule,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. pi-term has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If the user's computer goes offline during a task, pi-term moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. pi-term has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
 			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so pi-term does not use it until the user approves a wake: tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
@@ -1119,9 +1123,10 @@ export class AgentDO extends DurableObject<Env> {
 			// The main chat's and threads' (docs/threads.md §16.3); a temporary chat's refuse what would outlive it.
 			const chatOf: ChatOf = (id) => this.chatOf(id);
 			// Claude Code on the Mac with the user's subscription: Mac only, the user's chats only, never a fallback (src/claude-code/).
-			const claudeCode = claudeCodeExtension(() => {
+			const claudeCode = claudeCodeExtension(async () => {
 				const link = this.link(DEFAULT_RUNNER);
-				if (!link?.alive || link.hello === undefined) return undefined;
+				// A Mac that looks connected but doesn't answer would hang the task until the watchdog gave up.
+				if (link?.hello === undefined || !(await link.check())) return undefined;
 				return {
 					hello: link.hello,
 					exec: async (command, { cwd, timeout, onOutput }, context) => {
@@ -1355,9 +1360,11 @@ export class AgentDO extends DurableObject<Env> {
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
 							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard);
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
-						}, (resolved) => {
-							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started it).
+						}, async (resolved) => {
+							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
+							// it), or the Mac went away and the run chooses again.
 							this.leaveCloud(conversationId);
+							if (await this.leaveMac(conversationId)) return true;
 							const pin = ctx.storage.kv.get<Pin>(pinKey(conversationId));
 							return pin !== undefined && resolved instanceof RemoteExecutionEnv && pin.runnerId !== resolved.runnerId;
 						});
@@ -2778,8 +2785,9 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The machine this run's tools use: chosen at the run's first tool call (the Mac when it is reachable, else the cloud
-	 * machine, started on demand) and kept for the rest of the run, so a run never hops machines mid-task. The pin names
+	 * The machine this run's tools use: chosen at the run's first tool call (the Mac when it answers, else the cloud
+	 * machine, started on demand) and kept for the rest of the run, so a run hops machines only when the one it has is
+	 * gone (leaveCloud, leaveMac). The pin names
 	 * its run, so the next run chooses afresh; it is stored, because the object can restart mid-run. Each conversation
 	 * has its own pin: a side conversation's run must not move the main chat's.
 	 */
@@ -2790,6 +2798,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async pinnedMachine(conversationId: ConversationId, signal: AbortSignal | undefined): Promise<string> {
 		const run = await this.currentRun(conversationId);
 		this.leaveCloud(conversationId);
+		await this.leaveMac(conversationId, run);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) {
@@ -2809,7 +2818,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async choose(conversationId: ConversationId, run: number | undefined, signal: AbortSignal | undefined): Promise<string> {
 		// A machine marked unavailable that said hello after all (late) is being readied: once ready, it is unmarked.
 		if (this.cloudUnavailable() !== undefined && this.link(CLOUD_RUNNER)?.alive) await this.cloudReady();
-		const macAlive = this.link(DEFAULT_RUNNER)?.alive === true;
+		// A Mac that looks connected but is asleep would take the run and hang it: one that doesn't answer is given up on.
+		const macAlive = (await this.link(DEFAULT_RUNNER)?.check()) === true;
 		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : undefined;
 		const useCloud = this.wouldUseCloud(conversationId);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
@@ -2855,7 +2865,12 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async machineOf(conversationId: ConversationId): Promise<string> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) return this.cloudUnavailable() !== undefined && pin.runnerId === CLOUD_RUNNER && this.link(DEFAULT_RUNNER)?.alive ? DEFAULT_RUNNER : pin.runnerId;
+		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) {
+			if (this.cloudUnavailable() !== undefined && pin.runnerId === CLOUD_RUNNER && this.link(DEFAULT_RUNNER)?.alive) return DEFAULT_RUNNER;
+			// The Mac went away: the run's next call moves to the cloud machine (leaveMac).
+			if (pin.runnerId === DEFAULT_RUNNER && this.link(DEFAULT_RUNNER)?.alive !== true && this.wouldUseCloud(conversationId)) return CLOUD_RUNNER;
+			return pin.runnerId;
+		}
 		return this.wouldUseCloud(conversationId) ? CLOUD_RUNNER : DEFAULT_RUNNER;
 	}
 
@@ -2887,6 +2902,27 @@ export class AgentDO extends DurableObject<Env> {
 		const pin = this.ctx.storage.kv.get<Pin>(key);
 		if (pin?.runnerId !== CLOUD_RUNNER || this.cloudUnavailable() === undefined || this.link(DEFAULT_RUNNER)?.alive !== true) return;
 		this.ctx.storage.kv.put(key, { runnerId: DEFAULT_RUNNER, run: pin.run } satisfies Pin);
+	}
+
+	/**
+	 * A run pinned to the Mac moves to the cloud machine once the Mac is gone (asleep, disconnected, or silent past a
+	 * missed heartbeat and not answering a check), when the run may use it (wouldUseCloud): its pin is dropped, so its
+	 * next call chooses again, which starts the cloud machine. Otherwise each of its calls would fail "offline". A job
+	 * that runs only on the Mac stays, and fails so. What the run left on the Mac stays there; the notice says so.
+	 */
+	private async leaveMac(conversationId: ConversationId, run?: number): Promise<boolean> {
+		const key = pinKey(conversationId);
+		const pin = this.ctx.storage.kv.get<Pin>(key);
+		// A pin of an earlier run is chosen afresh anyway, and this run did nothing on the Mac.
+		if (pin?.runnerId !== DEFAULT_RUNNER || pin.run !== (run ?? (await this.currentRun(conversationId)))) return false;
+		if ((await this.link(DEFAULT_RUNNER)?.check(runnerTiming.quietMs)) === true || !this.wouldUseCloud(conversationId)) return false;
+		// Calls side by side may all get here: one moves the run, and says so once.
+		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== DEFAULT_RUNNER) return true;
+		this.ctx.storage.kv.delete(key);
+		this.machineNotice(
+			`The user's computer went offline during this task, so its tools now run on the cloud machine. What this task did on the computer (clones, unpushed commits, files outside ~/${WORKSPACE_FOLDER}) is not here. Redo what the task still needs here, or tell the user if it needs the computer.`,
+		);
+		return true;
 	}
 
 	/** Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a job's or an agent's. */
@@ -3401,6 +3437,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		// Marked unavailable: only the user's approval starts it, whatever the run's tools use.
 		if (this.cloudUnavailable() !== undefined) return this.askWake(conversationId, taskId, ctx);
+		// A run whose Mac went away moves now, so choosing below starts the cloud machine for it.
+		await this.leaveMac(conversationId);
 		if ((await this.machineOf(conversationId)) !== CLOUD_RUNNER) {
 			return { text: "This run's tools use the user's computer, not the cloud machine, so it was not started: it would only bill while nothing uses it.", isError: true };
 		}
@@ -3534,6 +3572,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** cloud_machine status. */
 	private async cloudStatus(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
+		// Checked now, not just "heard from in the last minute": the agent asks to know where to work.
+		const macOnline = (await this.link(DEFAULT_RUNNER)?.check()) === true;
 		const kv = this.ctx.storage.kv;
 		const upAt = kv.get<number>(CLOUD_UP_KEY);
 		const downAt = kv.get<number>(CLOUD_DOWN_KEY);
@@ -3554,14 +3594,21 @@ export class AgentDO extends DurableObject<Env> {
 		} else if (failed !== undefined) lines.push(`Its last start failed (${when(failed.at)}): ${failed.reason}.`);
 		const pin = kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) {
-			lines.push(pin.runnerId === CLOUD_RUNNER ? `This run's tools use the cloud machine${pin.restarted ? " (restarted once after a crash)" : ""}.` : "This run's tools use the user's computer.");
+			const moving = pin.runnerId === DEFAULT_RUNNER && !macOnline && this.wouldUseCloud(conversationId);
+			lines.push(
+				pin.runnerId === CLOUD_RUNNER
+					? `This run's tools use the cloud machine${pin.restarted ? " (restarted once after a crash)" : ""}.`
+					: moving
+						? "This run's tools used the user's computer, which went offline: its next tool call moves to the cloud machine and starts it."
+						: "This run's tools use the user's computer.",
+			);
 		} else {
 			lines.push(`No tool has run on a machine yet in this run; they would use ${(await this.machineOf(conversationId)) === CLOUD_RUNNER ? "the cloud machine" : "the user's computer"}.`);
 		}
 		const project = this.projects.opened();
 		if (this.followsMainMachine(conversationId) && project !== undefined) lines.push(`The open project "${project.name}" keeps this chat on the cloud machine${mark === undefined ? "" : " once it is up again"}.`);
 		else if (this.followsMainMachine(conversationId) && this.cloudTask() !== undefined) lines.push("This chat's work stays on the cloud machine (stay_on_cloud).");
-		lines.push(`The user's computer is ${this.link(DEFAULT_RUNNER)?.alive ? "online" : "offline (probably asleep)"}.`);
+		lines.push(`The user's computer is ${macOnline ? "online" : "offline (probably asleep)"}.`);
 		return { text: lines.join("\n") };
 	}
 

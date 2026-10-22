@@ -29,8 +29,10 @@ asleep, tools should run on a cloud machine instead, so that:
 
 ### Two machines, one picked per task
 
-- `ExecutionEnv` factory in `AgentDO` picks the machine **when a run starts**: the Mac runner if its link is alive, else
-  the cloud box. The choice is pinned for the whole run (a run never hops machines mid-task), stored with the run, and
+- `ExecutionEnv` factory in `AgentDO` picks the machine **when a run starts**: the Mac runner if its link is alive and
+  it answers (one not heard from in the last 5 s gets a cheap call first, and one silent for 5 s more is dropped), else
+  the cloud box. The choice is pinned for the whole run (a run hops machines only when its machine goes away: a Mac
+  that sleeps mid-run hands the run's next call to the cloud box, and that tool result says what stayed behind), stored with the run, and
   named in every tool result (`[cloud]` / `[mac]`), so the model and the user always know where a file was written.
 - The system prompt's machine section stays stable text (prompt caching); it describes both machines and the rule, not
   the current state.

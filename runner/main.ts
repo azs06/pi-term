@@ -211,6 +211,7 @@ function connect(): void {
 				defaultCwd: defaultCwd(summary),
 				workspace: notesDir,
 				git,
+				checks: true,
 			};
 		};
 		notes.connected();
@@ -240,6 +241,8 @@ function connect(): void {
 		const frame = parseFrame<ToRunner>(event.data as string);
 		if (frame === undefined) return;
 		if (frame.type === "notes") return notes.configure(frame);
+		// Answered here, not by the server: a call waits for a notes sync first, and this must not.
+		if (frame.type === "check") return send({ type: "result", id: frame.id, ok: true, value: null });
 		if (frame.type === "reset-sessions") {
 			log("dropping model session caches (something was forgotten)");
 			return cleanupSessionResources();

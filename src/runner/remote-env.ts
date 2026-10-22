@@ -59,6 +59,12 @@ export type RunnerLiveness = {
 	readonly staleMs: number;
 	/** How often in-flight calls check for staleness. */
 	readonly checkMs: number;
+	/** A runner heard from this recently needs no check before a run picks it (`check`). */
+	readonly freshMs: number;
+	/** Silent this long, a heartbeat was missed: a call checks the runner first, and an in-flight call checks it too. */
+	readonly quietMs: number;
+	/** How long a check waits for the runner's answer before giving up on it. */
+	readonly answerMs: number;
 	/** Newest time the runtime answered the runner's heartbeat on our behalf, if known. */
 	readonly heartbeatAt: () => number | undefined;
 };
@@ -69,6 +75,8 @@ export class RunnerLink {
 	private nextId = 1;
 	private closedReason: string | undefined;
 	private watchdog: ReturnType<typeof setInterval> | undefined;
+	/** The check under way, shared by everyone who asks meanwhile. */
+	private checking: Promise<boolean> | undefined;
 
 	constructor(
 		readonly runnerId: string,
@@ -86,8 +94,37 @@ export class RunnerLink {
 	/** Connected and heard from recently. */
 	get alive(): boolean {
 		if (this.closed) return false;
-		const seen = Math.max(this.lastFrameAt, this.liveness.heartbeatAt() ?? 0);
-		return Date.now() - seen <= this.liveness.staleMs;
+		return this.silentFor() <= this.liveness.staleMs;
+	}
+
+	/** Since the runner was last heard from: a frame, or a heartbeat the runtime answered. */
+	private silentFor(): number {
+		return Date.now() - Math.max(this.lastFrameAt, this.liveness.heartbeatAt() ?? 0);
+	}
+
+	/**
+	 * Whether the runner answers now. One heard from within `freshMs` does; otherwise a `check` frame must come back
+	 * within `answerMs`, and a runner that stays silent meanwhile (no answer, no heartbeat) is given up on at once.
+	 * `alive` alone trusts a runner for up to `staleMs` after its last heartbeat: a Mac that just fell asleep (or woke
+	 * for a moment and slept again) would get the call, and it would hang until the watchdog gave up. A runner too old
+	 * to answer checks is only trusted so.
+	 */
+	check(freshMs = this.liveness.freshMs): Promise<boolean> {
+		if (!this.alive) return Promise.resolve(false);
+		if (this.silentFor() <= freshMs || this.hello?.checks !== true) return Promise.resolve(true);
+		this.checking ??= (async () => {
+			const asked = Date.now();
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const answered = await Promise.race([
+				this.request((id) => ({ type: "check", id }), undefined, {}).then(() => true),
+				new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), this.liveness.answerMs))),
+			]);
+			clearTimeout(timer);
+			// A heartbeat that came meanwhile says it is there, only slow to answer.
+			if (!answered && this.silentFor() > Date.now() - asked) this.giveUp(`no answer to a check within ${Math.round(this.liveness.answerMs / 1000)}s; ${this.asleep()}`);
+			return this.alive;
+		})().finally(() => (this.checking = undefined));
+		return this.checking;
 	}
 
 	call(method: CallMethod, cwd: string, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
@@ -128,10 +165,22 @@ export class RunnerLink {
 			this.watchdog = undefined;
 			return;
 		}
-		if (this.alive) return;
-		const seconds = Math.round(this.liveness.staleMs / 1000);
-		const why = this.runnerId === CLOUD_RUNNER ? "the cloud machine stopped responding, perhaps out of memory" : "the computer is probably asleep";
-		this.close(`no heartbeat for ${seconds}s; ${why}`);
+		if (this.alive) {
+			// A Mac that missed a heartbeat is asked now rather than waited out (a check gives up on a silent runner). The
+			// cloud machine keeps its full `staleMs`: giving up on it spends the run's one crash restart.
+			if (this.runnerId !== CLOUD_RUNNER && this.silentFor() > this.liveness.quietMs) void this.check(this.liveness.quietMs);
+			return;
+		}
+		this.giveUp(`no heartbeat for ${Math.round(this.liveness.staleMs / 1000)}s; ${this.asleep()}`);
+	}
+
+	private asleep(): string {
+		return this.runnerId === CLOUD_RUNNER ? "the cloud machine stopped responding, perhaps out of memory" : "the computer is probably asleep";
+	}
+
+	/** Settle every call as disconnected and drop the socket; the runner connects again when it can. */
+	private giveUp(reason: string): void {
+		this.close(reason);
 		try {
 			this.socket.close(4001, "runner stopped responding");
 		} catch {
@@ -398,18 +447,21 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	/**
 	 * `cwd` is used until the machine is chosen. The chosen machine's env then decides the starting folder, unless
 	 * `cwd` was changed meanwhile. `moved`, asked at each call, says the run's machine is no longer the one resolved
-	 * (it gave up on the cloud machine): the env is resolved again, and the new machine's starting folder applies.
+	 * (it gave up on the cloud machine, or the Mac went away): the env is resolved again, and the new machine's starting
+	 * folder applies.
 	 */
 	constructor(
 		public cwd: string,
 		private readonly resolve: (signal: AbortSignal | undefined) => Promise<ExecutionEnv>,
-		private readonly moved?: (resolved: ExecutionEnv) => boolean,
+		private readonly moved?: (resolved: ExecutionEnv) => boolean | Promise<boolean>,
 	) {
 		this.guess = cwd;
 	}
 
-	private env(context: Context): Promise<ExecutionEnv> {
-		if (this.resolved !== undefined && this.moved?.(this.resolved) === true) {
+	private async env(context: Context): Promise<ExecutionEnv> {
+		const resolved = this.resolved;
+		// Calls side by side may all find it moved: the first resolves again, the rest use that.
+		if (resolved !== undefined && (await this.moved?.(resolved)) === true && this.resolved === resolved) {
 			this.resolved = undefined;
 			this.target = this.resolve(context.abortSignal).then((env) => {
 				this.cwd = env.cwd;

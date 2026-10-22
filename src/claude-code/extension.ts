@@ -307,7 +307,7 @@ const Parameters = Type.Object({
 	minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MINUTES, description: `Time limit (default ${DEFAULT_MINUTES})` })),
 });
 
-export function claudeCodeExtension(mac: () => MacAccess | undefined) {
+export function claudeCodeExtension(mac: () => Promise<MacAccess | undefined>) {
 	const claudeCode = defineTool({
 		name: "claude_code",
 		description:
@@ -315,7 +315,7 @@ export function claudeCodeExtension(mac: () => MacAccess | undefined) {
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const access = mac();
+			const access = await mac();
 			if (access === undefined) return out("The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way.", true);
 			const folder = grantedFolder(access.hello, args.folder);
 			if ("error" in folder) return out(folder.error, true);
