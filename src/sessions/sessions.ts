@@ -126,8 +126,11 @@ export class Sessions {
 	}
 }
 
-/** The folder name of a session's checkout: its branch, made one path segment. */
-const checkoutName = (branch: string) => branch.replaceAll("/", "-");
+/**
+ * The folder name of a session's checkout: its id, then its branch made one path segment for the eye. The id keeps two
+ * sessions apart whose branches read the same that way (`pi/a-b` and `pi/a/b`).
+ */
+const checkoutName = (record: Pick<SessionRecord, "conversationId" | "branch">) => `${record.conversationId}-${record.branch.replaceAll("/", "-")}`;
 
 /**
  * Where a session's checkout is on a machine, and the folder its preparing script starts in (one the machine grants, so
@@ -135,25 +138,29 @@ const checkoutName = (branch: string) => branch.replaceAll("/", "-");
  * read-write folder its runner grants, the one its tools start in when that is one, never the synced notes folder (a
  * clone there would be pushed through notes sync, `.git`, builds and all). None when no folder is left to put it in.
  */
-export function checkoutPath(record: Pick<SessionRecord, "repo" | "branch">, hello: RunnerHello | undefined, cloud: boolean): { readonly dir: string; readonly root: string } | undefined {
+export function checkoutPath(record: Pick<SessionRecord, "conversationId" | "repo" | "branch">, hello: RunnerHello | undefined, cloud: boolean): { readonly dir: string; readonly root: string } | undefined {
 	if (hello === undefined) return undefined;
 	const home = hello.home.replace(/\/+$/, "");
 	const expand = (path: string) => (path === "~" ? home : path.startsWith("~/") ? `${home}/${path.slice(2)}` : path).replace(/\/+$/, "");
 	let root: string;
 	if (cloud) root = `${home}/cloud`;
 	else {
+		// A folder that holds the notes folder (home, say) is fine: the checkout goes beside it, not in it.
 		const synced = expand(hello.workspace ?? "~/workspace");
 		const usable = (hello.access?.folders ?? [])
 			.filter((each) => each.access === "read-write")
 			.map((each) => expand(each.path))
-			.filter((path) => path !== synced && !path.startsWith(`${synced}/`) && !synced.startsWith(`${path}/`));
+			.filter((path) => {
+				const sessions = `${path}/pi-term-sessions`;
+				return sessions !== synced && !sessions.startsWith(`${synced}/`) && !synced.startsWith(`${sessions}/`);
+			});
 		const start = hello.defaultCwd?.replace(/\/+$/, "");
 		const found = usable.find((path) => start !== undefined && (start === path || start.startsWith(`${path}/`))) ?? usable[0];
 		if (found === undefined) return undefined;
 		root = found;
 	}
 	const base = cloud ? `${root}/sessions` : `${root}/pi-term-sessions`;
-	return { dir: `${base}/${record.repo}/${checkoutName(record.branch)}`, root };
+	return { dir: `${base}/${record.repo}/${checkoutName(record)}`, root };
 }
 
 /**

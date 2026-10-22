@@ -782,6 +782,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly approvingDrafts = new Map<string, Promise<AgentRecord>>();
 	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
 	private agentWrites: Promise<unknown> = Promise.resolve();
+	/** Starts of coding sessions, one at a time: a branch (or a requestId) is looked up, then taken, with no other in between. */
+	private sessionWrites: Promise<unknown> = Promise.resolve();
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
 	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
@@ -3229,6 +3231,7 @@ export class AgentDO extends DurableObject<Env> {
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
+					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
@@ -3356,7 +3359,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private parks(conversationId: ConversationId): boolean {
 		const kind = this.conversations.userConversation(conversationId)?.kind;
-		return kind === "main" || kind === "thread" || kind === "agent";
+		return kind === "main" || kind === "thread" || kind === "agent" || kind === "session";
 	}
 
 	/**
@@ -4445,6 +4448,30 @@ export class AgentDO extends DurableObject<Env> {
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name pi-term can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
 		const title = text(body.title, "title", 120) ?? task?.split("\n")[0].slice(0, 60).trim();
+		// A client's own requestId makes a retried POST start one session and send the task once.
+		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
+		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));
+		this.sessionWrites = made.catch(() => {});
+		const { session, resumed } = await made;
+		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`);
+		const row = this.conversations.live(session.conversationId);
+		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
+	}
+
+	/**
+	 * The session a start is for, made if need be (startSession, one at a time): the one this requestId made already, else
+	 * the live one on the branch given, else a new one on that branch or a new `pi/<title>`.
+	 */
+	private async takeSession(
+		project: Project,
+		repo: string,
+		options: { branch?: string; title?: string; requestId: string; model?: ModelRef; thinkingLevel?: string },
+	): Promise<{ session: SessionRecord; resumed: boolean }> {
+		const { branch, title, requestId } = options;
+		const requestKey = `session-request:${requestId}`;
+		const before = this.ctx.storage.kv.get<number>(requestKey);
+		const again = before === undefined || !this.conversations.isSession(before) ? undefined : this.sessions.get(before);
+		if (again !== undefined) return { session: again, resumed: true };
 		const existing = branch === undefined ? undefined : this.sessions.byBranch(repo, branch);
 		// The repo's context (its default branch, CLAUDE.md/AGENTS.md/README) for the session's base and prompt: read once,
 		// as opening the project did. A failure leaves it for the next session to try; the base is then the remote's HEAD.
@@ -4455,26 +4482,21 @@ export class AgentDO extends DurableObject<Env> {
 				project = this.projects.get(project.id) ?? project;
 			}
 		}
-		let session: SessionRecord;
-		let resumed = false;
 		if (existing !== undefined) {
-			session = existing;
-			resumed = true;
-		} else {
-			const named = branch ?? this.sessions.newBranch(repo, title ?? "session", (each) => this.prs.hasHead(repo, each));
-			let made: SessionRecord | undefined;
-			await this.conversations.createSession(
-				(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, session: true }),
-				(id) => (made = this.sessions.add({ conversationId: id, projectId: project.id, repo, branch: named, base: project.context?.defaultBranch ?? "HEAD" })),
-				{ title, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined },
-			);
-			session = made!;
+			this.ctx.storage.kv.put(requestKey, existing.conversationId);
+			return { session: existing, resumed: true };
 		}
-		// A client's own requestId makes a retried POST send the task once.
-		const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
-		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`);
-		const row = this.conversations.live(session.conversationId);
-		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
+		const named = branch ?? this.sessions.newBranch(repo, title ?? "session", (each) => this.prs.hasHead(repo, each));
+		let made: SessionRecord | undefined;
+		await this.conversations.createSession(
+			(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, session: true }),
+			(id) => {
+				made = this.sessions.add({ conversationId: id, projectId: project.id, repo, branch: named, base: project.context?.defaultBranch ?? "HEAD" });
+				this.ctx.storage.kv.put(requestKey, id);
+			},
+			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
+		);
+		return { session: made!, resumed: false };
 	}
 
 	/** Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its run. */

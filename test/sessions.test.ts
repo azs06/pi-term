@@ -154,6 +154,29 @@ describe("coding sessions", () => {
 		await settle(stub);
 	});
 
+	it("starts one session for a retried request, and one for two starts on the same branch at once", async () => {
+		const stub = agent("sessions-once");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok"), fauxAssistantMessage("ok")]);
+		const first = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix it", requestId: "req-1" });
+		const retried = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix it", requestId: "req-1" });
+		expect(retried.body.session.conversationId).toBe(first.body.session.conversationId);
+		const [a, b] = await Promise.all([
+			call(stub, `/projects/${project.id}/sessions`, "POST", { branch: "feature/x" }),
+			call(stub, `/projects/${project.id}/sessions`, "POST", { branch: "feature/x" }),
+		]);
+		expect(a.body.session.conversationId).toBe(b.body.session.conversationId);
+		await settle(stub);
+		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toHaveLength(2);
+	});
+
+	it("leaves an approval it stopped waiting for answerable in the app, as a thread does", async () => {
+		const stub = agent("sessions-parks");
+		const project = await addRepo(stub);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Park" });
+		expect(await inside(stub, (instance) => instance.parks(started.body.session.conversationId))).toBe(true);
+	});
+
 	it("is for GitHub projects only, and refuses a branch name git wouldn't take", async () => {
 		const stub = agent("sessions-refuse");
 		const folder = await call(stub, "/projects", "POST", { kind: "folder", name: "Docs" });
@@ -169,10 +192,10 @@ describe("coding sessions", () => {
 		const project = await addRepo(stub);
 		github["/repos/me/app/contents/CLAUDE.md"] = { content: btoa("Run npm test before pushing."), encoding: "base64" };
 		const seen = scriptBash();
-		await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer" });
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer" });
 		await settle(stub);
 
-		const dir = "/Users/test/code/pi-term-sessions/me/app/pi-fix-the-drawer";
+		const dir = `/Users/test/code/pi-term-sessions/me/app/${started.body.session.conversationId}-pi-fix-the-drawer`;
 		expect(mac.prepared).toHaveLength(1);
 		expect(mac.prepared[0].cwd).toBe("/Users/test/code");
 		expect(String(mac.prepared[0].args[0])).toContain(`dir='${dir}'`);
@@ -198,7 +221,7 @@ describe("coding sessions", () => {
 		const id = (await started).body.session.conversationId as number;
 		await settle(stub);
 
-		const dir = "/Users/test/cloud/sessions/me/app/pi-fix-the-drawer";
+		const dir = `/Users/test/cloud/sessions/me/app/${id}-pi-fix-the-drawer`;
 		expect(cloud.prepared.map((each) => each.cwd)).toEqual(["/Users/test/cloud"]);
 		expect(cloud.calls.map((each) => each.cwd)).toEqual([dir]);
 		expect(text(seen.result)).toContain("Ran on the cloud machine.");
@@ -244,9 +267,13 @@ describe("session helpers", () => {
 	});
 
 	it("puts a checkout under ~/cloud on the cloud machine, and under the Mac's first read-write folder", () => {
-		const record = { repo: "me/app", branch: "pi/x" };
-		expect(checkoutPath(record, CLOUD, true)).toEqual({ dir: "/Users/test/cloud/sessions/me/app/pi-x", root: "/Users/test/cloud" });
-		expect(checkoutPath(record, MAC, false)).toEqual({ dir: "/Users/test/code/pi-term-sessions/me/app/pi-x", root: "/Users/test/code" });
+		const record = { conversationId: 9, repo: "me/app", branch: "pi/x" };
+		expect(checkoutPath(record, CLOUD, true)).toEqual({ dir: "/Users/test/cloud/sessions/me/app/9-pi-x", root: "/Users/test/cloud" });
+		expect(checkoutPath(record, MAC, false)).toEqual({ dir: "/Users/test/code/pi-term-sessions/me/app/9-pi-x", root: "/Users/test/code" });
+		// Branches that read the same as one folder name still get a folder each.
+		expect(checkoutPath({ ...record, conversationId: 10, branch: "pi/a-b" }, CLOUD, true)?.dir).not.toBe(checkoutPath({ ...record, conversationId: 11, branch: "pi/a/b" }, CLOUD, true)?.dir);
+		// Home granted whole holds ~/workspace, but the checkout goes beside it, not in it.
+		expect(checkoutPath(record, { ...MAC, workspace: "/Users/test/workspace", defaultCwd: undefined, access: { folders: [{ path: "~", access: "read-write" }] } }, false)?.dir).toBe("/Users/test/pi-term-sessions/me/app/9-pi-x");
 		expect(checkoutPath(record, { ...MAC, access: { folders: [{ path: "~/notes", access: "read" }] } }, false)).toBeUndefined();
 		// Never the synced notes folder, even listed first; the folder the tools start in is preferred.
 		const synced = { ...MAC, workspace: "/Users/test/workspace", defaultCwd: "/Users/test/src/app", access: { folders: [{ path: "~/workspace", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path: "~/src", access: "read-write" as const }] } };
