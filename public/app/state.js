@@ -2253,6 +2253,21 @@ export function agentPreview(row) {
  * @param {Map<number, number>} sent the newest entry sent for each conversation
  * @returns {{ type: "seen", conversationId: number, entryId: number } | undefined}
  */
+/**
+ * A "Mark as unread" made on any device (a row's `unreadMark` not met before): what this device last said it showed of
+ * that chat (`sent`) is forgotten, so showing it says so again and the server ends the reset, even at the same entry.
+ * @param {{ id: number, unreadMark?: { at: number } }[]} summaries
+ * @param {Map<number, number>} resets each chat's reset already met (its `at`)
+ * @param {Map<number, number>} sent seenToSend's
+ */
+export function forgetSentOnReset(summaries, resets, sent) {
+	for (const row of summaries) {
+		if (!row.unreadMark || resets.get(row.id) === row.unreadMark.at) continue;
+		resets.set(row.id, row.unreadMark.at);
+		sent.delete(row.id);
+	}
+}
+
 export function seenToSend(state, inSight, sent) {
 	if (inSight === undefined || state.focus?.kind === "temp" || inSight !== state.focusId) return undefined;
 	const newest = state.entries.at(-1)?.id;

@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, sessionCard } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -6352,6 +6352,8 @@ let inSight;
 /** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
 /** Chats marked unread while on screen: not counted as read until the user has left them (markAgentUnread). */
 const heldUnread = new Set();
+/** Each chat's last "Mark as unread" reset this device has taken in (its `at`). */
+const resetsSeen = new Map();
 
 function trackUnread() {
 	// Before the first frame nothing is known: no row is unread, and no mark is dropped.
@@ -6368,6 +6370,9 @@ function trackUnread() {
 	// A chat marked unread while in sight is held so until it is out of sight once.
 	for (const id of heldUnread) if (id !== sight) heldUnread.delete(id);
 	inSight = heldUnread.has(sight) ? undefined : sight;
+	// A "Mark as unread" made on any device: what this one last said it showed of that chat no longer holds, so showing
+	// it says so again (and the server ends the reset), even at the same entry.
+	forgetSentOnReset(state.summaries, resetsSeen, seenSent);
 	// With dedicated agents on, what is unread is the server's (docs/threads.md §18.8): this device says what it showed,
 	// and every device's showing counts.
 	if (agentsOn && connected) {

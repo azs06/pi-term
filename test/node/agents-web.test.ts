@@ -524,3 +524,19 @@ describe("Mark as unread from another device", () => {
 		expect(markUnread(after, [row({ unreadMark: reset })], 7, { seen: true })[7]).toEqual({ seen: 9, n: 0 });
 	});
 });
+
+describe("a device that showed the chat before it was marked unread elsewhere", () => {
+	it("says it showed it again, at the same entry, so the reset ends everywhere", async () => {
+		// @ts-expect-error plain JS module shared with the browser
+		const { forgetSentOnReset, seenToSend } = await import("../../public/app/state.js");
+		const sent = new Map([[7, 9]]);
+		const resets = new Map();
+		const state = { focusId: 7, focus: { kind: "agent" }, entries: [{ id: 9 }] };
+		expect(seenToSend(state, 7, sent)).toBeUndefined(); // already said
+		forgetSentOnReset([{ id: 7, unreadMark: { at: 100, seen: 8 } }], resets, sent);
+		expect(seenToSend(state, 7, sent)).toEqual({ type: "seen", conversationId: 7, entryId: 9 });
+		sent.set(7, 9);
+		forgetSentOnReset([{ id: 7, unreadMark: { at: 100, seen: 8 } }], resets, sent); // the same reset: met already
+		expect(sent.get(7)).toBe(9);
+	});
+});
