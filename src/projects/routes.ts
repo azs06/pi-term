@@ -30,6 +30,9 @@ export type ProjectsRouteDeps = {
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 
+/** A GitHub project's sessions listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions). */
+export const MAX_LISTED_SESSIONS = 20;
+
 async function jsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
 	const body = await request.json().catch(() => undefined);
 	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
@@ -45,12 +48,14 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			stamp: deps.machineStamp(),
 			...(project.kind === "folder" && bucket !== undefined && { listing: await projects.files(project.id) }),
 		});
+	// A GitHub project's coding sessions, the most recent first, for its page and the sidebar (docs/coding-sessions.md §6).
+	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS) }) });
 
 	if (id === undefined || id === "") {
 		if (request.method === "GET") {
 			const list = projects.list();
 			return Response.json({
-				projects: await Promise.all(list.map(view)),
+				projects: await Promise.all(list.map(withSessions)),
 				open: projects.openId() ?? null,
 				github: github !== undefined,
 				folders: bucket !== undefined,
@@ -90,7 +95,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		} else {
 			return fail('kind must be "github" or "folder".');
 		}
-		if (body.open === true) project = deps.open(project.id) ?? project;
+		if (body.open === true && project.kind === "folder") project = deps.open(project.id) ?? project;
 		return Response.json({ project: await view(project) }, { status: 201 });
 	}
 
@@ -134,6 +139,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 
 	if (part === "open" && sub === undefined) {
 		if (request.method !== "POST") return fail("Use POST here.", 405);
+		if (project.kind !== "folder") return fail("A GitHub project isn't opened in the chat: its work goes into coding sessions, started on its page.");
 		const opened = deps.open(project.id) ?? project;
 		return Response.json({ open: project.id, project: await view(opened) });
 	}

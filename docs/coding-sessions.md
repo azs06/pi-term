@@ -121,11 +121,23 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 ## 6. App (PR 3)
 
-- The project page lists its sessions: title, branch, PR state, last activity, with **New session** (a task box). The sidebar
-  lists them under each project.
-- A session's chat has a header chip, "repo · branch · PR #n (state)", and a link to its project.
-- Removed in the same PR: open/close routes and buttons, `projectChip`, the open project sorted first, `projectTask`, and the
-  "close the project in the app" texts. Folder projects keep open/close (§0).
+- **The project page** of a GitHub project has a **Coding sessions** card, first in its column. It lists every session:
+  title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. Under the list is a
+  **New session** box: a task, and Start, which opens the new session's chat. The **Open in chat** button is gone for a
+  GitHub project.
+- **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its
+  state once merged or closed) or how long ago it was active. The page lists the rest. `GET /projects` carries up to 20
+  sessions per GitHub project (`MAX_LISTED_SESSIONS`).
+- **A session's chat** shows the top bar's project chip as "<project> · <branch> · #<pr>", and a tap opens the project's
+  page. A session started since the projects were last listed has them listed again. So does Main's `coding_session`
+  call.
+- **Open-project mode ends for GitHub projects.**
+  - `POST /projects/:id/open` refuses one, and `POST /projects {open: true}` ignores it.
+  - `Projects.openId()` counts a GitHub project left open from before sessions as closed, so Main's project section,
+    the machine rule's `projectTask` and the chip all forget it.
+  - Folder projects keep open/close as they were (§0).
+- The instructions' hint says they go with every turn of the project's sessions, and the repo card says its context is
+  read when the first session starts.
 
 ## 7. PR split
 
