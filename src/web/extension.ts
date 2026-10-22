@@ -53,7 +53,7 @@ export function webExtension(web: WebAccess) {
 	const webSearch = defineTool({
 		name: "web_search",
 		description:
-			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. Use it for anything current or that you are unsure of.",
+			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. Use it for anything current or that you are unsure of, and that this chat hasn't already found: what earlier research found is answered from, saying when it was found.",
 		parameters: SearchParameters,
 		replay: "safe",
 		async execute(args, _api, context) {

@@ -30,3 +30,19 @@ describe("the coding session card", () => {
 		expect(kinds).toContain("tool");
 	});
 });
+
+describe("a coding session's link", () => {
+	it("is #s/<id>, which no experimental setting turns into the main chat", async () => {
+		// @ts-expect-error plain JS module shared with the browser
+		const { chatRoute, focusHash, leavesTemp, parseRoute, sessionHash } = await import("../../public/app/state.js");
+		expect(sessionHash(12)).toBe("#s/12");
+		expect(sessionHash(1)).toBe("");
+		const route = parseRoute("#s/12");
+		expect(route).toEqual({ kind: "session", id: 12 });
+		// Threads and agents off: a thread's #c/<id> falls back, a session's #s/<id> doesn't.
+		expect(chatRoute(route, false, false)).toEqual({ kind: "session", id: 12 });
+		expect(chatRoute(parseRoute("#c/12"), false, false)).toEqual({ kind: "main", fallback: true });
+		expect(focusHash({ focusId: 12, focus: { kind: "session" } })).toBe("#s/12");
+		expect(leavesTemp(route)).toBe(true);
+	});
+});

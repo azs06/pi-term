@@ -798,7 +798,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** Coding sessions' records: project, repo, branch, PR (src/sessions/, docs/coding-sessions.md). */
 	private readonly sessions: Sessions;
 	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection it was prepared on. */
-	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string }>();
+	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: Promise<string | undefined> }>();
 	/** A folder project's sync with the cloud machine in progress: they run one at a time (src/projects/sync.ts). */
 	private projectSyncing: Promise<unknown> | undefined;
 	/** GitHub projects being cloned onto the cloud machine now, by id. */
@@ -2603,7 +2603,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Whether a webhook delivery's branch is the agent's: an old pi/ one, one it pushed, or the head of a PR it opened. */
 	async agentBranch(repo: string, branch: string): Promise<boolean> {
-		return branch.startsWith("pi/") || this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch);
+		// A coding session's branch is its work too, an existing one it was started on included (docs/coding-sessions.md §5).
+		return branch.startsWith("pi/") || this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch) || this.sessions.byBranch(repo, branch) !== undefined;
 	}
 
 	/**
@@ -4600,9 +4601,21 @@ export class AgentDO extends DurableObject<Env> {
 			tell(`This session's checkout could not be made on ${where}: its runner grants no read-write folder to put it in. Tell the user, who can grant one in the runner's access config.`);
 			return undefined;
 		}
+		// Tool calls side by side in the session's first turn share one preparation: two scripts in one folder would undo
+		// each other's clone. A failed one is forgotten, so the next call tries again.
 		const key = `${conversationId}:${runnerId}`;
 		const known = this.checkouts.get(key);
 		if (link !== undefined && known?.link === link && !link.closed) return known.dir;
+		const dir = this.prepareCheckout(conversationId, runnerId, session, path, where);
+		if (link !== undefined) this.checkouts.set(key, { link, dir });
+		const prepared = await dir;
+		if (prepared === undefined && this.checkouts.get(key)?.dir === dir) this.checkouts.delete(key);
+		return prepared;
+	}
+
+	/** Run a session's preparing script on a machine (sessionCheckout): its folder, or none when it failed (the notice says why). */
+	private async prepareCheckout(conversationId: ConversationId, runnerId: string, session: SessionRecord, path: { dir: string; root: string }, where: string): Promise<string | undefined> {
+		const tell = (text: string) => this.noticeFor(conversationId, text);
 		let out = "";
 		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
 		const ran = await env.exec(prepareScript(session, path.dir), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
@@ -4611,7 +4624,6 @@ export class AgentDO extends DurableObject<Env> {
 			tell(`This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Make it yourself (git clone https://github.com/${session.repo} ${path.dir}, then the branch ${session.branch}), or tell the user.`);
 			return undefined;
 		}
-		if (link !== undefined) this.checkouts.set(key, { link, dir: path.dir });
 		tell(`This session's checkout on ${where} is ${path.dir}, ${readyText(out) ?? `on ${session.branch}`}.`);
 		return path.dir;
 	}
