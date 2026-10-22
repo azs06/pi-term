@@ -12,6 +12,7 @@ import {
 	RUNNER_METHODS,
 	type FromRunner,
 	type ModelFrame,
+	type CheckFrame,
 	type NotesFrame,
 	type ResetSessionsFrame,
 	type ReaderHandle,
@@ -186,7 +187,7 @@ export class RunnerServer {
 		this.hooks = hooks;
 	}
 
-	async handle(frame: Exclude<ToRunner, NotesFrame | ResetSessionsFrame>): Promise<void> {
+	async handle(frame: Exclude<ToRunner, NotesFrame | ResetSessionsFrame | CheckFrame>): Promise<void> {
 		if (frame.type === "cancel") {
 			this.inflight.get(frame.id)?.("cancelled by the agent");
 			return;

@@ -103,24 +103,25 @@ export class RunnerLink {
 	}
 
 	/**
-	 * Whether the runner answers now. One heard from within `freshMs` does; otherwise a cheap call must come back within
-	 * `answerMs`, and a runner that stays silent is given up on at once. `alive` alone trusts a runner for up to `staleMs`
-	 * after its last heartbeat: a Mac that just fell asleep (or woke for a moment and slept again) would get the call, and
-	 * it would hang until the watchdog gave up.
+	 * Whether the runner answers now. One heard from within `freshMs` does; otherwise a `check` frame must come back
+	 * within `answerMs`, and a runner that stays silent meanwhile (no answer, no heartbeat) is given up on at once.
+	 * `alive` alone trusts a runner for up to `staleMs` after its last heartbeat: a Mac that just fell asleep (or woke
+	 * for a moment and slept again) would get the call, and it would hang until the watchdog gave up. A runner too old
+	 * to answer checks is only trusted so.
 	 */
 	check(freshMs = this.liveness.freshMs): Promise<boolean> {
 		if (!this.alive) return Promise.resolve(false);
-		if (this.silentFor() <= freshMs) return Promise.resolve(true);
+		if (this.silentFor() <= freshMs || this.hello?.checks !== true) return Promise.resolve(true);
 		this.checking ??= (async () => {
-			const cwd = this.hello?.home ?? "/";
+			const asked = Date.now();
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			// Any answer will do, an error too: the runner is there.
 			const answered = await Promise.race([
-				this.request((id) => ({ type: "call", id, method: "exists", cwd, args: encode([cwd]) as unknown[] }), undefined, {}).then(() => true),
+				this.request((id) => ({ type: "check", id }), undefined, {}).then(() => true),
 				new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), this.liveness.answerMs))),
 			]);
 			clearTimeout(timer);
-			if (!answered) this.giveUp(`no answer to a check within ${Math.round(this.liveness.answerMs / 1000)}s; ${this.asleep()}`);
+			// A heartbeat that came meanwhile says it is there, only slow to answer.
+			if (!answered && this.silentFor() > Date.now() - asked) this.giveUp(`no answer to a check within ${Math.round(this.liveness.answerMs / 1000)}s; ${this.asleep()}`);
 			return this.alive;
 		})().finally(() => (this.checking = undefined));
 		return this.checking;

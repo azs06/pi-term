@@ -40,15 +40,18 @@ async function connectRunner(
 	stub: DurableObjectStub,
 	onCall: (call: CallFrame, send: (frame: FromRunner) => void, socket: WebSocket) => void,
 	token?: string,
+	hello: RunnerHello = HELLO,
+	onCheck?: (id: number) => void,
 ) {
 	const socket = await openRunnerSocket(stub, "mac", token);
 	const send = (frame: FromRunner) => socket.send(JSON.stringify(frame));
 	socket.addEventListener("message", (event) => {
 		const frame = JSON.parse(event.data as string);
 		if (frame.type === "call") onCall(frame, send, socket);
+		if (frame.type === "check") onCheck?.(frame.id);
 	});
-	send(HELLO);
-	await waitForRunner(stub, HELLO.hostname);
+	send(hello);
+	await waitForRunner(stub, hello.hostname);
 	return socket;
 }
 
@@ -147,13 +150,16 @@ it("asks a runner that missed a heartbeat mid-call, and gives up on it when it d
 	try {
 		const stub = env.AGENT.get(env.AGENT.idFromName("runner-quiet"));
 		const calls: CallFrame[] = [];
-		await connectRunner(stub, (call) => calls.push(call)); // accepts calls, then never answers or pings
+		const checks: number[] = [];
+		// Accepts calls and checks, then never answers or pings.
+		await connectRunner(stub, (call) => calls.push(call), undefined, { ...HELLO, checks: true }, (id) => checks.push(id));
 		const seen = scriptBashRun("make build");
 
 		const started = Date.now();
 		expect((await ask(stub, "build it")).status).toBe("done");
 		expect(Date.now() - started).toBeLessThan(5_000); // not the minute staleMs would take
-		expect(calls.map((call) => call.method)).toEqual(["exec", "exists"]);
+		expect(calls.map((call) => call.method)).toEqual(["exec"]);
+		expect(checks).toHaveLength(1);
 		expect(seen.toolResult?.isError).toBe(true);
 		expect(text(seen.toolResult)).toContain("no answer to a check");
 	} finally {

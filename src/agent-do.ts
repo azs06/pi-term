@@ -265,6 +265,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		defaultCwd: typeof hello.defaultCwd === "string" ? plain(hello.defaultCwd, 256) : undefined,
 		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
+		checks: hello.checks === true ? true : undefined,
 	};
 }
 

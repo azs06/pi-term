@@ -84,6 +84,8 @@ export type RunnerHello = {
 	readonly workspace?: string;
 	/** The user's git identity on this machine, so notes commits are theirs on every machine. */
 	readonly git?: GitIdentity;
+	/** It answers `check` frames at once; a runner too old to is never checked, only trusted for its heartbeats. */
+	readonly checks?: boolean;
 };
 
 export type GitIdentity = { readonly name: string; readonly email: string };
@@ -211,6 +213,12 @@ export type ModelFrame = {
 
 export type CancelFrame = { readonly type: "cancel"; readonly id: number };
 
+/**
+ * Are you there? Answered with an empty result at once, ahead of any notes sync a call would wait for (up to 30 s), so
+ * a silent runner can be told from a busy one in seconds.
+ */
+export type CheckFrame = { readonly type: "check"; readonly id: number };
+
 export type WireError = {
 	readonly kind: "file" | "exec";
 	readonly code: string;
@@ -236,7 +244,7 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 /** Drop the model providers' per-session caches: after a forget, they may hold forgotten prompts. */
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | NotesFrame | ResetSessionsFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | ResetSessionsFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

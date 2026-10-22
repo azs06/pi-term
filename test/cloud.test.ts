@@ -79,6 +79,8 @@ const text = (message: Message | undefined) => JSON.stringify(message?.content ?
 async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number, holdSaves = false, fails?: (command: string) => boolean) {
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
 	const calls: CallFrame[] = [];
+	/** Checks that it is there (`check` frames), answered at once unless the machine is paused (asleep). */
+	const checks: number[] = [];
 	const saves: CallFrame[] = [];
 	/** Every call, in the order it came, the machine's own housekeeping included. */
 	const all: CallFrame[] = [];
@@ -92,7 +94,13 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	const send = socket.send.bind(socket);
 	socket.send = (data: string) => (socket.readyState === WebSocket.OPEN ? send(data) : undefined);
 	socket.addEventListener("message", async (event) => {
+		if (event.data === "pong") return;
 		const frame = JSON.parse(event.data as string);
+		if (frame.type === "check") {
+			checks.push(frame.id);
+			if (!paused) socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: null }));
+			return;
+		}
 		if (frame.type !== "call") return;
 		all.push(frame);
 		// Saving ~/cloud after a run (src/cloud/workspace.ts) is the machine's housekeeping, not the agent's calls.
@@ -125,6 +133,7 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	return {
 		socket,
 		calls,
+		checks,
 		saves,
 		all,
 		/** Answer the held housekeeping calls (each fails, so the save gives up). */
@@ -207,7 +216,7 @@ it("checks a Mac that looks connected before a run uses it, and goes to the clou
 	try {
 		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-silent"));
 		// Connected and within a minute of its hello, but asleep: it never answers.
-		const mac = await runner(stub, MAC, undefined, true);
+		const mac = await runner(stub, { ...MAC, checks: true }, undefined, true);
 		const closed = new Promise<number>((resolve) => mac.socket.addEventListener("close", (event) => resolve(event.code)));
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		const results = scriptBash(1);
@@ -215,7 +224,8 @@ it("checks a Mac that looks connected before a run uses it, and goes to the clou
 		const cloud = await cloudStarted(stub);
 		expect((await wait(stub, await id)).status).toBe("done");
 
-		expect(mac.calls.map((call) => call.method)).toEqual(["exists"]); // the check, and nothing of the task
+		expect(mac.checks).toHaveLength(1);
+		expect(mac.calls).toEqual([]); // nothing of the task
 		expect(await closed).toBe(4001);
 		expect(cloud.calls).toHaveLength(1);
 		expect(text(results[0])).toContain("Ran on the cloud machine.");
@@ -229,13 +239,55 @@ it("asks a Mac it hasn't heard from lately, and uses it when it answers", async 
 	Object.assign(runnerTiming, { freshMs: 50, answerMs: 2_000 });
 	try {
 		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-checked"));
+		const mac = await runner(stub, { ...MAC, checks: true });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const results = scriptBash(1);
+		expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
+
+		expect(mac.checks).toHaveLength(1);
+		expect(mac.calls.map((call) => call.method)).toEqual(["exec"]);
+		expect(starts).toEqual([]);
+		expect(text(results[0])).toContain("Ran on the user's computer.");
+	} finally {
+		Object.assign(runnerTiming, saved);
+	}
+});
+
+it("keeps a Mac whose heartbeat comes during an unanswered check: busy, not asleep", async () => {
+	const saved = { ...runnerTiming };
+	Object.assign(runnerTiming, { freshMs: 50, answerMs: 500 });
+	try {
+		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-busy"));
+		const mac = await runner(stub, { ...MAC, checks: true }, undefined, true);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const results = scriptBash(1);
+		const id = submit(stub, "list files");
+		for (let i = 0; i < 100 && mac.checks.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+		mac.socket.send("ping"); // its heartbeat, while the check goes unanswered
+		mac.resume();
+		expect((await wait(stub, await id)).status).toBe("done");
+
+		expect(mac.checks).toHaveLength(1);
+		expect(mac.calls.map((call) => call.method)).toEqual(["exec"]);
+		expect(starts).toEqual([]);
+		expect(text(results[0])).toContain("Ran on the user's computer.");
+	} finally {
+		Object.assign(runnerTiming, saved);
+	}
+});
+
+it("never checks a runner too old to answer checks: it is trusted for its heartbeats, as before", async () => {
+	const saved = { ...runnerTiming };
+	Object.assign(runnerTiming, { freshMs: 50, answerMs: 200 });
+	try {
+		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-old"));
 		const mac = await runner(stub, MAC);
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		const results = scriptBash(1);
 		expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
 
-		expect(mac.calls.map((call) => call.method)).toEqual(["exists", "exec"]);
-		expect(starts).toEqual([]);
+		expect(mac.checks).toEqual([]);
+		expect(mac.calls).toHaveLength(1);
 		expect(text(results[0])).toContain("Ran on the user's computer.");
 	} finally {
 		Object.assign(runnerTiming, saved);
