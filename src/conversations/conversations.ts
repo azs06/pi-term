@@ -574,6 +574,17 @@ export class Conversations {
 		};
 	}
 
+	/**
+	 * "Mark as unread" (an agent's menu): the marker goes back to just before the conversation's last reply, so every
+	 * device counts that reply unread until it is shown again. False when the last message isn't a reply.
+	 */
+	markUnread(id: number): boolean {
+		const last = this.deps.storage.kv.get<LastMessage>(lastKey(id));
+		if (last === undefined || last.from !== "assistant") return false;
+		this.deps.storage.kv.put(seenKey(id), Math.max(0, last.entryId - 1));
+		return true;
+	}
+
 	/** The newest entry the user has had on screen in a conversation, on any device; none until an app said so. */
 	seen(id: number): number | undefined {
 		return this.deps.storage.kv.get<number>(seenKey(id));

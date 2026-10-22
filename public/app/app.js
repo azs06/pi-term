@@ -5386,6 +5386,23 @@ function agentRow(row, shown) {
 		goToChat(row.id);
 	});
 	item.append(link);
+	// Its menu, from the row (as ChatGPT puts a chat's): shown on hover or focus, and on the row of the chat on screen.
+	const more = Object.assign(document.createElement("button"), { type: "button", className: "icon-button agent-row-more" });
+	more.innerHTML = iconSvg(MORE_ICON);
+	more.setAttribute("aria-label", `${row.agent.name}: settings, pause, delete`);
+	more.setAttribute("aria-haspopup", "menu");
+	more.title = "Settings, pause, delete";
+	more.addEventListener("click", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		openAgentMenu(row, more);
+	});
+	item.append(more);
+	// A right-click (or a long press on Android) on the row opens the same menu where the pointer is.
+	link.addEventListener("contextmenu", (event) => {
+		event.preventDefault();
+		openAgentMenu(row, pointRect(event.clientX, event.clientY));
+	});
 	return item;
 }
 
@@ -5394,6 +5411,18 @@ function renderBarAgent(tab) {
 	const agent = tab === "agent" ? shownAgent() : undefined;
 	agentsUi.bar.toggleAttribute("data-agent", agent !== undefined);
 	agentUi.more.hidden = agent === undefined;
+	// On an agent's chat its name is a button that opens its menu; Main's is a plain name.
+	if (agent === undefined) {
+		agentsUi.bar.removeAttribute("role");
+		agentsUi.bar.removeAttribute("tabindex");
+		agentsUi.bar.removeAttribute("aria-haspopup");
+		agentsUi.bar.removeAttribute("title");
+	} else {
+		agentsUi.bar.setAttribute("role", "button");
+		agentsUi.bar.tabIndex = 0;
+		agentsUi.bar.setAttribute("aria-haspopup", "menu");
+		agentsUi.bar.title = "Settings, pause, delete";
+	}
 	if (agent === undefined) {
 		agentUi.barAvatar.textContent = "M";
 		delete agentUi.barAvatar.dataset.color;
@@ -5413,12 +5442,39 @@ agentUi.add.addEventListener("click", () => {
 	openAgentSheet("new");
 });
 
-/** The ⋯ menu on an agent's chat: Settings, Pause or Resume, Delete (confirmed). */
-agentUi.more.addEventListener("click", () => {
-	const agent = shownAgent();
-	if (!agent?.agent) return;
-	const { id, name, paused } = agent.agent;
-	const settings = artifactMenuRow(SLIDERS_ICON, "Settings");
+const BELL_ICON = "M6 8a4 4 0 0 1 8 0v3l1.5 2.5h-11L6 11ZM8.5 15.5a1.5 1.5 0 0 0 3 0";
+
+/** A rule between groups of a menu's rows. */
+function menuSeparator() {
+	const rule = Object.assign(document.createElement("hr"), { className: "menu-separator" });
+	rule.setAttribute("role", "separator");
+	return rule;
+}
+
+/**
+ * An agent's menu, as ChatGPT and Slack put a chat's: Pin or Unpin and Mark as unread, then Edit profile and Pause or
+ * Resume, then Delete (confirmed). `row` is its sidebar row (or the bar's: `shownAgent`); it opens from the ⋯ on that
+ * row, a right-click on it, the ⋯ on its chat's bar, or a tap on its name there. `at`: an element, or a point's rect.
+ */
+function openAgentMenu(row, at) {
+	const { id, name, paused } = row.agent;
+	const rows = [];
+	const pin = artifactMenuRow(PIN_ICON, row.pinned ? "Unpin" : "Pin");
+	pin.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		void patchAgentChat(row.id, { pinned: !row.pinned }, row.pinned ? "Not unpinned" : "Not pinned");
+	});
+	rows.push(pin);
+	// Only a reply can be unread again, and only one not unread already.
+	if (row.last?.from === "assistant" && !(row.unread > 0)) {
+		const unread = artifactMenuRow(BELL_ICON, "Mark as unread");
+		unread.addEventListener("click", () => {
+			messageMenu.hidePopover();
+			void markAgentUnread(row);
+		});
+		rows.push(unread);
+	}
+	const settings = artifactMenuRow(PENCIL_ICON, "Edit profile");
 	settings.addEventListener("click", () => {
 		messageMenu.hidePopover();
 		openAgentSheet("settings", id);
@@ -5434,7 +5490,48 @@ agentUi.more.addEventListener("click", () => {
 		messageMenu.hidePopover();
 		confirmAgentDelete(id, name);
 	});
-	openMenu([settings, pause, remove], agentUi.more.getBoundingClientRect());
+	openMenu([...rows, menuSeparator(), settings, pause, menuSeparator(), remove], at instanceof Element ? at.getBoundingClientRect() : at);
+}
+
+/** Pin or mark an agent's chat (PATCH /conversations/<id>): its row follows from the server's next rows. */
+async function patchAgentChat(conversationId, change, failed) {
+	try {
+		await api(`/conversations/${conversationId}`, { method: "PATCH", body: JSON.stringify(change) });
+	} catch (error) {
+		toast("error", `${failed}: ${error.message}`);
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Mark an agent's chat unread: the server's marker goes back before its last reply (every device's rows follow), and
+ * this device's mark does too, once the server took it (a mark lowered first would be raised again by the rows in between).
+ */
+async function markAgentUnread(row) {
+	if (!(await patchAgentChat(row.id, { unread: true }, "Not marked unread"))) return;
+	marks = { ...marks, [row.id]: { seen: row.last.entryId - 1, n: 1, counted: row.last.entryId } };
+	// Shown again later, the chat says so to the server afresh.
+	seenSent.delete(row.id);
+	scheduleRender();
+}
+
+agentUi.more.addEventListener("click", () => {
+	const row = shownAgent();
+	if (row?.agent) openAgentMenu(row, agentUi.more);
+});
+
+// The agent's name in the bar opens its menu too: on a wide screen the ⋯ is far off at the bar's other end.
+agentsUi.bar.addEventListener("click", () => {
+	const row = shownAgent();
+	if (row?.agent) openAgentMenu(row, agentsUi.bar);
+});
+agentsUi.bar.addEventListener("keydown", (event) => {
+	if (event.key !== "Enter" && event.key !== " ") return;
+	const row = shownAgent();
+	if (!row?.agent) return;
+	event.preventDefault();
+	openAgentMenu(row, agentsUi.bar);
 });
 
 /** Pause or resume (PATCH {paused}): the row and the bar follow from the server's next rows. */
