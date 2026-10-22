@@ -2470,6 +2470,24 @@ button.project-add:hover {
 .ask-card .body > :last-child {
 	margin-bottom: 0;
 }
+/* Main handed coding work to a session: one line, its title and state, and Open to go to it. */
+.session-card {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.item.session[data-error="true"] .ask-state {
+	color: var(--danger);
+}
+.session-open {
+	flex: none;
+	margin-left: auto;
+	padding-left: 8px;
+	color: var(--mine);
+	font-weight: 600;
+	text-decoration: none;
+}
 
 /* A divider and a burst of tool calls: muted words centered on a rule (Amp's "Worked for…"). */
 .item.divider {

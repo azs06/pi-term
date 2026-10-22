@@ -472,6 +472,21 @@ export function askBody(item) {
 }
 
 /**
+ * A coding session card (Main's `coding_session` start or continue): its title, the session it went to (the result's
+ * first line is `Session <id> "<title>" (…)`, src/sessions/extension.ts), and its state words.
+ * @param {{ args?: any, result?: string, status?: string, isError?: boolean }} item
+ * @returns {{ title: string, sessionId?: number, state: string, detail: string }}
+ */
+export function sessionCard(item) {
+	const result = item.result ?? "";
+	const named = /^Session (\d+) "([^"]*)" \(([^)]*)\)/.exec(result);
+	const task = typeof item.args?.task === "string" ? item.args.task : typeof item.args?.message === "string" ? item.args.message : "";
+	const title = named?.[2] || item.args?.title || task.split("\n")[0].slice(0, 80) || "Coding session";
+	const state = item.status !== "done" ? "starting…" : item.isError || !named ? "not started" : item.args?.action === "continue" ? "message sent" : /started:/.test(result) ? "started" : "continued";
+	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: named?.[3] ?? result };
+}
+
+/**
  * The "Asked Main" card's state words: answered, not answered (an error: a timeout, its limit), or still asking.
  * @param {{ status?: string, isError?: boolean }} item
  */
@@ -656,6 +671,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		// An agent's question to Main's memory (src/agents/profile.ts): a card of its own, "Asked Main: …", not a burst of work.
 		else if (block.type === "toolCall" && block.name === "ask_main") {
 			const item = { kind: "ask", id: key, callId: block.id, question: String(block.arguments?.question ?? ""), status: live ? "pending" : "running", output: "" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
+		// Main's handing of coding work to a session (src/sessions/extension.ts): a card linking to it, not a burst of work.
+		else if (block.type === "toolCall" && block.name === "coding_session" && block.arguments?.action !== "list") {
+			const item = { kind: "session", id: key, callId: block.id, args: block.arguments ?? {}, status: live ? "pending" : "running", output: "" };
 			items.push(item);
 			if (block.id) toolItems.set(block.id, item);
 		}

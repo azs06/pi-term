@@ -96,19 +96,28 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 ## 5. Starting and resuming (PR 2)
 
-- **Main's `coding_session` tool.**
-  - `start {project, task, title?, branch?, pr?}`: finds a live session for that branch or PR whose PR isn't merged or
-    closed, and forwards `task` into it. Otherwise it creates one with `task` as its first message. (PR 1's route resumes
-    any live session on a branch it is given, merged PR or not: checking the PR's state is this tool's job.)
-  - `continue {session, message}`: forwards a message into a session.
+- **Main's `coding_session` tool** (root only, src/sessions/extension.ts):
+  - `start {project, task, title?, branch?, pr?}`. The project is named by its name or repo, and must be a GitHub project.
+    - With `pr`: the live session that opened it gets the task. Otherwise the PR's head branch is read from GitHub and a
+      session is started (or resumed) on it. A merged or closed PR is refused.
+    - With `branch`: the live session on it gets the task, unless its PR is merged or closed. Then a new session starts on a
+      new branch, and the result says so.
+    - Otherwise: a new session on `pi/<title>`, the title being the task's first line unless one is given.
+  - `continue {session, message}`: sends a message into a live session.
   - `list {project?}`: the sessions, with branch, PR and state.
 
-  The description says when to use it: coding work in one of the user's GitHub projects. Main writes a `pt.session` card in
-  its own chat, "Coding session: <title> · Open", and the link opens the session.
-- **Forwarding** uses `sendMessage`'s non-agent path: a framed `input` with a dedupe `requestId`, then `submitted(id)`.
-- **Milestones back to Main.** Webhook notices for a session's branch or PR go into the session (CI failed, review
-  requested). Main gets one line when its PR is opened, merged or closed. Sessions don't write Main's memory; the
-  `pt.session` card is all Main's memory gets of one.
+  The description says when to use it: coding work in one of the user's GitHub projects, not this chat. It also says to tell
+  the user in a line and not do the work in Main.
+- **What the session receives.** The task (or message) goes in as the session's user input, after one line, "(Passed on by
+  Main from the user's chat.)". Each call is keyed by its tool call id (`coding_session:<callId>`), so a rerun after a
+  restart starts no second session and sends nothing twice.
+- **The card in Main's chat is the tool call itself.** The app shows a `coding_session` start or continue as one line,
+  "Coding session: <title> · started · repo · branch", with **Open** linking to `#c/<id>`. The id comes from the result's
+  first line, `Session <id> "<title>" (<repo> · <branch>…)`. A `list` stays a plain tool call. No separate `pt.session`
+  entry is written: the tool result is what Main's memory keeps.
+- **GitHub news.** A webhook notice for a session's branch or PR (CI failed or passed after a failure, a review, merged,
+  closed) is written into the session as its `pt.github-event` card. Main gets the card only when the PR is merged or
+  closed. Notices for other branches still go to Main as before. A card doesn't start a run in the session.
 
 ## 6. App (PR 3)
 

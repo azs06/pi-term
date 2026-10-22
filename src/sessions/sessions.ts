@@ -102,6 +102,12 @@ export class Sessions {
 			.map((row) => ({ ...fromRow(row), title: row.title, updatedAt: row.updated_at }));
 	}
 
+	/** A live session with its conversation's title and last activity. */
+	listing(conversationId: number): SessionListing | undefined {
+		const row = this.sql<Row & { title: string; updated_at: number }>(`SELECT s.*, c.title, c.updated_at FROM pt_sessions s ${LIVE} WHERE s.conversation_id = ?`, conversationId).toArray()[0];
+		return row === undefined ? undefined : { ...fromRow(row), title: row.title, updatedAt: row.updated_at };
+	}
+
 	/** The pull request `github_pr` opened from this session's branch. */
 	setPr(conversationId: number, pr: number): void {
 		this.sql("UPDATE pt_sessions SET pr = ? WHERE conversation_id = ?", pr, conversationId);
