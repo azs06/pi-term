@@ -24,8 +24,11 @@ Defaults taken where the user didn't decide (each can be changed):
 - **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
   and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
   `pi-term-sessions/<owner>/<repo>/<slug>`. On the cloud machine it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
-  is saved when the machine stops. (Using a worktree of a clone the user already has is a follow-up: telling which folder is
-  that clone is guesswork.)
+  is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
+  (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
+  already has is a follow-up: telling which folder is that clone is guesswork.)
+- **Repo context.** Starting a session reads the repo's context (default branch, `CLAUDE.md`/`AGENTS.md`/README) when the
+  project has none yet, as opening it did, so the base is the real default branch and the session's prompt has the context.
 - **The runner is unchanged.** Preparing a checkout is a script run with the existing `exec` call.
 
 ## 1. What I checked, and what it changed
@@ -95,7 +98,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **Main's `coding_session` tool.**
   - `start {project, task, title?, branch?, pr?}`: finds a live session for that branch or PR whose PR isn't merged or
-    closed, and forwards `task` into it. Otherwise it creates one with `task` as its first message.
+    closed, and forwards `task` into it. Otherwise it creates one with `task` as its first message. (PR 1's route resumes
+    any live session on a branch it is given, merged PR or not: checking the PR's state is this tool's job.)
   - `continue {session, message}`: forwards a message into a session.
   - `list {project?}`: the sessions, with branch, PR and state.
 

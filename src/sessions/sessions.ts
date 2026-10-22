@@ -131,8 +131,9 @@ const checkoutName = (branch: string) => branch.replaceAll("/", "-");
 
 /**
  * Where a session's checkout is on a machine, and the folder its preparing script starts in (one the machine grants, so
- * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. The Mac: under the first
- * read-write folder its runner grants. None when the machine grants no folder to put it in.
+ * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. The Mac: under a
+ * read-write folder its runner grants, the one its tools start in when that is one, never the synced notes folder (a
+ * clone there would be pushed through notes sync, `.git`, builds and all). None when no folder is left to put it in.
  */
 export function checkoutPath(record: Pick<SessionRecord, "repo" | "branch">, hello: RunnerHello | undefined, cloud: boolean): { readonly dir: string; readonly root: string } | undefined {
 	if (hello === undefined) return undefined;
@@ -141,9 +142,15 @@ export function checkoutPath(record: Pick<SessionRecord, "repo" | "branch">, hel
 	let root: string;
 	if (cloud) root = `${home}/cloud`;
 	else {
-		const folder = hello.access?.folders.find((each) => each.access === "read-write");
-		if (folder === undefined) return undefined;
-		root = expand(folder.path);
+		const synced = expand(hello.workspace ?? "~/workspace");
+		const usable = (hello.access?.folders ?? [])
+			.filter((each) => each.access === "read-write")
+			.map((each) => expand(each.path))
+			.filter((path) => path !== synced && !path.startsWith(`${synced}/`) && !synced.startsWith(`${path}/`));
+		const start = hello.defaultCwd?.replace(/\/+$/, "");
+		const found = usable.find((path) => start !== undefined && (start === path || start.startsWith(`${path}/`))) ?? usable[0];
+		if (found === undefined) return undefined;
+		root = found;
 	}
 	const base = cloud ? `${root}/sessions` : `${root}/pi-term-sessions`;
 	return { dir: `${base}/${record.repo}/${checkoutName(record.branch)}`, root };
@@ -161,7 +168,8 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 	const base = record.base === "HEAD" ? "origin/HEAD" : `origin/${record.base}`;
 	return [
 		`dir=${quote(dir)}; branch=${quote(record.branch)}`,
-		`if [ ! -d "$dir/.git" ]; then mkdir -p "$(dirname "$dir")" && tmp="$dir.pi-term-clone" && rm -rf "$tmp" && git clone --quiet --filter=blob:none ${quote(url)} "$tmp" && mv "$tmp" "$dir" || { echo "git clone failed"; exit 3; }; fi`,
+		// A folder there without a clone (one cut short before) is replaced whole: mv into it would nest the clone.
+		`if [ ! -d "$dir/.git" ]; then mkdir -p "$(dirname "$dir")" && tmp="$dir.pi-term-clone" && rm -rf "$tmp" && git clone --quiet --filter=blob:none ${quote(url)} "$tmp" && rm -rf "$dir" && mv "$tmp" "$dir" || { echo "git clone failed"; exit 3; }; fi`,
 		`cd "$dir" || exit 3`,
 		`git fetch --quiet origin 2>&1 | tail -1`,
 		`if git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,

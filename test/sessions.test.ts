@@ -131,7 +131,8 @@ describe("coding sessions", () => {
 		faux.setResponses([fauxAssistantMessage("on it"), fauxAssistantMessage("still on it")]);
 		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer swipe\nIt lags." });
 		expect(started.status).toBe(201);
-		expect(started.body.session).toMatchObject({ repo: "me/app", branch: "pi/fix-the-drawer-swipe", base: "HEAD" });
+		// The repo's default branch, read for the session as opening the project did.
+		expect(started.body.session).toMatchObject({ repo: "me/app", branch: "pi/fix-the-drawer-swipe", base: "main" });
 		expect(started.body.conversation).toMatchObject({ kind: "session", title: "Fix the drawer swipe" });
 		expect(started.body.resumed).toBe(false);
 		await settle(stub);
@@ -166,6 +167,7 @@ describe("coding sessions", () => {
 		const stub = agent("sessions-mac");
 		const mac = await runner(stub, MAC);
 		const project = await addRepo(stub);
+		github["/repos/me/app/contents/CLAUDE.md"] = { content: btoa("Run npm test before pushing."), encoding: "base64" };
 		const seen = scriptBash();
 		await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer" });
 		await settle(stub);
@@ -178,7 +180,8 @@ describe("coding sessions", () => {
 		expect(text(seen.result)).toContain(`This session's checkout on the user's computer is ${dir}, on pi/fix-the-drawer at abc1234 (not pushed yet; no changed files).`);
 		expect(text(seen.result)).toContain("Ran on the user's computer.");
 		expect(seen.system).toContain("coding session in the user's project");
-		expect(seen.system).toContain("the branch pi/fix-the-drawer");
+		expect(seen.system).toContain("the branch pi/fix-the-drawer (from main)");
+		expect(seen.system).toContain("Run npm test before pushing."); // the repo's CLAUDE.md
 		expect(starts).toEqual([]);
 	});
 
@@ -245,6 +248,11 @@ describe("session helpers", () => {
 		expect(checkoutPath(record, CLOUD, true)).toEqual({ dir: "/Users/test/cloud/sessions/me/app/pi-x", root: "/Users/test/cloud" });
 		expect(checkoutPath(record, MAC, false)).toEqual({ dir: "/Users/test/code/pi-term-sessions/me/app/pi-x", root: "/Users/test/code" });
 		expect(checkoutPath(record, { ...MAC, access: { folders: [{ path: "~/notes", access: "read" }] } }, false)).toBeUndefined();
+		// Never the synced notes folder, even listed first; the folder the tools start in is preferred.
+		const synced = { ...MAC, workspace: "/Users/test/workspace", defaultCwd: "/Users/test/src/app", access: { folders: [{ path: "~/workspace", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path: "~/src", access: "read-write" as const }] } };
+		expect(checkoutPath(record, synced, false)?.root).toBe("/Users/test/src");
+		expect(checkoutPath(record, { ...synced, defaultCwd: undefined }, false)?.root).toBe("/Users/test/code");
+		expect(checkoutPath(record, { ...synced, access: { folders: [{ path: "~/workspace", access: "read-write" }] } }, false)).toBeUndefined();
 	});
 
 	it("keeps a local branch, else tracks the remote one, else branches from the base", () => {

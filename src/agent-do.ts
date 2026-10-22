@@ -4433,6 +4433,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async startSession(project: Project, body: Record<string, unknown>): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
+		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
 			if (value === undefined) return undefined;
 			if (typeof value !== "string") throw new Error(`${name} must be text.`);
@@ -4444,14 +4445,22 @@ export class AgentDO extends DurableObject<Env> {
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name pi-term can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
 		const title = text(body.title, "title", 120) ?? task?.split("\n")[0].slice(0, 60).trim();
-		const existing = branch === undefined ? undefined : this.sessions.byBranch(project.repo, branch);
+		const existing = branch === undefined ? undefined : this.sessions.byBranch(repo, branch);
+		// The repo's context (its default branch, CLAUDE.md/AGENTS.md/README) for the session's base and prompt: read once,
+		// as opening the project did. A failure leaves it for the next session to try; the base is then the remote's HEAD.
+		if (existing === undefined && project.context === undefined && this.github !== undefined) {
+			const fetched = await fetchRepoContext(this.github, repo).catch(() => undefined);
+			if (fetched !== undefined) {
+				this.projects.setContext(project.id, fetched);
+				project = this.projects.get(project.id) ?? project;
+			}
+		}
 		let session: SessionRecord;
 		let resumed = false;
 		if (existing !== undefined) {
 			session = existing;
 			resumed = true;
 		} else {
-			const repo = project.repo;
 			const named = branch ?? this.sessions.newBranch(repo, title ?? "session", (each) => this.prs.hasHead(repo, each));
 			let made: SessionRecord | undefined;
 			await this.conversations.createSession(
