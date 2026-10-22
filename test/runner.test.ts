@@ -141,6 +141,26 @@ it("gives up on a runner that goes silent mid-call, as a sleeping Mac does", asy
 	}
 });
 
+it("asks a runner that missed a heartbeat mid-call, and gives up on it when it doesn't answer", async () => {
+	const saved = { ...runnerTiming };
+	Object.assign(runnerTiming, { staleMs: 60_000, checkMs: 50, quietMs: 200, answerMs: 200 });
+	try {
+		const stub = env.AGENT.get(env.AGENT.idFromName("runner-quiet"));
+		const calls: CallFrame[] = [];
+		await connectRunner(stub, (call) => calls.push(call)); // accepts calls, then never answers or pings
+		const seen = scriptBashRun("make build");
+
+		const started = Date.now();
+		expect((await ask(stub, "build it")).status).toBe("done");
+		expect(Date.now() - started).toBeLessThan(5_000); // not the minute staleMs would take
+		expect(calls.map((call) => call.method)).toEqual(["exec", "exists"]);
+		expect(seen.toolResult?.isError).toBe(true);
+		expect(text(seen.toolResult)).toContain("no answer to a check");
+	} finally {
+		Object.assign(runnerTiming, saved);
+	}
+});
+
 it("refuses runners without a valid credential and disconnects revoked ones", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("runner-auth"));
 	const upgrade = (authorization?: string) =>

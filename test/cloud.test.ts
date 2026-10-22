@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message as ModelMessage, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
-import { cloudTaskTiming, cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { cloudTaskTiming, cloudTiming, runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { approvalTiming } from "../src/approvals/approvals.ts";
 import { DELTA_PREFIX } from "../src/cloud/workspace.ts";
@@ -199,6 +199,84 @@ it("uses the Mac when it is awake, without starting the cloud machine", async ()
 	expect(mac.calls).toHaveLength(1);
 	expect(starts).toEqual([]);
 	expect(text(results[0])).toContain("Ran on the user's computer.");
+});
+
+it("checks a Mac that looks connected before a run uses it, and goes to the cloud machine when it doesn't answer", async () => {
+	const saved = { ...runnerTiming };
+	Object.assign(runnerTiming, { freshMs: 50, answerMs: 200 });
+	try {
+		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-silent"));
+		// Connected and within a minute of its hello, but asleep: it never answers.
+		const mac = await runner(stub, MAC, undefined, true);
+		const closed = new Promise<number>((resolve) => mac.socket.addEventListener("close", (event) => resolve(event.code)));
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const results = scriptBash(1);
+		const id = submit(stub, "write a note");
+		const cloud = await cloudStarted(stub);
+		expect((await wait(stub, await id)).status).toBe("done");
+
+		expect(mac.calls.map((call) => call.method)).toEqual(["exists"]); // the check, and nothing of the task
+		expect(await closed).toBe(4001);
+		expect(cloud.calls).toHaveLength(1);
+		expect(text(results[0])).toContain("Ran on the cloud machine.");
+	} finally {
+		Object.assign(runnerTiming, saved);
+	}
+});
+
+it("asks a Mac it hasn't heard from lately, and uses it when it answers", async () => {
+	const saved = { ...runnerTiming };
+	Object.assign(runnerTiming, { freshMs: 50, answerMs: 2_000 });
+	try {
+		const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-checked"));
+		const mac = await runner(stub, MAC);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const results = scriptBash(1);
+		expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
+
+		expect(mac.calls.map((call) => call.method)).toEqual(["exists", "exec"]);
+		expect(starts).toEqual([]);
+		expect(text(results[0])).toContain("Ran on the user's computer.");
+	} finally {
+		Object.assign(runnerTiming, saved);
+	}
+});
+
+it("moves a run to the cloud machine when the Mac goes away mid-run, and says what stayed behind", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-sleeps"));
+	const mac = await runner(stub, MAC, undefined, false, 2); // the Mac falls asleep during step 1
+	const results = scriptBash(3);
+	const id = submit(stub, "clone and build");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await id)).status).toBe("done");
+
+	expect(mac.calls).toHaveLength(2);
+	expect(text(results[0])).toContain("Ran on the user's computer.");
+	expect(results[1].isError).toBe(true); // the call the Mac went away during
+	expect(cloud.calls).toHaveLength(1); // step 2 ran on the cloud machine
+	expect(text(results[2])).toContain("on cloud");
+	expect(text(results[2])).toContain("The user's computer went offline during this task, so its tools now run on the cloud machine.");
+	expect(text(results[2])).toContain("Ran on the cloud machine.");
+	expect(starts).toHaveLength(1);
+});
+
+it("a run after the Mac went to sleep starts on the cloud machine without saying it lost work it never did", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-mac-slept-between"));
+	const mac = await runner(stub, MAC);
+	scriptBash(1);
+	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
+	expect(mac.calls).toHaveLength(1);
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, MAC.hostname);
+
+	const results = scriptBash(1);
+	const id = submit(stub, "write a note");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await id)).status).toBe("done");
+
+	expect(cloud.calls).toHaveLength(1);
+	expect(text(results[0])).toContain("Ran on the cloud machine.");
+	expect(text(results[0])).not.toContain("went offline during this task");
 });
 
 it("keeps a task on the cloud machine when the Mac wakes, for this run and the next, until the agent lets it go", async () => {

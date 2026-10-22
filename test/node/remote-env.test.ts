@@ -21,7 +21,7 @@ function fakeLink() {
 			close() {},
 		},
 		HELLO,
-		{ staleMs: 60_000, checkMs: 60_000, heartbeatAt: () => undefined },
+		{ staleMs: 60_000, checkMs: 60_000, freshMs: 60_000, quietMs: 60_000, answerMs: 60_000, heartbeatAt: () => undefined },
 		Date.now(),
 	);
 	return { link, calls };

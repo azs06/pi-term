@@ -657,7 +657,7 @@ describe("review fixes", () => {
 		const chosen = await inside(stub, async (instance) => {
 			// The Mac is online, and the main chat's work is on the cloud machine.
 			instance.cloud = {};
-			instance.link = (id: string) => (id === DEFAULT_RUNNER ? { alive: true } : undefined);
+			instance.link = (id: string) => (id === DEFAULT_RUNNER ? { alive: true, check: async () => true } : undefined);
 			instance.cloudTask = () => ({ since: Date.now(), usedAt: Date.now() });
 			instance.startCloud = async () => ({ up: true });
 			instance.projectMachineUp = async () => {};
