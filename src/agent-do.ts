@@ -117,6 +117,7 @@ import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
 import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
+import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { projectsRoute, receiveProjectFile } from "./projects/routes.ts";
 import {
 	baseAfterSyncDown,
@@ -372,7 +373,7 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
 function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
 	pinned: (conversationId: ConversationId) => string | undefined,
-	takeNotices: () => { code: string; message: string }[],
+	takeNotices: (conversationId: ConversationId) => { code: string; message: string }[],
 	keepsCloud: () => boolean,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean) => { text: string; isError?: boolean },
 	changedOnCloud: () => void,
@@ -417,7 +418,7 @@ function machineExtension(
 					// What the call changed on the cloud machine is kept now, so a crash loses at most the call running then.
 					if (runnerId === CLOUD_RUNNER && call.name !== "read") changedOnCloud();
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
-					const notices = takeNotices().map(({ code, message }) => ({ severity: "warn" as const, code, message }));
+					const notices = takeNotices(api.conversationId).map(({ code, message }) => ({ severity: "warn" as const, code, message }));
 					return { ...result, diagnostics: [...(result.diagnostics ?? []), ...notices, { severity: "info", code: "machine", message: `Ran on ${where}.` }] };
 				},
 			}),
@@ -745,6 +746,8 @@ type AgentSpec = {
 	readonly extensions?: readonly string[];
 	readonly tools?: readonly string[] | null;
 	readonly temp?: boolean;
+	/** A coding session: a thread's tools, with its project's section and notes (docs/coding-sessions.md §4). */
+	readonly session?: boolean;
 };
 
 export class AgentDO extends DurableObject<Env> {
@@ -779,6 +782,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly approvingDrafts = new Map<string, Promise<AgentRecord>>();
 	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
 	private agentWrites: Promise<unknown> = Promise.resolve();
+	/** Starts of coding sessions, one at a time: a branch (or a requestId) is looked up, then taken, with no other in between. */
+	private sessionWrites: Promise<unknown> = Promise.resolve();
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
 	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
@@ -789,6 +794,10 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly prs: PullRequests;
 	/** The projects the user added (src/projects/); the open one is the main chat's. */
 	private readonly projects: Projects;
+	/** Coding sessions' records: project, repo, branch, PR (src/sessions/, docs/coding-sessions.md). */
+	private readonly sessions: Sessions;
+	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection it was prepared on. */
+	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string }>();
 	/** A folder project's sync with the cloud machine in progress: they run one at a time (src/projects/sync.ts). */
 	private projectSyncing: Promise<unknown> | undefined;
 	/** GitHub projects being cloned onto the cloud machine now, by id. */
@@ -870,8 +879,9 @@ export class AgentDO extends DurableObject<Env> {
 			harness: () => this.harness,
 			root: () => this.root,
 			models: () => this.registry,
-			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp" }),
+			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp", session: kind === "session" }),
 		});
+		this.sessions = new Sessions(ctx.storage);
 		this.conversations.changed = () => {
 			this.clients.broadcastConversations();
 			this.clients.broadcastSummaries();
@@ -1016,11 +1026,12 @@ export class AgentDO extends DurableObject<Env> {
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
-				() =>
-					(["notes", "machine"] as const).flatMap((code) => {
-						const notices = ctx.storage.kv.get<string[]>(`${code}-notices`) ?? [];
-						if (notices.length > 0) ctx.storage.kv.delete(`${code}-notices`);
-						return notices.map((message) => ({ code, message }));
+				// Every machine's notices, then this conversation's own (a coding session's checkout).
+				(conversationId) =>
+					(["notes", "machine", `session:${conversationId}`] as const).flatMap((key) => {
+						const notices = ctx.storage.kv.get<string[]>(`${key}-notices`) ?? [];
+						if (notices.length > 0) ctx.storage.kv.delete(`${key}-notices`);
+						return notices.map((message) => ({ code: key.startsWith("session:") ? "session" : key, message }));
 					}),
 				() => this.keepsWorkspace,
 				(conversationId, stay) => this.stayOnCloud(conversationId, stay),
@@ -1032,7 +1043,15 @@ export class AgentDO extends DurableObject<Env> {
 			const githubTools =
 				this.github === undefined
 					? undefined
-					: githubExtension(() => this.github, { comments: approvals !== undefined, onOpened: (pr) => this.prs.opened(pr), allowed: (conversationId, tool) => this.agentHasTool(conversationId, "github", tool) });
+					: githubExtension(() => this.github, {
+							comments: approvals !== undefined,
+							onOpened: (pr, conversationId) => {
+								this.prs.opened(pr);
+								this.sessionOpenedPr(conversationId, pr);
+							},
+							// A coding session opens its pull request and comments on it (docs/coding-sessions.md §4).
+							allowed: (conversationId, tool) => this.conversations.isSession(conversationId) || this.agentHasTool(conversationId, "github", tool),
+						});
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
@@ -1184,6 +1203,15 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
+			// The open project (the main chat's), or a coding session's project (docs/coding-sessions.md §4).
+			const projectTools = projectsExtension({
+				projects: () => this.projects,
+				bucket: env.FILES,
+				hasCloud: () => this.cloud !== undefined,
+				sync: () => this.syncOpenFolder(),
+				pushDown: (path) => this.pushDownFile(path),
+				session: (conversationId) => this.sessionProject(conversationId),
+			});
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1207,13 +1235,7 @@ export class AgentDO extends DurableObject<Env> {
 				skills,
 				machine,
 				// The open project, right after where tools run: its paths refine that text. Main chat only.
-				projectsExtension({
-					projects: () => this.projects,
-					bucket: env.FILES,
-					hasCloud: () => this.cloud !== undefined,
-					sync: () => this.syncOpenFolder(),
-					pushDown: (path) => this.pushDownFile(path),
-				}),
+				projectTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
@@ -1295,7 +1317,8 @@ export class AgentDO extends DurableObject<Env> {
 					// A temporary chat is told nothing of it is kept (src/conversations/temp.ts).
 					// An agent's profile, notes and ask_main (src/agents/profile.ts), its messages to other agents
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
-					extensions: [...picked.map((each) => each.extension), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// A coding session's project section and notes come right after where its tools run, as in the main chat.
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
@@ -1352,7 +1375,9 @@ export class AgentDO extends DurableObject<Env> {
 						return new DeferredExecutionEnv(guess, async (signal) => {
 							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
-							const start = cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
+							// A coding session starts in its checkout on the chosen machine, prepared now (docs/coding-sessions.md §3).
+							const checkout = this.conversations.isSession(conversationId) ? await this.sessionCheckout(conversationId, runnerId) : undefined;
+							const start = checkout ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns (gateCloudCall).
 							const gate = runnerId === CLOUD_RUNNER ? <T>(call: () => Promise<T>) => this.gateCloudCall(call) : undefined;
@@ -1829,7 +1854,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const id = Number(rest.slice(1));
 			// A deleted thread can be deleted again until the purge takes it: a retry finishes a delete cut short.
-			const deletable = request.method === "DELETE" && Number.isSafeInteger(id) && id > 0 && this.conversations.row(id)?.kind === "thread";
+			const deletable = request.method === "DELETE" && Number.isSafeInteger(id) && id > 0 && ["thread", "session"].includes(this.conversations.row(id)?.kind ?? "");
 			if (!Number.isSafeInteger(id) || id <= 0 || (this.conversations.live(id) === undefined && !deletable)) return fail("unknown conversation", 404);
 			// An agent's chat is renamed and deleted with its record, so the two never part.
 			const agentId = this.conversations.row(id)?.agentId;
@@ -2804,7 +2829,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (pin.runnerId === CLOUD_RUNNER) {
 				void this.cloud?.touch().catch(() => {});
 				// An agent's cloud use is its own, not the main chat's task (docs/threads.md §18.3).
-				if (this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined) this.cloudTaskUsed();
+				if (this.followsMainMachine(conversationId)) this.cloudTaskUsed();
+				else if (this.conversations.isSession(conversationId)) this.cloudTaskUsed(this.taskKeyOf(conversationId));
 			}
 			return pin.runnerId;
 		}
@@ -2820,22 +2846,23 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloudUnavailable() !== undefined && this.link(CLOUD_RUNNER)?.alive) await this.cloudReady();
 		// A Mac that looks connected but is asleep would take the run and hang it: one that doesn't answer is given up on.
 		const macAlive = (await this.link(DEFAULT_RUNNER)?.check()) === true;
-		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : undefined;
+		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : this.cloudTask(conversationId);
 		const useCloud = this.wouldUseCloud(conversationId);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
-		// Only the main chat starts or ends its task; a helper follows it.
-		if (conversationId === ROOT_CONVERSATION_ID) {
-			const stored = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
+		// Only the main chat (or a coding session, its own) starts or ends its task; a helper follows the main chat.
+		const taskKey = this.taskKeyOf(conversationId);
+		if (taskKey !== undefined) {
+			const stored = this.ctx.storage.kv.get<CloudTask>(taskKey);
 			if (useCloud && this.keepsWorkspace) {
 				const now = Date.now();
-				this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
+				this.ctx.storage.kv.put(taskKey, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
 			} else if (stored !== undefined && !useCloud && this.cloudUnavailable() === undefined) {
 				// It ended: the work may still be there, so say how to go back rather than strand it silently.
-				this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
+				this.ctx.storage.kv.delete(taskKey);
 				const why = Date.now() - stored.since >= cloudTaskTiming.maxMs ? `${cloudTaskTiming.maxMs / 3_600_000} hours have passed since this chat's work went to the cloud machine` : `the cloud machine went unused for ${cloudTaskTiming.idleMs / 3_600_000} hours`;
 				if (this.cloud !== undefined && this.keepsWorkspace) {
-					this.machineNotice(`Tools run on the user's computer again: ${why}. Earlier work from this chat may still be under ~/cloud on the cloud machine; call stay_on_cloud with stay=true to go back there from the next run.`);
+					this.noticeFor(conversationId, `Tools run on the user's computer again: ${why}. Earlier work from this chat may still be under ~/cloud on the cloud machine; call stay_on_cloud with stay=true to go back there from the next run.`);
 				}
 			}
 		}
@@ -2847,11 +2874,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, up: true } satisfies Pin);
 			else this.startFailed(started, signal);
 			// stay_on_cloud stay=false is refused while a project is open, so the notice doesn't offer it then.
-			const project = this.projects.opened();
+			const project = this.followsMainMachine(conversationId) ? this.projects.opened() : undefined;
 			if (macAlive && up && project !== undefined) {
 				this.machineNotice(`The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`);
 			} else if (macAlive && up) {
-				this.machineNotice(`The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
+				this.noticeFor(conversationId, `The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
 			}
 			// The open project on the machine before the run's first command: a folder is put there now, a repo cloned meanwhile.
 			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
@@ -2884,7 +2911,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloud === undefined || this.cloudUnavailable() !== undefined) return false;
 		if (this.jobs.ofConversation(conversationId)?.machine === "mac") return false;
 		if (this.link(DEFAULT_RUNNER)?.alive !== true) return true;
-		return this.followsMainMachine(conversationId) && (this.cloudTask() ?? this.projectTask()) !== undefined;
+		if (this.followsMainMachine(conversationId)) return (this.cloudTask() ?? this.projectTask()) !== undefined;
+		// A coding session's work went to the cloud machine: it stays there, as the main chat's does (docs/coding-sessions.md §3).
+		return this.conversations.isSession(conversationId) && this.cloudTask(conversationId) !== undefined;
 	}
 
 	/** The cloud machine's mark after a failed wake, if it has one (and there is a cloud machine). */
@@ -2919,15 +2948,32 @@ export class AgentDO extends DurableObject<Env> {
 		// Calls side by side may all get here: one moves the run, and says so once.
 		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== DEFAULT_RUNNER) return true;
 		this.ctx.storage.kv.delete(key);
-		this.machineNotice(
+		this.noticeFor(
+			conversationId,
 			`The user's computer went offline during this task, so its tools now run on the cloud machine. What this task did on the computer (clones, unpushed commits, files outside ~/${WORKSPACE_FOLDER}) is not here. Redo what the task still needs here, or tell the user if it needs the computer.`,
 		);
 		return true;
 	}
 
-	/** Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a job's or an agent's. */
+	/**
+	 * Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a
+	 * job's, an agent's, or a coding session's (which has a cloud task of its own, `taskKeyOf`).
+	 */
 	private followsMainMachine(conversationId: ConversationId): boolean {
-		return this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined;
+		return this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined && !this.conversations.isSession(conversationId);
+	}
+
+	/** Where a conversation keeps its cloud task: the main chat's (its helpers and threads follow it), or a coding session's own. */
+	private taskKeyOf(conversationId: ConversationId): string | undefined {
+		if (conversationId === ROOT_CONVERSATION_ID) return CLOUD_TASK_KEY;
+		return this.conversations.isSession(conversationId) ? `${CLOUD_TASK_KEY}:${conversationId}` : undefined;
+	}
+
+	/** Said in a conversation's next tool result that ran on a machine: a coding session's own, else every chat's. */
+	private noticeFor(conversationId: ConversationId, notice: string): void {
+		if (!this.conversations.isSession(conversationId)) return this.machineNotice(notice);
+		const key = `session:${conversationId}-notices`;
+		this.ctx.storage.kv.put(key, [...(this.ctx.storage.kv.get<string[]>(key) ?? []), notice].slice(-5));
 	}
 
 	/**
@@ -2947,32 +2993,35 @@ export class AgentDO extends DurableObject<Env> {
 		return result?.ok && result.value.exitCode === 0 && out.trim() !== "" ? out.trim() : undefined;
 	}
 
-	/** The main chat's cloud task, while it lasts; none while ~/cloud is not kept (each start would be empty). */
-	private cloudTask(): CloudTask | undefined {
-		if (!this.keepsWorkspace) return undefined;
-		const task = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
+	/** The main chat's cloud task (or a coding session's), while it lasts; none while ~/cloud is not kept (each start would be empty). */
+	private cloudTask(conversationId: ConversationId = ROOT_CONVERSATION_ID): CloudTask | undefined {
+		const key = this.taskKeyOf(conversationId);
+		if (!this.keepsWorkspace || key === undefined) return undefined;
+		const task = this.ctx.storage.kv.get<CloudTask>(key);
 		const now = Date.now();
 		return task !== undefined && now - task.usedAt < cloudTaskTiming.idleMs && now - task.since < cloudTaskTiming.maxMs ? task : undefined;
 	}
 
-	/** A cloud tool call of the chat's task; written at most once a minute. */
-	private cloudTaskUsed(): void {
-		const task = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
-		if (task !== undefined && Date.now() - task.usedAt > 60_000) this.ctx.storage.kv.put(CLOUD_TASK_KEY, { ...task, usedAt: Date.now() } satisfies CloudTask);
+	/** A cloud tool call of the chat's task (or a coding session's); written at most once a minute. */
+	private cloudTaskUsed(key = CLOUD_TASK_KEY): void {
+		const task = this.ctx.storage.kv.get<CloudTask>(key);
+		if (task !== undefined && Date.now() - task.usedAt > 60_000) this.ctx.storage.kv.put(key, { ...task, usedAt: Date.now() } satisfies CloudTask);
 	}
 
 	/** The agent's stay_on_cloud: keep (or stop keeping) the chat's later runs on the cloud machine. */
 	private stayOnCloud(conversationId: ConversationId, stay: boolean): { text: string; isError?: boolean } {
-		if (conversationId !== ROOT_CONVERSATION_ID) return { text: "Only the main chat chooses where its work stays; a helper or job follows it.", isError: true };
-		const project = this.projects.opened();
+		// The main chat's task, or a coding session's own (docs/coding-sessions.md §3).
+		const key = this.taskKeyOf(conversationId);
+		if (key === undefined) return { text: "Only the main chat or a coding session chooses where its work stays; a helper or job follows the main chat.", isError: true };
+		const project = conversationId === ROOT_CONVERSATION_ID ? this.projects.opened() : undefined;
 		if (!stay && project !== undefined) return { text: `The project "${project.name}" is open, which keeps this chat on the cloud machine; the user closes it in the app.`, isError: true };
 		if (!stay) {
-			this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
+			this.ctx.storage.kv.delete(key);
 			return { text: "From the next run, tools use the user's computer when it is awake. Work only on the cloud machine (under ~/cloud, unpushed commits) will not be there." };
 		}
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
-		this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
+		this.ctx.storage.kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
 		const mark = this.cloudUnavailable();
 		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and pi-term does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
 		return { text: "From the next run, tools use the cloud machine, even when the user's computer is awake." };
@@ -3176,9 +3225,13 @@ export class AgentDO extends DurableObject<Env> {
 					gitRunKey(id, CLOUD_RUNNER),
 					agentPushKey(id),
 					`job-conversation:${id}`,
+					// A coding session's cloud task and the notices its next tool result would have had.
+					`${CLOUD_TASK_KEY}:${id}`,
+					`session:${id}-notices`,
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
+					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
@@ -3188,7 +3241,10 @@ export class AgentDO extends DurableObject<Env> {
 					{ prefix: "job-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 				],
 				// A deleted agent's record (its purpose, brief and notes) goes with its conversation (docs/threads.md §18.8).
-				rows: [{ table: "pt_agents", column: "conversation_id" }],
+				rows: [
+					{ table: "pt_agents", column: "conversation_id" },
+					{ table: "pt_sessions", column: "conversation_id" },
+				],
 			});
 			if (purged.length === 0) return;
 			// Reminders, tickers and their lines for a purged thread (its delete cancelled them; these are what a race left).
@@ -3211,7 +3267,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * (src/conversations/deliver.ts). An agent's are its own: whether it has each tool at all is its record's choice.
 	 */
 	private chatOf(conversationId: ConversationId): ChatKind | undefined {
-		return this.conversations.userConversation(conversationId)?.kind;
+		const kind = this.conversations.userConversation(conversationId)?.kind;
+		// A coding session is a thread to these tools: what it sets delivers into it (docs/coding-sessions.md §2).
+		return kind === "session" ? "thread" : kind;
 	}
 
 	/** The thread or agent a reminder, ticker or background helper delivers into; none for one deleted since (docs/threads.md §16.3). */
@@ -3301,7 +3359,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private parks(conversationId: ConversationId): boolean {
 		const kind = this.conversations.userConversation(conversationId)?.kind;
-		return kind === "main" || kind === "thread" || kind === "agent";
+		return kind === "main" || kind === "thread" || kind === "agent" || kind === "session";
 	}
 
 	/**
@@ -4361,7 +4419,153 @@ export class AgentDO extends DurableObject<Env> {
 				if (this.projects.openId() === id) this.closeProject(false);
 				return this.projects.remove(id);
 			},
+			sessions: async (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
+			startSession: (project, body) => this.startSession(project, body),
 		});
+	}
+
+	/** The tracked pull request a session opened, if pi-term still tracks it (src/github/prs.ts). */
+	private sessionPr(session: SessionRecord) {
+		return session.pr === undefined ? undefined : this.prs.list().find((pr) => pr.repo.toLowerCase() === session.repo.toLowerCase() && pr.number === session.pr);
+	}
+
+	/**
+	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
+	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
+	 * has already resumes that session, with the task sent into it. Throws with what was wrong.
+	 */
+	private async startSession(project: Project, body: Record<string, unknown>): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
+		const repo = project.repo;
+		const text = (value: unknown, name: string, max: number) => {
+			if (value === undefined) return undefined;
+			if (typeof value !== "string") throw new Error(`${name} must be text.`);
+			if (value.length > max) throw new Error(`${name} is at most ${max} characters.`);
+			return value.trim() === "" ? undefined : value.trim();
+		};
+		const task = text(body.task, "task", 60_000);
+		const branch = text(body.branch, "branch", 120);
+		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name pi-term can use.`);
+		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
+		const title = text(body.title, "title", 120) ?? task?.split("\n")[0].slice(0, 60).trim();
+		// A client's own requestId makes a retried POST start one session and send the task once.
+		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
+		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));
+		this.sessionWrites = made.catch(() => {});
+		const { session, resumed } = await made;
+		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`);
+		const row = this.conversations.live(session.conversationId);
+		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
+	}
+
+	/**
+	 * The session a start is for, made if need be (startSession, one at a time): the one this requestId made already, else
+	 * the live one on the branch given, else a new one on that branch or a new `pi/<title>`.
+	 */
+	private async takeSession(
+		project: Project,
+		repo: string,
+		options: { branch?: string; title?: string; requestId: string; model?: ModelRef; thinkingLevel?: string },
+	): Promise<{ session: SessionRecord; resumed: boolean }> {
+		const { branch, title, requestId } = options;
+		const requestKey = `session-request:${requestId}`;
+		const before = this.ctx.storage.kv.get<number>(requestKey);
+		const again = before === undefined || !this.conversations.isSession(before) ? undefined : this.sessions.get(before);
+		if (again !== undefined) return { session: again, resumed: true };
+		const existing = branch === undefined ? undefined : this.sessions.byBranch(repo, branch);
+		// The repo's context (its default branch, CLAUDE.md/AGENTS.md/README) for the session's base and prompt: read once,
+		// as opening the project did. A failure leaves it for the next session to try; the base is then the remote's HEAD.
+		if (existing === undefined && project.context === undefined && this.github !== undefined) {
+			const fetched = await fetchRepoContext(this.github, repo).catch(() => undefined);
+			if (fetched !== undefined) {
+				this.projects.setContext(project.id, fetched);
+				project = this.projects.get(project.id) ?? project;
+			}
+		}
+		if (existing !== undefined) {
+			this.ctx.storage.kv.put(requestKey, existing.conversationId);
+			return { session: existing, resumed: true };
+		}
+		const named = branch ?? this.sessions.newBranch(repo, title ?? "session", (each) => this.prs.hasHead(repo, each));
+		let made: SessionRecord | undefined;
+		await this.conversations.createSession(
+			(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, session: true }),
+			(id) => {
+				made = this.sessions.add({ conversationId: id, projectId: project.id, repo, branch: named, base: project.context?.defaultBranch ?? "HEAD" });
+				this.ctx.storage.kv.put(requestKey, id);
+			},
+			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
+		);
+		return { session: made!, resumed: false };
+	}
+
+	/** Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its run. */
+	private async sendToSession(session: SessionRecord, content: string, requestId: string): Promise<void> {
+		const id = session.conversationId as unknown as ConversationId;
+		const conversation = await this.harness.conversation(id, context);
+		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+		await this.submitted(id);
+	}
+
+	/** A coding session's project and its section's opening lines (src/projects/extension.ts); none for any other conversation. */
+	private sessionProject(conversationId: ConversationId): { project: Project; header: string } | undefined {
+		if (!this.conversations.isSession(conversationId)) return undefined;
+		const session = this.sessions.get(conversationId as unknown as number);
+		const project = session === undefined ? undefined : this.projects.get(session.projectId);
+		if (session === undefined || project === undefined) return undefined;
+		const pr = this.sessionPr(session);
+		const paths = {
+			mac: checkoutPath(session, this.helloOf(DEFAULT_RUNNER), false)?.dir,
+			cloud: this.cloud === undefined ? undefined : checkoutPath(session, this.helloOf(CLOUD_RUNNER), true)?.dir,
+		};
+		return { project, header: sessionHeader(session, project, pr, paths) };
+	}
+
+	/** A runner's hello: the live one, else the last it sent. */
+	private helloOf(runnerId: string): RunnerHello | undefined {
+		return this.link(runnerId)?.hello ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
+	}
+
+	/** `github_pr` opened a pull request: one from a coding session's own branch is linked to it (docs/coding-sessions.md §4). */
+	private sessionOpenedPr(conversationId: ConversationId, pr: { repo: string; number: number; head: string }): void {
+		if (!this.conversations.isSession(conversationId)) return;
+		const session = this.sessions.get(conversationId as unknown as number);
+		if (session === undefined || session.repo.toLowerCase() !== pr.repo.toLowerCase() || session.branch !== pr.head) return;
+		this.sessions.setPr(session.conversationId, pr.number);
+		this.clients.broadcastSummaries();
+	}
+
+	/**
+	 * Prepare a coding session's checkout on the machine its run chose, and say where it stands in the next tool result
+	 * (docs/coding-sessions.md §3): once per connection of that machine. Its folder, or none when it could not be made
+	 * there (the tools then start in the machine's own folder, and the notice says why).
+	 */
+	private async sessionCheckout(conversationId: ConversationId, runnerId: string): Promise<string | undefined> {
+		const session = this.sessions.get(conversationId as unknown as number);
+		if (session === undefined) return undefined;
+		const tell = (text: string) => this.noticeFor(conversationId, text);
+		const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
+		const link = this.link(runnerId);
+		const path = checkoutPath(session, link?.hello ?? this.helloOf(runnerId), runnerId === CLOUD_RUNNER);
+		if (path === undefined) {
+			tell(`This session's checkout could not be made on ${where}: its runner grants no read-write folder to put it in. Tell the user, who can grant one in the runner's access config.`);
+			return undefined;
+		}
+		const key = `${conversationId}:${runnerId}`;
+		const known = this.checkouts.get(key);
+		if (link !== undefined && known?.link === link && !link.closed) return known.dir;
+		let out = "";
+		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
+		const ran = await env.exec(prepareScript(session, path.dir), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		if (!ran.ok || ran.value.exitCode !== 0) {
+			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
+			tell(`This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Make it yourself (git clone https://github.com/${session.repo} ${path.dir}, then the branch ${session.branch}), or tell the user.`);
+			return undefined;
+		}
+		if (link !== undefined) this.checkouts.set(key, { link, dir: path.dir });
+		tell(`This session's checkout on ${where} is ${path.dir}, ${readyText(out) ?? `on ${session.branch}`}.`);
+		return path.dir;
 	}
 
 	/**

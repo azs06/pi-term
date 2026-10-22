@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord";
-import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { bytes as size } from "../files/extension.ts";
 import { contentTypeFor } from "../files/shares.ts";
@@ -79,10 +79,15 @@ function listingText(listing: Listing, budget: number): string {
 }
 
 /** The section's text for the open project (without its <project> tag), at most SECTION_BYTES. */
-export function projectSectionText(project: Project, listing: Listing | undefined, hasCloud: boolean): string {
+/**
+ * `session`: the opening lines of a coding session's section (src/sessions/sessions.ts), in place of the open project's
+ * (where its code is, which branch): its instructions, notes and the repo's context follow as for an open project.
+ */
+export function projectSectionText(project: Project, listing: Listing | undefined, hasCloud: boolean, session?: string): string {
 	const where = projectFolder(project);
 	let header = `The user opened the project "${framed(project.name)}" for this chat: work in it unless they say otherwise.`;
-	if (project.kind === "github") {
+	if (session !== undefined) header = session;
+	else if (project.kind === "github") {
 		const branch = project.context?.defaultBranch;
 		header += ` It is the GitHub repo ${project.repo}${branch ? ` (default branch ${branch})` : ""}.`;
 		header += hasCloud
@@ -152,6 +157,8 @@ export type ProjectsExtensionDeps = {
 	sync: (context: Context) => Promise<string>;
 	/** After a write: put the file on the cloud machine too, when it has the folder. Throws when that fails. */
 	pushDown: (path: string, context: Context) => Promise<void>;
+	/** A coding session's project and the opening lines of its section; none for any other conversation. */
+	session?: (conversationId: ConversationId) => { readonly project: Project; readonly header: string } | undefined;
 };
 
 const NotesParameters = Type.Object({ notes: Type.String({ maxLength: MAX_PROJECT_NOTES, description: "The complete notes, Markdown" }) });
@@ -175,18 +182,19 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 		if (conversationId !== ROOT_CONVERSATION_ID) return "Only the main chat works in projects.";
 		return deps.projects().opened() ?? "No project is open: the user opens one from the sidebar.";
 	};
+	/** The project whose notes this conversation keeps: a coding session's own, else the main chat's open one. */
+	const notesFor = (conversationId: ConversationId): Project | string => deps.session?.(conversationId)?.project ?? openFor(conversationId);
 
 	const projectNotes = defineTool({
 		name: "project_notes",
 		description:
-			"Replace your notes on the open project (shown to you every turn while it is open): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. Main chat only.",
+			"Replace your notes on the project (the open one, or this coding session's; shown to you every turn): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. The main chat or a coding session only.",
 		parameters: NotesParameters,
 		// A replacement: running it twice leaves the same notes.
 		replay: "safe",
 		async execute(args, api) {
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return out("Only the main chat keeps project notes.", true);
-			const project = deps.projects().opened();
-			if (project === undefined) return out("No project is open: the user opens one from the sidebar.", true);
+			const project = notesFor(api.conversationId);
+			if (typeof project === "string") return out(project, true);
 			const notes = args.notes.trim().slice(0, MAX_PROJECT_NOTES);
 			deps.projects().setNotes(project.id, notes);
 			return out(`Saved the notes on ${project.name} (${notes.length} characters).`);
@@ -271,6 +279,8 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 		name: "project",
 		sections: [
 			section("project", async (input) => {
+				const session = deps.session?.(input.conversationId);
+				if (session !== undefined) return projectSectionText(session.project, undefined, deps.hasCloud(), session.header);
 				if (input.conversationId !== ROOT_CONVERSATION_ID) return undefined;
 				const project = deps.projects().opened();
 				if (project === undefined) return undefined;

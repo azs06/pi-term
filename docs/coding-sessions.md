@@ -1,0 +1,128 @@
+# Design: coding sessions
+
+A coding session is a conversation of its own for one piece of coding work in a project: one branch, then the pull
+request opened from it. The user goes back to plain chat with Main, and later resumes the session where it left off, with
+all of that work's history in one place. Claude Code on the web and Grok's cloud coding sessions work the same way
+(2026-10-22). Line references are from main at `4c88b31`.
+
+## 0. The user's decisions (2026-10-22)
+
+| Question | Answer |
+|---|---|
+| What starts a session | Both. Main hands coding work off with a tool (`coding_session`) and leaves a card in its chat, and the project page has a **New session** button. |
+| How much one covers | One per branch, which becomes one per PR once it is opened. Asking about the same PR again resumes its session. |
+| Where its code runs | The same rule as Main: the Mac when it is awake, otherwise the cloud machine. Not always the cloud. |
+| Open-project mode | Replaced. Opening a project shows its sessions; Main no longer goes into a project. |
+
+Defaults taken where the user didn't decide (each can be changed):
+
+- **The branch at the start.** A session gets `pi/<slug>` from its title, unless it was started for an existing branch or PR.
+  It is linked to its PR when it opens one with `github_pr`. That tool runs in the session, so it knows which session it is.
+- **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
+  open/close mode until a follow-up.
+- **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
+- **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
+  and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
+  `pi-term-sessions/<owner>/<repo>/<slug>`. On the cloud machine it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
+  is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
+  (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
+  already has is a follow-up: telling which folder is that clone is guesswork.)
+- **Repo context.** Starting a session reads the repo's context (default branch, `CLAUDE.md`/`AGENTS.md`/README) when the
+  project has none yet, as opening it did, so the base is the real default branch and the session's prompt has the context.
+- **The runner is unchanged.** Preparing a checkout is a script run with the existing `exec` call.
+
+## 1. What I checked, and what it changed
+
+| Claim | Result |
+|---|---|
+| A conversation can carry its own starting folder (`AgentChange.cwd`) | It can, and pi-durable passes it to `HarnessOptions.env` (pd/harness/harness.js:137). **Not used:** it is one fixed path, while a session's checkout is at a different path on each machine. The env factory works out the session's folder once the machine is chosen. |
+| `runner_id` and `forked_from` columns | Nothing reads or writes them (conversations.ts:156-158). Sessions don't need them: their machine is chosen per run, like Main's. |
+| Open-project mode is per conversation | It isn't. It is one global KV key (`project-open`, projects.ts:88) that only the main chat obeys. Threads and helpers follow Main onto the cloud machine with it (`followsMainMachine`, `projectTask`). |
+| Sessions can open PRs | Not yet: `github_pr`/`github_comment` allow only the main chat or an agent given GitHub (github/extension.ts:116). Sessions are added to that gate. |
+| A PR knows its conversation | It doesn't. `TrackedPr` is keyed `repo#number` with `head` (github/prs.ts). Sessions keep `repo`, `branch` and `pr`, so a webhook notice (which has `repo`, `branch` and `pr.number`) finds its session. |
+| Adding a kind | Same as `'agent'`: rebuild the table with the wider `CHECK` (`allowAgentKind`, conversations.ts:283), now checking for `'session'`. |
+
+## 2. Data model
+
+- `pt_conversations.kind` gains `'session'`. A session is a lasting chat like a thread: searchable, indexed, deletable,
+  titled, and given reminders, tickers and helpers that deliver into it. It is **not** in the thread list (that is the
+  experimental "Multiple chats per agent" UI). It is listed under its project.
+- A new table, `pt_sessions`, holds one row per session (src/sessions/sessions.ts):
+
+```sql
+CREATE TABLE IF NOT EXISTS pt_sessions (
+	conversation_id INTEGER PRIMARY KEY,
+	project_id TEXT NOT NULL,
+	repo TEXT NOT NULL,        -- owner/name
+	branch TEXT NOT NULL,      -- unique per repo among live sessions
+	base TEXT NOT NULL,        -- the branch it starts from (the repo's default branch)
+	pr INTEGER,                -- once github_pr opened one from it
+	created_at INTEGER NOT NULL
+);
+```
+
+A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`).
+
+## 3. Machine and checkout
+
+- **Which machine.** `followsMainMachine` is false for a session, so it never inherits Main's cloud task or an open
+  project. It follows Main's rule with its own state:
+  - the Mac when it answers (PR #149's check), otherwise the cloud machine;
+  - once its work went to the cloud machine, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
+    `stay_on_cloud` with `stay=false` *in that session*, or the usual idle and maximum limits;
+  - a Mac that goes away mid-run hands the run to the cloud machine (PR #149's `leaveMac`).
+- **Where.** When the run's machine is chosen (the env factory), pi-term prepares the session's checkout there and starts
+  the tools in it. The script is idempotent:
+  1. Clone the repo (a partial clone, `--filter=blob:none`) unless the folder has one.
+  2. `git fetch origin`.
+  3. Pick the branch: a local branch that exists is kept as it is (it may hold commits not pushed yet); otherwise the remote
+     branch, tracking it; otherwise a new branch from `origin/<base>`.
+  4. Print the branch, the commit, ahead/behind and whether files are changed, for the session section's last line.
+
+  It runs once per runner connection per session (kept in memory). A checkout that fails is said in the next tool result,
+  and the tools start in the machine's default folder.
+- **Stranded work.** The user accepted that a session moves machines. The session section tells the agent to commit and
+  push its branch before its turn ends. On the other machine the checkout is made from the pushed branch, and anything not
+  pushed is on the first machine only.
+
+## 4. The session's prompt and tools
+
+- Everything a thread gets (`chatSet`), plus:
+  - the **session section**: project name and repo, branch, base, PR (number, state), both checkout paths, the push-before-the-turn-ends
+    rule, and the project's instructions, notes and cached context (`CLAUDE.md`/`AGENTS.md`/README), which used to be Main's `project` section;
+  - `project_notes` for its project (it no longer needs the global open key);
+  - `github_pr` and `github_comment`. A PR it opens is linked to the session.
+- `stay_on_cloud` works in a session for that session's own cloud task.
+
+## 5. Starting and resuming (PR 2)
+
+- **Main's `coding_session` tool.**
+  - `start {project, task, title?, branch?, pr?}`: finds a live session for that branch or PR whose PR isn't merged or
+    closed, and forwards `task` into it. Otherwise it creates one with `task` as its first message. (PR 1's route resumes
+    any live session on a branch it is given, merged PR or not: checking the PR's state is this tool's job.)
+  - `continue {session, message}`: forwards a message into a session.
+  - `list {project?}`: the sessions, with branch, PR and state.
+
+  The description says when to use it: coding work in one of the user's GitHub projects. Main writes a `pt.session` card in
+  its own chat, "Coding session: <title> · Open", and the link opens the session.
+- **Forwarding** uses `sendMessage`'s non-agent path: a framed `input` with a dedupe `requestId`, then `submitted(id)`.
+- **Milestones back to Main.** Webhook notices for a session's branch or PR go into the session (CI failed, review
+  requested). Main gets one line when its PR is opened, merged or closed. Sessions don't write Main's memory; the
+  `pt.session` card is all Main's memory gets of one.
+
+## 6. App (PR 3)
+
+- The project page lists its sessions: title, branch, PR state, last activity, with **New session** (a task box). The sidebar
+  lists them under each project.
+- A session's chat has a header chip, "repo · branch · PR #n (state)", and a link to its project.
+- Removed in the same PR: open/close routes and buttons, `projectChip`, the open project sorted first, `projectTask`, and the
+  "close the project in the app" texts. Folder projects keep open/close (§0).
+
+## 7. PR split
+
+1. **Server** (this design): the `session` kind and `pt_sessions`, `POST|GET /projects/:id/sessions`, the session agent
+   (section, project notes, GitHub tools, PR link), per-session machine choice, cloud task and checkout. Tests in
+   `test/sessions.test.ts`.
+2. **Main's side**: `coding_session`, the `pt.session` card, forwarding, and webhook routing to sessions.
+3. **App**: the project page's sessions, sidebar rows, the session chip, and removing open-project mode for GitHub projects.
+4. **pt CLI**: `pt sessions`, `pt --chat <session>` (follow-up).

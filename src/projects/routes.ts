@@ -22,6 +22,10 @@ export type ProjectsRouteDeps = {
 	close(): void;
 	/** Remove the project, closing it first (without copying back: its files are kept 30 days). */
 	remove(id: string): boolean;
+	/** A GitHub project's coding sessions (docs/coding-sessions.md), the most recently active first. */
+	sessions(project: Project): Promise<unknown[]>;
+	/** Start a coding session in a GitHub project, its task (if any) its first message; throws with what was wrong. */
+	startSession(project: Project, body: Record<string, unknown>): Promise<unknown>;
 };
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
@@ -137,6 +141,20 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (request.method !== "POST") return fail("Use POST here.", 405);
 		if (projects.openId() === project.id) deps.close();
 		return Response.json({ open: null });
+	}
+
+	// Coding sessions: GitHub projects only (a folder has no branches, docs/coding-sessions.md §0).
+	if (part === "sessions" && sub === undefined) {
+		if (project.kind !== "github") return fail("Coding sessions are for GitHub projects: a folder project is opened in the chat.");
+		if (request.method === "GET") return Response.json({ sessions: await deps.sessions(project) });
+		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
+		const body = await jsonBody(request);
+		if (body === undefined) return fail("Send a JSON object.");
+		try {
+			return Response.json(await deps.startSession(project, body), { status: 201 });
+		} catch (error) {
+			return fail(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	// A folder's files: the rest needs R2 and a folder.

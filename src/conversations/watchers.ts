@@ -257,7 +257,7 @@ export class ThreadWatchers {
 		const id = conversation.id as unknown as number;
 		const row = this.deps.conversations.live(id);
 		const first = this.deps.conversations.firstText(id, "user");
-		if (row?.kind !== "thread" || !row.titleAuto || first === undefined || !this.deps.conversations.autoTitle(id, first)) return Promise.resolve();
+		if ((row?.kind !== "thread" && row?.kind !== "session") || !row.titleAuto || first === undefined || !this.deps.conversations.autoTitle(id, first)) return Promise.resolve();
 		this.deps.conversations.changed();
 		const naming = this.nameChat(conversation, first);
 		this.track(naming);

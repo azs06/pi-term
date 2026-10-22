@@ -62,7 +62,7 @@ export type ClientToServer =
 export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
 
 /** What kind of conversation a socket watches. */
-export type FocusKind = "main" | "thread" | "temp" | "agent";
+export type FocusKind = "main" | "thread" | "temp" | "agent" | "session";
 
 /** The conversation a socket now watches, as `open` found it; an agent's says which agent. */
 export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string; readonly agentId?: string };
