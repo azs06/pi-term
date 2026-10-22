@@ -6359,7 +6359,7 @@ agentUi.form.addEventListener("submit", async (event) => {
 let inSight;
 
 /** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
-/** Chats marked unread while on screen: not counted as read until the user has left them (markAgentUnread). */
+/** The chat marked unread while it was the one shown: not counted as read until the user has gone to another (markAgentUnread). */
 const heldUnread = new Set();
 /** Each chat's last "Mark as unread" reset this device has taken in (its `at`). */
 const resetsSeen = new Map();
@@ -6376,8 +6376,8 @@ function trackUnread() {
 		dialog: document.querySelector("dialog[open]") !== null,
 		drawer: document.body.dataset.sidebar === "open" && !wide.matches,
 	});
-	// A chat marked unread while in sight is held so until it is out of sight once.
-	for (const id of heldUnread) if (id !== sight) heldUnread.delete(id);
+	// A chat marked unread is held so until the user goes to another chat: a drawer or dialog over it doesn't end that.
+	for (const id of heldUnread) if (id !== state.focusId) heldUnread.delete(id);
 	inSight = heldUnread.has(sight) ? undefined : sight;
 	// A "Mark as unread" made on any device: what this one last said it showed of that chat no longer holds, so showing
 	// it says so again (and the server ends the reset), even at the same entry.
