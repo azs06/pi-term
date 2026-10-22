@@ -472,6 +472,29 @@ export function askBody(item) {
 }
 
 /**
+ * A coding session card (Main's `coding_session` start or continue): its title, the session it went to (the result's
+ * first line is `Session <id> "<title>" (…)`, src/sessions/extension.ts), and its state words.
+ * @param {{ args?: any, result?: string, status?: string, isError?: boolean }} item
+ * @returns {{ title: string, sessionId?: number, state: string, detail: string }}
+ */
+export function sessionCard(item) {
+	const result = item.result ?? "";
+	// The title is a JSON string, so one with quotes in it reads back whole.
+	const named = /^Session (\d+) ("(?:[^"\\]|\\.)*") \(([^)]*)\)/.exec(result);
+	let quoted = "";
+	try {
+		quoted = named ? String(JSON.parse(named[2])) : "";
+	} catch {
+		quoted = "";
+	}
+	const task = typeof item.args?.task === "string" ? item.args.task : typeof item.args?.message === "string" ? item.args.message : "";
+	const title = quoted || item.args?.title || task.split("\n")[0].slice(0, 80) || "Coding session";
+	const failed = item.status === "done" && (item.isError || !named);
+	const state = item.status !== "done" ? "starting…" : failed ? (item.args?.action === "continue" ? "not sent" : "not started") : item.args?.action === "continue" ? "message sent" : /started:/.test(result) ? "started" : "continued";
+	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: failed ? result : (named?.[3] ?? "") };
+}
+
+/**
  * The "Asked Main" card's state words: answered, not answered (an error: a timeout, its limit), or still asking.
  * @param {{ status?: string, isError?: boolean }} item
  */
@@ -656,6 +679,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		// An agent's question to Main's memory (src/agents/profile.ts): a card of its own, "Asked Main: …", not a burst of work.
 		else if (block.type === "toolCall" && block.name === "ask_main") {
 			const item = { kind: "ask", id: key, callId: block.id, question: String(block.arguments?.question ?? ""), status: live ? "pending" : "running", output: "" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
+		// Main's handing of coding work to a session (src/sessions/extension.ts): a card linking to it, not a burst of work.
+		else if (block.type === "toolCall" && block.name === "coding_session" && block.arguments?.action !== "list") {
+			const item = { kind: "session", id: key, callId: block.id, args: block.arguments ?? {}, status: live ? "pending" : "running", output: "" };
 			items.push(item);
 			if (block.id) toolItems.set(block.id, item);
 		}

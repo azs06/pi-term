@@ -117,6 +117,7 @@ import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
 import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
+import { codingSessionExtension } from "./sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { projectsRoute, receiveProjectFile } from "./projects/routes.ts";
 import {
@@ -1212,6 +1213,24 @@ export class AgentDO extends DurableObject<Env> {
 				pushDown: (path) => this.pushDownFile(path),
 				session: (conversationId) => this.sessionProject(conversationId),
 			});
+			// Main's coding_session: coding work in a GitHub project goes into a session of its own (docs/coding-sessions.md §5).
+			const listed = (record: SessionRecord | undefined) => {
+				const session = record === undefined ? undefined : this.sessions.listing(record.conversationId);
+				return session === undefined ? undefined : { session, prState: this.sessionPr(session)?.state };
+			};
+			const sessionTools = codingSessionExtension({
+				projects: () => this.projects.list(),
+				start: async (project, body) => {
+					const started = await this.startSession(project, body);
+					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
+				},
+				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
+				session: (id) => listed(this.sessions.listing(id)),
+				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
+				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
+				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
+				send: (session, text, requestId) => this.sendToSession(session, text, requestId),
+			});
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1236,6 +1255,7 @@ export class AgentDO extends DurableObject<Env> {
 				machine,
 				// The open project, right after where tools run: its paths refine that text. Main chat only.
 				projectTools,
+				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
@@ -2600,7 +2620,17 @@ export class AgentDO extends DurableObject<Env> {
 			for (const [key] of kv.list({ prefix: `${GITHUB_CI_PREFIX}${notice.repo}|${notice.branch}|` })) kv.delete(key);
 		}
 		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now() };
-		await this.root.submit({ type: "write", entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` }, context);
+		const entry = { type: "write" as const, entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` };
+		// A coding session's branch or PR (docs/coding-sessions.md §5): its news goes into the session, and Main hears only
+		// that its PR was merged or closed.
+		const record = this.sessions.byBranch(notice.repo, notice.branch) ?? (notice.pr === undefined ? undefined : this.sessions.byPr(notice.repo, notice.pr.number));
+		const session = record === undefined ? undefined : await this.harness.conversation(record.conversationId as unknown as ConversationId, context);
+		if (session !== undefined) {
+			await session.submit(entry, context);
+			this.conversations.touch(record!.conversationId);
+			if (!notice.closed) return;
+		}
+		await this.root.submit(entry, context);
 	}
 
 	/** Mint (`POST {runnerId}`), list (`GET`), or revoke (`DELETE ?runner=`) runner credentials. */
@@ -4525,6 +4555,18 @@ export class AgentDO extends DurableObject<Env> {
 	/** A runner's hello: the live one, else the last it sent. */
 	private helloOf(runnerId: string): RunnerHello | undefined {
 		return this.link(runnerId)?.hello ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
+	}
+
+	/** A pull request's head branch and state, read from GitHub (coding_session start with `pr`); none when it can't be. */
+	private async pullRequestHead(repo: string, number: number): Promise<{ head: string; headRepo: string; state: "open" | "merged" | "closed" } | undefined> {
+		if (this.github === undefined) return undefined;
+		const response = await this.github.api(`/repos/${repo}/pulls/${number}`).catch(() => undefined);
+		if (response === undefined || !response.ok) return undefined;
+		const pr = (await response.json().catch(() => undefined)) as { head?: { ref?: string; repo?: { full_name?: string } | null }; state?: string; merged_at?: string | null } | undefined;
+		if (typeof pr?.head?.ref !== "string" || !validBranch(pr.head.ref)) return undefined;
+		// A deleted fork has no repo: not this one, either way.
+		const headRepo = pr.head.repo?.full_name ?? "(a deleted fork)";
+		return { head: pr.head.ref, headRepo, state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open" };
 	}
 
 	/** `github_pr` opened a pull request: one from a coding session's own branch is linked to it (docs/coding-sessions.md §4). */

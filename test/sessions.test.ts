@@ -300,3 +300,131 @@ describe("session helpers", () => {
 		});
 	});
 });
+
+/** Every conversation's next answer: a session's says it works, Main's come from `main` in order. */
+function scriptMain(main: ReturnType<typeof fauxAssistantMessage>[]) {
+	const seenBySession: string[] = [];
+	const respond = (context: { messages: unknown[] }) => {
+		const messages = context.messages as Message[];
+		if (JSON.stringify(messages.filter((m) => m.role === "system")).includes("coding session in the user's project")) {
+			seenBySession.push(text(messages.findLast((m) => m.role === "user")));
+			return fauxAssistantMessage("working on it");
+		}
+		return main.shift() ?? fauxAssistantMessage("ok");
+	};
+	faux.setResponses(Array.from({ length: 8 }, () => respond));
+	return seenBySession;
+}
+
+async function ask(stub: DurableObjectStub, text: string) {
+	const submitted = await call(stub, "/submit", "POST", { text });
+	await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+	await settle(stub);
+}
+
+/** A message's text, unescaped. */
+const plain = (message: Message | undefined) => (Array.isArray(message?.content) ? (message.content as { text?: string }[]).map((part) => part.text ?? "").join("") : String(message?.content ?? ""));
+
+const entriesOf = (stub: DurableObjectStub, id: number) =>
+	inside(stub, async (instance) => {
+		const conversation = await instance.harness.conversation(id, BACKGROUND_CONTEXT);
+		// Oldest first, each with its message (a tool result's is its model's first).
+		const items = (await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items as { kind: string; data?: unknown; model?: { role: string; content: unknown }[] }[];
+		return items.reverse().map((entry) => ({ kind: entry.kind, data: entry.data, message: entry.model?.[0] }));
+	});
+
+describe("Main's coding_session", () => {
+	it("hands coding work to a new session with the task in full, and says which session in its result", async () => {
+		const stub = agent("sessions-main-start");
+		const project = await addRepo(stub);
+		const seen = scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/app", task: "Fix the drawer swipe on phones.", title: "Drawer swipe" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started a session for it."),
+		]);
+		await ask(stub, "fix the drawer swipe in my app");
+
+		const sessions = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
+		expect(sessions).toEqual([expect.objectContaining({ branch: "pi/drawer-swipe", title: "Drawer swipe" })]);
+		expect(seen.join("\n")).toContain("Passed on by Main from the user's chat.");
+		expect(seen.join("\n")).toContain("Fix the drawer swipe on phones.");
+		const result = (await entriesOf(stub, 1)).find((entry) => entry.message?.role === "toolResult");
+		expect(plain(result?.message as Message)).toContain(`Session ${sessions[0].conversationId} "Drawer swipe" (me/app · pi/drawer-swipe) started`);
+	});
+
+	it("sends a message into a session to continue it, and refuses one that isn't there", async () => {
+		const stub = agent("sessions-main-continue");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		const id = started.body.session.conversationId;
+		const seen = scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "continue", session: id, message: "Also handle the flick." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "continue", session: 999, message: "Hi" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Passed it on."),
+		]);
+		await ask(stub, "tell the drawer session to also handle the flick");
+		expect(seen.join("\n")).toContain("Also handle the flick.");
+		const results = (await entriesOf(stub, 1)).filter((entry) => entry.message?.role === "toolResult").map((entry) => plain(entry.message as Message));
+		expect(results[0]).toContain(`Session ${id} "Drawer"`);
+		expect(results[1]).toContain("No live coding session 999");
+	});
+
+	it("starts a new session for a branch whose session's PR is merged", async () => {
+		const stub = agent("sessions-main-merged");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const old = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		await inside(stub, (instance) => {
+			instance.sessions.setPr(old.body.session.conversationId, 7);
+			instance.prs.opened({ repo: "me/app", number: 7, title: "Drawer", url: "https://github.com/me/app/pull/7", head: "pi/drawer" });
+			instance.prs.update({ repo: "me/app", branch: "pi/drawer", title: "", text: "", url: "", closed: true, merged: true, pr: { number: 7 } });
+		});
+		scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Polish the drawer more.", branch: "pi/drawer" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started."),
+		]);
+		await ask(stub, "polish the drawer more");
+		const branches = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions.map((each: { branch: string }) => each.branch);
+		expect(branches).toHaveLength(2);
+		expect(branches).toContain("pi/drawer");
+		expect(branches).toContain("pi/polish-the-drawer-more");
+	});
+});
+
+describe("Main's coding_session for a pull request", () => {
+	it("links the session it starts for a PR to that PR, and refuses a PR from a fork", async () => {
+		const stub = agent("sessions-main-pr");
+		const project = await addRepo(stub);
+		github["/repos/me/app/pulls/5"] = { head: { ref: "feature/x", repo: { full_name: "me/app" } }, state: "open", merged_at: null };
+		github["/repos/me/app/pulls/6"] = { head: { ref: "main", repo: { full_name: "someone/app" } }, state: "open", merged_at: null };
+		scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Address the review on #5.", pr: 5 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Fix #6.", pr: 6 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		]);
+		await ask(stub, "address the review on PR 5 and fix PR 6");
+		const sessions = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
+		expect(sessions).toEqual([expect.objectContaining({ branch: "feature/x", pr: 5 })]);
+		const results = (await entriesOf(stub, 1)).filter((entry) => entry.message?.role === "toolResult").map((entry) => plain(entry.message as Message));
+		expect(results[1]).toContain("comes from a fork (someone/app)");
+	});
+});
+
+describe("GitHub news of a session", () => {
+	it("goes into the session; Main hears only that its PR was merged or closed", async () => {
+		const stub = agent("sessions-github");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		const id = started.body.session.conversationId;
+		await settle(stub);
+		await inside(stub, async (instance) => {
+			await instance.githubNotice({ repo: "me/app", branch: "pi/drawer", title: "CI failed", text: "test failed", url: "u", ci: { key: "me/app|pi/drawer|test", failed: true } }, "d1");
+			await instance.githubNotice({ repo: "me/app", branch: "pi/drawer", title: "PR #7 merged", text: "merged", url: "u", closed: true, merged: true, pr: { number: 7 } }, "d2");
+			await instance.githubNotice({ repo: "me/app", branch: "someone-else", title: "CI failed elsewhere", text: "x", url: "u", ci: { key: "me/app|someone-else|t", failed: true } }, "d3");
+		});
+		const titles = (entries: { kind: string; data?: unknown }[]) => entries.filter((entry) => entry.kind === "pt.github-event").map((entry) => (entry.data as { title: string }).title);
+		expect(titles(await entriesOf(stub, id))).toEqual(["CI failed", "PR #7 merged"]);
+		expect(titles(await entriesOf(stub, 1))).toEqual(["PR #7 merged", "CI failed elsewhere"]);
+	});
+});
