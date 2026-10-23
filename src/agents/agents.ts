@@ -219,6 +219,11 @@ export type AgentChoices = {
 	readonly extensions: ReadonlySet<string>;
 	/** The plugins this build has, by id (src/plugins/registry.ts): known names, as AGENT_EXTENSIONS are. */
 	readonly plugins: readonly string[];
+	/**
+	 * Whether the agent edited is held as a scout (src/agent-do.ts `agentScout`): saved with an integration once, so what
+	 * it read is in its history whatever its extensions are now. It is refused `SCOUT_REFUSES` and USER.md for good.
+	 */
+	readonly held?: boolean;
 	/** The tools an offered extension brings, by name. */
 	readonly toolsOf: (extension: string) => readonly string[];
 	/** The configured MCP servers' names. */
@@ -319,6 +324,10 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		}
 		const problem = scoutProblem(names, choices.plugins);
 		if (problem !== undefined) fail(problem);
+		const reaching = names.filter((each) => SCOUT_REFUSES.includes(each));
+		if (choices.held === true && reaching.length > 0) {
+			fail(`${current?.name ?? "this agent"} has read what other people wrote through an integration, which stays in its history, so it can't be given ${reaching.join(", ")}: make a new agent for that work`);
+		}
 		extensions = names;
 	}
 
@@ -379,8 +388,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		if (typeof input.shareUserMd !== "boolean") fail("shareUserMd must be true or false");
 		shareUserMd = input.shareUserMd as boolean;
 	}
-	// A scout never sees USER.md (`isScout`): stored so, so its settings say so too.
-	if (isScout(extensions, choices.plugins)) shareUserMd = false;
+	// A scout never sees USER.md (`isScout`), nor one held as a scout: stored so, so its settings say so too.
+	if (choices.held === true || isScout(extensions, choices.plugins)) shareUserMd = false;
 
 	let status = current?.status ?? "active";
 	let pausedReason = current?.pausedReason;

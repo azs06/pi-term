@@ -162,6 +162,13 @@ const watchWokenReportKey = (requestId: string) => `watch-woken-report:${request
 const threadScoutKey = (conversationId: number) => `thread-scout:${conversationId}`;
 /** A helper such a thread started: it gets no USER.md either (an agent's helper is its agent's, so `isScout` covers it). */
 const scoutHelperKey = (conversationId: number) => `scout-helper:${conversationId}`;
+/**
+ * An agent saved with an integration, by its chat: held as a scout (`agentScout`) for good, as a thread is, since what
+ * it read stays in its history, whatever its extensions are later and whichever plugins a later build has. Written as
+ * each save with one is stored (made, edited, a proposed edit approved, or found so at startup); gone only with the
+ * agent's chat, at the purge.
+ */
+const agentScoutKey = (conversationId: number) => `agent-scout:${conversationId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
@@ -773,6 +780,8 @@ type AgentSpec = {
 	readonly temp?: boolean;
 	/** A coding session: a thread's tools, with its project's section and notes (docs/coding-sessions.md §4). */
 	readonly session?: boolean;
+	/** An agent held as a scout (`agentScout`), with an integration now or not. */
+	readonly scout?: boolean;
 };
 
 export class AgentDO extends DurableObject<Env> {
@@ -1236,7 +1245,7 @@ export class AgentDO extends DurableObject<Env> {
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
 				setNotes: (agentId, notes) => void this.agents.setNotes(agentId, notes),
-				scout: (agent) => this.scout(agent.extensions),
+				scout: (agent) => this.agentScout(agent),
 				readerAgent,
 				markReader: (reader, parent, context) => this.agentCaps.attribute(reader, parent, context, { reader: true }),
 				stopFor: (reader) => this.agentCaps.helperStop(reader),
@@ -1249,7 +1258,7 @@ export class AgentDO extends DurableObject<Env> {
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
 				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
-				scout: (agent) => this.scout(agent.extensions),
+				scout: (agent) => this.agentScout(agent),
 				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
 				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
@@ -1440,8 +1449,9 @@ export class AgentDO extends DurableObject<Env> {
 				return list;
 			};
 			this.agentSpec = (spec) => {
-				// A scout (an agent with an integration) has no ask_main (`isScout`): its tools are listed, even with no allowlist.
-				const scout = spec.extensions !== undefined && this.scout(spec.extensions);
+				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
+				// with no allowlist.
+				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
 				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
 				// left out, and a scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it
 				// was refused them still name some.
@@ -2221,7 +2231,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** An agent's record as `agentFor` takes it. */
 	private agentChange(record: AgentRecord): AgentChange {
 		// thinkingLevel null clears one the record no longer has; the conversation then follows the host's default.
-		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null }) };
+		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null, scout: this.agentScout(record) }) };
 	}
 
 	/** Whether an agent with these extensions is a scout (`isScout`): one with an integration. */
@@ -2230,22 +2240,24 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * An edit that would carry an agent's history across the scout line (`isScout`), refused once its chat has talked, as
-	 * a thread's is (`setThreadPlugins`): made a scout, what its machine, notes, connectors or Main gave it could be sent
-	 * out in a search; no longer one, with what reaches those (`SCOUT_REFUSES`), what other people wrote could steer them.
+	 * Whether an agent is held as a scout: it has an integration (`isScout`), or was ever saved with one (`agentScoutKey`).
+	 * Dropping the integration, or a build without that plugin, doesn't free it: what it read stays in its history.
+	 */
+	private agentScout(record: AgentRecord | undefined): boolean {
+		if (record === undefined) return false;
+		return this.ctx.storage.kv.get(agentScoutKey(record.conversationId)) !== undefined || this.scout(record.extensions);
+	}
+
+	/**
+	 * An edit that would make an agent a scout once its chat has talked, refused as a thread's is (`setThreadPlugins`):
+	 * what its machine, notes, connectors or Main gave it could be sent out in a search. One held as a scout already
+	 * (`agentScout`) is no crossing. The other way is refused whatever its history (`checkAgent`, `held`).
 	 */
 	private async scoutTurnCheck(current: AgentRecord, extensions: readonly string[]): Promise<void> {
-		const becomes = this.scout(extensions);
-		const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
-		const crossing = becomes ? !this.scout(current.extensions) : this.scout(current.extensions) && reaching.length > 0;
-		if (!crossing) return;
+		if (!this.scout(extensions) || this.agentScout(current)) return;
 		const conversation = await this.harness.conversation(current.conversationId as unknown as ConversationId, context);
 		if (conversation === undefined || !(await this.hasTurns(conversation))) return;
-		throw new AgentInputError(
-			becomes
-				? `${current.name} has talked already, and what it said or read could be sent out in an integration's search: integrations go to a new agent, or one that has them already`
-				: `${current.name} has read what other people wrote through an integration, which stays in its history, so it can't be given ${reaching.join(", ")}: give that work to a new agent`,
-		);
+		throw new AgentInputError(`${current.name} has talked already, and what it said or read could be sent out in an integration's search: integrations go to a new agent, or one that has them already`);
 	}
 
 	/** Whether a chat has had a turn: anything the user said, or a model's answer, in its history. */
@@ -2268,7 +2280,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (conversationId === undefined) return false;
 		if (this.ctx.storage.kv.get(threadScoutKey(conversationId as unknown as number)) !== undefined) return true;
 		const agentId = this.agentCaps?.agentFor(conversationId);
-		return agentId !== undefined && this.scout(this.agents.live(agentId)?.extensions);
+		return agentId !== undefined && this.agentScout(this.agents.live(agentId));
 	}
 
 	/** The integrations' extensions of the agent a chat works for (its own, or its helper's): a helper of it reads through them. */
@@ -2327,8 +2339,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.ctx.storage.kv.get(threadScoutKey(id)) !== undefined || this.ctx.storage.kv.get(scoutHelperKey(id)) !== undefined) return false;
 		const agentId = this.agentCaps?.agentFor(conversationId);
 		const record = agentId === undefined ? undefined : this.agents.get(agentId);
-		// A scout's never (`isScout`), whatever its switch says.
-		return agentId === undefined || ((record?.shareUserMd ?? true) && !this.scout(record?.extensions));
+		// A scout's never (`agentScout`), whatever its switch says.
+		return agentId === undefined || ((record?.shareUserMd ?? true) && !this.agentScout(record));
 	}
 
 	/**
@@ -2357,11 +2369,11 @@ export class AgentDO extends DurableObject<Env> {
 			`Write a brief for the agent ${record.name} (id ${record.id}). It is for, in the user's words:`,
 			tag("agent_purpose", record.purpose),
 			"",
-			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that${this.scout(record.extensions) ? "" : "; it can ask you more later with ask_main"}. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here: say in one line that you briefed it.`,
-			...(this.scout(record.extensions)
+			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that${this.agentScout(record) ? "" : "; it can ask you more later with ask_main"}. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here: say in one line that you briefed it.`,
+			...(this.agentScout(record)
 				? ["", "It has integrations: it reads what other people wrote, and what it searches for is sent out. Leave out of the brief anything private it doesn't need for what it's for."]
 				: []),
-			...(record.shareUserMd && !this.scout(record.extensions) ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
+			...(record.shareUserMd && !this.agentScout(record) ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
 			...(again ? ["", `Its brief now, from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
 			...(notes === ""
 				? []
@@ -2421,7 +2433,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
 		const named = (admittedTo ?? to).toLowerCase();
 		// A scout messages Main only (`isScout`): what it read can't be passed to an agent with more reach.
-		if (from.id !== "main" && named !== "main" && this.scout(this.agents.live(from.id)?.extensions)) throw new AgentInputError("Not sent: you have integrations, so you message Main only. Send it to main, or finish in this chat.");
+		if (from.id !== "main" && named !== "main" && this.agentScout(this.agents.live(from.id))) throw new AgentInputError("Not sent: you have integrations, so you message Main only. Send it to main, or finish in this chat.");
 		const agent = named === "main" ? undefined : admittedTo !== undefined ? this.agents.live(admittedTo) : (this.agents.live(to) ?? this.agents.list().find((each) => each.name.toLowerCase() === named));
 		if (named !== "main" && agent === undefined) throw new AgentInputError(`There is no agent ${to}${from.id === "main" ? "" : " (list_agents names them)"}.`);
 		if ((agent?.id ?? "main") === from.id) throw new AgentInputError(from.id === "main" ? "Main is you: that is this chat." : "That is you: answer in this chat.");
@@ -2634,6 +2646,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Plugins not set up aren't offered anew, but an agent keeps one it has while it is signed out.
 			extensions: new Set(this.agentOffered(except === undefined ? [] : (this.agents.get(except)?.extensions ?? []))),
 			plugins: this.plugins?.ids() ?? [],
+			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
 			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
@@ -2689,6 +2702,8 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.transactionSync(() => {
 				this.conversations.insertAgent(record.conversationId, id, record.name);
 				this.agents.insert(record);
+				// Held as a scout from now on, whatever later edits or builds say (`agentScoutKey`).
+				if (this.scout(record.extensions)) this.ctx.storage.kv.put(agentScoutKey(record.conversationId), true);
 				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
 				due = this.storeSchedule(id, record.name, fields.schedule);
 				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
@@ -2725,6 +2740,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (current === undefined) throw new AgentInputError("unknown agent");
 		const fields = checkAgent(input, this.agentChoices(id), current);
 		await this.scoutTurnCheck(current, fields.extensions);
+		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
+		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 		const record = this.agents.update(id, fields);
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
@@ -2799,6 +2816,8 @@ export class AgentDO extends DurableObject<Env> {
 		for (const record of this.agents.list()) {
 			try {
 				let current = record;
+				// One saved with an integration before the mark was kept (`agentScoutKey`), marked before a name is dropped.
+				if (this.scout(current.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 				// A plugin's id is a known name too, so an agent keeps the integration it was given across restarts.
 				const known = agentExtensionNames(this.plugins?.ids() ?? []);
 				const unknown = current.extensions.filter((name) => !known.includes(name));
@@ -3570,6 +3589,7 @@ export class AgentDO extends DurableObject<Env> {
 					watchWokenKey(id),
 					threadScoutKey(id),
 					scoutHelperKey(id),
+					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					gitRunKey(id, DEFAULT_RUNNER),
 					gitRunKey(id, CLOUD_RUNNER),

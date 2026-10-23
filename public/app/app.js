@@ -2897,7 +2897,8 @@ function renderIntegrations({ approvals, canStoreSecrets, plugins }) {
 	integrationsUi.note.hidden = notice === undefined;
 	integrationsUi.note.classList.toggle("connectors-ok", notice?.ok === true);
 	integrationsUi.note.textContent = notice?.text ?? "";
-	integrationsUi.list.replaceChildren(...plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)));
+	// A build with none switched on (src/plugins/registry.ts) says so, as Connectors' empty list does.
+	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)) : [tag("p", "connector-empty", "None in this build yet.")]));
 	const ready = plugins.filter((plugin) => plugin.ready).length;
 	settingsUi.integrations.textContent = ready > 0 ? String(ready) : "";
 }
