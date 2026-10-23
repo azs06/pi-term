@@ -364,6 +364,9 @@ export function transcript(state) {
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
+		// A notice from an integration (src/plugins/types.ts): other people's words, folded like a GitHub card.
+		else if (entry.kind === "pt.plugin-event")
+			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
 	for (const tool of state.tools.values()) {

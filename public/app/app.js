@@ -1363,20 +1363,27 @@ function renderItem(item) {
 		}
 	} else if (item.kind === "divider" || item.kind === "notice") {
 		li.textContent = item.text;
-	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "ticker" || item.kind === "brief") {
-		// A job report, a note, a GitHub event or pi-term's brief request to Main folds to one line, its label and the
-		// first line of its text; a tap shows the rest.
+	} else if (item.kind === "job" || item.kind === "capture" || item.kind === "github" || item.kind === "plugin" || item.kind === "ticker" || item.kind === "brief") {
+		// A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one
+		// line, its label and the first line of its text; a tap shows the rest.
 		li.innerHTML = `<details class="card"><summary><span class="item-label"></span><span class="card-peek"></span></summary><div class="body"></div></details>`;
 		const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 		const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
 		li.querySelector(".item-label").textContent = `${title}${when ? ` · ${when}` : ""}`;
 		li.querySelector(".card-peek").textContent = peek(item.text);
 		const body = li.querySelector(".body");
-		// Names and quoted words come from GitHub or a ticker's web source, and a note is the user's own words: plain text.
+		// Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own
+		// words: plain text.
 		if (item.kind === "job") body.innerHTML = markdown(item.text);
 		else body.textContent = item.text;
 		if (item.kind === "github" && item.url.startsWith("https://github.com/")) {
 			const link = Object.assign(document.createElement("a"), { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open on GitHub" });
+			link.className = "github-link";
+			body.append(" ", link);
+		}
+		// The server keeps an integration's link only when it goes to one of that integration's own hosts.
+		if (item.kind === "plugin" && item.url.startsWith("https://")) {
+			const link = Object.assign(document.createElement("a"), { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open" });
 			link.className = "github-link";
 			body.append(" ", link);
 		}

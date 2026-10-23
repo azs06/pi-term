@@ -33,6 +33,8 @@ export type MemoryOptions = {
 	readonly compactorReasoning?: ThinkingLevel;
 	/** Reasoning for one more try when a line is still over `node` after `tries` (none: keep the shortest). */
 	readonly lastTryReasoning?: ThinkingLevel;
+	/** The integration a tool is from, by its name: its results are logged as a count, not kept (src/memory/log.ts). */
+	readonly pluginSource?: (toolName: string) => string | undefined;
 };
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
@@ -204,7 +206,7 @@ export class Memory {
 		if (entries.length === 0) return;
 		entries.sort((a, b) => (a.id as unknown as number) - (b.id as unknown as number));
 		const batch = entries.flatMap((entry) =>
-			entryToMessages(entry).map((message) => ({
+			entryToMessages(entry, this.options.pluginSource).map((message) => ({
 				message,
 				entry: entry.id as unknown as number,
 				date: (entry.model?.[0] as { timestamp?: number } | undefined)?.timestamp ?? Date.now(),

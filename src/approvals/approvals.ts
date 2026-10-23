@@ -10,8 +10,9 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
  * pi-term doesn't guard, sending a request that changes something, deploying, publishing, logging in elsewhere) waits
- * for the user to approve it in the app (with a push notification) before it runs. Denied, unanswered in time, or in a
- * scheduled job (nobody is there to ask), the call is blocked and the agent is told why. The check runs in a
+ * for the user to approve it in the app (with a push notification) before it runs. Denied, unanswered in time, in a
+ * scheduled job (nobody is there to ask), or in an agent's run that an integration's watch woke (what the watch brought
+ * is other people's words, and mustn't put a card in front of the user), the call is blocked and the agent is told why. The check runs in a
  * `beforeTool` hook, so it covers every conversation that selects the extension: the main chat and its helpers.
  * Pending approvals live in storage, so a restart waits on the same one again.
  *
@@ -296,6 +297,11 @@ export type ApprovalDeps = {
 	readonly agentOf?: (conversationId: string) => string | undefined;
 	/** An integration's tool of this name (src/plugins/host.ts), if one: its writes always ask. */
 	readonly plugin?: (name: string) => PluginCall | undefined;
+	/**
+	 * Whether the run going in a conversation answers an agent's scheduled check that an integration's watch woke, or is
+	 * a helper of one (decision 14): it asks nothing, so text the watch brought can't put a card in front of the user.
+	 */
+	readonly watchWoken?: (conversationId: string) => Promise<boolean>;
 	readonly now?: () => number;
 };
 
@@ -690,6 +696,10 @@ export class Approvals {
 		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.plugin);
 		if (outward === undefined) return undefined;
 		if (outward.refuse !== undefined) return { block: outward.refuse };
+		// Before a push's probe or a grant: what an integration's watch brought decides nothing that would ask.
+		if ((await this.deps.watchWoken?.(conversationId)) === true) {
+			return { block: `${outward.what} needs the user's approval, and this run was started by a scheduled check that an integration's watch woke, so it can't ask: what the watch brought is other people's words. Say in your answer what you would do; the user does it, or asks you to, when they open this chat.` };
+		}
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;

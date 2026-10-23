@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AgentChange, type Conversation, type ConversationId, type Harness, type SubmissionId, type SubmissionRecord, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import { framed } from "../web/extension.ts";
-import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, readGate } from "./gate.ts";
+import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, isPluginGate, readGate } from "./gate.ts";
 import { describeSchedule, localDay, localTime, nextRun, type Schedule, scheduleProblem } from "./schedule.ts";
 
 /**
@@ -46,6 +46,8 @@ export type Job = {
 	readonly failures: number;
 	/** The hash of what the gate saw at the last run that finished well. */
 	readonly gateHash?: string;
+	/** An integration's watch: where that run left it, so the next look reads only what is newer. */
+	readonly gateCursor?: string;
 	readonly lastCheckAt?: number;
 	readonly last?: { readonly at: number; readonly outcome: Outcome; readonly cost: number; readonly text?: string };
 	/** A `mac` job that came due while the Mac was asleep: it runs when the Mac connects, or is skipped after MAC_WAIT_MS. */
@@ -271,7 +273,7 @@ export class Jobs {
 		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "" || draft.prompt.length > 4000)) return "prompt must be 1-4000 characters";
 		if (draft.machine !== undefined && !["none", "any", "mac"].includes(draft.machine)) return 'machine must be "none", "any", or "mac"';
 		if (draft.gate !== undefined) {
-			const problem = gateProblem(draft.gate, github());
+			const problem = gateProblem(draft.gate, github(), { plugins: this.deps.gate.plugins?.(), schedule: draft.schedule });
 			if (problem !== undefined) return problem;
 		}
 		const problem = scheduleProblem(draft.schedule, draft.gate !== undefined);
@@ -370,6 +372,7 @@ export class Jobs {
 			failures: 0,
 			nextAt,
 			gateHash: sameGate ? existing?.gateHash : undefined,
+			gateCursor: sameGate ? existing?.gateCursor : undefined,
 			waitingSince: undefined,
 		});
 		if (!sameGate) this.deps.kv.delete(excerptKey(job.id));
@@ -549,12 +552,18 @@ export class Jobs {
 		try {
 			let reading: GateReading | undefined;
 			if (job.gate !== undefined) {
-				reading = await readGate(job.gate, this.deps.gate);
+				reading = await readGate(job.gate, this.deps.gate, job.gateCursor);
 				// Removed, its settings saved again, or paused while the gate was read: this check is the old job's, and ends.
 				const current = this.still(job);
 				if (current === undefined || current.status !== "active") return;
 				job = current;
-				if (reading.hash === job.gateHash) {
+				// A watch's rate limit used up: nothing new, and no look before it resets (not a failure, which would pause it).
+				if (reading.retryAt !== undefined) {
+					this.put({ ...job, lastCheckAt: this.now(), nextAt: Math.max(job.nextAt, reading.retryAt) });
+					return;
+				}
+				// A watch that found nothing newer than its cursor: nothing to tell, unless it is its first look.
+				if (reading.hash === job.gateHash || (reading.fresh === false && job.gateHash !== undefined)) {
 					this.put({ ...job, lastCheckAt: this.now() });
 					return;
 				}
@@ -595,7 +604,19 @@ export class Jobs {
 						`${TICK_INPUT_PREFIX}, ${at}]`,
 						"This is your scheduled check: do what you're for, then answer in this chat, where the user reads it when they come by (briefly, when there is nothing new). Call agent_report with push true only when something needs their attention now, or with tellMain to pass Main something it should know.",
 					];
-		if (job.gate !== undefined && reading !== undefined) {
+		if (isPluginGate(job.gate) && reading !== undefined) {
+			// Only what is new, framed by the plugin host as other people's words: there is no "before" to compare.
+			const source = `${job.gate.plugin}'s ${job.gate.watch} watch`;
+			lines.push(
+				job.gateHash === undefined
+					? job.agentId === undefined
+						? `This is the first check of ${source}, so everything it finds now is new: report what it found in a line or two (notify true), so the user sees the watch works. It found:`
+						: `This is the first check of ${source} since it was set, so everything it finds now is new: say in a line or two what it found, so the user sees the watch works. It found:`
+					: `${source} found something new since the last check:`,
+				reading.excerpt,
+				"Only the start is shown; read more with your tools if you need it.",
+			);
+		} else if (job.gate !== undefined && !("plugin" in job.gate) && reading !== undefined) {
 			const source = "url" in job.gate ? job.gate.url : `GitHub ${job.gate.github}`;
 			const before = this.deps.kv.get<string>(excerptKey(job.id));
 			if (job.gateHash === undefined || before === undefined) {
@@ -803,7 +824,7 @@ export class Jobs {
 		if (job === undefined) {
 			// Its schedule was removed, or its agent deleted, while it ran.
 		} else if (outcome === "answered") {
-			this.put({ ...job, failures: 0, gateHash: this.baseline(job, run), lastCheckAt: at, last: { at, outcome, cost: spent } });
+			this.put({ ...job, failures: 0, ...this.baseline(job, run), lastCheckAt: at, last: { at, outcome, cost: spent } });
 		} else if (outcome === "failed") {
 			await this.failed(job, why ?? "the run failed", spent);
 		} else {
@@ -814,12 +835,19 @@ export class Jobs {
 	/**
 	 * The gate's hash a run that finished well leaves on its job, with the excerpt kept beside it: what its gate saw,
 	 * unless the job's gate was changed while it ran (`store` cleared the baseline, and the new watch starts from its
-	 * own first look, not from text of the old source).
+	 * own first look, not from text of the old source). A watch's cursor moves on here only, so a run that went wrong
+	 * sees the same items again; its items aren't kept, since the next look shows only newer ones.
 	 */
-	private baseline(job: Job, run: ActiveRun): string | undefined {
-		if (run.reading === undefined || JSON.stringify(run.gate) !== JSON.stringify(job.gate)) return job.gateHash;
+	private baseline(job: Job, run: ActiveRun): Pick<Job, "gateHash" | "gateCursor"> {
+		if (run.reading === undefined || JSON.stringify(run.gate) !== JSON.stringify(job.gate)) return { gateHash: job.gateHash, gateCursor: job.gateCursor };
+		if (isPluginGate(job.gate)) return { gateHash: run.reading.hash, gateCursor: run.reading.cursor };
 		this.deps.kv.put(excerptKey(job.id), run.reading.excerpt);
-		return run.reading.hash;
+		return { gateHash: run.reading.hash, gateCursor: undefined };
+	}
+
+	/** Whether a submission (by its requestId) is an agent's scheduled check that an integration's watch woke. */
+	wokenByWatch(requestId: string | undefined): boolean {
+		return isPluginGate(this.tickRun(requestId)?.gate);
 	}
 
 	/** A conversation's spend so far, in dollars. */
@@ -904,7 +932,7 @@ export class Jobs {
 			this.put({
 				...job,
 				failures: 0,
-				gateHash: this.baseline(job, run),
+				...this.baseline(job, run),
 				lastCheckAt: this.now(),
 				last: { at: this.now(), outcome: mine.notify ? "reported" : "quiet", cost, text: mine.message },
 			});

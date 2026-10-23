@@ -2,6 +2,7 @@ import { type Cursor, defineExtension, defineTool, type EntryId, type EntryRecor
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { entryText } from "../conversations/conversations.ts";
+import { WatchPlugin } from "../jobs/gate.ts";
 import { MIN_GATED_MINUTES, MIN_UNGATED_MINUTES } from "../jobs/schedule.ts";
 import { AGENT_BRIEF_CHARS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord } from "./agents.ts";
 import { AGENT_NOTICE_KIND, type AgentNoticeData, type Today } from "./caps.ts";
@@ -117,6 +118,7 @@ const Parameters = Type.Object({
 					days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
 					watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
 					watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
+					watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")),
 				}),
 				Type.Null(),
 			],
@@ -134,10 +136,10 @@ function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" 
 	if (schedule === undefined) return {};
 	if (schedule === null) return { schedule: null };
 	if ((schedule.every_minutes === undefined) === (schedule.daily_at === undefined)) return "schedule needs exactly one of every_minutes and daily_at";
-	if (schedule.watch_url !== undefined && schedule.watch_github !== undefined) return "use at most one of watch_url and watch_github";
+	if ([schedule.watch_url, schedule.watch_github, schedule.watch_plugin].filter((each) => each !== undefined).length > 1) return "use at most one of watch_url, watch_github and watch_plugin";
 	return {
 		schedule: schedule.every_minutes !== undefined ? { every: schedule.every_minutes } : { daily: schedule.daily_at, ...(schedule.days === undefined ? {} : { days: schedule.days }) },
-		gate: schedule.watch_url !== undefined ? { url: schedule.watch_url } : schedule.watch_github !== undefined ? { github: schedule.watch_github } : null,
+		gate: schedule.watch_url !== undefined ? { url: schedule.watch_url } : schedule.watch_github !== undefined ? { github: schedule.watch_github } : (schedule.watch_plugin ?? null),
 	};
 }
 

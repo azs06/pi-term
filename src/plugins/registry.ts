@@ -1,3 +1,4 @@
+import { MIN_GATED_MINUTES } from "../jobs/schedule.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { hn } from "./hn/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
@@ -44,6 +45,13 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		if (tool.effect !== "read" && tool.effect !== "write") return `tool ${tool.name} must say whether it reads or writes (effect)`;
 		if (tool.effect === "write" && tool.approval === undefined) return `write tool ${tool.name} needs its approval card (approval)`;
 		if (tool.writes !== undefined && !(Number.isInteger(tool.writes) && tool.writes >= 1)) return `tool ${tool.name}: writes must be a whole number of at least 1`;
+	}
+	const watches = new Set<string>();
+	for (const watch of plugin.watches ?? []) {
+		if (!/^[a-z][a-z0-9_]{0,31}$/.test(watch.name)) return `watch ${JSON.stringify(watch.name)} must be 1-32 lowercase letters, digits and _, starting with a letter`;
+		if (watches.has(watch.name)) return `watch ${watch.name} is declared twice`;
+		watches.add(watch.name);
+		if (!(Number.isInteger(watch.minEveryMinutes) && watch.minEveryMinutes >= MIN_GATED_MINUTES)) return `watch ${watch.name}: minEveryMinutes must be a whole number of at least ${MIN_GATED_MINUTES}`;
 	}
 	for (const endpoint of plugin.endpoints) {
 		const where = `${endpoint.method} ${endpoint.host}${endpoint.path}`;

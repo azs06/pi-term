@@ -117,6 +117,27 @@ export function pluginTool<A extends TSchema>(tool: PluginTool<A>): PluginTool {
 	return tool as unknown as PluginTool;
 }
 
+/**
+ * Something a scheduled check watches for free (src/jobs/gate.ts): no model is asked until it finds new items. `read`
+ * gets the parameters the job set (checked against `params` first) and the cursor its last good check left, and gives
+ * back what is newer than it with the cursor to keep; the host hashes the items' ids, so a score or a count that moved
+ * wakes nothing. It reads through a read-only `ctx`, like a read tool.
+ */
+export interface Watch<P extends TSchema = TSchema> {
+	/** `^[a-z][a-z0-9_]{0,31}$`, unique in its plugin. */
+	readonly name: string;
+	readonly description: string;
+	readonly params: P;
+	/** How often it may be checked at most, in minutes: at least the jobs' floor for a watch (15). */
+	readonly minEveryMinutes: number;
+	read(params: Static<P>, cursor: string | undefined, ctx: ToolCtx): Promise<{ readonly items: readonly Item[]; readonly cursor?: string }>;
+}
+
+/** Types a watch: its parameters from `params`. */
+export function pluginWatch<P extends TSchema>(watch: Watch<P>): Watch {
+	return watch as unknown as Watch;
+}
+
 export interface Plugin {
 	/** `^[a-z][a-z0-9]{1,15}$`; also its extension's name, which agents pick it by. */
 	readonly id: string;
@@ -133,6 +154,8 @@ export interface Plugin {
 	 */
 	readonly settings?: Readonly<Record<string, SettingField>>;
 	readonly tools: readonly PluginTool[];
+	/** What a scheduled check can watch through it (src/jobs/gate.ts). */
+	readonly watches?: readonly Watch[];
 	/** Across its tools: requests a minute at most, and the provider's own count from its response headers. */
 	readonly limits?: { readonly perMinute?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
 	/**
@@ -158,3 +181,10 @@ export type PluginCall = {
 	/** What "Always allow for <agent>" would grant, for a tool that may be always allowed. */
 	readonly grant?: { readonly key: string; readonly label: string };
 };
+
+/**
+ * A notice from an integration in a chat (`pt.plugin-event`): pushed like a GitHub card, folded in the app, and kept from
+ * memory but for its title. Its words are other people's; `url` is set only when its host is one of the plugin's `links`.
+ */
+export const PLUGIN_EVENT_KIND = "pt.plugin-event";
+export type PluginEventData = { readonly plugin: string; readonly source: string; readonly title: string; readonly text: string; readonly url?: string; readonly at: number };

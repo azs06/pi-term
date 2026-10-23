@@ -1,17 +1,25 @@
 import { Type } from "typebox";
-import { type Plugin, pluginTool, type ToolOutput } from "../types.ts";
+import { type Plugin, pluginTool, pluginWatch, type ToolOutput } from "../types.ts";
 import { ALGOLIA, type AlgoliaHit, FIREBASE, getJson, HnError, hitOf, itemOf, LIST_TEXT_CHARS, readItem, readItems } from "./api.ts";
 
 /**
  * Hacker News: the front page and the other lists, an item with its comments, and search. Public data, no sign-in and
  * nothing it can change, so every tool only reads. The first integration, and the one that proves the path a plugin
- * takes (registry, host, framing, where it is offered) at no cost.
+ * takes (registry, host, framing, where it is offered, a scheduled check's watch) at no cost.
  */
 
 /** Most stories, comments or hits one call gives. */
 export const HN_MAX = 30;
 
 const LISTS = ["top", "new", "best", "ask", "show", "job"] as const;
+
+/** What search finds by kind: Algolia's tags, or all of them. */
+const Kind = (description: string) => Type.Optional(Type.Union([Type.Literal("story"), Type.Literal("comment"), Type.Literal("ask_hn"), Type.Literal("show_hn"), Type.Literal("all")], { description }));
+
+/** Hits a watch's first look gives (what is there now), and how far back each later look reads again. */
+export const WATCH_FIRST = 10;
+/** Algolia can index a post a while after a newer one: a later look reads this far behind its cursor, skipping what it saw. */
+export const WATCH_LATE_S = 600;
 
 /** A refusal for what the APIs answered, else the tool's output. */
 async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
@@ -69,7 +77,7 @@ const search = pluginTool({
 	parameters: Type.Object({
 		query: Type.String({ description: "Words to search for", minLength: 1, maxLength: 200 }),
 		sort: Type.Optional(Type.Union([Type.Literal("relevance"), Type.Literal("date")], { description: "relevance (default) or date, the newest first" })),
-		kind: Type.Optional(Type.Union([Type.Literal("story"), Type.Literal("comment"), Type.Literal("ask_hn"), Type.Literal("show_hn"), Type.Literal("all")], { description: "What to find: story (default), comment, ask_hn, show_hn or all" })),
+		kind: Kind("What to find: story (default), comment, ask_hn, show_hn or all"),
 		limit: Type.Optional(Type.Integer({ description: `How many hits (1-${HN_MAX}, default 10)`, minimum: 1, maximum: HN_MAX })),
 	}),
 	effect: "read",
@@ -80,6 +88,36 @@ const search = pluginTool({
 			const found = await getJson<{ hits?: AlgoliaHit[] }>(ctx, `${ALGOLIA}/${args.sort === "date" ? "search_by_date" : "search"}?${query}`);
 			return { items: (found.hits ?? []).map(hitOf) };
 		}),
+});
+
+/**
+ * New posts matching words, newest first, for a scheduled check: its first look gives what there is now; each later one
+ * what Algolia added since. The cursor is the newest post's time and the ids seen within WATCH_LATE_S of it
+ * (`<seconds>|<id>,<id>`), so a post indexed late is still found, once.
+ */
+const searchNew = pluginWatch({
+	name: "search_new",
+	description: "new Hacker News posts matching words: params {query, kind?: story (default), comment, ask_hn, show_hn or all}",
+	params: Type.Object({ query: Type.String({ minLength: 1, maxLength: 200 }), kind: Kind("What to watch for (default story)") }, { additionalProperties: false }),
+	minEveryMinutes: 15,
+	async read(params, cursor, ctx) {
+		const [at, seenText] = (cursor ?? "").split("|");
+		const since = /^\d{1,12}$/.test(at ?? "") ? Number(at) : undefined;
+		const seen = new Set((seenText ?? "").split(",").filter(Boolean));
+		const kind = params.kind ?? "story";
+		const query = new URLSearchParams({
+			query: params.query,
+			hitsPerPage: String(since === undefined ? WATCH_FIRST : HN_MAX),
+			...(kind === "all" ? {} : { tags: kind }),
+			...(since === undefined ? {} : { numericFilters: `created_at_i>${since - WATCH_LATE_S}` }),
+		});
+		const found = await getJson<{ hits?: AlgoliaHit[] }>(ctx, `${ALGOLIA}/search_by_date?${query}`);
+		const hits = (found.hits ?? []).filter((hit) => typeof hit.objectID === "string");
+		const newest = Math.max(since ?? 0, ...hits.map((hit) => hit.created_at_i ?? 0));
+		if (newest === 0) return { items: [], ...(cursor === undefined ? {} : { cursor }) };
+		const recent = hits.filter((hit) => (hit.created_at_i ?? 0) > newest - WATCH_LATE_S).map((hit) => hit.objectID);
+		return { items: hits.filter((hit) => !seen.has(hit.objectID)).map(hitOf), cursor: `${newest}|${recent.slice(0, HN_MAX).join(",")}` };
+	},
 });
 
 export const hn: Plugin = {
@@ -95,4 +133,5 @@ export const hn: Plugin = {
 	// Neither API states a limit (Algolia's is 10,000 an hour): this one stops a runaway loop, not a careful reader.
 	limits: { perMinute: 240 },
 	tools: [top, item, search],
+	watches: [searchNew],
 };

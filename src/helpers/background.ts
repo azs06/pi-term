@@ -53,7 +53,8 @@ export type BackgroundDeps = {
 	readonly target?: (deliverTo: number) => Promise<Conversation | undefined>;
 	/** A report went into a thread: its run needs following (push, index), as a message the user sent does. */
 	readonly delivered?: (deliverTo: number) => Promise<void>;
-	readonly agentFor: (machine: boolean) => AgentChange;
+	/** The helper's model and extensions, with or without the machine; `parent` is the chat that starts it (none: Main). */
+	readonly agentFor: (machine: boolean, parent?: ConversationId) => AgentChange;
 	/**
 	 * Put the report into the chat it goes to: true when it started a run there that `delivered` must follow. Absent:
 	 * submitted as a follow-up. An agent's chat gates it (src/agents/caps.ts, which follows a run it starts itself): held
@@ -114,7 +115,7 @@ export class BackgroundHelpers {
 		if (refused !== undefined) throw new Error(refused);
 		let run: BackgroundRun;
 		try {
-			const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine) }, context);
+			const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine, deliverTo === undefined ? undefined : (deliverTo as unknown as ConversationId)) }, context);
 			run = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
 			if (deliverTo !== undefined) {
 				this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);

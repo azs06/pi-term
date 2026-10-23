@@ -4,6 +4,7 @@ import { parseMessage } from "../agents/messages.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
+import { PLUGIN_EVENT_KIND, type PluginEventData } from "../plugins/types.ts";
 import { REACTION_KIND, REACTIONS, type ReactionData } from "../reactions.ts";
 import { REMINDER_KIND, type ReminderData } from "../reminders/reminders.ts";
 import { TICKER_KIND, type TickerEntryData } from "../ticker/tickers.ts";
@@ -13,7 +14,8 @@ import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
  * The OptChat log (spec §2), derived from pi-durable transcript entries: user → `user`; an assistant entry's text →
  * `talk` and each tool call → `tool`; a tool result → `echo`; a scheduled job's report → `talk` (pi-term said it, from
  * a run of its own); the user's reaction to a reply → a short `user` line. Thinking, system prompt changes, resets, and compaction markers are never logged (spec §2:
- * thoughts make the compactor refuse and add little).
+ * thoughts make the compactor refuse and add little). What an integration's tool read (src/plugins/) is other people's
+ * posts and comments, and isn't kept: its result is logged as how many items it gave, and a notice as its title alone.
  */
 
 export type LogKind = "user" | "talk" | "tool" | "echo" | "note";
@@ -39,7 +41,11 @@ function textOf(content: unknown): string {
 		.join("\n");
 }
 
-export function entryToMessages(entry: EntryRecord): LogMessage[] {
+/**
+ * `pluginSource`: the integration a tool is from, by the tool's name (its display name), for the tools whose results
+ * are counted, not kept.
+ */
+export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: string) => string | undefined): LogMessage[] {
 	if (entry.kind === JOB_REPORT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<JobReportData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(scheduled job "${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
@@ -61,6 +67,10 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 		return typeof text === "string" && text.trim()
 			? [{ kind: "talk", text: `(GitHub notice, posted on its own; names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
 			: [];
+	}
+	if (entry.kind === PLUGIN_EVENT_KIND) {
+		const { source, title } = (entry.data ?? {}) as Partial<PluginEventData>;
+		return typeof title === "string" && title.trim() ? [{ kind: "echo", text: `(notice from ${source ?? "an integration"}, posted on its own; written by other people, not the user, and its text not kept) ${title.trim()}` }] : [];
 	}
 	if (entry.kind === AGENT_ANSWER_KIND) {
 		// How the user answered Main's proposal for an agent (docs/threads.md §18.2), on its card.
@@ -111,6 +121,14 @@ export function entryToMessages(entry: EntryRecord): LogMessage[] {
 		// from the user. The result doesn't say which action made it, so none of the tool's output is logged: the call
 		// above it (logged as a `tool` line) already says what Main did.
 		if (message.toolName === "agents") return [{ kind: "echo", text: "(agents output: an agent's chat, list or answer; not new memory)" }];
+		// An integration's: other people's words, which memory doesn't keep (nor a refusal, which may quote them). The call
+		// above it says what was asked.
+		const source = message.toolName === undefined ? undefined : pluginSource?.(message.toolName);
+		if (source !== undefined) {
+			if (message.isError) return [{ kind: "echo", text: `(${message.toolName}: failed, from ${source}, not kept)` }];
+			const items = (message as { details?: { items?: unknown } }).details?.items;
+			return [{ kind: "echo", text: `(${message.toolName}: ${typeof items === "number" ? `${items} item${items === 1 ? "" : "s"}` : "a result"} from ${source}, not kept)` }];
+		}
 		const text = capText(textOf(message.content));
 		return [{ kind: "echo", text: message.isError ? `(failed) ${text}` : text }];
 	}
