@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { AgentDoc, type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
+import { SCOUT_REFUSES } from "../../src/agents/agents.ts";
 import type { ServerToClient } from "../../src/clients.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, extensionLabel, MAIN_CONVERSATION, reduce, threadPlugins } from "../../public/app/state.js";
@@ -78,7 +79,7 @@ describe("Hacker News, where it is offered", () => {
 		expect(sent).toEqual([]);
 	});
 
-	it("to a thread once turned on there, beside the web, and gone again once off, the rest of its tools as they were", { timeout: 60_000 }, async () => {
+	it("to a thread once turned on there, beside the web, held as a scout meanwhile, and gone again once off, the rest of its tools as they were", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-thread");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const before = await selected(stub, thread);
@@ -87,7 +88,12 @@ describe("Hacker News, where it is offered", () => {
 		const on = await turn(stub, thread, true);
 		expect(on.status).toBe(200);
 		const after = await selected(stub, thread);
-		expect(after.filter((name) => name !== "hn")).toEqual(before);
+		// What reaches the machine or private data is set aside while it is on (files and shell, Claude Code, GitHub...).
+		expect(before).toEqual(expect.arrayContaining(["coding-tools", "machine", "claude-code", "files"]));
+		expect(after.filter((name) => name !== "hn")).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
+		const offeredOn = await toolsOffered(stub, thread);
+		expect(toolsBefore).toEqual(expect.arrayContaining(["bash", "read", "share_file", "claude_code"]));
+		for (const tool of ["bash", "read", "share_file", "claude_code"]) expect(offeredOn).not.toContain(tool);
 		expect(after.indexOf("hn")).toBeGreaterThan(after.indexOf("web"));
 		expect(hnTools(await toolsOffered(stub, thread))).toEqual(["hn_top", "hn_item", "hn_search"]);
 		// Turned on twice is on once; another thread is untouched.
@@ -132,7 +138,7 @@ describe("Hacker News, where it is offered", () => {
 		expect((await turn(stub, thread, true)).status).toBe(200);
 		const on = await selected(stub, thread);
 		expect(on).toContain("ghost");
-		expect(on.filter((name) => name !== "hn")).toEqual(before);
+		expect(on.filter((name) => name !== "hn")).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
 		expect((await turn(stub, thread, false)).status).toBe(200);
 		expect(await selected(stub, thread)).toEqual(before);
 	});
@@ -173,7 +179,11 @@ describe("Hacker News, where it is offered", () => {
 			throw new Error("never came");
 		};
 		const snapshot = (await until((message) => message.type === "snapshot" && message.conversationId === thread)) as Extract<ServerToClient, { type: "snapshot" }>;
-		expect(snapshot.plugins).toEqual([{ id: "hn", label: "Hacker News", ready: true }]);
+		// X needs a sign-in first, so it isn't ready.
+		expect(snapshot.plugins).toEqual([
+			{ id: "hn", label: "Hacker News", ready: true },
+			{ id: "x", label: "X", ready: false },
+		]);
 		expect((await turn(stub, thread, true)).status).toBe(200);
 		await until((message) => message.type === "events" && message.events.some((event) => event.type === "agent_changed" && (event.agent.extensions as string[] | undefined)?.includes("hn") === true));
 		socket.close();

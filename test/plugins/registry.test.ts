@@ -9,8 +9,8 @@ const endpoint = (more: Partial<Endpoint>): Endpoint => ({ host: "api.fake.examp
 
 describe("the registry", () => {
 	it("passes every plugin of this build, and the test plugin", () => {
-		// Hacker News, the first (its own tests: hn.test.ts).
-		expect(PLUGINS.map((plugin) => plugin.id)).toEqual(["hn"]);
+		// Hacker News, the first, and X (their own tests: hn.test.ts, x.test.ts).
+		expect(PLUGINS.map((plugin) => plugin.id)).toEqual(["hn", "x"]);
 		for (const plugin of PLUGINS) expect(checkPlugin(plugin)).toBeUndefined();
 		expect(checkPlugin(fake)).toBeUndefined();
 	});
@@ -18,7 +18,8 @@ describe("the registry", () => {
 	it("refuses a plugin that breaks a rule, saying which", () => {
 		const refused = (change: Partial<Plugin>, why: RegExp, reserved?: Parameters<typeof checkPlugin>[1]) => expect(checkPlugin({ ...fake, ...change }, reserved)).toMatch(why);
 		refused({ id: "Fake" }, /id "Fake" must be/);
-		refused({ id: "f" }, /id "f" must be/);
+		refused({ id: "f1-" }, /id "f1-" must be/);
+		refused({ id: "a23456789abcdefgh" }, /must be 1-16/);
 		refused({}, /built-in extension's name/, { extensions: ["fake"] });
 		refused({}, /tool fake_fetch is a built-in tool's name/, { tools: ["fake_fetch"] });
 		refused({ tools: [{ ...tool("fake_fetch"), name: "other_fetch" }] }, /must be named fake_<something>/);
@@ -46,6 +47,8 @@ describe("the registry", () => {
 		refused({ settings: { "a-b": { type: "string", label: "A" } } }, /letters and digits/);
 		refused({ settings: { pick: { type: "enum", label: "Pick" } } }, /enum with no options/);
 		refused({ settings: { writes: { type: "string", label: "Writes" } } }, /writes must be a boolean/);
+		refused({ limits: { dailyUsd: 0 } }, /dailyUsd must be a number of dollars above 0/);
+		refused({ limits: { dailyUsd: Number.NaN } }, /dailyUsd must be/);
 		// The sign-in's URLs carry codes and tokens: HTTPS on the default port, never a local address.
 		const oauth = { kind: "oauth2", pkce: true, authorizeUrl: "https://auth.fake.example/authorize", tokenUrl: "https://auth.fake.example/token", clientId: { env: "FAKE_CLIENT_ID" }, clientAuth: "body", scopes: { read: [], write: [] }, rotatingRefresh: false } as const;
 		expect(checkPlugin({ ...fake, auth: oauth })).toBeUndefined();

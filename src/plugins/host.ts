@@ -15,7 +15,8 @@ import type { Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus,
  * path, before any credential is attached; a read tool reaches read endpoints only, and a write tool makes at most its
  * budget of changes per approved call. Redirects are never followed, local and private addresses and pi-term itself
  * are refused, answers are cut at 2 MB and 10 s, credentials never come back in the response's headers, and a rate
- * limit used up refuses at once, never waits. What the tool returns is framed as other people's words. Approvals
+ * limit used up refuses at once, never waits, as does a daily spend stop reached. What the tool returns is framed as
+ * other people's words. Approvals
  * (src/approvals/approvals.ts) ask before every write, with a card the host builds from every argument in full.
  * A plugin's watches are read here too, for scheduled checks (src/jobs/gate.ts), through the same read-only fetch.
  */
@@ -36,6 +37,14 @@ const SWEEP_KEY = "plugin-sweep-at";
 /** A cached value: `plugin:<id>:c:<key>`, kept as {v, at, expiresAt} since Durable Object storage has no expiry of its own. */
 const CACHE_ENTRY = /^plugin:[a-z][a-z0-9]*:c:/;
 type Cached = { readonly v: unknown; readonly at: number; readonly expiresAt: number };
+/** A plugin's estimated spend on one UTC day (`YYYY-MM-DD`), in USD: only today's is kept. */
+const spendKey = (id: string, day: string) => `plugin:${id}:spend:${day}`;
+/** The UTC day `at` falls on: providers bill by UTC days (X's resources are charged once per UTC day). */
+export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+/** When the UTC day `at` falls on ends. */
+const nextUtcDay = (at: number) => Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), new Date(at).getUTCDate() + 1);
+/** Dollars as Settings and refusals say them: cents, or a tenth of one below a cent. */
+export const usd = (amount: number) => `$${amount > 0 && amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2)}`;
 
 /** A request or call the host refused: the tool's error, with why. */
 export class PluginRefused extends Error {}
@@ -328,8 +337,10 @@ export class PluginHost {
 		return this.watchOf(gate)?.watch.minEveryMinutes;
 	}
 
-	/** When the plugin's rate limit, used up, resets; undefined while it isn't. */
+	/** When the plugin's rate limit, used up, or its daily spend stop, reached, lifts; undefined while neither is. */
 	private limitedUntil(plugin: Plugin): number | undefined {
+		const stopped = this.stoppedUntil(plugin);
+		if (stopped !== undefined) return stopped;
 		const limit = this.limits.get(plugin.id);
 		if (limit === undefined) return undefined;
 		const now = this.now();
@@ -337,6 +348,25 @@ export class PluginHost {
 		const recent = limit.minute.filter((at) => now - at < 60_000);
 		const perMinute = plugin.limits?.perMinute;
 		return perMinute !== undefined && recent.length >= perMinute ? recent[0]! + 60_000 : undefined;
+	}
+
+	/** The plugin's estimated spend today (UTC), in USD: what its tools' calls and its watches' reads cost. */
+	spentToday(plugin: Plugin): number {
+		return this.deps.kv.get<number>(spendKey(plugin.id, utcDay(this.now()))) ?? 0;
+	}
+
+	/** When its daily spend stop, reached, lifts (the next UTC day); undefined while it isn't reached, or it has none. */
+	private stoppedUntil(plugin: Plugin): number | undefined {
+		const daily = plugin.limits?.dailyUsd;
+		return daily !== undefined && this.spentToday(plugin) >= daily ? nextUtcDay(this.now()) : undefined;
+	}
+
+	/** Add a call's or a read's estimated spend to today's, dropping an earlier day's. */
+	private charge(plugin: Plugin, amount: number): void {
+		if (!(amount > 0)) return;
+		const key = spendKey(plugin.id, utcDay(this.now()));
+		for (const [each] of this.deps.kv.list({ prefix: `plugin:${plugin.id}:spend:` })) if (each !== key) this.deps.kv.delete(each);
+		this.deps.kv.put(key, this.spentToday(plugin) + amount);
 	}
 
 	/**
@@ -352,7 +382,8 @@ export class PluginHost {
 		if (before !== undefined) return { limitedUntil: before };
 		const state: CallState = { writes: 0, hits: new Set(), signal: undefined };
 		const reader = { name: `${plugin.id}'s ${watch.name} watch`, effect: "read" as const };
-		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, reader, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "" };
+		const me = this.deps.me?.(plugin);
+		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, reader, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "", ...(me === undefined ? {} : { me }) };
 		let read: Awaited<ReturnType<Watch["read"]>>;
 		try {
 			read = await watch.read(gate.params ?? {}, cursor, ctx);
@@ -364,6 +395,8 @@ export class PluginHost {
 			throw error instanceof PluginRefused ? error : new Error(`${plugin.displayName} (${watch.name}): ${why}`);
 		}
 		const items = (Array.isArray(read?.items) ? read.items : []).filter((item) => typeof item?.id === "string" && item.id !== "");
+		// A scheduled check's reads count toward the daily spend stop as a tool's do.
+		this.charge(plugin, this.costOf(undefined, undefined, items.length, state.hits));
 		const next = typeof read?.cursor === "string" && read.cursor !== "" ? read.cursor.slice(0, 1024) : cursor;
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
 	}
@@ -517,6 +550,9 @@ export class PluginHost {
 		// An override header can turn a read's GET or POST into a change on APIs that honour it.
 		for (const name of METHOD_OVERRIDES) if (headers.has(name)) refuse(`${name} is refused: a request's method is its own`);
 		headers.set("user-agent", safely(() => plugin.userAgent?.(this.settingsOf(plugin))) || "pi-term");
+		// Fail closed: once today's estimate reaches the stop, nothing more goes out but a check of the sign-in the user asked for.
+		const stopped = tool === STATUS_TOOL ? undefined : this.stoppedUntil(plugin);
+		if (stopped !== undefined) refuse(`${plugin.displayName}'s daily spend stop (${usd(plugin.limits!.dailyUsd!)}, estimated) is reached: nothing more is sent to it until ${new Date(stopped).toISOString()} (midnight UTC). Tell the user`);
 		// Counted before anything is awaited, so requests sent together can't all pass one budget; given back if the
 		// credentials are missing, since then nothing is sent.
 		const minute = this.spend(plugin);
@@ -547,9 +583,9 @@ export class PluginHost {
 		return answer;
 	}
 
-	/** The call's estimated spend: the tool's own estimate, else each endpoint it reached once. */
-	private costOf(tool: PluginTool, args: unknown, items: number, hits: ReadonlySet<Endpoint>): number {
-		const estimate = tool.cost !== undefined ? safely(() => tool.cost!(args as never, { items })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items })) ?? 0), 0);
+	/** The call's estimated spend: the tool's own estimate, else each endpoint it reached once (a watch's read: the latter). */
+	private costOf(tool: PluginTool | undefined, args: unknown, items: number, hits: ReadonlySet<Endpoint>): number {
+		const estimate = tool?.cost !== undefined ? safely(() => tool.cost!(args as never, { items })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items })) ?? 0), 0);
 		return estimate !== undefined && Number.isFinite(estimate) && estimate > 0 ? estimate : 0;
 	}
 
@@ -575,6 +611,7 @@ export class PluginHost {
 					// Approvals refuse it before it gets here; this holds even where they aren't installed.
 					if (tool.effect === "write" && (await this.deps.watchWoken?.(conversationId)) === true) return error(WATCH_WOKEN(tool.name));
 					const agentId = this.deps.agentOf?.(conversationId);
+					const me = this.deps.me?.(plugin);
 					const state: CallState = { writes: 0, hits: new Set(), signal: context.abortSignal };
 					const ctx: ToolCtx = {
 						http: (url, init) => this.request(plugin, tool, state, url, init),
@@ -582,6 +619,7 @@ export class PluginHost {
 						cache: this.cache(plugin),
 						conversationId,
 						...(agentId === undefined ? {} : { agentId }),
+						...(me === undefined ? {} : { me }),
 					};
 					let output: ToolOutput;
 					try {
@@ -595,6 +633,7 @@ export class PluginHost {
 					if (output.refused !== undefined) return error(framed(plugin, { text: output.refused }));
 					const items = output.items ?? [];
 					const cost = this.costOf(tool, args, items.length, state.hits);
+					this.charge(plugin, cost);
 					return { content: [{ type: "text", text: framed(plugin, output) }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},
 			}),

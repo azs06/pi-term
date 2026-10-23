@@ -275,6 +275,8 @@ export class Jobs {
 		if (draft.gate !== undefined) {
 			const problem = gateProblem(draft.gate, github(), { plugins: this.deps.gate.plugins?.(), schedule: draft.schedule });
 			if (problem !== undefined) return problem;
+			// What a watch brings is other people's words, and its run sends searches out: it gets no machine to read from.
+			if (isPluginGate(draft.gate) && (draft.machine ?? "none") !== "none") return 'a job an integration\'s watch wakes runs with machine "none": it reads other people\'s words and can send searches out, so it gets no files or shell';
 		}
 		const problem = scheduleProblem(draft.schedule, draft.gate !== undefined);
 		if (problem !== undefined) return problem;
@@ -286,7 +288,7 @@ export class Jobs {
 
 	describe(draft: JobDraft | Job): string {
 		const machine = draft.machine ?? "none";
-		const where = machine === "none" ? "web and GitHub only" : machine === "mac" ? "may use the Mac's files and shell" : "may use the Mac's or the cloud machine's files and shell";
+		const where = isPluginGate(draft.gate) ? "web and its integration's reads only" : machine === "none" ? "web and GitHub only" : machine === "mac" ? "may use the Mac's files and shell" : "may use the Mac's or the cloud machine's files and shell";
 		return `"${draft.title}", ${describeSchedule(draft.schedule)}, ${describeGate(draft.gate)}; ${where}`;
 	}
 

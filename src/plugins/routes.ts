@@ -24,7 +24,7 @@ export type PluginRoutesDeps = {
 };
 
 /** The callback's path, matched before the app's token is asked for (src/index.ts). */
-export const PLUGIN_CALLBACK = /^\/plugins\/([a-z][a-z0-9]{1,15})\/oauth\/callback$/;
+export const PLUGIN_CALLBACK = /^\/plugins\/([a-z][a-z0-9]{0,15})\/oauth\/callback$/;
 
 const LIST_ITEMS = 50;
 const TEXT_CHARS = 500;
@@ -163,6 +163,8 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		// Writing turned on since signing in without it: the write scopes come with the next sign-in.
 		writesNeedSignIn: plugin.auth.kind === "oauth2" && record.connected && wantsWrites(plugin, host) && record.writes !== true,
 		missing: supported ? missingSecrets(plugin, env) : [],
+		// Today's estimated spend (UTC), against its daily stop when it has one: an estimate, not the provider's bill.
+		spend: { today: host.spentToday(plugin), limit: plugin.limits?.dailyUsd ?? null },
 		settings: Object.entries(plugin.settings ?? {}).map(([key, field]) => ({
 			key,
 			type: field.type,

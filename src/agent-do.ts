@@ -33,7 +33,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension } from "./agents/extension.ts";
@@ -155,6 +155,13 @@ const TELEGRAM_REPLY_KEY = "telegram-reply";
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
 const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
+/**
+ * A thread with an integration on: its extension names as they were before the first was turned on, given back when
+ * the last is turned off. While it is set the thread is held as a scout is (`SCOUT_REFUSES`, no USER.md).
+ */
+const threadScoutKey = (conversationId: number) => `thread-scout:${conversationId}`;
+/** A helper such a thread started: it gets no USER.md either (an agent's helper is its agent's, so `isScout` covers it). */
+const scoutHelperKey = (conversationId: number) => `scout-helper:${conversationId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
@@ -1147,28 +1154,33 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or
 			// helpers. `parent`: the chat that starts it; an agent's helper reads through the integrations the agent has.
-			const helperAgent = (withMachine: boolean, parent?: ConversationId): AgentChange => readsOnly({
-				model: jobModel,
-				thinkingLevel: "low",
-				// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
-				// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
-				tools: null,
-				extensions: [
-					...(withMachine ? [CodingTools] : []),
-					webTools,
-					usageTap,
-					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
-					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
-					instructions,
-					...(withMachine ? [machine] : []),
-					// A helper's outward actions wait for the user too.
-					...(approvals === undefined ? [] : [approvals]),
-					...(githubTools === undefined ? [] : [githubTools]),
-					// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
-					agentCapsTools,
-					...this.agentPlugins(parent),
-				],
-			});
+			const helperAgent = (asked: boolean, parent?: ConversationId): AgentChange => {
+				// A scout's (or a thread's with an integration on) gets nothing that reaches the machine or private data.
+				const scout = this.scoutChat(parent);
+				const withMachine = asked && !scout;
+				return readsOnly({
+					model: jobModel,
+					thinkingLevel: "low",
+					// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
+					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
+					tools: null,
+					extensions: [
+						...(withMachine ? [CodingTools] : []),
+						webTools,
+						usageTap,
+						// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
+						...(env.ARTIFACTS === undefined || scout ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
+						instructions,
+						...(withMachine ? [machine] : []),
+						// A helper's outward actions wait for the user too.
+						...(approvals === undefined ? [] : [approvals]),
+						...(githubTools === undefined || scout ? [] : [githubTools]),
+						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
+						agentCapsTools,
+						...this.agentPlugins(parent),
+					],
+				});
+			};
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
@@ -1410,8 +1422,12 @@ export class AgentDO extends DurableObject<Env> {
 				return list;
 			};
 			this.agentSpec = (spec) => {
-				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are left out.
-				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
+				// A scout (an agent with an integration) has no ask_main (`isScout`): its tools are listed, even with no allowlist.
+				const scout = spec.extensions !== undefined && this.scout(spec.extensions);
+				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
+				// left out, and a scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it
+				// was refused them still name some.
+				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
 				const picked = chatSet.filter((each) => (chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
@@ -1419,8 +1435,6 @@ export class AgentDO extends DurableObject<Env> {
 				// cloud_machine only with a machine tool kept: without one, the agent has nothing to run there.
 				const kept = (tool: { name: string }) => (tool.name === "cloud_machine" ? [...MACHINE_TOOLS].some((name) => allow!.has(name)) : true);
 				const listed = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => (each.with !== undefined ? kept(tool) : allow.has(tool.name)))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
-				// A scout (an agent with an integration) has no ask_main (`isScout`): its tools are listed, even with no allowlist.
-				const scout = spec.extensions !== undefined && this.scout(spec.extensions);
 				const tools = !scout
 					? listed
 					: (listed ?? [...picked.flatMap((each) => each.extension.tools ?? []), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])]).filter((tool) => tool.name !== "ask_main");
@@ -1437,24 +1451,29 @@ export class AgentDO extends DurableObject<Env> {
 				};
 			};
 			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job
-			// asked for a machine; one an integration's watch wakes gets that integration's reads.
-			const jobAgent = (job: { machine: string; gate?: Gate }): AgentChange => readsOnly({
-				model: jobModel,
-				thinkingLevel: "low",
-				extensions: [
-					...(job.machine === "none" ? [] : [CodingTools]),
-					webTools,
-					usageTap,
-					instructions,
-					...(job.machine === "none" ? [] : [machine]),
-					...(approvals === undefined ? [] : [approvals]),
-					...(githubTools === undefined ? [] : [githubTools]),
-					...(emailTools === undefined ? [] : [emailTools]),
-					...(appTools === undefined ? [] : [appTools]),
-					...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
-					jobRun,
-				],
-			});
+			// asked for a machine; one an integration's watch wakes gets that integration's reads, and, as a scout, neither a
+			// machine nor GitHub (its jobs can't ask for a machine: src/jobs/jobs.ts).
+			const jobAgent = (job: { machine: string; gate?: Gate }): AgentChange => {
+				const scout = isPluginGate(job.gate);
+				const withMachine = job.machine !== "none" && !scout;
+				return readsOnly({
+					model: jobModel,
+					thinkingLevel: "low",
+					extensions: [
+						...(withMachine ? [CodingTools] : []),
+						webTools,
+						usageTap,
+						instructions,
+						...(withMachine ? [machine] : []),
+						...(approvals === undefined ? [] : [approvals]),
+						...(githubTools === undefined || scout ? [] : [githubTools]),
+						...(emailTools === undefined ? [] : [emailTools]),
+						...(appTools === undefined ? [] : [appTools]),
+						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
+						jobRun,
+					],
+				});
+			};
 			// Made after the harness: until then, pi-durable's default.
 			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
@@ -2048,10 +2067,18 @@ export class AgentDO extends DurableObject<Env> {
 			if (wanted) on.add(name);
 			else on.delete(name);
 		}
-		const next = this.withPlugins(current, on);
-		if (next.join("\n") === current.join("\n")) return;
-		// `configure` keeps only each one's name.
-		await conversation.configure({ extensions: next.map((name) => ({ name }) as Extension) }, context);
+		// Held as a scout is while any integration is on: what reaches the machine or private data (`SCOUT_REFUSES`) is set
+		// aside, as the list was, and given back as it was once none is; USER.md stays out meanwhile (`sharesUserMd`).
+		const kv = this.ctx.storage.kv;
+		const aside = kv.get<string[]>(threadScoutKey(id));
+		const base = on.size === 0 ? (aside ?? current) : (aside ?? current.filter((name) => !known.includes(name))).filter((name) => !SCOUT_REFUSES.includes(name));
+		const next = this.withPlugins(base, on);
+		if (on.size > 0 && aside === undefined) kv.put(threadScoutKey(id), current.filter((name) => !known.includes(name)));
+		if (next.join("\n") !== current.join("\n")) {
+			// `configure` keeps only each one's name.
+			await conversation.configure({ extensions: next.map((name) => ({ name }) as Extension) }, context);
+		}
+		if (on.size === 0) kv.delete(threadScoutKey(id));
 	}
 
 	/**
@@ -2178,6 +2205,18 @@ export class AgentDO extends DurableObject<Env> {
 		return isScout(extensions, this.plugins?.ids() ?? []);
 	}
 
+	/**
+	 * Whether a chat is held as a scout is: an agent's with an integration (`isScout`), or a thread with one on. A helper
+	 * it starts gets nothing that reaches the machine or private data either (`SCOUT_REFUSES`), since its report comes
+	 * back to a chat that can send it out.
+	 */
+	private scoutChat(conversationId: ConversationId | undefined): boolean {
+		if (conversationId === undefined) return false;
+		if (this.ctx.storage.kv.get(threadScoutKey(conversationId as unknown as number)) !== undefined) return true;
+		const agentId = this.agentCaps?.agentFor(conversationId);
+		return agentId !== undefined && this.scout(this.agents.live(agentId)?.extensions);
+	}
+
 	/** The integrations' extensions of the agent a chat works for (its own, or its helper's): a helper of it reads through them. */
 	private agentPlugins(parent: ConversationId | undefined): Extension[] {
 		const agentId = parent === undefined ? undefined : this.agentCaps?.agentFor(parent);
@@ -2212,9 +2251,13 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`), and one a watch-woken run made is marked so. */
+	/**
+	 * A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`); one a thread with an integration on made,
+	 * or a watch-woken run, is marked so.
+	 */
 	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
 		await this.agentCaps.attribute(helper, parent, ctx);
+		if (this.ctx.storage.kv.get(threadScoutKey(parent as unknown as number)) !== undefined) this.ctx.storage.kv.put(scoutHelperKey(helper as unknown as number), true);
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
 	}
 
@@ -2225,6 +2268,9 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private sharesUserMd(conversationId: ConversationId): boolean {
 		if (isPluginGate(this.jobs?.ofConversation(conversationId)?.gate)) return false;
+		// A thread with an integration on is held as a scout is, and so is a helper it started.
+		const id = conversationId as unknown as number;
+		if (this.ctx.storage.kv.get(threadScoutKey(id)) !== undefined || this.ctx.storage.kv.get(scoutHelperKey(id)) !== undefined) return false;
 		const agentId = this.agentCaps?.agentFor(conversationId);
 		const record = agentId === undefined ? undefined : this.agents.get(agentId);
 		// A scout's never (`isScout`), whatever its switch says.
@@ -3467,6 +3513,8 @@ export class AgentDO extends DurableObject<Env> {
 					helperThreadKey(id),
 					conversationAgentKey(id),
 					watchWokenKey(id),
+					threadScoutKey(id),
+					scoutHelperKey(id),
 					askMainDeadlineKey(id),
 					gitRunKey(id, DEFAULT_RUNNER),
 					gitRunKey(id, CLOUD_RUNNER),

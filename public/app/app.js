@@ -778,7 +778,7 @@ function renderAddPlugins() {
 			const row = Object.assign(document.createElement("button"), { type: "button", className: "menu-row" });
 			row.setAttribute("role", "menuitemcheckbox");
 			row.setAttribute("aria-checked", String(plugin.on));
-			row.title = plugin.on ? `Turn ${plugin.label} off in this chat` : `Let this chat read ${plugin.label}`;
+			row.title = plugin.on ? `Turn ${plugin.label} off in this chat` : `Let this chat read ${plugin.label} (its files, shell, GitHub and USER.md stay off while it does)`;
 			row.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${plugin.on ? BOX_CHECKED_ICON : BOX_ICON}" /></svg><span></span>`;
 			row.querySelector("span").textContent = plugin.label;
 			row.addEventListener("click", () => {
@@ -790,11 +790,14 @@ function renderAddPlugins() {
 	);
 }
 
-/** Turn an integration on or off in a thread; its row's check changes when the thread's agent does. */
+/**
+ * Turn an integration on or off in a thread; its row's check changes when the thread's agent does. While any is on, the
+ * server sets aside what reaches the machine or private data, and gives it back once none is.
+ */
 async function setThreadPlugin(id, plugin, on) {
 	try {
 		await api(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ plugins: { [plugin.id]: on } }) });
-		toast("info", on ? `${plugin.label} is on in this chat.` : `${plugin.label} is off in this chat.`);
+		toast("info", on ? `${plugin.label} is on in this chat. Files and shell, Claude Code, GitHub, connectors and USER.md are off here while an integration is.` : `${plugin.label} is off in this chat.`);
 	} catch (error) {
 		toast("error", `Could not turn ${plugin.label} ${on ? "on" : "off"}: ${error.message ?? error}`);
 	}
@@ -2863,6 +2866,9 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 
 /* ---------- Settings → Integrations: services built into pi-term (src/plugins/), each drawn from GET /plugins ---------- */
 
+// Imported here, next to its use, so this change stays apart from others to the import line above.
+import { dollars } from "./state.js";
+
 const integrationsUi = { list: $("integrations-list"), note: $("integrations-note") };
 /** What a finished sign-in left to say, shown once the list has loaded. */
 let integrationNotice;
@@ -2960,6 +2966,10 @@ function integrationCard(plugin, approvals, canStoreSecrets) {
 	if (plugin.problem?.reason) banner(`${plugin.label} said: ${plugin.problem.reason}`);
 	if (plugin.problem?.sunset) banner(`${plugin.label} ends this access on ${plugin.problem.sunset}.`, false);
 	if (plugin.writesNeedSignIn) banner("Posting is allowed, but this sign-in can't post yet: sign in again to allow it.", false);
+	// What it cost today, as pi-term estimates it (the provider's bill is the real count), against its daily stop.
+	const { today = 0, limit = null } = plugin.spend ?? {};
+	if (limit !== null && today >= limit) banner(`Its daily spend stop is reached (${dollars(today)} of ${dollars(limit)} today, estimated): nothing more is sent to ${plugin.label} until midnight UTC.`);
+	else if (limit !== null || today > 0) banner(`Spent today: ${dollars(today)}${limit === null ? "" : ` of its ${dollars(limit)} daily stop`} (estimated; resets at midnight UTC).`, false);
 	for (const field of plugin.settings) card.append(integrationField(plugin, field, path, canStoreSecrets));
 	if (plugin.tools.length > 0) card.append(integrationTools(plugin, path, approvals));
 	return wrap;

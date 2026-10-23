@@ -87,6 +87,8 @@ export interface ToolCtx {
 	readonly conversationId: string;
 	/** The dedicated agent the call works for, if any. */
 	readonly agentId?: string;
+	/** The signed-in account's own id, which `{me}` in an endpoint's path matches; unset while unknown (and in `status`). */
+	readonly me?: string;
 }
 
 /** What a tool's code gives back: items or text (framed by the host as other people's words), or why it refused. */
@@ -139,7 +141,7 @@ export function pluginWatch<P extends TSchema>(watch: Watch<P>): Watch {
 }
 
 export interface Plugin {
-	/** `^[a-z][a-z0-9]{1,15}$`; also its extension's name, which agents pick it by. */
+	/** `^[a-z][a-z0-9]{0,15}$` (X's is `x`); also its extension's name, which agents pick it by. */
 	readonly id: string;
 	readonly displayName: string;
 	readonly summary: string;
@@ -156,8 +158,12 @@ export interface Plugin {
 	readonly tools: readonly PluginTool[];
 	/** What a scheduled check can watch through it (src/jobs/gate.ts). */
 	readonly watches?: readonly Watch[];
-	/** Across its tools: requests a minute at most, and the provider's own count from its response headers. */
-	readonly limits?: { readonly perMinute?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
+	/**
+	 * Across its tools and watches: requests a minute at most, the provider's own count from its response headers, and
+	 * a daily spend stop in USD: once the day's estimated spend (its endpoints' and tools' `cost`, UTC days) reaches it,
+	 * every request is refused until the next day. A safety cut-off on an estimate, not accounting.
+	 */
+	readonly limits?: { readonly perMinute?: number; readonly dailyUsd?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
 	/**
 	 * Whether its credentials work, asked through a read-only `ctx` once the user signs in or connects (and again from
 	 * Settings): `me` is the signed-in account's own id, which `{me}` in an endpoint's path then matches, and `handle`

@@ -2,6 +2,7 @@ import { MIN_GATED_MINUTES } from "../jobs/schedule.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { hn } from "./hn/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
+import { x } from "./x/manifest.ts";
 
 /**
  * The plugins this build has: adding one is its folder and a line here. Each is checked as the module loads
@@ -9,9 +10,9 @@ import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
  * one only by naming it, and a thread only once the user turns it on there; Main, temporary chats and coding sessions
  * never do (src/agent-do.ts).
  */
-const ALL: readonly Plugin[] = [hn];
+const ALL: readonly Plugin[] = [hn, x];
 
-const ID = /^[a-z][a-z0-9]{1,15}$/;
+const ID = /^[a-z][a-z0-9]{0,15}$/;
 
 function refsOf(auth: AuthSpec): SecretRef[] {
 	switch (auth.kind) {
@@ -33,7 +34,7 @@ function refsOf(auth: AuthSpec): SecretRef[] {
  * request.
  */
 export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: Iterable<string>; readonly tools?: Iterable<string> } = {}): string | undefined {
-	if (!ID.test(plugin.id)) return `id ${JSON.stringify(plugin.id)} must be 2-16 lowercase letters and digits, starting with a letter`;
+	if (!ID.test(plugin.id)) return `id ${JSON.stringify(plugin.id)} must be 1-16 lowercase letters and digits, starting with a letter`;
 	if (new Set(reserved.extensions).has(plugin.id)) return `id ${plugin.id} is a built-in extension's name`;
 	const builtIn = new Set(reserved.tools);
 	const names = new Set<string>();
@@ -67,6 +68,8 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		const plainRead = (endpoint.method === "GET" || endpoint.method === "HEAD") && endpoint.shared !== true;
 		if (endpoint.effect === "read" && !plainRead && endpoint.readOnly === undefined) return `endpoint ${where} is declared a read, but its operation isn't fixed by a GET or HEAD and its path: declare it a write, or give readOnly`;
 	}
+	const daily = plugin.limits?.dailyUsd;
+	if (daily !== undefined && !(Number.isFinite(daily) && daily > 0)) return "limits.dailyUsd must be a number of dollars above 0";
 	const prefix = `${plugin.id.toUpperCase()}_`;
 	for (const ref of refsOf(plugin.auth)) {
 		if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
