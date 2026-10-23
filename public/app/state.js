@@ -1922,7 +1922,7 @@ function gateOf(text) {
  */
 function schedulePayload(form, errors) {
 	if (form.runs !== "every" && form.runs !== "daily") return { schedule: null, gate: null };
-	const gate = gateOf(form.watch);
+	const gate = gateOf(form.watch) ?? form.watchPlugin ?? null;
 	if (gate?.url !== undefined && !/^https?:\/\/[^\s/]+/i.test(gate.url)) errors.gate = "A page's address (https://…) or a GitHub API path (/repos/owner/repo/issues).";
 	else if (gate?.github !== undefined && gate.github.startsWith("//")) errors.gate = "A GitHub API path starts with a single /.";
 	if (form.runs === "every") {
@@ -1958,6 +1958,9 @@ function scheduleFields(schedule, gate) {
 		dailyAt: schedule?.daily === undefined ? "08:00" : String(schedule.daily).replace(/^(\d):/, "0$1:"),
 		days: schedule?.daily !== undefined && schedule.days !== undefined ? [...schedule.days].sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6],
 		watch: gate?.url ?? gate?.github ?? "",
+		// An integration's watch (set through the API or Main), which the field can't show as text: kept as it is while
+		// the field is left empty, so a save of other settings doesn't drop it.
+		watchPlugin: gate?.plugin === undefined ? null : gate,
 	};
 }
 
@@ -1992,7 +1995,7 @@ export function agentNotesConflict(error) {
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
  * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
- *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string }} form
+ *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
  * never sends it.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}

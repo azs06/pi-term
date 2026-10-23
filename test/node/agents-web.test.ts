@@ -417,6 +417,15 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentPayload(filled({ runs: "daily", watch: " /repos/o/r/issues " })).body?.gate).toEqual({ github: "/repos/o/r/issues" });
 	});
 
+	it("keeps an integration's watch it can't show as text through a save, until a page or path replaces it", () => {
+		const watched = { ...record, extensions: ["web", "hn"], schedule: { every: 15 }, gate: { plugin: "hn", watch: "search_new", params: { query: "pi-term" } } };
+		const fields = agentFormFields(watched);
+		expect(fields).toMatchObject({ runs: "every", everyCount: "15", everyUnit: "minutes", watch: "" });
+		expect(agentPayload(fields).body).toMatchObject({ schedule: { every: 15 }, gate: watched.gate });
+		expect(agentPayload({ ...fields, watch: "https://x.dev" }).body?.gate).toEqual({ url: "https://x.dev" });
+		expect(agentPayload({ ...fields, runs: "message" }).body).toMatchObject({ schedule: null, gate: null });
+	});
+
 	it("refuses what the server would, under When it runs or the watch", () => {
 		expect(agentPayload(filled({ runs: "every", everyCount: "30", everyUnit: "minutes" })).errors).toEqual({ schedule: expect.stringMatching(/every hour without a watch/) });
 		expect(agentPayload(filled({ runs: "every", everyCount: "10", everyUnit: "minutes", watch: "https://x.dev" })).errors.schedule).toMatch(/15 minutes/);

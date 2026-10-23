@@ -1135,11 +1135,12 @@ export class AgentDO extends DurableObject<Env> {
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId));
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
-			// those that change something left out. Without one, it is left as it is.
+			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
 				const extensions = (agent.extensions ?? []) as Extension[];
 				const plugins = this.plugins;
-				if (plugins === undefined || !extensions.some((extension) => plugins.ids().includes(extension.name))) return agent;
+				// `null`, not left out: a conversation keeps an allowlist it was given until told otherwise (a job's gate changed).
+				if (plugins === undefined || !extensions.some((extension) => plugins.ids().includes(extension.name))) return { ...agent, tools: null };
 				return { ...agent, tools: extensions.flatMap((extension) => (extension.tools ?? []).filter((tool) => !plugins.writes(tool.name))) };
 			};
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or

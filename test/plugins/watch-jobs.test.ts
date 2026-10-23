@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
@@ -173,6 +173,10 @@ describe("an agent with an integration", () => {
 		const made = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn"], schedule: { daily: "09:00" }, gate: watch });
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		expect(made.body.scheduleText).toBe(`Daily at 09:00, when hn's search_new watch ({"query":"pi-term"}) finds something new`);
+		// The settings form sends the schedule and watch it has with every save: that changes nothing.
+		const saved = await call(stub, `/agents/${made.body.id}`, "PATCH", { purpose: "Watch HN for pi-term, daily", schedule: { daily: "09:00" }, gate: watch });
+		expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+		expect(saved.body.gate).toEqual(watch);
 		// Dropping the integration under its watch is refused; a new gate with it goes.
 		expect((await call(stub, `/agents/${made.body.id}`, "PATCH", { extensions: ["web"] })).body.error).toMatch(/its schedule watches hn, which it doesn't have/);
 		expect((await call(stub, `/agents/${made.body.id}`, "PATCH", { extensions: ["web"], gate: null })).status).toBe(200);
@@ -213,6 +217,19 @@ describe("an agent with an integration", () => {
 		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
 		expect(prompt).toContain("so you have no ask_main (Main's memory) and no standing instructions (USER.md), and you can message Main only");
 		expect(prompt).not.toContain("ask_main asks Main's memory");
+
+		// One made before scouts were held to this (its switch on, every tool its own): held to it from the next start.
+		await inside(stub, async (instance, state) => {
+			state.storage.sql.exec("UPDATE pt_agents SET share_user_md = 1 WHERE id = ?", made.id);
+			const conversation = await instance.harness.conversation(made.conversationId, BACKGROUND_CONTEXT);
+			await conversation.configure({ tools: null }, BACKGROUND_CONTEXT);
+		});
+		expect(await toolsOf(stub, made.conversationId)).toContain("ask_main");
+		await abortAllDurableObjects();
+		const restarted = agent("watch-agent-scout");
+		expect((await call(restarted, `/agents/${made.id}`)).body.shareUserMd).toBe(true);
+		expect(await toolsOf(restarted, made.conversationId)).not.toContain("ask_main");
+		expect(await inside(restarted, (instance) => instance.sharesUserMd(made.conversationId))).toBe(false);
 	});
 
 	it("gives its helpers the integration's reads, never its writes", { timeout: 60_000 }, async () => {

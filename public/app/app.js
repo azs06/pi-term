@@ -6327,7 +6327,10 @@ function agentRunsField(sheet, el) {
 	// The watch: only with a schedule (it is what lets a check run as often as every 15 minutes).
 	if (fields.runs !== "message") {
 		const watch = agentInput("watch", { placeholder: "https://… or /repos/o/r/issues", autocomplete: "off", inputMode: "url", spellcheck: false });
-		group.append(agentField("Only run if this changes (optional)", watch, "gate", "A page, or a GitHub API path. At most every 15 min with a watch, every hour without."));
+		// An integration's watch has no text to show: the field stays empty, says what it watches, and keeps it unless filled.
+		const plugin = fields.watchPlugin;
+		const help = plugin ? `Now when ${plugin.plugin}'s ${plugin.watch} watch finds something new; a page or path here replaces it.` : "A page, or a GitHub API path. At most every 15 min with a watch, every hour without.";
+		group.append(agentField("Only run if this changes (optional)", watch, "gate", help));
 	}
 	return group;
 }
