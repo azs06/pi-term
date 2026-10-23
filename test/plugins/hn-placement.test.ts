@@ -89,7 +89,8 @@ describe("Hacker News, where it is offered", () => {
 		expect(on.status).toBe(200);
 		const after = await selected(stub, thread);
 		// What reaches the machine or private data is set aside while it is on (files and shell, Claude Code, GitHub...).
-		expect(before).toEqual(expect.arrayContaining(["coding-tools", "machine", "claude-code", "files"]));
+		expect(before).toEqual(expect.arrayContaining(["coding-tools", "machine", "claude-code", "files", "apps"]));
+		expect(after).not.toContain("apps");
 		expect(after.filter((name) => name !== "hn")).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
 		const offeredOn = await toolsOffered(stub, thread);
 		expect(toolsBefore).toEqual(expect.arrayContaining(["bash", "read", "share_file", "claude_code"]));

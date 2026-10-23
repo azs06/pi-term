@@ -1,15 +1,16 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { SCOUT_REFUSES, scoutProblem } from "../../src/agents/agents.ts";
 
 // What an integration's chat can't have besides it: an agent with one is refused files and shell, Claude Code, shared
-// files, Artifacts, the browser, connectors and GitHub, and one saved with them before is held to that when it starts;
-// a thread with one on (a new one only) is held so (and has no USER.md) from then on; the helpers either starts get none of them;
-// and a job an integration's watch wakes gets no machine or GitHub.
+// files, Artifacts, the browser, connectors, GitHub and hosted apps, and one saved with them before is held to that when
+// it starts; one whose chat has talked can't cross that line either way; a thread with one on (a new one only) is held so
+// (and has no USER.md) from then on; the helpers either starts get none of them; and a job an integration's watch wakes
+// gets no machine, GitHub or hosted apps.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const model = { provider: "faux", modelId: "chat" };
@@ -36,12 +37,12 @@ const scout = { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model 
 
 describe("an agent with an integration", () => {
 	it("is refused what reaches the machine or private data, saying which", () => {
-		expect(scoutProblem(["web", "hn", "helpers", "reminders", "ticker", "images", "apps"], ["hn", "x"])).toBeUndefined();
+		expect(scoutProblem(["web", "hn", "helpers", "reminders", "ticker", "images"], ["hn", "x"])).toBeUndefined();
 		expect(scoutProblem(["coding-tools", "github"], ["hn", "x"])).toBeUndefined();
 		expect(scoutProblem(["hn", "x", "coding-tools", "claude-code"], ["hn", "x"])).toBe(
-			"hn and x read what other people write and send searches out, so an agent with them can't also have coding-tools, claude-code, which reach your machine, notes, email or code: give that work to another agent",
+			"hn and x read what other people write and send searches out, so an agent with them can't also have coding-tools, claude-code, which reach your machine, notes, email, code or apps: give that work to another agent",
 		);
-		for (const each of ["coding-tools", "claude-code", "files", "artifacts", "browser", "connectors", "github"]) expect(scoutProblem(["hn", each], ["hn"])).toContain(`can't also have ${each}`);
+		for (const each of ["coding-tools", "claude-code", "files", "artifacts", "browser", "connectors", "github", "apps"]) expect(scoutProblem(["hn", each], ["hn"])).toContain(`can't also have ${each}`);
 	});
 
 	it("can't be made or changed to have them besides it, and can have the rest", { timeout: 60_000 }, async () => {
@@ -58,9 +59,37 @@ describe("an agent with an integration", () => {
 		expect((await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["coding-tools", "claude-code", "files", "web"] })).status).toBe(201);
 	});
 
+	it("can't be made from an agent whose chat has talked, nor given them back once its own has", { timeout: 60_000 }, async () => {
+		const stub = agent("scout-crossing");
+		const said = async (conversationId: number) => {
+			faux.setResponses([fauxAssistantMessage("noted")]);
+			const submitted = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "my notes are in ~/private" });
+			await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		};
+		// A coder that has talked: what it said or read could go out in a search.
+		const coder = await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["web", "coding-tools"] });
+		await said(coder.body.conversationId);
+		const made = await call(stub, `/agents/${coder.body.id}`, "PATCH", { extensions: ["web", "hn"] });
+		expect(made.status).toBe(400);
+		expect(made.body.error).toContain("Coder has talked already");
+		expect((await call(stub, `/agents/${coder.body.id}`)).body.extensions).toEqual(["web", "coding-tools"]);
+		// A scout that has talked: what it read could steer the machine.
+		const reader = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn"] });
+		await said(reader.body.conversationId);
+		const back = await call(stub, `/agents/${reader.body.id}`, "PATCH", { extensions: ["web", "coding-tools"] });
+		expect(back.status).toBe(400);
+		expect(back.body.error).toContain("can't be given coding-tools");
+		// Its other edits, and dropping the integration alone, are as before.
+		expect((await call(stub, `/agents/${reader.body.id}`, "PATCH", { extensions: ["web", "hn", "helpers"] })).status).toBe(200);
+		// A new agent's chat hasn't talked: either way is fine.
+		const fresh = await call(stub, "/agents", "POST", { ...scout, name: "Fresh", extensions: ["web", "coding-tools"] });
+		expect((await call(stub, `/agents/${fresh.body.id}`, "PATCH", { extensions: ["web", "hn"] })).status).toBe(200);
+		expect((await call(stub, `/agents/${fresh.body.id}`, "PATCH", { extensions: ["web", "coding-tools"] })).status).toBe(200);
+	});
+
 	it("saved with them before this, starts without them", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-held");
-		const spec = await inside(stub, (instance) => instance.agentSpec({ model, extensions: ["coding-tools", "web", "hn", "claude-code", "files", "helpers"] }));
+		const spec = await inside(stub, (instance) => instance.agentSpec({ model, extensions: ["coding-tools", "web", "hn", "claude-code", "files", "apps", "helpers"] }));
 		const held = names(spec);
 		expect(held).toEqual(expect.arrayContaining(["web", "hn", "helpers"]));
 		for (const each of SCOUT_REFUSES) expect(held).not.toContain(each);
@@ -106,7 +135,7 @@ describe("a thread with an integration on", () => {
 });
 
 describe("a job an integration's watch wakes", () => {
-	it("can't ask for a machine, and runs with neither a machine nor GitHub", { timeout: 60_000 }, async () => {
+	it("can't ask for a machine, and runs with no machine, GitHub or hosted apps", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-job");
 		const gate = { plugin: "hn", watch: "search_new", params: { query: "pi-term" } };
 		const draft = { title: "HN", prompt: "tell me", schedule: { every: 30 }, gate };
@@ -118,7 +147,9 @@ describe("a job an integration's watch wakes", () => {
 		expect(run).toContain("hn");
 		expect(run).not.toContain("coding-tools");
 		expect(run).not.toContain("machine");
-		// A job with no watch keeps the machine it asked for.
-		expect(await inside(stub, (instance) => names(instance.jobs.deps.agentFor({ machine: "any", gate: { url: "https://example.com" } })))).toContain("coding-tools");
+		expect(run).not.toContain("apps");
+		// A job with no watch keeps the machine it asked for, and apps.
+		const plain = await inside(stub, (instance) => names(instance.jobs.deps.agentFor({ machine: "any", gate: { url: "https://example.com" } })));
+		expect(plain).toEqual(expect.arrayContaining(["coding-tools", "apps"]));
 	});
 });
