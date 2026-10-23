@@ -96,8 +96,9 @@ import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
-import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, GrantRefused, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
+import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
+import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -585,9 +586,6 @@ export type CloudMachine = {
 	touch(): Promise<void>;
 };
 
-/** Renew a signed-in connector's tokens this long before they expire. */
-const RENEW_EARLY_MS = 60_000;
-
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
 type PendingSignIn = {
 	name: string;
@@ -822,8 +820,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** Whether the agent has its connectors (only with approvals on). */
 	private connectorsEnabled = false;
 	private mcpFetch: typeof fetch | undefined;
-	/** Each connector's last token read or renewal, which the next one waits for. */
-	private readonly tokenTurns = new Map<string, Promise<void>>();
+	/** Each connector's token reads and renewals, one at a time. */
+	private readonly tokenTurns = new TokenTurns();
 	private cloud: CloudMachine | undefined;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
@@ -3887,37 +3885,20 @@ export class AgentDO extends DurableObject<Env> {
 		if (!server.fromSettings) return Promise.resolve(server.token ? ((this.env as unknown as Record<string, unknown>)[server.token] as string | undefined) : undefined);
 		// One at a time per connector, reading included: a refresh token may be good for one use only, so nobody may
 		// read the credential while a renewal is replacing it.
-		const turn = (this.tokenTurns.get(server.name) ?? Promise.resolve()).then(() => this.mcpTokenNow(server.name, refused));
-		this.tokenTurns.set(
-			server.name,
-			turn.then(
-				() => undefined,
-				() => undefined,
-			),
-		);
-		return turn;
+		return this.tokenTurns.take(server.name, () => this.mcpTokenNow(server.name, refused));
 	}
 
 	private async mcpTokenNow(name: string, refused: string | undefined): Promise<string | undefined> {
 		const revision = this.connectors.get(name)?.revision;
 		const secret = await this.connectors.secret(name);
 		if (secret?.kind !== "oauth") return bearerOf(secret);
-		// Another caller renewed it since this one was refused: the new token is the answer.
-		if (refused !== undefined && refused !== secret.access) return secret.access;
-		// A minute early, or half the token's life for a short-lived one (else every request would renew it).
-		const early = secret.expiresAt === undefined ? 0 : Math.min(RENEW_EARLY_MS, (secret.expiresAt - (secret.obtainedAt ?? secret.expiresAt - 2 * RENEW_EARLY_MS)) / 2);
-		const expiring = secret.expiresAt !== undefined && secret.expiresAt - early < Date.now();
-		if (refused === undefined && !expiring) return secret.access;
-		try {
-			const renewed = await renewTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init)));
+		return accessNow(secret, refused, {
+			what: name,
+			renew: (tokens) => renewTokens(tokens, this.mcpFetch ?? ((input, init) => fetch(input, init))),
 			// Signed out, or signed in afresh, meanwhile: these tokens are not wanted.
-			if (revision === undefined || !(await this.connectors.setSecret(name, renewed, { revision }))) return undefined;
-			return renewed.access;
-		} catch (error) {
-			if (error instanceof GrantRefused) this.connectors.markSignInNeeded(name);
-			else console.error(`renewing ${name}'s sign-in:`, error);
-			return secret.access;
-		}
+			save: async (renewed) => revision !== undefined && (await this.connectors.setSecret(name, renewed, { revision })),
+			refusedGrant: () => this.connectors.markSignInNeeded(name),
+		});
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */
