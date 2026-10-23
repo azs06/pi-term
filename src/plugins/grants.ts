@@ -137,15 +137,25 @@ export class PluginGrants {
 		return (await this.secretSettings(plugin))[ref.setting] || undefined;
 	}
 
-	/** Connected with an API key, checked: the generation moves on. */
-	connect(plugin: Plugin, account: GrantRecord["account"] | undefined, problem?: GrantRecord["problem"]): GrantRecord {
-		return this.change(plugin, (record) => ({ generation: record.generation + 1, connected: true, at: this.now(), ...(account && { account }), ...(problem && { problem }) }));
+	/**
+	 * Connected with an API key, checked: its secret settings (`secrets`, those the check used) kept, onto the grant the
+	 * check began from, unchanged since (not connected or disconnected meanwhile). The generation moves on.
+	 */
+	connect(plugin: Plugin, generation: number, secrets: Readonly<Record<string, string | null>>, account: GrantRecord["account"] | undefined, problem?: GrantRecord["problem"]): Promise<GrantRecord> {
+		return this.turns.take(plugin.id, async () => {
+			if (this.record(plugin).generation !== generation) throw new Error(`${plugin.displayName} was connected or disconnected meanwhile: start again`);
+			await this.setSecrets(plugin, secrets);
+			return this.change(plugin, (record) => ({ generation: record.generation + 1, connected: true, at: this.now(), ...(account && { account }), ...(problem && { problem }) }));
+		});
 	}
 
-	/** What `status` says now, of a connected plugin: an account found changed is a new grant (its generation moves on). */
-	checked(plugin: Plugin, account: GrantRecord["account"] | undefined, problem: GrantRecord["problem"] | undefined): GrantRecord {
+	/**
+	 * What `status` says now, of a connected plugin, checked from `generation` (else it is someone else's sign-in, and
+	 * this is dropped): an account found changed is a new grant (its generation moves on).
+	 */
+	checked(plugin: Plugin, generation: number, account: GrantRecord["account"] | undefined, problem: GrantRecord["problem"] | undefined): GrantRecord {
 		return this.change(plugin, (record) => {
-			if (!record.connected) return record;
+			if (!record.connected || record.generation !== generation) return record;
 			const changed = account?.id !== undefined && record.account?.id !== undefined && account.id !== record.account.id;
 			const { problem: _, account: __, ...rest } = record;
 			return { ...rest, generation: record.generation + (changed ? 1 : 0), ...((account ?? record.account) && { account: account ?? record.account }), ...(problem && { problem }) };

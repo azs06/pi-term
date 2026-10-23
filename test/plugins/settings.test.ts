@@ -185,8 +185,9 @@ describe("Settings → Integrations, OAuth 2", () => {
 		expect((await call(stub, "/agents")).body.offered).toContain("fake");
 		// The tokens are sealed too.
 		expect(await inside(stub, (_instance, state) => JSON.stringify([...state.storage.kv.list({ prefix: "plugin" })]))).not.toContain("access-1");
-		// Signed in, its client's secret stays as it is.
+		// Signed in, its client's secret stays as it is, by its setting or by signing in again.
 		expect((await call(stub, "/plugins/fake/settings", "PUT", { values: { clientSecret: "other" } })).status).toBe(409);
+		expect((await call(stub, "/plugins/fake/connect", "POST", { values: { clientSecret: "other" } })).status).toBe(409);
 
 		// `{me}` is the account `status` named: its own inbox, and nobody else's.
 		const own = await run(stub, "fake_fetch", { url: `${API}/v1/users/u-42/inbox` });
@@ -265,6 +266,18 @@ describe("Settings → Integrations, OAuth 2", () => {
 		const otherState = new URL(other.body.signIn).searchParams.get("state");
 		expect((await call(stub, `/plugins/hn/oauth/callback?state=${otherState}&code=code-1`)).location).toContain("plugin-error=");
 	});
+
+	it("knows no {me} while checking a sign-in: the account kept before is someone else's", { timeout: 60_000 }, async () => {
+		const base = signingIn(OAUTH);
+		// A status that reads the kept account's inbox: the new sign-in may be another account.
+		plugin = { ...base, status: async (ctx) => ({ ok: (await ctx.http(`${API}/v1/users/u-42/inbox`)).ok, me: "u-42" }) };
+		const stub = agent("plugins-oauth-me");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
+		await inside(stub, (_instance, state) => state.storage.kv.put("plugin:fake:grant", { generation: 0, connected: true, account: { id: "u-42" } }));
+		const { back } = await signIn(stub);
+		expect(new URL(back.location!).searchParams.get("plugin-error")).toMatch(/not one of Fake's declared endpoints/);
+		expect(server.seen.some((each) => each.url.includes("/v1/users/"))).toBe(false);
+	});
 });
 
 describe("Settings → Integrations, an API key", () => {
@@ -278,9 +291,16 @@ describe("Settings → Integrations, an API key", () => {
 		const refused = await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "bad-key" } });
 		expect(refused).toMatchObject({ status: 502, body: { error: "Fake refused it: HTTP 401" } });
 		expect(await view(stub)).toMatchObject({ connected: false, ready: false });
+		// Checked before it is kept: a refused key is never stored.
+		expect((await view(stub)).settings.find((field: { key: string }) => field.key === "apiKey").set).toBe(false);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get("plugin:fake:secrets"))).toBeUndefined();
 		const connected = await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "good-key" } });
 		expect(connected.body.plugin).toMatchObject({ connected: true, ready: true, account: { id: "u-42", handle: "@me" } });
 		expect(await grant(stub)).toMatchObject({ generation: 1 });
+		// Connected, its key can't be swapped under the grant, by Connect or by its setting: disconnect first.
+		expect(await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "bad-key" } })).toMatchObject({ status: 409, body: { error: expect.stringMatching(/disconnect it first/) } });
+		expect((await call(stub, "/plugins/fake/settings", "PUT", { values: { apiKey: "bad-key" } })).status).toBe(409);
+		expect((await call(stub, "/plugins/fake/connect", "POST", null)).status).toBe(409);
 		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { fake: true } })).status).toBe(200);
 		expect((await run(stub, "fake_items", { ids: ["7"] })).isError).toBe(false);
 		expect(server.seen.at(-1)!.headers.get("x-api-key")).toBe("good-key");
@@ -354,9 +374,22 @@ describe("the sign-in store", () => {
 			expect(await grants.accessToken(fake)).toBe("a");
 			now += 3_600_001;
 			expect(await grants.accessToken(fake)).toBeUndefined();
-			// An account found changed is a new grant.
-			grants.checked(fake, { id: "u-2" }, undefined);
+			// A check begun under another sign-in is dropped; an account found changed is a new grant.
+			grants.checked(fake, 1, { id: "u-9" }, undefined);
+			expect(grants.record(fake)).toMatchObject({ generation: 2, account: { id: "u-1" } });
+			grants.checked(fake, 2, { id: "u-2" }, undefined);
 			expect(grants.record(fake)).toMatchObject({ generation: 3, account: { id: "u-2" } });
+
+			// An API key's check finishing after a disconnect doesn't connect it again, nor keep the key.
+			const keyed = { ...signingIn(KEYED), id: "keyed" };
+			const started = grants.record(keyed).generation;
+			await grants.signOut(keyed);
+			await expect(grants.connect(keyed, started, { apiKey: "good-key" }, { id: "u-42" })).rejects.toThrow(/connected or disconnected meanwhile/);
+			expect(grants.record(keyed)).toMatchObject({ connected: false });
+			expect(grants.secretsSet(keyed)).toEqual([]);
+			await grants.connect(keyed, grants.record(keyed).generation, { apiKey: "good-key" }, { id: "u-42" });
+			expect(grants.record(keyed)).toMatchObject({ connected: true, generation: 2 });
+			expect(await grants.secret(keyed, { setting: "apiKey" })).toBe("good-key");
 		});
 	});
 });
@@ -366,6 +399,7 @@ describe("the Worker", () => {
 		for (const path of ["/plugins", "/plugins/hn/settings", "/plugins/hn/tools/hn_top"]) expect((await exports.default.fetch(`https://agent${path}`)).status).toBe(401);
 		// Only the callback's exact path: anything near it still needs the token.
 		expect((await exports.default.fetch("https://agent/plugins/hn/oauth/callback/x")).status).toBe(401);
+		expect((await exports.default.fetch("https://agent/plugins/hn/oauth/callback?state=made-up&code=x", { method: "POST" })).status).toBe(401);
 		const back = await exports.default.fetch("https://agent/plugins/hn/oauth/callback?state=made-up&code=x", { redirect: "manual" });
 		expect(back.status).toBe(302);
 		expect(new URL(back.headers.get("location")!).searchParams.get("plugin-error")).toContain("expired");

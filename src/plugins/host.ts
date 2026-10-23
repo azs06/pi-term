@@ -143,10 +143,16 @@ export type PluginHostDeps = {
 };
 
 /**
- * One tool call's requests so far: the endpoints it reached (for the meter) and the changes it made. `probe`: a check
- * of credentials not yet kept (a sign-in finishing), with the access token to try, if any.
+ * Credentials being checked before they are kept: a sign-in's access token, or API-key settings by key (those not
+ * given come from what is kept).
  */
-type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined; readonly probe?: { readonly token?: string } };
+export type Probe = { readonly token?: string; readonly secrets?: Readonly<Record<string, string>> };
+
+/**
+ * One tool call's requests so far: the endpoints it reached (for the meter) and the changes it made. `probe`: a check
+ * of credentials not yet kept (a sign-in finishing, an API key being connected).
+ */
+type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined; readonly probe?: Probe };
 
 /** What `status` runs as: a read tool, so its requests reach read endpoints only. */
 const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
@@ -191,10 +197,10 @@ export class PluginHost {
 
 	/**
 	 * Ask the plugin's `status` whether its credentials work, through read endpoints only. `probe`: credentials being
-	 * connected, not yet kept: an API key just set, or `token`, a sign-in's access token. A plugin with no `status` is
-	 * taken at its word ({ok: true}).
+	 * connected, not yet kept: `secrets`, API-key settings being entered, or `token`, a sign-in's access token. A plugin
+	 * with no `status` is taken at its word ({ok: true}).
 	 */
-	async status(plugin: Plugin, probe?: { readonly token?: string }): Promise<PluginStatus> {
+	async status(plugin: Plugin, probe?: Probe): Promise<PluginStatus> {
 		if (plugin.status === undefined) return { ok: true };
 		const state: CallState = { writes: 0, hits: new Set(), signal: undefined, ...(probe && { probe }) };
 		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, STATUS_TOOL, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "" };
@@ -324,7 +330,7 @@ export class PluginHost {
 		if (probe === undefined && !this.ready(plugin.id)) refuse(`${plugin.displayName} isn't connected: the user sets it up in Settings → Integrations`);
 		if (auth.kind === "api-key") {
 			const secrets: Record<string, string> = {};
-			for (const [name, ref] of Object.entries(auth.fields)) secrets[name] = (await this.deps.secret?.(plugin, ref)) ?? refuse(`${plugin.displayName} isn't set up: its ${name} is missing`);
+			for (const [name, ref] of Object.entries(auth.fields)) secrets[name] = ("setting" in ref ? probe?.secrets?.[ref.setting] : undefined) ?? (await this.deps.secret?.(plugin, ref)) ?? refuse(`${plugin.displayName} isn't set up: its ${name} is missing`);
 			const added = new Headers();
 			auth.apply(added, secrets);
 			for (const [name, value] of added) headers.set(name, value);
@@ -387,7 +393,8 @@ export class PluginHost {
 		// An encoded slash or backslash could reach another path than the one matched.
 		if (/%2f|%5c/i.test(url.pathname)) refuse(`${url.pathname}: encoded slashes are refused`);
 		const method = (init.method ?? "GET").toUpperCase();
-		const me = this.deps.me?.(plugin);
+		// Checking credentials not yet kept, the account is unknown: the kept one's id would be someone else's.
+		const me = state.probe === undefined ? this.deps.me?.(plugin) : undefined;
 		const endpoint =
 			plugin.endpoints.find((each) => url.origin === `https://${each.host}` && each.method === method && pathMatches(each.path, url.pathname, me)) ??
 			refuse(`${method} ${url.host}${url.pathname} is not one of ${plugin.displayName}'s declared endpoints`);

@@ -210,8 +210,9 @@ export default {
 		// The browser back from a connector's sign-in page: a plain navigation, so no bearer token before Access is set up.
 		// The one-time state the AgentDO issued is its credential; under Access, the user's login still guards the path.
 		if (url.pathname === "/connector-callback") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(forUser(request));
-		// The same for an integration's sign-in (src/plugins/routes.ts): exactly this path, before every other /plugins/ one.
-		if (PLUGIN_CALLBACK.test(url.pathname)) return env.AGENT.get(env.AGENT.idFromName("root")).fetch(forUser(request));
+		// The same for an integration's sign-in (src/plugins/routes.ts): exactly this path, a GET, before every other
+		// /plugins/ one; any other method there still needs the token.
+		if (PLUGIN_CALLBACK.test(url.pathname) && request.method === "GET") return env.AGENT.get(env.AGENT.idFromName("root")).fetch(forUser(request));
 
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.

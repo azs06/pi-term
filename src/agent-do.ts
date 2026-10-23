@@ -1841,7 +1841,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
 			const pluginBack = PLUGIN_CALLBACK.exec(url.pathname);
-			if (pluginBack !== null && request.method === "GET") return await pluginCallback(pluginBack[1]!, url, this.pluginRoutes(url));
+			if (pluginBack !== null) return request.method === "GET" ? await pluginCallback(pluginBack[1]!, url, this.pluginRoutes(url)) : Response.json({ error: "not found" }, { status: 404 });
 			if (url.pathname === "/plugins" || url.pathname.startsWith("/plugins/")) return await pluginsRoute(request, url, this.pluginRoutes(url), (name) => workerSecret(this.env, name));
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });

@@ -80,8 +80,10 @@ export class OneTime {
 	) {}
 
 	async put(state: string, data: unknown, now = Date.now()): Promise<void> {
+		const sealed = await this.vault.seal(`sign-in ${state}`, data);
+		// Read after the wait, so two kept together don't drop each other.
 		const kept = (this.kv.get<Kept[]>(this.key) ?? []).filter((each) => now - each.at < this.ttlMs).slice(-9);
-		this.kv.put(this.key, [...kept, { state, at: now, sealed: await this.vault.seal(`sign-in ${state}`, data) }]);
+		this.kv.put(this.key, [...kept, { state, at: now, sealed }]);
 	}
 
 	/** The value kept under `state`: once only, and only while it is fresh. */

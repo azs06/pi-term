@@ -1,6 +1,6 @@
 import { type GrantRecord, MAX_SECRET_CHARS, PluginGrants } from "./grants.ts";
 import type { PluginHost } from "./host.ts";
-import type { Plugin, PluginStatus, SettingField, ToolSetting } from "./types.ts";
+import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from "./types.ts";
 
 /**
  * Settings → Integrations, for the app only (the agent has no way to change any of it): `GET /plugins` lists the
@@ -81,11 +81,14 @@ function settingValue(key: string, field: SettingField, value: unknown): unknown
 	}
 }
 
+/** Settings as given, checked: the plain ones, and the secret ones (null clears one). */
+type SettingChanges = { readonly plain: Record<string, unknown>; readonly secrets: Record<string, string | null> };
+
 /**
- * Save settings: the plain ones in the open, the secret ones sealed. A secret the sign-in reads can't change while it
- * is connected (sign out first): the account would change under the grant. `withAuth`: a connect setting those.
+ * Check settings against the plugin's fields, keeping nothing. A secret the sign-in reads can't change while it is
+ * connected (sign out first): the account would change under the grant.
  */
-async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps, withAuth = false): Promise<void> {
+function checkSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps): SettingChanges {
 	if (typeof values !== "object" || values === null || Array.isArray(values)) fail("values must be an object of settings");
 	const fields = plugin.settings ?? {};
 	const auth = authKeys(plugin);
@@ -95,13 +98,24 @@ async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesD
 		const field = Object.hasOwn(fields, key) ? fields[key]! : fail(`${plugin.displayName} has no setting ${key}`);
 		const checked = settingValue(key, field, value);
 		if (field.type === "secret") {
-			if (auth.has(key) && !withAuth && deps.grants.record(plugin).connected) fail(`${field.label}: sign out of ${plugin.displayName} first`, 409);
+			if (auth.has(key) && deps.grants.record(plugin).connected) fail(`${field.label}: sign out of ${plugin.displayName} first`, 409);
 			secrets[key] = (checked as string | undefined) ?? null;
 		} else plain[key] = checked;
 	}
 	if (Object.keys(secrets).length > 0 && !deps.grants.canSeal) fail("secret settings need the CONNECTORS_KEY secret", 409);
+	return { plain, secrets };
+}
+
+/** Save settings: the plain ones in the open, the secret ones sealed. */
+async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps): Promise<void> {
+	const { plain, secrets } = checkSettings(plugin, values, deps);
 	// Sealed first, then the plain ones written with no wait between.
 	await deps.grants.setSecrets(plugin, secrets);
+	savePlain(plugin, plain, deps);
+}
+
+/** Keep plain settings (undefined: back to its default). */
+function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, deps: PluginRoutesDeps): void {
 	if (Object.keys(plain).length === 0) return;
 	const key = `plugin:${plugin.id}:settings`;
 	const stored = { ...deps.kv.get<Record<string, unknown>>(key) };
@@ -179,7 +193,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			return Response.json(list());
 		}
 		const plugin = host.plugin(decodeURIComponent(rawId)) ?? fail(`no integration ${decodeURIComponent(rawId)}`, 404);
-		const body = request.method === "PUT" || request.method === "POST" ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+		const body = request.method === "PUT" || request.method === "POST" ? (((await request.json().catch(() => ({}))) ?? {}) as Record<string, unknown>) : {};
 		const answer = (more: Record<string, unknown> = {}) => Response.json({ plugin: pluginView(plugin, deps, env), ...more });
 		if (part === "settings" && rawTool === undefined && request.method === "PUT") {
 			await saveSettings(plugin, body.values, deps);
@@ -201,8 +215,9 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			if (auth.kind === "none") fail(`${plugin.displayName} needs no sign-in`, 409);
 			if (!PluginGrants.supported(auth)) fail(`${plugin.displayName} signs in with ${auth.kind}, which isn't supported yet`, 409);
 			if (!grants.canSeal) fail("connecting needs the CONNECTORS_KEY secret, to keep its credentials encrypted", 409);
-			if (body.values !== undefined) await saveSettings(plugin, body.values, deps, true);
 			if (auth.kind === "oauth2") {
+				// Its client's id and secret, kept as any settings are: not changed while signed in (sign out first).
+				if (body.values !== undefined) await saveSettings(plugin, body.values, deps);
 				try {
 					return Response.json({ signIn: await grants.startSignIn(plugin, `${deps.base}/plugins/${plugin.id}/oauth/callback`, wantsWrites(plugin, host)) });
 				} catch (error) {
@@ -210,17 +225,28 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 				}
 			}
 			if (auth.kind === "api-key") {
-				for (const [name, ref] of Object.entries(auth.fields)) if ((await grants.secret(plugin, ref)) === undefined) fail(`${plugin.displayName}'s ${"setting" in ref ? (plugin.settings?.[ref.setting]?.label ?? name) : `${ref.env} secret`} isn't set`);
-				const status = await host.status(plugin, {});
+				if (grants.record(plugin).connected) fail(`${plugin.displayName} is connected already: disconnect it first`, 409);
+				const { plain, secrets } = body.values === undefined ? { plain: {}, secrets: {} } : checkSettings(plugin, body.values, deps);
+				savePlain(plugin, plain, deps);
+				// The key given is checked before it is kept: one refused never replaces what was set.
+				const given = (ref: SecretRef) => ("setting" in ref && Object.hasOwn(secrets, ref.setting) ? Promise.resolve(secrets[ref.setting] ?? undefined) : grants.secret(plugin, ref));
+				for (const [name, ref] of Object.entries(auth.fields)) if ((await given(ref)) === undefined) fail(`${plugin.displayName}'s ${"setting" in ref ? (plugin.settings?.[ref.setting]?.label ?? name) : `${ref.env} secret`} isn't set`);
+				const generation = grants.record(plugin).generation;
+				const status = await host.status(plugin, { secrets: Object.fromEntries(Object.entries(secrets).flatMap(([key, value]) => (value === null ? [] : [[key, value]]))) });
 				if (!status.ok) fail(`${plugin.displayName} refused it: ${status.reason ?? "no reason given"}`, 502);
-				grants.connect(plugin, accountOf(status), problemOf(status));
+				try {
+					await grants.connect(plugin, generation, secrets, accountOf(status), problemOf(status));
+				} catch (error) {
+					fail(error instanceof Error ? error.message : String(error), 409);
+				}
 				return answer();
 			}
 		}
 		if (part === "check" && rawTool === undefined && request.method === "POST") {
 			if (plugin.auth.kind === "none" || !grants.record(plugin).connected) fail(`${plugin.displayName} isn't connected`, 409);
+			const generation = grants.record(plugin).generation;
 			const status = await host.status(plugin);
-			grants.checked(plugin, accountOf(status), problemOf(status));
+			grants.checked(plugin, generation, accountOf(status), problemOf(status));
 			return answer();
 		}
 		if (part === "sign-out" && rawTool === undefined && request.method === "POST") {
