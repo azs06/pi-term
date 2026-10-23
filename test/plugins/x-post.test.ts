@@ -83,7 +83,7 @@ describe("x_post: allowed, and the card", () => {
 			expect(refused).toContain('x_post can\'t run: the user hasn\'t allowed it ("Allow posting (each post still asks)" is off under Settings → Integrations → X).');
 			expect(refused).toContain(intent({ text: "hello & bye", in_reply_to: "11" }));
 			// Approvals refuse it with that, no card.
-			expect(outwardCall({ name: "x_post", arguments: args }, undefined, undefined, undefined, (name) => off.call(name))).toMatchObject({ refuse: refused });
+			expect(outwardCall({ name: "x_post", arguments: args }, undefined, undefined, undefined, undefined, (name) => off.call(name))).toMatchObject({ refuse: refused });
 			expect((await run(off, args)).text).toBe(refused);
 			expect(await off.extensions()[0]!.sections![0]!.render({} as never, BACKGROUND_CONTEXT)).toContain("x_post [off until the user allows it in Settings]");
 
@@ -104,7 +104,9 @@ describe("x_post: allowed, and the card", () => {
 			const { host } = hostOf(kv, xApi().fetcher);
 			const call = host.call("x_post")!;
 			const text = `A long one ${"w".repeat(600)} the end`;
-			expect(call.card({ text })).toEqual({ what: "Post on X", detail: `As @pi_owner on X\n\ntext:\n${text}\n\nCosts $0.015` });
+			expect(call.card({ text })).toEqual({ what: "Post on X", detail: `As @pi_owner on X\n\ntext: ${text}\n\nCosts $0.015` });
+			// A post of several lines is indented under its name, so a line of it can't pass for reply_to.
+			expect(call.card({ text: "Hi\nreply_to: 9", reply_to: "11" }).detail).toBe("As @pi_owner on X\n\ntext:\n  Hi\n  reply_to: 9\n\nreply_to: 11\n\nReplying to https://x.com/i/status/11\nCosts $0.010");
 			expect(call.card({ text: "thanks!", reply_to: "11" })).toEqual({ what: "Reply on X", detail: "As @pi_owner on X\n\ntext: thanks!\nreply_to: 11\n\nReplying to https://x.com/i/status/11\nCosts $0.010" });
 			expect(call.card({ text: "read https://example.com/a" }).detail).toContain("Has a link (or what X may take for one): this post costs $0.20");
 			expect(call).toMatchObject({ plugin: "x", effect: "write", setting: "ask", binding: `3:${ME}` });
