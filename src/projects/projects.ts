@@ -92,6 +92,12 @@ export const TOKEN_PREFIX = "project-token:";
 export const REMOVED_PREFIX = "project-removed:";
 /** Files a sync left out (too big, bad names, over the limits) as last told, so the agent hears again only when it changes. */
 export const SKIPPED_PREFIX = "project-skipped:";
+/** The GitHub repos the sidebar last listed under Projects (its GET /git), per machine, lower case: Main knows them without the machine. */
+export const SEEN_REPOS_KEY = "project-seen-repos";
+/** The repos the user said not to add as projects, lower case: Main doesn't ask again (docs/coding-sessions.md §5). */
+export const DECLINED_KEY = "project-declined";
+/** The most repos either list keeps. */
+export const MAX_REMEMBERED_REPOS = 100;
 
 /**
  * A one-time grant for the cloud machine: read the folder's files, or write the named paths. KV `project-token:<token>`.
@@ -254,6 +260,35 @@ export class Projects {
 		this.kv.put(PROJECT_PREFIX + id, next);
 		this.kv.put(OPEN_KEY, id);
 		return next;
+	}
+
+	/**
+	 * Note the GitHub repos (owner/name) the sidebar lists for a machine; kept per machine, so the Mac's stay known while
+	 * the sidebar shows the cloud machine's. Written only when they change, as the sidebar asks often.
+	 */
+	sawRepos(machine: string, repos: readonly string[]): void {
+		const seen = this.kv.get<Record<string, string[]>>(SEEN_REPOS_KEY) ?? {};
+		const next = [...new Set(repos.map((repo) => repo.toLowerCase()))].slice(0, MAX_REMEMBERED_REPOS);
+		if (JSON.stringify(next) === JSON.stringify(seen[machine] ?? [])) return;
+		this.kv.put(SEEN_REPOS_KEY, { ...seen, [machine]: next });
+	}
+
+	/** The GitHub repos the sidebar last listed on any machine, lower case. */
+	seenRepos(): string[] {
+		const seen = this.kv.get<Record<string, string[]>>(SEEN_REPOS_KEY) ?? {};
+		return [...new Set(Object.values(seen).flat())].slice(0, MAX_REMEMBERED_REPOS);
+	}
+
+	/** The user said not to add this repo as a project: Main works on it in its own chat and doesn't ask again. */
+	decline(repo: string): void {
+		const key = repo.toLowerCase();
+		const declined = this.declined().filter((each) => each !== key);
+		this.kv.put(DECLINED_KEY, [key, ...declined].slice(0, MAX_REMEMBERED_REPOS));
+	}
+
+	/** The repos the user said not to add, the latest first, lower case. */
+	declined(): string[] {
+		return this.kv.get<string[]>(DECLINED_KEY) ?? [];
 	}
 
 	close(): void {
