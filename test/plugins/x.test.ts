@@ -370,6 +370,23 @@ describe("the daily spend stop", () => {
 		});
 	});
 
+	it("holds calls sent together: each is counted before the next goes, so they can't all pass the stop", async () => {
+		await withKv("x-stop-together", async (kv) => {
+			const posts = Array.from({ length: 100 }, (_, i) => post(String(5000 + i), "2002", `pi-term ${i}`));
+			const { seen, fetcher } = xApi({ posts });
+			const host = hostOf(kv, fetcher);
+			kv.put("plugin:x:settings", { searchMax: 100 });
+			kv.put("plugin:x:spend:2026-10-23", 0.6);
+			// $0.50 a search of 100 posts: the first takes the day past $1, so the second, sent with it, is refused.
+			const [first, second] = await Promise.all([run(host, "x_search", { query: "pi-term", limit: 100 }), run(host, "x_search", { query: "pi-term", limit: 100 })]);
+			expect(first.isError).toBeFalsy();
+			expect(second.isError).toBe(true);
+			expect(second.text).toContain("X's daily spend stop ($1.00, estimated) is reached");
+			expect(seen).toHaveLength(1);
+			expect(host.spentToday(x)).toBeCloseTo(1.1);
+		});
+	});
+
 	it("is on the Integrations card: today's spend against the stop", async () => {
 		await withKv("x-card", async (kv) => {
 			const { fetcher } = xApi({ posts: [post("5001", "2002", "pi-term")] });

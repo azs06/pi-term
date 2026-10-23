@@ -51,17 +51,18 @@ export function isScout(extensions: readonly string[] | undefined, plugins: read
  * What a scout can't have, since its reads could carry what these reach out in a query: files and shell on a machine
  * (USER.md, the workspace, whatever is there) and what comes with them, Claude Code on the Mac, files shared from a
  * machine, Artifacts (the notes repo is the synced workspace), the browser (one session, signed in where the user
- * signed it in), connectors (email, documents) and GitHub (private code). The web, images, apps, helpers (a scout's
- * have none of these either), reminders and tickers reach nothing private.
+ * signed it in), connectors (email, documents), GitHub (private code) and hosted apps (it would list, read through a
+ * preview link that opens without sign-in, and overwrite or delete the user's own, none of it asked). The web, images,
+ * helpers (a scout's have none of these either), reminders and tickers reach nothing private.
  */
-export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github"];
+export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github", "apps"];
 
 /** Why these extensions can't be one agent's (an integration with what a scout can't have), or undefined. */
 export function scoutProblem(extensions: readonly string[], plugins: readonly string[]): string | undefined {
 	const integrations = extensions.filter((name) => plugins.includes(name));
 	const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
 	if (integrations.length === 0 || reaching.length === 0) return undefined;
-	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your machine, notes, email or code: give that work to another agent`;
+	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your machine, notes, email, code or apps: give that work to another agent`;
 }
 
 /** Hard ceilings on an agent's limits, whoever sets them (§18.2). */
