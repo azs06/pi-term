@@ -1219,24 +1219,74 @@ a.side-row.session-link[aria-current="page"] {
 .project-trash-row {
 	grid-column: 1 / -1;
 }
-/* Recently deleted: a bottom sheet on a phone, a dialog in the middle of a wide screen. */
+/* Recently deleted: a modal (the whole screen on a phone, a dialog in the middle of a wide screen). */
 .project-trash-error {
 	display: block;
 	margin-top: 6px;
 	color: var(--danger);
 }
-.sheet.project-trash > :not(.panel-head) {
+.project-trash > .modal-body {
 	padding-inline: 8px;
+}
+/* The line over the files, in line with the cards' text. */
+.project-trash #project-trash-note {
+	font: var(--type-hint);
+	padding: 2px 14px 10px;
+}
+/* Each file a card of its own (Settings' surface and corner), with room between them. */
+.trash-cards {
+	display: grid;
+	gap: 10px;
+}
+.trash-cards > .project-file {
+	padding: 10px 10px 10px 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.trash-cards > li + li {
+	border-top: 0;
+}
+@media (min-width: 720px) {
+	/* On the dialog's own surface, as its other cards: flat, on a rule. */
+	.trash-cards > .project-file {
+		background: transparent;
+		border: 1px solid var(--rule);
+	}
+}
+/* A modal with nothing to list: an icon, a title and a line, in the middle of what it has. */
+.modal-empty {
+	display: grid;
+	justify-items: center;
+	gap: 6px;
+	padding: 48px 16px;
+	text-align: center;
+	color: var(--muted);
+	font: var(--type-text);
+}
+.modal-empty p {
+	margin: 0;
+	max-width: 320px;
+}
+.modal-empty .icon {
+	width: 32px;
+	height: 32px;
+	margin-bottom: 6px;
+	stroke-width: 1.4;
+}
+.modal-empty-title {
+	font: var(--type-label);
+	color: var(--text);
+}
+@media (max-width: 719px) {
+	/* The whole screen: the empty state in its middle. */
+	.project-trash .modal-empty {
+		padding-top: 22vh;
+	}
 }
 @media (min-width: 720px) {
 	/* The page has the name as its heading: the bar doesn't repeat it. */
 	body[data-tab="project"] .view-title {
 		display: none;
-	}
-	.sheet.project-trash {
-		width: min(560px, calc(100vw - 2 * var(--gutter)));
-		margin: auto;
-		border-radius: var(--radius-lg);
 	}
 }
 /*
@@ -1397,22 +1447,16 @@ button.project-add:hover {
 	flex-direction: column;
 }
 @media (min-width: 720px) {
-	.sheet.project-sheet {
-		width: min(560px, calc(100vw - 2 * var(--gutter)));
-		height: fit-content;
-		max-height: min(720px, calc(100dvh - 64px));
-		margin: auto;
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-lg);
-		box-shadow: 0 24px 64px rgb(0 0 0 / 0.28);
-		padding-bottom: 12px;
-	}
 	/* The repos at one height whatever the search leaves, so the dialog doesn't jump while typing. */
-	.sheet.project-sheet:has(> .project-sheet-github:not([hidden])) {
-		height: min(640px, calc(100dvh - 64px));
+	.project-sheet:has(> .project-sheet-github:not([hidden])) {
+		--modal-height: min(640px, calc(100dvh - 48px));
 	}
-	.project-sheet .panel-head {
-		padding-top: 8px;
+	.project-sheet > :not(.panel-head) {
+		margin: 14px 20px 20px;
+	}
+	/* Over the phone's margin under the repos (later in the file): the pane's own is enough here. */
+	.project-sheet > .project-sheet-github > .project-repos {
+		margin-bottom: 0;
 	}
 }
 /* The search: a magnifier inside a roomy field. */
@@ -3231,6 +3275,55 @@ button:disabled {
 .sheet-filter::placeholder {
 	color: var(--muted);
 }
+/*
+ * A modal: Settings, an agent's sheet, Add project and Recently deleted. The whole screen on a phone (.page's, or Add
+ * project's own); a dialog in the middle of a wide screen, in Settings' look: on the surface colour, its title bar
+ * fixed and only its body scrolling. Each sets its size in --modal-width and --modal-height.
+ */
+@media (min-width: 720px) {
+	/* [open]: a display of its own would show the dialog while it is closed. */
+	.sheet.modal[open] {
+		position: fixed;
+		inset: 0;
+		width: min(var(--modal-width, 560px), calc(100vw - 2 * var(--gutter)));
+		height: var(--modal-height, fit-content);
+		max-width: none;
+		max-height: min(760px, calc(100dvh - 48px));
+		margin: auto;
+		/* None on the dialog itself: a click on it, outside its content, is a click on the backdrop and closes it. */
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: var(--radius-lg);
+		box-shadow: 0 24px 60px rgb(0 0 0 / 0.4);
+	}
+	.sheet.modal > .panel-head {
+		flex: none;
+		margin: 0;
+		padding: 8px 8px 8px 20px;
+		background: var(--surface);
+	}
+	.sheet.modal > .modal-body {
+		flex: 1 1 auto;
+		min-height: 0;
+		max-width: none;
+		margin: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 14px 20px 20px;
+	}
+	/* On the dialog's own surface the cards go flat: their rows on rules. */
+	.modal .settings-card {
+		background: transparent;
+		border: 1px solid var(--rule);
+	}
+	.modal .settings-card > .setting {
+		padding-inline: 12px;
+	}
+}
 /* The memory's size, and the button that folds it now. */
 .memory-head {
 	display: flex;
@@ -4158,27 +4251,10 @@ a.side-row > * {
 label.setting {
 	cursor: pointer;
 }
-@media (min-width: 760px) {
-	/* [open]: a display of its own would show the dialog while it is closed. */
-	.sheet.settings[open] {
-		inset: 0;
-		width: min(720px, 100vw - 2 * var(--gutter));
-		height: min(80vh, 620px);
-		margin: auto;
-		/* None on the dialog itself: a click on it, outside its content, is a click on the backdrop and closes it. */
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-lg);
-		box-shadow: 0 24px 60px rgb(0 0 0 / 0.4);
-	}
-	.sheet.settings .panel-head {
-		margin: 0;
-		padding: 8px 8px 8px 20px;
-		background: var(--surface);
+@media (min-width: 720px) {
+	.settings {
+		--modal-width: 720px;
+		--modal-height: min(80vh, 620px);
 	}
 	.sheet.settings > .settings-layout {
 		flex: 1;
@@ -4217,14 +4293,6 @@ label.setting {
 	}
 	.settings[data-page="general"] #setting-token:not([hidden]) {
 		display: block;
-	}
-	/* On the dialog's own surface the cards go flat: their rows on rules. */
-	.settings .settings-card {
-		background: transparent;
-		border: 1px solid var(--rule);
-	}
-	.settings .settings-card > .setting {
-		padding-inline: 12px;
 	}
 	/* Theme: the name on the left, the three choices on a tray at the far edge. */
 	.theme-setting {
@@ -5331,9 +5399,12 @@ body:not([data-tab="agent"]) .agent-next {
 }
 
 /*
- * The agent sheet: the New agent form in the middle of a wide screen, an agent's settings at its side; a bottom sheet
- * on a phone (a .sheet's own). Fields in the Connectors form's look.
+ * The agent sheet, the New agent form and an agent's settings: a modal as Settings is (the whole screen on a phone, a
+ * dialog in the middle of a wide one). Fields in the Connectors form's look.
  */
+.agent-sheet {
+	--modal-width: 600px;
+}
 .agent-sheet .panel-head {
 	justify-content: flex-start;
 }
@@ -5701,37 +5772,8 @@ body:not([data-tab="agent"]) .agent-next {
 	color: var(--danger);
 	border-color: var(--danger);
 }
-@media (min-width: 720px) {
-	.sheet.agent-sheet[data-mode="new"] {
-		width: min(600px, calc(100vw - 2 * var(--gutter)));
-		max-height: min(760px, calc(100dvh - 40px));
-		margin: auto;
-		border-radius: var(--radius-lg);
-		padding-bottom: 16px;
-	}
-	/* The side sheet is narrow: the two limits side by side, the Mac's setting under them. */
-	.agent-sheet[data-mode="settings"] .agent-limit-grid {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-	.agent-sheet[data-mode="settings"] .agent-limit-grid > :last-child {
-		grid-column: 1 / -1;
-	}
-	.sheet.agent-sheet[data-mode="settings"] {
-		position: fixed;
-		inset: 0 0 0 auto;
-		width: min(460px, 100vw);
-		height: 100dvh;
-		max-height: none;
-		margin: 0;
-		border-width: 0 0 0 1px;
-		border-radius: 0;
-	}
-}
 @media (max-width: 719px) {
-	/* A bottom sheet, as the ChatGPT and Claude apps' forms: room to type, and every target a thumb's size. */
-	.sheet.agent-sheet {
-		max-height: 92dvh;
-	}
+	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
 	.agent-limit-grid {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}

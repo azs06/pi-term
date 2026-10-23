@@ -383,10 +383,10 @@
 
 	<!--
 		Experimental (Dedicated agents): the New agent form (NewAgent.dc.html), and an agent's settings (Settings.dc.html):
-		one sheet, a dialog in the middle (the form) or at the side (settings) of a wide screen, a bottom sheet on a phone.
-		app.js draws the fields.
+		one sheet, a modal as Settings is (the whole screen on a phone, a dialog in the middle of a wide one). app.js draws
+		the fields.
 	-->
-	<dialog id="agent-sheet" class="sheet agent-sheet" aria-labelledby="agent-sheet-title" data-mode="new">
+	<dialog id="agent-sheet" class="sheet page modal agent-sheet" aria-labelledby="agent-sheet-title" data-mode="new">
 		<header class="panel-head">
 			<span id="agent-sheet-avatar" class="agent-avatar" aria-hidden="true" hidden></span>
 			<h2 id="agent-sheet-title">New agent</h2>
@@ -394,7 +394,7 @@
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<form id="agent-form" class="agent-form" novalidate></form>
+		<form id="agent-form" class="agent-form modal-body" novalidate></form>
 	</dialog>
 
 	<!-- Delete an agent: confirmed, as a chat's is. -->
@@ -409,7 +409,7 @@
 		</form>
 	</dialog>
 
-	<dialog id="settings" class="sheet settings page" aria-labelledby="settings-title" data-page="general">
+	<dialog id="settings" class="sheet page modal settings" aria-labelledby="settings-title" data-page="general">
 		<header class="panel-head">
 			<!-- A phone's way back from Connectors, Approvals or the token to the first page; a wide screen has the list. -->
 			<button type="button" id="settings-back" class="icon-button settings-back" aria-label="Back to Settings" title="Back">
@@ -602,20 +602,22 @@
 		<div id="viewer-body" class="viewer-body"></div>
 	</dialog>
 
-	<!-- Add project: a repo from GitHub, or a new folder (a bottom sheet, as the ChatGPT and Claude apps' New project). -->
 	<!-- A folder project's replaced and deleted files, kept 30 days, each to restore. -->
-	<dialog id="project-trash" class="sheet project-trash" aria-labelledby="project-trash-title">
+	<dialog id="project-trash" class="sheet page modal project-trash" aria-labelledby="project-trash-title">
 		<header class="panel-head">
 			<h2 id="project-trash-title">Recently deleted</h2>
 			<button type="button" id="project-trash-close" class="icon-button" aria-label="Close" title="Close">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 			</button>
 		</header>
-		<p id="project-trash-note" class="sheet-note"></p>
-		<div id="project-trash-list"></div>
+		<div class="modal-body">
+			<p id="project-trash-note" class="sheet-note"></p>
+			<div id="project-trash-list"></div>
+		</div>
 	</dialog>
 
-	<dialog id="project-sheet" class="sheet project-sheet" aria-labelledby="project-sheet-title">
+	<!-- Add project: a repo from GitHub, or a new folder. A modal, its search fixed and only the repos scrolling. -->
+	<dialog id="project-sheet" class="sheet modal project-sheet" aria-labelledby="project-sheet-title">
 		<header class="panel-head">
 			<button type="button" id="project-sheet-back" class="icon-button" aria-label="Back" title="Back" hidden>
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
