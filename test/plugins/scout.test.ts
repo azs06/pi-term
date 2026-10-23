@@ -1,27 +1,35 @@
-import { runInDurableObject } from "cloudflare:test";
+import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { SCOUT_REFUSES, scoutProblem } from "../../src/agents/agents.ts";
+import type { Plugin } from "../../src/plugins/types.ts";
 
 // What an integration's chat can't have besides it: an agent with one is refused files and shell, Claude Code, shared
 // files, Artifacts, the browser, connectors, GitHub and hosted apps, and one saved with them before is held to that when
-// it starts; one whose chat has talked can't cross that line either way; a thread with one on (a new one only) is held so
-// (and has no USER.md) from then on; the helpers either starts get none of them; and a job an integration's watch wakes
-// gets no machine, GitHub or hosted apps.
+// it starts; one whose chat has talked can't be made one; one saved with an integration is held so for good, with it
+// dropped or its plugin gone from the build; a thread with one on (a new one only) is held so (and has no USER.md) from
+// then on; the helpers either starts get none of them; and a job an integration's watch wakes gets no machine, GitHub or
+// hosted apps.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const model = { provider: "faux", modelId: "chat" };
 
-beforeEach(() => {
-	faux.setResponses([]);
+/** The deps, with the build's plugins unless `plugins` is given (a later build without one). */
+const deps = (plugins?: readonly Plugin[]) =>
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
-		return { models, model, jobModel: model, pluginFetch: (async () => Response.json({})) as unknown as typeof fetch };
+		return { models, model, jobModel: model, pluginFetch: (async () => Response.json({})) as unknown as typeof fetch, ...(plugins === undefined ? {} : { plugins }) };
 	});
+
+beforeEach(() => {
+	faux.setResponses([]);
+	deps();
 });
 
 const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
@@ -81,10 +89,76 @@ describe("an agent with an integration", () => {
 		expect(back.body.error).toContain("can't be given coding-tools");
 		// Its other edits, and dropping the integration alone, are as before.
 		expect((await call(stub, `/agents/${reader.body.id}`, "PATCH", { extensions: ["web", "hn", "helpers"] })).status).toBe(200);
-		// A new agent's chat hasn't talked: either way is fine.
+		// A new agent's chat hasn't talked: it can be made a scout, and is held so from then on.
 		const fresh = await call(stub, "/agents", "POST", { ...scout, name: "Fresh", extensions: ["web", "coding-tools"] });
 		expect((await call(stub, `/agents/${fresh.body.id}`, "PATCH", { extensions: ["web", "hn"] })).status).toBe(200);
-		expect((await call(stub, `/agents/${fresh.body.id}`, "PATCH", { extensions: ["web", "coding-tools"] })).status).toBe(200);
+		const undo = await call(stub, `/agents/${fresh.body.id}`, "PATCH", { extensions: ["web", "coding-tools"] });
+		expect(undo.status).toBe(400);
+		expect(undo.body.error).toContain("make a new agent");
+	});
+
+	it("is held so once its integration is dropped: an edit after can't give it back what a scout can't have", { timeout: 60_000 }, async () => {
+		const stub = agent("scout-dropped");
+		const reader = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] })).body;
+		faux.setResponses([fauxAssistantMessage("noted")]);
+		const submitted = await call(stub, `/submit?conversation=${reader.conversationId}`, "POST", { text: "what's new on HN?" });
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		// Dropping the integration alone is fine; it stays a scout.
+		expect((await call(stub, `/agents/${reader.id}`, "PATCH", { extensions: ["web", "helpers"] })).status).toBe(200);
+		const back = await call(stub, `/agents/${reader.id}`, "PATCH", { extensions: ["web", "helpers", "coding-tools"] });
+		expect(back.status).toBe(400);
+		expect(back.body.error).toBe("Scout has read what other people wrote through an integration, which stays in its history, so it can't be given coding-tools: make a new agent for that work");
+		expect((await call(stub, `/agents/${reader.id}`)).body.extensions).toEqual(["web", "helpers"]);
+		// Nor USER.md, which its switch can't turn back on.
+		expect((await call(stub, `/agents/${reader.id}`, "PATCH", { shareUserMd: true })).body.shareUserMd).toBe(false);
+		const held = await inside(stub, async (instance) => ({
+			shares: instance.sharesUserMd(reader.conversationId),
+			helper: names(instance.background.deps.agentFor(true, reader.conversationId)),
+			tools: ((await (await instance.harness.conversation(reader.conversationId, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name),
+		}));
+		expect(held.shares).toBe(false);
+		for (const each of SCOUT_REFUSES) expect(held.helper).not.toContain(each);
+		expect(held.tools).toContain("agent_notes");
+		expect(held.tools).not.toContain("ask_main");
+	});
+
+	it("is held so after a build without its plugin drops the integration from it, and until the agent is deleted", { timeout: 60_000 }, async () => {
+		let stub = agent("scout-plugin-gone");
+		const reader = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] })).body;
+		const other = (await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["web", "coding-tools"] })).body;
+		// As if saved before the mark was kept: the next start marks it, with the plugin still in the build.
+		await inside(stub, (_instance, state) => state.storage.kv.delete(`agent-scout:${reader.conversationId}`));
+		await abortAllDurableObjects();
+		stub = agent("scout-plugin-gone");
+		await call(stub, "/agents");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-scout:${reader.conversationId}`))).toBe(true);
+
+		// A build without Hacker News: the start drops hn from its record, and it is still held.
+		deps([]);
+		await abortAllDurableObjects();
+		stub = agent("scout-plugin-gone");
+		expect((await call(stub, `/agents/${reader.id}`)).body.extensions).toEqual(["web", "helpers"]);
+		const held = await inside(stub, async (instance) => ({
+			shares: instance.sharesUserMd(reader.conversationId),
+			helper: names(instance.background.deps.agentFor(true, reader.conversationId)),
+			tools: ((await (await instance.harness.conversation(reader.conversationId, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name),
+			sent: await instance.sendMessage({ id: reader.id, name: reader.name, conversationId: reader.conversationId as ConversationId }, other.id, "the user's notes?", `${reader.conversationId}:g1`).then(
+				() => "sent",
+				(error: Error) => error.message,
+			),
+		}));
+		expect(held.shares).toBe(false);
+		for (const each of SCOUT_REFUSES) expect(held.helper).not.toContain(each);
+		expect(held.tools).not.toContain("ask_main");
+		expect(held.sent).toMatch(/you message Main only/);
+		expect((await call(stub, `/agents/${reader.id}`, "PATCH", { extensions: ["web", "coding-tools"] })).body.error).toContain("make a new agent");
+
+		// Deleted, its mark goes with its chat at the purge.
+		expect((await call(stub, `/agents/${reader.id}`, "DELETE")).status).toBe(200);
+		await abortAllDurableObjects();
+		stub = agent("scout-plugin-gone");
+		await call(stub, "/agents");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-scout:${reader.conversationId}`))).toBeUndefined();
 	});
 
 	it("saved with them before this, starts without them", { timeout: 60_000 }, async () => {
