@@ -1469,8 +1469,8 @@ export class AgentDO extends DurableObject<Env> {
 				};
 			};
 			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job
-			// asked for a machine; one an integration's watch wakes gets that integration's reads, and, as a scout, neither a
-			// machine nor GitHub (its jobs can't ask for a machine: src/jobs/jobs.ts).
+			// asked for a machine; one an integration's watch wakes gets that integration's reads, and, as a scout, no machine,
+			// GitHub or hosted apps (its jobs can't ask for a machine: src/jobs/jobs.ts).
 			const jobAgent = (job: { machine: string; gate?: Gate }): AgentChange => {
 				const scout = isPluginGate(job.gate);
 				const withMachine = job.machine !== "none" && !scout;
@@ -1486,7 +1486,8 @@ export class AgentDO extends DurableObject<Env> {
 						...(approvals === undefined ? [] : [approvals]),
 						...(githubTools === undefined || scout ? [] : [githubTools]),
 						...(emailTools === undefined ? [] : [emailTools]),
-						...(appTools === undefined ? [] : [appTools]),
+						// Hosted apps neither: listing, previewing (a link that opens without sign-in), overwriting and deleting the user's own ask nothing.
+						...(appTools === undefined || scout ? [] : [appTools]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
 					],
@@ -2228,6 +2229,25 @@ export class AgentDO extends DurableObject<Env> {
 		return isScout(extensions, this.plugins?.ids() ?? []);
 	}
 
+	/**
+	 * An edit that would carry an agent's history across the scout line (`isScout`), refused once its chat has talked, as
+	 * a thread's is (`setThreadPlugins`): made a scout, what its machine, notes, connectors or Main gave it could be sent
+	 * out in a search; no longer one, with what reaches those (`SCOUT_REFUSES`), what other people wrote could steer them.
+	 */
+	private async scoutTurnCheck(current: AgentRecord, extensions: readonly string[]): Promise<void> {
+		const becomes = this.scout(extensions);
+		const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
+		const crossing = becomes ? !this.scout(current.extensions) : this.scout(current.extensions) && reaching.length > 0;
+		if (!crossing) return;
+		const conversation = await this.harness.conversation(current.conversationId as unknown as ConversationId, context);
+		if (conversation === undefined || !(await this.hasTurns(conversation))) return;
+		throw new AgentInputError(
+			becomes
+				? `${current.name} has talked already, and what it said or read could be sent out in an integration's search: integrations go to a new agent, or one that has them already`
+				: `${current.name} has read what other people wrote through an integration, which stays in its history, so it can't be given ${reaching.join(", ")}: give that work to a new agent`,
+		);
+	}
+
 	/** Whether a chat has had a turn: anything the user said, or a model's answer, in its history. */
 	private async hasTurns(conversation: Conversation): Promise<boolean> {
 		let cursor: Parameters<Conversation["entries"]>[2];
@@ -2704,6 +2724,7 @@ export class AgentDO extends DurableObject<Env> {
 		const current = this.agents.live(id);
 		if (current === undefined) throw new AgentInputError("unknown agent");
 		const fields = checkAgent(input, this.agentChoices(id), current);
+		await this.scoutTurnCheck(current, fields.extensions);
 		const record = this.agents.update(id, fields);
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
