@@ -504,6 +504,29 @@ describe("Main's coding_session for a repo that isn't a project yet", () => {
 		expect(said[1]).toContain("The user chose not to add me/scratch as a project: do this work in this chat.");
 		expect(prompts.at(-1)).toContain("Not projects, by the user's choice (work on them here): me/scratch.");
 		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+
+		// Cloned since, so the sidebar lists it: still not added unless the user says yes.
+		github["/repos/me/scratch"] = { full_name: "me/scratch", default_branch: "main" };
+		await inside(stub, (instance) => instance.projects.sawRepos("mac", ["me/scratch"]));
+		const later = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "scratch", task: "Tidy more." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Here, then."),
+		]);
+		await ask(stub, "tidy more");
+		expect((await results(stub)).at(-1)).toContain("The user chose not to add me/scratch as a project");
+		expect(later[0]).toContain("the user's GitHub projects are none yet");
+		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+	});
+
+	it("lists a stored project's sessions even when a sidebar repo shares its name", async () => {
+		const stub = agent("sessions-list-collide");
+		const project = await addRepo(stub, "alice/app");
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		await inside(stub, (instance) => instance.projects.sawRepos("mac", ["bob/app"]));
+		scriptMain([fauxAssistantMessage([fauxToolCall("coding_session", { action: "list", project: "app" })], { stopReason: "toolUse" }), fauxAssistantMessage("Listed.")]);
+		await ask(stub, "list my app sessions");
+		expect((await results(stub)).at(-1)).toContain('"Drawer" (alice/app · pi/drawer)');
 	});
 
 	it("keeps the sidebar's repos per machine, so the Mac's stay known while the cloud machine's are listed", async () => {

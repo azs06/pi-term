@@ -88,6 +88,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 	const sidebarRepo = (name: string): string | undefined => {
 		const stored = new Set(deps.projects().flatMap((project) => (project.repo === undefined ? [] : [project.repo.toLowerCase()])));
 		const repos = deps.sidebarRepos().filter((repo) => !stored.has(repo.toLowerCase()));
+		// Still matched when declined, so start can say the user chose not to add it.
 		const wanted = name.trim().toLowerCase();
 		const exact = repos.find((repo) => repo.toLowerCase() === wanted);
 		if (exact !== undefined) return exact;
@@ -109,11 +110,10 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 		const sidebar = sidebarRepo(name);
 		const repo = sidebar ?? (repoKey(name.trim()) === undefined ? undefined : name.trim());
 		if (repo === undefined) return refused;
-		// Not a question for Main to answer itself: the user says yes or no.
-		if (sidebar === undefined && !add) {
-			const no = deps.declined().includes(repo.toLowerCase());
-			return { text: no ? `The user chose not to add ${repo} as a project: do this work in this chat.` : askFirst(repo), isError: false };
-		}
+		// Not a question for Main to answer itself: the user says yes or no. A no holds even once the repo shows in the
+		// sidebar (Main may have cloned it to do the work); only the user's later yes (add_project) overrides it.
+		const no = deps.declined().includes(repo.toLowerCase());
+		if (!add && (no || sidebar === undefined)) return { text: no ? `The user chose not to add ${repo} as a project: do this work in this chat.` : askFirst(repo), isError: false };
 		const added = await deps.addProject(repo);
 		return typeof added === "string" ? { text: added, isError: true } : added;
 	};
@@ -153,9 +153,9 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 				return out(`Noted: ${repo} stays out of the user's projects, and you won't be asked to add it again. Do the work in this chat.`);
 			}
 			if (args.action === "list") {
-				// A sidebar repo with no stored project yet has no sessions.
-				if (args.project !== undefined && sidebarRepo(args.project) !== undefined) return out("No coding sessions yet.");
 				const project = projectOf(args.project);
+				// A sidebar repo with no stored project yet has no sessions (a stored project of that name comes first).
+				if (typeof project === "string" && args.project !== undefined && sidebarRepo(args.project) !== undefined) return out("No coding sessions yet.");
 				const projects = typeof project === "string" ? deps.projects().filter((each) => each.kind === "github") : [project];
 				if (typeof project === "string" && args.project !== undefined && args.project.trim() !== "") return out(project, true);
 				const lines = projects.flatMap((each) => deps.sessions(each).map((session) => `${named(session, session.title, session.prState)}, last active ${new Date(session.updatedAt).toISOString()}`));
@@ -220,8 +220,10 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 				if (conversationId !== ROOT_CONVERSATION_ID) return undefined;
 				const stored = deps.projects().flatMap((project) => (project.kind === "github" && project.repo !== undefined ? [project.repo] : []));
 				const keys = new Set(stored.map((repo) => repo.toLowerCase()));
-				const repos = [...stored, ...deps.sidebarRepos().filter((repo) => !keys.has(repo.toLowerCase()))].slice(0, LISTED_REPOS);
 				const declined = deps.declined().slice(0, LISTED_REPOS);
+				// A declined repo isn't named as a project even when the sidebar lists it.
+				const sidebar = deps.sidebarRepos().filter((repo) => !keys.has(repo.toLowerCase()) && !deps.declined().includes(repo.toLowerCase()));
+				const repos = [...stored, ...sidebar].slice(0, LISTED_REPOS);
 				return [
 					`Coding sessions: the user's GitHub projects are ${repos.join(", ") || "none yet"}. Coding work in one goes to coding_session. For coding in another GitHub repo (one the user names, one you'd clone, a checkout's remote), call coding_session start with project as owner/name first: it says whether to ask the user.`,
 					...(declined.length === 0 ? [] : [`Not projects, by the user's choice (work on them here): ${declined.join(", ")}.`]),
