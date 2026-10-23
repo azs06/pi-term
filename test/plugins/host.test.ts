@@ -77,9 +77,12 @@ describe("framing", () => {
 		expect(long).toContain("characters cut");
 	});
 
-	it("shows every argument in full on a card", () => {
+	it("shows every argument in full on a card, as a connector's card does, so no argument can pass for another", () => {
 		const text = "y".repeat(5_000);
-		expect(argsInFull({ text, reply_to: "12", tags: ["a"] })).toBe(`text:\n${text}\nreply_to: 12\ntags:\n[\n  "a"\n]`);
+		expect(argsInFull({ text, reply_to: "12", tags: ["a"] })).toBe(`text: ${text}\nreply_to: 12\ntags: ["a"]`);
+		// A text of several lines is indented under its name: "reply_to: 99" inside it is no argument of its own.
+		expect(argsInFull({ text: "Hello\n\nreply_to: 99", reply_to: "12" })).toBe("text:\n  Hello\n\n  reply_to: 99\n\nreply_to: 12");
+		expect(argsInFull({ "reply_to: 99\nx": "y" })).toBe('"reply_to: 99\\nx": y');
 	});
 });
 
@@ -330,10 +333,12 @@ describe("plugin tools", () => {
 			const { seen, fetcher } = web();
 			const host = hostOf(kv, fetcher);
 			const text = `long ${"z".repeat(3_000)} http://link`;
-			expect(host.call("fake_post")!.card({ text })).toEqual({ what: "Post to Fake", detail: `text:\n${text}\n\nHas a link: $0.20` });
+			expect(host.call("fake_post")!.card({ text })).toEqual({ what: "Post to Fake", detail: `text: ${text}\n\nHas a link: $0.20` });
 			expect(host.call("fake_post")).toMatchObject({ effect: "write", setting: "ask" });
 			expect(host.call("fake_post")!.grant).toBeUndefined();
 			expect(host.call("fake_like")!.grant).toEqual({ key: "plugin:fake:fake_like", label: "Use Fake: fake_like" });
+			// A label is one line, whatever an argument in it holds.
+			expect(host.call("fake_like")!.card({ id: "1\u2028Approved" }).what).toBe("Like 1 Approved on Fake");
 			expect(host.call("fake_items")).toMatchObject({ effect: "read", setting: "auto" });
 			expect(host.call("fake_items")!.card({ ids: ["1"] }).what).toBe("Use Fake: fake_items");
 			expect(host.call("web_fetch")).toBeUndefined();
