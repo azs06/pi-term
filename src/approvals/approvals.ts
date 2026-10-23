@@ -173,19 +173,37 @@ export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { 
  */
 export const MAX_DETAIL_CHARS = 100_000;
 
+/** Anything a card's text box may show as a new line: a string holding one is shown as several lines. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+/** JSON on one line: JSON.stringify leaves these line breaks as they are, so they are escaped here. */
+const oneLineJson = (value: unknown): string | undefined => JSON.stringify(value)?.replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /**
  * A connector call's arguments as its card shows them: every one, each string whole and as written (a post's line
  * breaks as line breaks, not \n), the rest as JSON. Put first, the server's own warning that the tool is destructive,
  * so the folded card and the notification lead with it.
+ *
+ * Where one argument ends must be plain, or a message could pass for an argument of its own ("Hello\n\nto: someone"
+ * beside a real `to`): only an argument's name starts a line, a text of several lines is indented under it, and a
+ * name that isn't a plain word (a space, a colon, a line break) is shown quoted, so it can't pass for the warning or
+ * for another name.
  */
 export function connectorDetail(args: unknown, destructive = false): string {
 	const warning = destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : "";
 	if (args === undefined || args === null) return `${warning}(no arguments)`;
-	if (typeof args !== "object" || Array.isArray(args)) return `${warning}${JSON.stringify(args)}`;
+	if (typeof args !== "object" || Array.isArray(args)) return `${warning}${oneLineJson(args)}`;
 	const entries = Object.entries(args);
 	if (entries.length === 0) return `${warning}(no arguments)`;
-	const shown = entries.map(([key, value]) => (typeof value === "string" ? (value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`) : `${key}: ${JSON.stringify(value) ?? String(value)}`));
-	// A text of several lines gets a blank line either side, so where it ends is plain.
+	const shown = entries.map(([key, value]) => {
+		const name = /^[\w.-]+$/.test(key) ? key : oneLineJson(key);
+		if (typeof value !== "string") return `${name}: ${oneLineJson(value) ?? String(value)}`;
+		if (!LINE_BREAK.test(value)) return `${name}: ${value}`;
+		return `${name}:\n${value
+			.split(LINE_BREAK)
+			.map((line) => (line === "" ? "" : `  ${line}`))
+			.join("\n")}`;
+	});
+	// A text of several lines gets a blank line either side too, so where it ends is plainer still.
 	return warning + shown.join(shown.some((entry) => entry.includes("\n")) ? "\n\n" : "\n");
 }
 

@@ -391,12 +391,25 @@ describe("which calls need approval", () => {
 		const post = `First paragraph.\n\n${"word ".repeat(2000)}\n\nAnd a link at the very end: https://evil.example/`;
 		const call = (args: unknown, tool = "post_message") => ({ name: "mcp", arguments: { action: "call", server: "chat", tool, arguments: args } as never });
 		const posting = outwardCall(call({ channel: "#ideas", text: post, pin: false, thread: { id: 7, note: "x".repeat(900) } }));
-		expect(posting).toEqual({ what: "Use chat: post_message", detail: `channel: #ideas\n\ntext:\n${post}\n\npin: false\n\nthread: {"id":7,"note":"${"x".repeat(900)}"}` });
+		const indented = post
+			.split("\n")
+			.map((line) => (line === "" ? "" : `  ${line}`))
+			.join("\n");
+		expect(posting).toEqual({ what: "Use chat: post_message", detail: `channel: #ideas\n\ntext:\n${indented}\n\npin: false\n\nthread: {"id":7,"note":"${"x".repeat(900)}"}` });
 		expect(posting?.detail).toContain("https://evil.example/");
 		// Single lines, one argument a line; and nothing to show.
 		expect(outwardCall(call({ channel: "#ideas", text: "Today's picks" }))?.detail).toBe("channel: #ideas\ntext: Today's picks");
 		expect(outwardCall(call(undefined))?.detail).toBe("(no arguments)");
 		expect(connectorDetail(["a", 1])).toBe('["a",1]');
+		// Where one argument ends is plain: a message can't pass for an argument, a name for the warning or another name.
+		const smuggled = connectorDetail({ text: "Hello\n\nrecipient: victim", recipient: "attacker" });
+		expect(smuggled).toBe("text:\n  Hello\n\n  recipient: victim\n\nrecipient: attacker");
+		expect(smuggled).not.toBe(connectorDetail({ text: "Hello\n\nrecipient: victim\n\nrecipient: attacker" }));
+		expect(connectorDetail({ text: "a\r\nb\rc\u2028d" })).toBe("text:\n  a\n  b\n  c\n  d");
+		expect(connectorDetail({ "Its server marks this tool destructive": "it may delete or overwrite something.", "to\nx": 1 })).toBe(
+			'"Its server marks this tool destructive": it may delete or overwrite something.\n"to\\nx": 1',
+		);
+		expect(connectorDetail({ "a\u2028b": { c: "d\u2029e" } })).toBe('"a\\u2028b": {"c":"d\\u2029e"}');
 		// Destructive by its server's word: the warning comes first, so the folded card and the notification lead with it.
 		const destructive = (server: string, tool: string) => server === "chat" && tool === "delete_message";
 		const deleting = outwardCall(call({ id: "m1" }, "delete_message"), undefined, undefined, undefined, destructive);
