@@ -111,7 +111,7 @@ describe("an agent's integration writes", () => {
 			if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 		expect(pending).toHaveLength(1);
-		expect(pending[0]).toMatchObject({ what: "Post to Fake", detail: `text:\n${text}\n\nHas a link: $0.20`, agentId: made.id });
+		expect(pending[0]).toMatchObject({ what: "Post to Fake", detail: `text: ${text}\n\nHas a link: $0.20`, agentId: made.id });
 		expect(pending[0]!.grant).toBeUndefined();
 		expect(sent).toEqual([]);
 		expect((await call(stub, `/approvals/${pending[0]!.id}`, "POST", { approve: true })).status).toBe(200);
@@ -131,7 +131,7 @@ describe("approvals of integration tools", () => {
 		fake_slow: { effect: "read", setting: "ask", card },
 		fake_gone: { effect: "read", setting: "off", card },
 	} satisfies Record<string, PluginCall>;
-	const outward = (name: string, args: Record<string, string> = { text: "hi" }) => outwardCall({ name, arguments: args }, undefined, undefined, undefined, lookup(calls));
+	const outward = (name: string, args: Record<string, string> = { text: "hi" }) => outwardCall({ name, arguments: args }, undefined, undefined, undefined, undefined, lookup(calls));
 
 	it("asks for every write and a read set to ask first, refuses one turned off, and lets other reads run", () => {
 		const text = "x".repeat(5_000);

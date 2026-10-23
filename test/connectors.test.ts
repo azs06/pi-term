@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { serverProblem } from "../src/mcp/client.ts";
-import { mcpSkipsApproval, setAskOverride } from "../src/mcp/extension.ts";
+import { cacheTools, mcpDestructive, mcpSkipsApproval, setAskOverride } from "../src/mcp/extension.ts";
 import { bearerChallenge, challengeOf, coversServer, discover, SignInUnsupported } from "../src/mcp/oauth.ts";
 import { Connectors } from "../src/mcp/store.ts";
 
@@ -80,6 +80,24 @@ describe("the connector store", () => {
 			expect(mcpSkipsApproval(kv, "cal", "add_event")).toBe(true);
 			setAskOverride(kv, "cal", "list_events", undefined);
 			expect(mcpSkipsApproval(kv, "cal", "list_events")).toBe(true);
+		});
+	});
+
+	it("keeps which tools the server marks destructive, by its explicit word only", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("connector-destructive"));
+		await runInDurableObject(stub, (_instance, state) => {
+			const kv = state.storage.kv;
+			const cached = cacheTools(kv, "chat", [
+				{ name: "delete_message", annotations: { destructiveHint: true } },
+				{ name: "post_message", annotations: { destructiveHint: false } },
+				{ name: "edit_message" },
+				// The hint means nothing on a read-only tool.
+				{ name: "history", annotations: { readOnlyHint: true, destructiveHint: true } },
+			] as never);
+			expect(cached.map((tool) => tool.destructive === true)).toEqual([true, false, false, false]);
+			expect(mcpDestructive(kv, "chat", "delete_message")).toBe(true);
+			for (const tool of ["post_message", "edit_message", "history", "unknown"]) expect(mcpDestructive(kv, "chat", tool), tool).toBe(false);
+			expect(mcpDestructive(kv, "never-listed", "delete_message")).toBe(false);
 		});
 	});
 });
