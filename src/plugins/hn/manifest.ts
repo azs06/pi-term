@@ -20,6 +20,10 @@ const Kind = (description: string) => Type.Optional(Type.Union([Type.Literal("st
 export const WATCH_FIRST = 10;
 /** Algolia can index a post a while after a newer one: a later look reads this far behind its cursor, skipping what it saw. */
 export const WATCH_LATE_S = 600;
+/** Pages of HN_MAX hits a later look reads at most: more new posts than that between two looks, and the oldest are missed. */
+export const WATCH_PAGES = 4;
+/** Ids a cursor keeps of what it saw within WATCH_LATE_S of its newest post (it is cut at 1,024 characters). */
+const WATCH_SEEN = 100;
 
 /** A refusal for what the APIs answered, else the tool's output. */
 async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
@@ -92,7 +96,8 @@ const search = pluginTool({
 
 /**
  * New posts matching words, newest first, for a scheduled check: its first look gives what there is now; each later one
- * what Algolia added since. The cursor is the newest post's time and the ids seen within WATCH_LATE_S of it
+ * what Algolia added since, page after page (WATCH_PAGES at most), so a burst bigger than one page isn't skipped when
+ * the cursor moves past it. The cursor is the newest post's time and the ids seen within WATCH_LATE_S of it
  * (`<seconds>|<id>,<id>`), so a post indexed late is still found, once.
  */
 const searchNew = pluginWatch({
@@ -105,18 +110,26 @@ const searchNew = pluginWatch({
 		const since = /^\d{1,12}$/.test(at ?? "") ? Number(at) : undefined;
 		const seen = new Set((seenText ?? "").split(",").filter(Boolean));
 		const kind = params.kind ?? "story";
-		const query = new URLSearchParams({
-			query: params.query,
-			hitsPerPage: String(since === undefined ? WATCH_FIRST : HN_MAX),
-			...(kind === "all" ? {} : { tags: kind }),
-			...(since === undefined ? {} : { numericFilters: `created_at_i>${since - WATCH_LATE_S}` }),
-		});
-		const found = await getJson<{ hits?: AlgoliaHit[] }>(ctx, `${ALGOLIA}/search_by_date?${query}`);
-		const hits = (found.hits ?? []).filter((hit) => typeof hit.objectID === "string");
+		const perPage = since === undefined ? WATCH_FIRST : HN_MAX;
+		const hits: AlgoliaHit[] = [];
+		// The first look takes one page (what is there now); a later one reads on while pages come back full.
+		for (let page = 0; page < (since === undefined ? 1 : WATCH_PAGES); page++) {
+			const query = new URLSearchParams({
+				query: params.query,
+				hitsPerPage: String(perPage),
+				...(page === 0 ? {} : { page: String(page) }),
+				...(kind === "all" ? {} : { tags: kind }),
+				...(since === undefined ? {} : { numericFilters: `created_at_i>${since - WATCH_LATE_S}` }),
+			});
+			const found = await getJson<{ hits?: AlgoliaHit[]; nbPages?: number }>(ctx, `${ALGOLIA}/search_by_date?${query}`);
+			const got = found.hits ?? [];
+			hits.push(...got.filter((hit) => typeof hit.objectID === "string" && !hits.some((each) => each.objectID === hit.objectID)));
+			if (got.length < perPage || (typeof found.nbPages === "number" && page + 1 >= found.nbPages)) break;
+		}
 		const newest = Math.max(since ?? 0, ...hits.map((hit) => hit.created_at_i ?? 0));
 		if (newest === 0) return { items: [], ...(cursor === undefined ? {} : { cursor }) };
 		const recent = hits.filter((hit) => (hit.created_at_i ?? 0) > newest - WATCH_LATE_S).map((hit) => hit.objectID);
-		return { items: hits.filter((hit) => !seen.has(hit.objectID)).map(hitOf), cursor: `${newest}|${recent.slice(0, HN_MAX).join(",")}` };
+		return { items: hits.filter((hit) => !seen.has(hit.objectID)).map(hitOf), cursor: `${newest}|${recent.slice(0, WATCH_SEEN).join(",")}` };
 	},
 });
 

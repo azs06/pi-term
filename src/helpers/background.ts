@@ -58,9 +58,9 @@ export type BackgroundDeps = {
 	/**
 	 * Put the report into the chat it goes to: true when it started a run there that `delivered` must follow. Absent:
 	 * submitted as a follow-up. An agent's chat gates it (src/agents/caps.ts, which follows a run it starts itself): held
-	 * while the agent waits for the Mac, or written down without a run.
+	 * while the agent waits for the Mac, or written down without a run. `helper` is the helper's own conversation.
 	 */
-	readonly report?: (into: Conversation, deliverTo: number | undefined, report: { readonly content: string; readonly requestId: string; readonly what: string }) => Promise<boolean>;
+	readonly report?: (into: Conversation, deliverTo: number | undefined, report: { readonly content: string; readonly requestId: string; readonly what: string }, helper: ConversationId) => Promise<boolean>;
 	/**
 	 * A helper is about to start from the run going in `starter` (the main chat or `deliverTo`): its report's
 	 * `requestId` takes that run's place in a chain of messages between agents (src/agents/messages.ts `carry`). A
@@ -192,7 +192,7 @@ export class BackgroundHelpers {
 			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
 			let started = false;
 			if (into === undefined) console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
-			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: reportRequestId(run.id), what: `background helper "${run.title}"'s report` });
+			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: reportRequestId(run.id), what: `background helper "${run.title}"'s report` }, run.conversationId);
 			else {
 				await into.submit({ type: "input", content: report, requestId: reportRequestId(run.id), whenBusy: "followUp" }, context);
 				started = true;

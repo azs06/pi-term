@@ -17,7 +17,7 @@ import { API, fakePlugin, feedWatch } from "./fake.ts";
 
 type Hit = { objectID: string; title: string; created_at_i: number; points?: number };
 
-/** Algolia's search_by_date over `hits`, newest first, as its numericFilters and hitsPerPage say; or a 429 while `limited`. */
+/** Algolia's search_by_date over `hits`, newest first, as its numericFilters, hitsPerPage and page say; or a 429 while `limited`. */
 function algolia(hits: Hit[], state: { limited?: number } = {}) {
 	const seen: URL[] = [];
 	const fetcher = (async (url: string) => {
@@ -26,11 +26,11 @@ function algolia(hits: Hit[], state: { limited?: number } = {}) {
 		if (state.limited !== undefined) return new Response("slow down", { status: 429, headers: { "retry-after": String(state.limited) } });
 		if (parsed.host !== "hn.algolia.com" || parsed.pathname !== "/api/v1/search_by_date") return new Response("not found", { status: 404 });
 		const after = Number(/created_at_i>(-?\d+)/.exec(parsed.searchParams.get("numericFilters") ?? "")?.[1] ?? Number.NEGATIVE_INFINITY);
-		const page = hits
-			.filter((hit) => hit.created_at_i > after)
-			.sort((a, b) => b.created_at_i - a.created_at_i)
-			.slice(0, Number(parsed.searchParams.get("hitsPerPage")));
-		return Response.json({ hits: page.map((hit) => ({ url: null, author: "someone", points: hit.points ?? 1, num_comments: 0, story_text: null, comment_text: null, ...hit })) });
+		const per = Number(parsed.searchParams.get("hitsPerPage"));
+		const at = Number(parsed.searchParams.get("page") ?? 0);
+		const matching = hits.filter((hit) => hit.created_at_i > after).sort((a, b) => b.created_at_i - a.created_at_i);
+		const page = matching.slice(at * per, (at + 1) * per);
+		return Response.json({ nbPages: Math.ceil(matching.length / per), hits: page.map((hit) => ({ url: null, author: "someone", points: hit.points ?? 1, num_comments: 0, story_text: null, comment_text: null, ...hit })) });
 	}) as unknown as typeof fetch;
 	return { seen, fetcher };
 }
@@ -93,6 +93,25 @@ describe("Hacker News's search_new watch", () => {
 			const none = await readGate(gate, deps, one.cursor);
 			expect(none).toMatchObject({ fresh: false, cursor: "7000|7" });
 			expect(none.retryAt).toBeUndefined();
+		});
+	});
+
+	it("reads a burst bigger than one page to its end before its cursor moves past it", async () => {
+		await withKv("watch-burst", async (kv) => {
+			const hits: Hit[] = [{ objectID: "0", title: "zero", created_at_i: 1_000 }];
+			const { seen, fetcher } = algolia(hits);
+			const host = hostOf(kv, fetcher);
+			const first = await host.readWatch(gate, undefined, 6_000);
+			if ("limitedUntil" in first) throw new Error("limited");
+			// 40 new posts, an hour apart (past the late window): one page holds 30.
+			for (let n = 1; n <= 40; n++) hits.push({ objectID: String(n), title: `post ${n}`, created_at_i: 1_000 + n * 3_600 });
+			const burst = await host.readWatch(gate, first.cursor, 60_000);
+			if ("limitedUntil" in burst) throw new Error("limited");
+			expect([...burst.ids].sort((a, b) => Number(a) - Number(b))).toEqual(Array.from({ length: 40 }, (_, n) => String(n + 1)));
+			expect(seen.slice(1).map((url) => url.searchParams.get("page"))).toEqual([null, "1"]);
+			expect(burst.cursor).toBe(`${1_000 + 40 * 3_600}|40`);
+			const after = await host.readWatch(gate, burst.cursor, 6_000);
+			expect(after).toMatchObject({ ids: [] });
 		});
 	});
 

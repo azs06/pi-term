@@ -153,6 +153,8 @@ const context = BACKGROUND_CONTEXT;
 const TELEGRAM_REPLY_KEY = "telegram-reply";
 /** A helper started by a run an integration's watch woke (`watchWoken`): it asks the user nothing either. */
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
+/** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
+const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
@@ -1534,7 +1536,11 @@ export class AgentDO extends DurableObject<Env> {
 				// Its report starts a run in the thread: followed like a message the user sent (push, index, compaction).
 				delivered: (deliverTo) => this.submitted(deliverTo as unknown as ConversationId),
 				// An agent's report is gated by its limits and pause, and waits for the Mac if it is set to (src/agents/caps.ts).
-				report: async (into, deliverTo, report) => {
+				report: async (into, deliverTo, report, helper) => {
+					// What a helper of a run a watch woke found is still the watch's words: the run it starts asks nothing either.
+					if (deliverTo !== undefined && this.ctx.storage.kv.get<boolean>(watchWokenKey(helper as unknown as number)) === true) {
+						this.ctx.storage.kv.put(watchWokenReportKey(report.requestId), deliverTo);
+					}
 					const agentId = deliverTo === undefined ? undefined : this.conversations.agentOf(deliverTo);
 					const record = agentId === undefined ? undefined : this.agents.live(agentId);
 					if (record === undefined) {
@@ -1595,6 +1601,7 @@ export class AgentDO extends DurableObject<Env> {
 					for (const event of events) {
 						if (event.type === "run_start") void this.jobs.runStarted(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
 						if (event.type === "run_end") void this.jobs.runEnded(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
+						if (event.type === "run_end") void this.reportsAnswered(event.inputs).catch((error: unknown) => console.warn(`watch-woken reports: ${String(error)}`));
 					}
 				},
 				onAnswer: (conversationId, text, run) => this.pushAnswer(conversationId, text, run),
@@ -2191,8 +2198,18 @@ export class AgentDO extends DurableObject<Env> {
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
 			if (this.jobs.wokenByWatch(requestId)) return true;
+			// A report from a helper such a run started (`watchWokenReportKey`).
+			if (requestId !== undefined && this.ctx.storage.kv.get(watchWokenReportKey(requestId)) !== undefined) return true;
 		}
 		return false;
+	}
+
+	/** A run in an agent's chat ended: the watch-woken helpers' reports it answered need no mark any more. */
+	private async reportsAnswered(inputs: readonly (SubmissionId | string)[]): Promise<void> {
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined) this.ctx.storage.kv.delete(watchWokenReportKey(requestId));
+		}
 	}
 
 	/** A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`), and one a watch-woken run made is marked so. */
@@ -2203,9 +2220,11 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Whether a conversation's prompt has the user's standing instructions (USER.md): every chat's does, but an agent's
-	 * whose "Share my USER.md" switch is off, and its helpers' and readers' (docs/threads.md §18.10).
+	 * whose "Share my USER.md" switch is off, and its helpers' and readers' (docs/threads.md §18.10); and a scheduled job's
+	 * that an integration's watch wakes, which reads other people's words and sends its searches out, as a scout does.
 	 */
 	private sharesUserMd(conversationId: ConversationId): boolean {
+		if (isPluginGate(this.jobs?.ofConversation(conversationId)?.gate)) return false;
 		const agentId = this.agentCaps?.agentFor(conversationId);
 		const record = agentId === undefined ? undefined : this.agents.get(agentId);
 		// A scout's never (`isScout`), whatever its switch says.
@@ -3464,6 +3483,8 @@ export class AgentDO extends DurableObject<Env> {
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
+					// A watch-woken helper's report into a purged agent's chat (`watchWokenReportKey`).
+					{ prefix: "watch-woken-report:", conversationOf: (deliverTo) => (typeof deliverTo === "number" ? deliverTo : undefined) },
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
 					// A job's run in progress: a job's own conversation's, or a deleted agent's scheduled check in its chat.
