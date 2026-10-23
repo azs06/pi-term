@@ -516,6 +516,18 @@ describe("Main's coding_session for a repo that isn't a project yet", () => {
 		expect((await results(stub)).at(-1)).toContain("The user chose not to add me/scratch as a project");
 		expect(later[0]).toContain("the user's GitHub projects are none yet");
 		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+
+		// The user changes their mind: added, and no longer named as declined.
+		const yes = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/scratch", task: "Tidy more.", add_project: true })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started."),
+			fauxAssistantMessage("ok"),
+		]);
+		await ask(stub, "actually, add it");
+		expect((await results(stub)).at(-1)).toContain("me/scratch is now one of the user's projects");
+		await ask(stub, "thanks");
+		expect(yes.at(-1)).toContain("the user's GitHub projects are me/scratch.");
+		expect(yes.at(-1)).not.toContain("Not projects, by the user's choice");
 	});
 
 	it("lists a stored project's sessions even when a sidebar repo shares its name", async () => {

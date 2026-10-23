@@ -204,6 +204,12 @@ export class Projects {
 				? { id, kind: "github", name: fields.name, repo: fields.repo, instructions: "", notes: "", createdAt: this.now() }
 				: { id, kind: "folder", name: fields.name, slug: folderSlug(fields.name, taken), instructions: "", notes: "", createdAt: this.now() };
 		this.kv.put(PROJECT_PREFIX + id, project);
+		// The user's later yes: a declined repo stops being one.
+		if (fields.kind === "github") {
+			const declined = this.declined();
+			const rest = declined.filter((each) => each !== fields.repo.toLowerCase());
+			if (rest.length !== declined.length) this.kv.put(DECLINED_KEY, rest);
+		}
 		return project;
 	}
 
