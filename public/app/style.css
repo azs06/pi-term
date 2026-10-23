@@ -1399,7 +1399,8 @@ button.project-add:hover {
 	.project-sheet > :not(.panel-head) {
 		margin: 14px 20px 20px;
 	}
-	.project-sheet-github > .project-repos {
+	/* Over the phone's margin under the repos (later in the file): the pane's own is enough here. */
+	.project-sheet > .project-sheet-github > .project-repos {
 		margin-bottom: 0;
 	}
 }
