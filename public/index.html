@@ -635,9 +635,12 @@
 				<svg class="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
 			</button>
 		</div>
-		<div id="project-sheet-github" hidden>
-			<label class="visually-hidden" for="project-repo-filter">Search repos</label>
-			<input id="project-repo-filter" class="sheet-filter" type="search" placeholder="Search your repos" />
+		<div id="project-sheet-github" class="project-sheet-github" hidden>
+			<div class="repo-search">
+				<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM17 17l-3.8-3.8" /></svg>
+				<label class="visually-hidden" for="project-repo-filter">Search repos</label>
+				<input id="project-repo-filter" class="sheet-filter" type="search" placeholder="Search your repos" autocomplete="off" />
+			</div>
 			<p id="project-repo-note" class="sheet-note"></p>
 			<ul id="project-repo-list" class="settings-card page-list project-repos"></ul>
 		</div>

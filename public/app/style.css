@@ -1361,15 +1361,157 @@ button.project-add .git-name {
 button.project-add:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
+/*
+ * Add project: a modal, not a bottom sheet. The whole screen on a phone, a dialog in the middle of a wide one. Its
+ * title bar and search stay put; only the repos scroll.
+ */
+.sheet.project-sheet {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	padding-bottom: 0;
+}
+.sheet.project-sheet[open] {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+.project-sheet .panel-head {
+	flex: none;
+	padding-top: calc(8px + env(safe-area-inset-top));
+}
+.project-sheet > #project-sheet-pick,
+.project-sheet > #project-folder-form {
+	flex: none;
+}
+.project-sheet-github {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+@media (min-width: 720px) {
+	.sheet.project-sheet {
+		width: min(560px, calc(100vw - 2 * var(--gutter)));
+		height: fit-content;
+		max-height: min(720px, calc(100dvh - 64px));
+		margin: auto;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius-lg);
+		box-shadow: 0 24px 64px rgb(0 0 0 / 0.28);
+		padding-bottom: 12px;
+	}
+	/* The repos at one height whatever the search leaves, so the dialog doesn't jump while typing. */
+	.sheet.project-sheet:has(> .project-sheet-github:not([hidden])) {
+		height: min(640px, calc(100dvh - 64px));
+	}
+	.project-sheet .panel-head {
+		padding-top: 8px;
+	}
+}
+/* The search: a magnifier inside a roomy field. */
+.repo-search {
+	position: relative;
+	flex: none;
+	margin: 4px 0 2px;
+}
+.repo-search .icon {
+	position: absolute;
+	left: 12px;
+	top: 50%;
+	translate: 0 -50%;
+	width: 18px;
+	height: 18px;
+	color: var(--muted);
+	pointer-events: none;
+}
+.repo-search .sheet-filter {
+	margin: 0;
+	padding: 11px 12px 11px 38px;
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	font-size: 15px;
+}
+.repo-search .sheet-filter:focus {
+	outline: none;
+	border-color: var(--text);
+}
+.project-sheet-github > .sheet-note {
+	flex: none;
+	font: var(--type-hint);
+	padding: 8px 4px 6px;
+}
+/* As tall as its rows, and no taller than the room left: then it scrolls. (Over .settings-card's margin: 0.) */
+.project-sheet-github > .project-repos {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	margin-bottom: calc(12px + env(safe-area-inset-bottom));
+}
 .project-repos li {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 12px;
+	min-height: 60px;
+	padding: 10px 12px 10px 16px;
 }
-.project-repos button {
+.project-repos li:hover {
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.project-repos .setting-text {
+	gap: 3px;
+}
+.repo-name {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.repo-owner {
+	font-weight: 400;
+	color: var(--muted);
+}
+.repo-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 6px;
+}
+.repo-badge {
+	font: var(--type-eyebrow);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	padding: 2px 6px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+}
+/* Add: an outlined pill in the text color (a list's text buttons are muted), filled when pointed at; Added is quiet. */
+.project-repos button.repo-add {
 	flex: none;
-	min-height: 0;
-	padding: 6px 12px;
+	min-width: 64px;
+	min-height: 32px;
+	padding: 6px 14px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	background: var(--bg);
+	color: var(--text);
+	font: var(--type-control);
+}
+.project-repos button.repo-add:hover:not(:disabled) {
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--bg);
+}
+.project-repos button.repo-added:disabled {
+	opacity: 1;
+	border-color: transparent;
+	background: transparent;
+	color: var(--muted);
 }
 /* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {

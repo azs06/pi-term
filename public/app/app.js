@@ -3903,20 +3903,30 @@ function renderSheetRepos() {
 		return projectSheet.list.replaceChildren();
 	}
 	const repos = sheetRepos.repos ?? [];
-	projectSheet.note.textContent = `${plural(repos.length, "repo")} the App can reach${sheetRepos.truncated ? ", more not shown" : ""}`;
 	const query = projectSheet.filter.value.trim().toLowerCase();
 	const shown = query ? repos.filter((r) => r.repo.toLowerCase().includes(query) || (r.description ?? "").toLowerCase().includes(query)) : repos;
+	// While searching, how many of them match ("2 of 19 repos").
+	const count = query ? `${shown.length} of ${plural(repos.length, "repo")}` : plural(repos.length, "repo");
+	projectSheet.note.textContent = `${count} the App can reach${sheetRepos.truncated ? ", more not shown" : ""}`;
 	projectSheet.list.replaceChildren(...(shown.length ? shown.map(sheetRepoRow) : [tag("li", "today-empty", query ? "No repo matches." : "The pi-term App isn't on any repo yet.")]));
 }
 
 function sheetRepoRow(r) {
 	const item = tag("li", "");
 	const text = tag("span", "setting-text");
-	const about = [r.description, r.private && "private", r.archived && "archived", r.pushedAt && `pushed ${ago(Date.parse(r.pushedAt))}`].filter(Boolean).join(" · ");
-	text.append(tag("span", "", r.repo), ...(about ? [tag("small", "", about)] : []));
-	const button = tag("button", r.added ? "ghost" : "primary", r.added ? "Added" : "Add");
+	// The owner muted before the repo's name, as GitHub lists them.
+	const slash = r.repo.indexOf("/");
+	const name = tag("span", "repo-name");
+	name.append(tag("span", "repo-owner", r.repo.slice(0, slash + 1)), r.repo.slice(slash + 1));
+	const about = [r.description, r.pushedAt && `pushed ${ago(Date.parse(r.pushedAt))}`].filter(Boolean).join(" · ");
+	const badges = [r.private && "Private", r.archived && "Archived"].filter(Boolean).map((word) => tag("span", "repo-badge", word));
+	const meta = tag("small", "repo-meta");
+	meta.append(...badges, ...(about ? [tag("span", "", about)] : []));
+	text.append(name, ...(badges.length || about ? [meta] : []));
+	const button = tag("button", r.added ? "repo-add repo-added" : "repo-add", r.added ? "Added" : "Add");
 	button.type = "button";
 	button.disabled = r.added;
+	button.setAttribute("aria-label", r.added ? `${r.repo} is added` : `Add ${r.repo}`);
 	button.addEventListener("click", async () => {
 		button.disabled = true;
 		button.textContent = "Adding…";
@@ -3938,6 +3948,8 @@ function sheetRepoRow(r) {
 projectSheet.pickGithub.addEventListener("click", () => {
 	projectSheetPane("github");
 	if (!sheetRepos) void loadSheetRepos();
+	// Straight to typing on a computer; a phone's keyboard would cover the list before it's seen.
+	if (matchMedia("(min-width: 720px)").matches) projectSheet.filter.focus();
 });
 projectSheet.pickFolder.addEventListener("click", () => {
 	projectSheetPane("folder");
