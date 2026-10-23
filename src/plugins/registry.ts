@@ -60,7 +60,32 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		if (endpoint.effect === "read" && !plainRead && endpoint.readOnly === undefined) return `endpoint ${where} is declared a read, but its operation isn't fixed by a GET or HEAD and its path: declare it a write, or give readOnly`;
 	}
 	const prefix = `${plugin.id.toUpperCase()}_`;
-	for (const ref of refsOf(plugin.auth)) if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
+	for (const ref of refsOf(plugin.auth)) {
+		if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
+		if ("setting" in ref && plugin.settings?.[ref.setting]?.type !== "secret") return `secret setting ${ref.setting} must be one of its settings, of type secret`;
+	}
+	for (const [key, field] of Object.entries(plugin.settings ?? {})) {
+		if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(key)) return `setting ${JSON.stringify(key)} must be 1-32 letters and digits, starting with a letter`;
+		if (field.type === "enum" && !(field.options !== undefined && field.options.length > 0)) return `setting ${key} is an enum with no options`;
+	}
+	if (plugin.settings?.writes !== undefined && plugin.settings.writes.type !== "boolean") return "setting writes must be a boolean (whether signing in asks to write)";
+	// The sign-in's own URLs carry the code, verifier and refresh token: HTTPS on the default port, like any credential.
+	if (plugin.auth.kind === "oauth2") {
+		for (const [what, address] of [
+			["authorizeUrl", plugin.auth.authorizeUrl],
+			["tokenUrl", plugin.auth.tokenUrl],
+			["revokeUrl", plugin.auth.revokeUrl],
+		] as const) {
+			if (address === undefined) continue;
+			const url = URL.parse(address);
+			if (url === null || url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return `${what} must be an https URL on the default port, with no credentials in it`;
+			try {
+				checkHost(url.hostname);
+			} catch {
+				return `${what}: ${url.hostname} is a local or private address`;
+			}
+		}
+	}
 	return undefined;
 }
 

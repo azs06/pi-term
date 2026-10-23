@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, threadPlugins, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, threadPlugins, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -2409,6 +2409,7 @@ const settingsUi = {
 	agent: $("settings-agent"),
 	tokenRow: $("settings-token-row"),
 	connectors: $("settings-connectors-count"),
+	integrations: $("settings-integrations-count"),
 	theme: $("theme"),
 	style: $("style"),
 	token: $("setting-token"),
@@ -2416,7 +2417,7 @@ const settingsUi = {
 };
 /** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
 const settingsWide = matchMedia("(min-width: 720px)");
-/** The page Settings opens on next: General, unless a sign-in sends it back to Connectors. */
+/** The page Settings opens on next: General, unless a sign-in sends it back to Connectors or Integrations. */
 let settingsStart = "general";
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 const STYLE_COLORS = {
@@ -2487,6 +2488,7 @@ function openSettings() {
 	settingsUi.dialog.showModal();
 	settingsStart = "general";
 	void loadConnectors();
+	void loadIntegrations();
 	void loadGrants();
 	void loadBranchRules();
 }
@@ -2780,9 +2782,17 @@ async function signIn(answer) {
 	return false;
 }
 
-/** Back from a sign-in: open Settings on the connector, with what happened. */
+/** Back from a sign-in: open Settings on the connector, or the integration, with what happened. */
 function signInReturn() {
 	const params = new URLSearchParams(location.search);
+	if (params.has("plugin") || params.has("plugin-error")) {
+		const error = params.get("plugin-error");
+		history.replaceState(null, "", location.pathname);
+		integrationNotice = error ? { text: error } : { text: "Signed in.", ok: true };
+		settingsStart = "integrations";
+		goTo("#settings");
+		return;
+	}
 	if (!params.has("connector") && !params.has("connector-error")) return;
 	const error = params.get("connector-error");
 	const name = params.get("connector");
@@ -2843,6 +2853,188 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 		}
 	}
 });
+
+/* ---------- Settings → Integrations: services built into pi-term (src/plugins/), each drawn from GET /plugins ---------- */
+
+const integrationsUi = { list: $("integrations-list"), note: $("integrations-note") };
+/** What a finished sign-in left to say, shown once the list has loaded. */
+let integrationNotice;
+/** Which integrations' tool lists are open, kept across refreshes. */
+const integrationsOpen = new Set();
+/** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
+const TOOL_SETTING_WORDS = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
+const ENCRYPTION_NOTE = "Signing in and keys need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY.";
+
+async function loadIntegrations() {
+	try {
+		renderIntegrations(await api("/plugins"));
+	} catch (error) {
+		integrationsUi.note.hidden = false;
+		integrationsUi.note.textContent = `Could not load integrations: ${error.message}`;
+	}
+}
+
+function renderIntegrations({ approvals, canStoreSecrets, plugins }) {
+	const notice = integrationNotice;
+	integrationNotice = undefined;
+	integrationsUi.note.hidden = notice === undefined;
+	integrationsUi.note.classList.toggle("connectors-ok", notice?.ok === true);
+	integrationsUi.note.textContent = notice?.text ?? "";
+	integrationsUi.list.replaceChildren(...plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)));
+	const ready = plugins.filter((plugin) => plugin.ready).length;
+	settingsUi.integrations.textContent = ready > 0 ? String(ready) : "";
+}
+
+/** A button on an integration's card; a failure shows in the page's note, then the list reloads. */
+function integrationButton(label, run, className = "", confirm = false) {
+	const button = tag("button", className, label);
+	button.type = "button";
+	let armed;
+	button.addEventListener("click", async () => {
+		// A second tap within a few seconds acts, so a stray one doesn't.
+		if (confirm && !armed) {
+			button.textContent = `${label}?`;
+			armed = setTimeout(() => {
+				armed = undefined;
+				button.textContent = label;
+			}, 4000);
+			return;
+		}
+		clearTimeout(armed);
+		armed = undefined;
+		button.disabled = true;
+		try {
+			// false: leaving for a sign-in page, so no reload.
+			if ((await run()) === false) return;
+		} catch (error) {
+			integrationNotice = { text: error.message };
+		} finally {
+			button.disabled = false;
+		}
+		await loadIntegrations();
+	});
+	return button;
+}
+
+/** Where its sign-in stands, in a line. */
+function integrationState(plugin) {
+	if (plugin.auth === "none") return "Public: no sign-in needed";
+	if (!plugin.supported) return "Not available here yet";
+	const as = plugin.account?.handle ?? plugin.account?.id;
+	if (plugin.signInNeeded) return "Sign-in ran out: sign in again";
+	if (plugin.connected) return `${plugin.auth === "oauth2" ? "Signed in" : "Connected"}${as ? ` as ${as}` : ""}`;
+	return plugin.auth === "oauth2" ? "Not signed in" : "Not connected";
+}
+
+function integrationCard(plugin, approvals, canStoreSecrets) {
+	const wrap = tag("section", "integration");
+	wrap.setAttribute("aria-label", plugin.label);
+	const card = tag("div", "settings-card");
+	wrap.append(tag("h4", "settings-head", plugin.label), card);
+	const path = `/plugins/${encodeURIComponent(plugin.id)}`;
+	const head = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", plugin.summary), tag("small", plugin.signInNeeded ? "connector-expired" : "", integrationState(plugin)));
+	head.append(text);
+	const signsIn = plugin.supported && plugin.auth !== "none";
+	if (signsIn && canStoreSecrets && plugin.missing.length === 0) {
+		if (plugin.auth === "oauth2" && (!plugin.connected || plugin.signInNeeded || plugin.writesNeedSignIn)) head.append(integrationButton("Sign in", () => signIn(api(`${path}/connect`, { method: "POST" })), "primary"));
+		if (plugin.auth === "api-key" && !plugin.connected) head.append(integrationButton("Connect", () => api(`${path}/connect`, { method: "POST" }), "primary"));
+	}
+	if (signsIn && plugin.connected) {
+		head.append(integrationButton("Check", () => api(`${path}/check`, { method: "POST" })));
+		head.append(integrationButton(plugin.auth === "oauth2" ? "Sign out" : "Disconnect", () => api(`${path}/sign-out`, { method: "POST" }), "", true));
+	}
+	card.append(head);
+	const banner = (words, warn = true) => card.append(tag("p", `integration-banner${warn ? " connectors-warn" : ""}`, words));
+	if (!plugin.supported) banner(`Its sign-in (${plugin.auth}) isn't supported yet.`);
+	else if (signsIn && !canStoreSecrets) banner(ENCRYPTION_NOTE);
+	if (plugin.missing.length > 0) banner(`Set ${plugin.missing.join(" and ")} first: npx wrangler secret put ${plugin.missing[0]}`);
+	if (plugin.problem?.reason) banner(`${plugin.label} said: ${plugin.problem.reason}`);
+	if (plugin.problem?.sunset) banner(`${plugin.label} ends this access on ${plugin.problem.sunset}.`, false);
+	if (plugin.writesNeedSignIn) banner("Posting is allowed, but this sign-in can't post yet: sign in again to allow it.", false);
+	for (const field of plugin.settings) card.append(integrationField(plugin, field, path, canStoreSecrets));
+	if (plugin.tools.length > 0) card.append(integrationTools(plugin, path, approvals));
+	return wrap;
+}
+
+/** A setting's row: its name, then a control by its type. A secret is never shown, only whether it is set. */
+function integrationField(plugin, field, path, canStoreSecrets) {
+	const row = tag("label", "setting");
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", field.label));
+	let input;
+	const save = async (value) => {
+		input.disabled = true;
+		try {
+			await api(`${path}/settings`, { method: "PUT", body: JSON.stringify({ values: { [field.key]: value } }) });
+		} catch (error) {
+			integrationNotice = { text: error.message };
+		}
+		await loadIntegrations();
+	};
+	if (field.type === "boolean") {
+		input = Object.assign(tag("input", "switch"), { type: "checkbox", checked: field.value === true });
+		input.setAttribute("role", "switch");
+		input.addEventListener("change", () => save(input.checked));
+	} else if (field.type === "enum") {
+		input = tag("select");
+		for (const option of field.options ?? []) input.append(Object.assign(tag("option", "", option), { value: option, selected: option === field.value }));
+		input.addEventListener("change", () => save(input.value));
+	} else if (field.type === "secret") {
+		// Set while signed in, it is what the sign-in uses: sign out to change it.
+		const locked = field.signIn === true && plugin.connected;
+		input = Object.assign(tag("input"), { type: "password", autocomplete: "off", placeholder: field.set ? "Saved" : "Not set", disabled: !canStoreSecrets || locked });
+		input.addEventListener("change", () => input.value.trim() && save(input.value.trim()));
+		if (locked) field = { ...field, help: [field.help, "Sign out to change it"].filter(Boolean).join(". ") };
+	} else {
+		const shown = field.type === "list" ? (field.value ?? []).join(", ") : (field.value ?? "");
+		input = Object.assign(tag("input"), { type: field.type === "number" ? "number" : "text", value: String(shown), autocomplete: "off", spellcheck: false });
+		input.addEventListener("change", () => {
+			const value = input.value.trim();
+			save(value === "" ? null : field.type === "number" ? Number(value) : field.type === "list" ? patternList(value) : value);
+		});
+	}
+	if (field.help) text.append(tag("small", "", field.help));
+	input.setAttribute("aria-label", field.label);
+	row.append(text, input);
+	return row;
+}
+
+/** Its tools, folded: each with how it may run, only tighter than its default (a write always asks). */
+function integrationTools(plugin, path, approvals) {
+	const details = tag("details", "connector-tools");
+	details.open = integrationsOpen.has(plugin.id);
+	details.addEventListener("toggle", () => (details.open ? integrationsOpen.add(plugin.id) : integrationsOpen.delete(plugin.id)));
+	const asking = plugin.tools.filter((tool) => tool.setting === "ask").length;
+	const off = plugin.tools.filter((tool) => tool.setting === "off").length;
+	details.append(tag("summary", "", [`${plugin.tools.length} ${plugin.tools.length === 1 ? "tool" : "tools"}`, `${asking} ask first`, off > 0 ? `${off} off` : ""].filter(Boolean).join(" · ")));
+	const list = tag("ul", "connector-tool-list");
+	for (const tool of plugin.tools) {
+		const row = tag("li");
+		const label = tag("label", "connector-tool");
+		const words = tag("span", "setting-text");
+		const facts = [tool.effect === "read" ? "reads" : "posts or changes something", tool.offered ? "" : "not offered while approvals are off", tool.description];
+		words.append(tag("span", "", tool.name), tag("small", "", facts.filter(Boolean).join(" · ")));
+		const select = tag("select");
+		select.setAttribute("aria-label", `How ${tool.name} may run`);
+		for (const choice of tool.choices) select.append(Object.assign(tag("option", "", TOOL_SETTING_WORDS[choice] ?? choice), { value: choice, selected: choice === tool.setting }));
+		select.addEventListener("change", async () => {
+			select.disabled = true;
+			try {
+				await api(`${path}/tools/${encodeURIComponent(tool.name)}`, { method: "PUT", body: JSON.stringify({ setting: select.value }) });
+			} catch (error) {
+				integrationNotice = { text: error.message };
+			}
+			await loadIntegrations();
+		});
+		label.append(words, select);
+		row.append(label);
+		list.append(row);
+	}
+	details.append(list);
+	return details;
+}
 
 /*
  * ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar; and the projects the
@@ -5417,7 +5609,9 @@ agentUi.flag.addEventListener("change", () => setAgentsFlag(agentUi.flag.checked
 
 /** The agents' records and what this deployment offers them (GET /agents). */
 async function loadAgents() {
-	const { agents = [], offered = [], connectors = [] } = await api("/agents");
+	const { agents = [], offered = [], plugins = [], connectors = [] } = await api("/agents");
+	// Integrations' names for their chips (src/plugins/): the form may open before any chat's snapshot named them.
+	learnPluginLabels(plugins);
 	agentOffered = offered;
 	agentConnectors = connectors;
 	agentRecords.clear();

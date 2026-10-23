@@ -113,7 +113,9 @@ import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversa
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
+import { PluginGrants } from "./plugins/grants.ts";
 import { PluginHost } from "./plugins/host.ts";
+import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } from "./plugins/routes.ts";
 import { loadable, PLUGINS } from "./plugins/registry.ts";
 import type { Plugin } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
@@ -651,6 +653,12 @@ export type AgentDeps = {
 	pluginFetch?: typeof fetch;
 };
 
+/** A Worker secret (or var) by name, when it is text. */
+function workerSecret(env: Env, name: string): string | undefined {
+	const value = (env as unknown as Record<string, unknown>)[name];
+	return typeof value === "string" ? value : undefined;
+}
+
 /** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
 function imageMakers(env: Env): ImageMaker[] {
 	return [
@@ -821,6 +829,8 @@ export class AgentDO extends DurableObject<Env> {
 	private approvals!: Approvals;
 	/** Integrations (src/plugins/): offered to dedicated agents by id and to a thread once turned on there, never to Main, temporary chats or sessions. */
 	private plugins: PluginHost | undefined;
+	/** Integrations' sign-ins: their tokens and secret settings, sealed (src/plugins/grants.ts). */
+	private pluginGrants: PluginGrants | undefined;
 	/** A thread's saved extension names with its integrations changed to `on` (each in the thread set's order), once the extensions are built. */
 	private withPlugins: ((current: readonly string[], on: ReadonlySet<string>) => string[]) | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
@@ -1312,6 +1322,9 @@ export class AgentDO extends DurableObject<Env> {
 			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
+			// Sign-ins sealed under CONNECTORS_KEY, as connectors' are; their token requests go out as the plugins' do.
+			const grants = new PluginGrants({ kv: ctx.storage.kv, keyMaterial: connectorsKey ?? env.CONNECTORS_KEY, fetch: pluginFetch ?? ((input, init) => fetch(input, init)), env: (name) => workerSecret(env, name) });
+			this.pluginGrants = grants;
 			this.plugins = new PluginHost({
 				kv: ctx.storage.kv,
 				plugins: loadable(pluginList, reserved),
@@ -1320,11 +1333,12 @@ export class AgentDO extends DurableObject<Env> {
 				writes: approvals !== undefined,
 				chatOf,
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
-				// Worker secrets by name (the registry holds each to its plugin's prefix); sealed Settings fields come with Settings.
-				secret: async (_plugin, ref) => {
-					const value = "env" in ref ? (env as unknown as Record<string, unknown>)[ref.env] : undefined;
-					return typeof value === "string" ? value : undefined;
-				},
+				// Worker secrets by name (the registry holds each to its plugin's prefix), or secret settings, sealed.
+				secret: (plugin, ref) => grants.secret(plugin, ref),
+				accessToken: (plugin) => grants.accessToken(plugin),
+				unauthorized: (plugin, sent) => grants.unauthorized(plugin, sent),
+				ready: (plugin) => grants.ready(plugin),
+				me: (plugin) => grants.me(plugin),
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
 			this.clients.plugins = () => this.plugins?.choices() ?? [];
@@ -1825,6 +1839,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
+			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
+			const pluginBack = PLUGIN_CALLBACK.exec(url.pathname);
+			if (pluginBack !== null && request.method === "GET") return await pluginCallback(pluginBack[1]!, url, this.pluginRoutes(url));
+			if (url.pathname === "/plugins" || url.pathname.startsWith("/plugins/")) return await pluginsRoute(request, url, this.pluginRoutes(url), (name) => workerSecret(this.env, name));
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
 				const audio = new Uint8Array(await request.arrayBuffer());
@@ -1983,6 +2001,8 @@ export class AgentDO extends DurableObject<Env> {
 		for (const [name, on] of Object.entries(change)) {
 			if (!known.includes(name)) throw new Error(`unknown integration ${name}`);
 			if (typeof on !== "boolean") throw new Error(`plugins.${name} must be true or false`);
+			// Turned off whatever its state; turned on only once set up.
+			if (on && !plugins.ready(name)) throw new Error(`${plugins.plugin(name)?.displayName ?? name} isn't set up: connect it in Settings → Integrations first`);
 		}
 		const conversationId = id as unknown as ConversationId;
 		const stored = (await this.harness.snapshot(AgentDoc, conversationId, context)) as { extensions?: unknown } | undefined;
@@ -2018,7 +2038,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -2070,10 +2090,15 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this deployment installed. */
-	private agentOffered(): string[] {
+	/**
+	 * The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this
+	 * deployment installed; a plugin only once it is set up (signed in, or needing nothing). `keep`: names an agent has
+	 * already, which stay offered to it while signed out.
+	 */
+	private agentOffered(keep: readonly string[] = []): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
-		return agentExtensionNames(this.plugins?.ids() ?? []).filter((name) => installed.has(name));
+		const plugins = this.plugins?.ids() ?? [];
+		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || keep.includes(name) || this.plugins!.ready(name)));
 	}
 
 	/**
@@ -2421,6 +2446,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.agentOffer === undefined) throw new Error("not started yet");
 		return {
 			...this.agentOffer,
+			// Plugins not set up aren't offered anew, but an agent keeps one it has while it is signed out.
+			extensions: new Set(this.agentOffered(except === undefined ? [] : (this.agents.get(except)?.extensions ?? []))),
 			plugins: this.plugins?.ids() ?? [],
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
@@ -3988,6 +4015,12 @@ export class AgentDO extends DurableObject<Env> {
 			save: async (renewed) => revision !== undefined && (await this.connectors.setSecret(name, renewed, { revision })),
 			refusedGrant: () => this.connectors.markSignInNeeded(name),
 		});
+	}
+
+	/** What Settings → Integrations' routes need (src/plugins/routes.ts). */
+	private pluginRoutes(url: URL): PluginRoutesDeps {
+		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
+		return { host: this.plugins, grants: this.pluginGrants, kv: this.ctx.storage.kv, approvals: this.approvalsOn, base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "") };
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */

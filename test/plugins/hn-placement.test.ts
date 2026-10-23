@@ -173,7 +173,7 @@ describe("Hacker News, where it is offered", () => {
 			throw new Error("never came");
 		};
 		const snapshot = (await until((message) => message.type === "snapshot" && message.conversationId === thread)) as Extract<ServerToClient, { type: "snapshot" }>;
-		expect(snapshot.plugins).toEqual([{ id: "hn", label: "Hacker News" }]);
+		expect(snapshot.plugins).toEqual([{ id: "hn", label: "Hacker News", ready: true }]);
 		expect((await turn(stub, thread, true)).status).toBe(200);
 		await until((message) => message.type === "events" && message.events.some((event) => event.type === "agent_changed" && (event.agent.extensions as string[] | undefined)?.includes("hn") === true));
 		socket.close();
@@ -198,6 +198,16 @@ describe("the + menu's integrations", () => {
 		reduce(state, { type: "opened", conversationId: MAIN_CONVERSATION, kind: "main", title: "" });
 		reduce(state, snapshot(MAIN_CONVERSATION, ["web"]));
 		expect(threadPlugins(state)).toEqual([]);
+	});
+
+	it("leave out one not set up, unless it is on there (to turn it off)", () => {
+		const state = emptyState();
+		const unready = (extensions: string[]) => ({ type: "snapshot", conversationId: 7, snapshot: { entries: [], agent: { extensions } }, plugins: [{ id: "x", label: "X", ready: false }] });
+		reduce(state, { type: "opened", conversationId: 7, kind: "thread", title: "" });
+		reduce(state, unready(["web"]));
+		expect(threadPlugins(state)).toEqual([]);
+		reduce(state, unready(["web", "x"]));
+		expect(threadPlugins(state)).toEqual([{ id: "x", label: "X", on: true }]);
 	});
 
 	it("name an agent's chip as the snapshot does", () => {

@@ -1673,8 +1673,8 @@ export const EXTENSION_LABELS = {
 /** Integrations' names by id (src/plugins/), as the last snapshot listed them: they have no entry above. */
 const pluginLabels = new Map();
 
-/** Learn the integrations' names from a snapshot's `plugins`. */
-function learnPluginLabels(plugins) {
+/** Learn the integrations' names from a snapshot's `plugins`, or GET /agents' (the New agent form's chips). */
+export function learnPluginLabels(plugins) {
 	for (const plugin of plugins ?? []) if (typeof plugin?.id === "string" && typeof plugin.label === "string") pluginLabels.set(plugin.id, plugin.label);
 }
 
@@ -1685,12 +1685,13 @@ export function extensionLabel(name) {
 /**
  * The integrations the + menu offers the chat shown, each with whether it is on there (its agent's extensions name it):
  * a thread's only. Main, temporary chats, agents' chats and coding sessions get none (an agent's are in its settings).
+ * One not set up in Settings → Integrations (`ready: false`) is listed only while it is on, to turn it off.
  * @returns {{ id: string, label: string, on: boolean }[]}
  */
 export function threadPlugins(state) {
 	if (state.focusId === MAIN_CONVERSATION || !(state.focusId > 0) || state.focus?.kind !== "thread") return [];
 	const extensions = Array.isArray(state.agent?.extensions) ? state.agent.extensions : [];
-	return (state.plugins ?? []).map((plugin) => ({ id: plugin.id, label: plugin.label, on: extensions.includes(plugin.id) }));
+	return (state.plugins ?? []).map((plugin) => ({ id: plugin.id, label: plugin.label, on: extensions.includes(plugin.id), ready: plugin.ready !== false })).filter((plugin) => plugin.ready || plugin.on).map(({ ready: _, ...plugin }) => plugin);
 }
 
 /** A `{provider, modelId}` as the picker names it ("Claude Sonnet 5.5"), else its id (modelLabel). */

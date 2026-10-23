@@ -101,8 +101,11 @@ export type ModelChoice = {
 	readonly signIn?: SignIn;
 };
 
-/** An integration as the app names it: a thread's + menu turns it on there, and the agent form's chip says its name. */
-export type PluginChoice = { readonly id: string; readonly label: string };
+/**
+ * An integration as the app names it: a thread's + menu turns it on there, and the agent form's chip says its name.
+ * `ready`: set up (signed in, or needing nothing), so it can be turned on; one that isn't can still be turned off.
+ */
+export type PluginChoice = { readonly id: string; readonly label: string; readonly ready: boolean };
 
 export type ServerToClient =
 	| {

@@ -4,7 +4,7 @@ import type { ChatOf } from "../conversations/deliver.ts";
 import { capText } from "../memory/log.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { readCapped } from "../web/extension.ts";
-import type { Endpoint, Item, Plugin, PluginCall, PluginTool, SecretRef, ToolCtx, ToolOutput, ToolSetting } from "./types.ts";
+import type { Endpoint, Item, Plugin, PluginCall, PluginStatus, PluginTool, SecretRef, ToolCtx, ToolOutput, ToolSetting } from "./types.ts";
 
 /**
  * The plugin host: each plugin (types.ts) becomes an ordinary extension named by its id, whose tools run the plugin's
@@ -133,13 +133,23 @@ export type PluginHostDeps = {
 	readonly secret?: (plugin: Plugin, ref: SecretRef) => Promise<string | undefined>;
 	/** The signed-in account's access token, for OAuth 2; undefined when not signed in. */
 	readonly accessToken?: (plugin: Plugin) => Promise<string | undefined>;
+	/** The server answered 401 to this access token: renew it, or ask the user to sign in again (grants.ts). */
+	readonly unauthorized?: (plugin: Plugin, sent: string) => Promise<void>;
+	/** Whether a plugin that needs a credential is connected (signed in, or its API key checked); unset, every one is. */
+	readonly ready?: (plugin: Plugin) => boolean;
 	/** The signed-in account's own id, which `{me}` in an endpoint's path matches; undefined while unknown. */
 	readonly me?: (plugin: Plugin) => string | undefined;
 	readonly now?: () => number;
 };
 
-/** One tool call's requests so far: the endpoints it reached (for the meter) and the changes it made. */
-type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined };
+/**
+ * One tool call's requests so far: the endpoints it reached (for the meter) and the changes it made. `probe`: a check
+ * of credentials not yet kept (a sign-in finishing), with the access token to try, if any.
+ */
+type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined; readonly probe?: { readonly token?: string } };
+
+/** What `status` runs as: a read tool, so its requests reach read endpoints only. */
+const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
 
 /** A plugin's rate limit as last seen: the provider's own count, and this minute's requests. */
 type Limit = { remaining?: number; resetAt?: number; minute: number[] };
@@ -163,9 +173,42 @@ export class PluginHost {
 		return this.deps.plugins.map((plugin) => plugin.id);
 	}
 
-	/** The plugins as the app names them: id and display name. */
-	choices(): { readonly id: string; readonly label: string }[] {
-		return this.deps.plugins.map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
+	/** The plugins as the app names them: id and display name, and whether each can be used now (`ready`). */
+	choices(): { readonly id: string; readonly label: string; readonly ready: boolean }[] {
+		return this.deps.plugins.map((plugin) => ({ id: plugin.id, label: plugin.displayName, ready: this.ready(plugin.id) }));
+	}
+
+	/** The plugin of this id, if hosted. */
+	plugin(id: string): Plugin | undefined {
+		return this.deps.plugins.find((plugin) => plugin.id === id);
+	}
+
+	/** Whether the plugin can be used now: it needs no credential, or it is connected. Only these are offered anew. */
+	ready(id: string): boolean {
+		const plugin = this.plugin(id);
+		return plugin !== undefined && (plugin.auth.kind === "none" || (this.deps.ready?.(plugin) ?? true));
+	}
+
+	/**
+	 * Ask the plugin's `status` whether its credentials work, through read endpoints only. `probe`: credentials being
+	 * connected, not yet kept: an API key just set, or `token`, a sign-in's access token. A plugin with no `status` is
+	 * taken at its word ({ok: true}).
+	 */
+	async status(plugin: Plugin, probe?: { readonly token?: string }): Promise<PluginStatus> {
+		if (plugin.status === undefined) return { ok: true };
+		const state: CallState = { writes: 0, hits: new Set(), signal: undefined, ...(probe && { probe }) };
+		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, STATUS_TOOL, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "" };
+		try {
+			const said = await plugin.status(ctx);
+			const text = (value: unknown, max: number) => (typeof value === "string" && value !== "" ? value.slice(0, max) : undefined);
+			const me = text(said?.me, 128);
+			const handle = text(said?.handle, 128);
+			const reason = text(said?.reason, 300);
+			const sunset = text(said?.sunset, 40);
+			return { ok: said?.ok === true, ...(reason && { reason }), ...(sunset && { sunset }), ...(me && { me }), ...(handle && { handle }) };
+		} catch (error) {
+			return { ok: false, reason: (error instanceof Error ? error.message : String(error)).slice(0, 300) };
+		}
 	}
 
 	/** One extension per plugin. */
@@ -265,28 +308,32 @@ export class PluginHost {
 		};
 	}
 
-	/** The plugin's settings: what the user set over the declared defaults. */
-	private settingsOf(plugin: Plugin): Readonly<Record<string, unknown>> {
+	/** The plugin's settings: what the user set over the declared defaults (secret ones never). */
+	settingsOf(plugin: Plugin): Readonly<Record<string, unknown>> {
 		const defaults = Object.fromEntries(Object.entries(plugin.settings ?? {}).flatMap(([key, field]) => (field.type === "secret" || field.default === undefined ? [] : [[key, field.default]])));
 		return { ...defaults, ...this.deps.kv.get<Record<string, unknown>>(`plugin:${plugin.id}:settings`) };
 	}
 
-	/** Add the plugin's credentials to `headers`; the names it set, so they never come back in a response. */
-	private async authorize(plugin: Plugin, headers: Headers): Promise<string[]> {
+	/**
+	 * Add the plugin's credentials to `headers`: the names it set, so they never come back in a response, and the access
+	 * token sent, if any. Only while it is connected, unless this is the check of credentials being connected.
+	 */
+	private async authorize(plugin: Plugin, headers: Headers, probe: CallState["probe"]): Promise<{ added: string[]; token?: string }> {
 		const auth = plugin.auth;
-		if (auth.kind === "none") return [];
+		if (auth.kind === "none") return { added: [] };
+		if (probe === undefined && !this.ready(plugin.id)) refuse(`${plugin.displayName} isn't connected: the user sets it up in Settings → Integrations`);
 		if (auth.kind === "api-key") {
 			const secrets: Record<string, string> = {};
 			for (const [name, ref] of Object.entries(auth.fields)) secrets[name] = (await this.deps.secret?.(plugin, ref)) ?? refuse(`${plugin.displayName} isn't set up: its ${name} is missing`);
 			const added = new Headers();
 			auth.apply(added, secrets);
 			for (const [name, value] of added) headers.set(name, value);
-			return [...added.keys()];
+			return { added: [...added.keys()] };
 		}
 		if (auth.kind === "oauth2") {
-			const token = (await this.deps.accessToken?.(plugin)) ?? refuse(`${plugin.displayName} isn't signed in: the user signs in from Settings`);
+			const token = probe?.token ?? (await this.deps.accessToken?.(plugin)) ?? refuse(`${plugin.displayName} isn't signed in, or its sign-in ran out: the user signs in from Settings → Integrations`);
 			headers.set("authorization", `Bearer ${token}`);
-			return ["authorization"];
+			return { added: ["authorization"], token };
 		}
 		return refuse(`${plugin.displayName}'s sign-in (${auth.kind}) isn't supported yet`);
 	}
@@ -327,7 +374,7 @@ export class PluginHost {
 	}
 
 	/** `ToolCtx.http`: one request of a tool's call, checked against the plugin's declarations before anything is sent. */
-	private async request(plugin: Plugin, tool: PluginTool, state: CallState, input: string, init: RequestInit = {}): Promise<Response> {
+	private async request(plugin: Plugin, tool: Pick<PluginTool, "name" | "effect" | "writes">, state: CallState, input: string, init: RequestInit = {}): Promise<Response> {
 		const url = URL.parse(input) ?? refuse(`${JSON.stringify(String(input).slice(0, 200))} is not a URL`);
 		// All before credentials: a downgrade, another port, or a userinfo part never gets them.
 		if (url.protocol !== "https:") refuse(`${plugin.displayName} is reached over HTTPS only, not ${url.protocol}`);
@@ -361,15 +408,16 @@ export class PluginHost {
 		const minute = this.spend(plugin);
 		if (endpoint.effect === "write") state.writes++;
 		let added: string[];
+		let token: string | undefined;
 		try {
-			added = await this.authorize(plugin, headers);
+			({ added, token } = await this.authorize(plugin, headers, state.probe));
 		} catch (error) {
 			this.unspend(plugin, minute);
 			if (endpoint.effect === "write") state.writes--;
 			throw error;
 		}
 		state.hits.add(endpoint);
-		return await withTimeout(pluginTiming.fetchMs, `${url.host} took over ${pluginTiming.fetchMs / 1000} s`, state.signal, async (signal) => {
+		const answer = await withTimeout(pluginTiming.fetchMs, `${url.host} took over ${pluginTiming.fetchMs / 1000} s`, state.signal, async (signal) => {
 			// Never followed: a redirect would carry the credentials wherever it points. The plugin may ask for the new place.
 			const response = await this.deps.fetch(url.href, { method, headers, body, redirect: "manual", signal });
 			this.noteLimit(plugin, response);
@@ -380,6 +428,9 @@ export class PluginHost {
 			const empty = response.status === 204 || response.status === 205 || response.status === 304;
 			return new Response(empty ? null : bytes, { status: response.status, statusText: response.statusText, headers: returned });
 		});
+		// The kept token refused: renewed for the next request, or the user asked to sign in again. The plugin sees the 401.
+		if (answer.status === 401 && token !== undefined && state.probe === undefined) await this.deps.unauthorized?.(plugin, token).catch((error: unknown) => console.error(`plugin ${plugin.id}: after a 401: ${String(error)}`));
+		return answer;
 	}
 
 	/** The call's estimated spend: the tool's own estimate, else each endpoint it reached once. */

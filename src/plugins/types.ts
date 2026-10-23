@@ -39,6 +39,9 @@ export type Endpoint = {
 	cost?(res: { readonly items: number }): number;
 };
 
+/** One field of a plugin's settings: `options` are an enum's choices; a list is of strings. */
+export type SettingField = { readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list"; readonly label: string; readonly help?: string; readonly default?: unknown; readonly options?: readonly string[] };
+
 /** How the host signs a plugin's requests. Plugins never run auth code: each kind is the host's. */
 export type AuthSpec =
 	| { readonly kind: "none" }
@@ -124,11 +127,24 @@ export interface Plugin {
 	readonly links: readonly string[];
 	userAgent?(settings: Readonly<Record<string, unknown>>): string;
 	readonly auth: AuthSpec;
-	readonly settings?: Readonly<Record<string, { readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list"; readonly label: string; readonly help?: string; readonly default?: unknown; readonly options?: readonly string[] }>>;
+	/**
+	 * What the user sets in Settings → Integrations, by key: a `secret` is sealed and never shown again (an auth field's
+	 * `{setting}` names one); a boolean `writes`, when declared, says whether signing in asks for the write scopes too.
+	 */
+	readonly settings?: Readonly<Record<string, SettingField>>;
 	readonly tools: readonly PluginTool[];
 	/** Across its tools: requests a minute at most, and the provider's own count from its response headers. */
 	readonly limits?: { readonly perMinute?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
+	/**
+	 * Whether its credentials work, asked through a read-only `ctx` once the user signs in or connects (and again from
+	 * Settings): `me` is the signed-in account's own id, which `{me}` in an endpoint's path then matches, and `handle`
+	 * what Settings and cards call it ("@pi_term"). `sunset`: when the provider ends this access, for a banner.
+	 */
+	status?(ctx: ToolCtx): Promise<PluginStatus>;
 }
+
+/** What a plugin's `status` says of its access. */
+export type PluginStatus = { readonly ok: boolean; readonly reason?: string; readonly sunset?: string; readonly me?: string; readonly handle?: string };
 
 /** How a plugin tool may run, as the user set it: reads run unasked by default, writes always ask. Settings only tighten. */
 export type ToolSetting = "auto" | "ask" | "off";

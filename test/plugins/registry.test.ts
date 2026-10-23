@@ -39,7 +39,20 @@ describe("the registry", () => {
 		expect(checkPlugin({ ...fake, endpoints: [endpoint({ method: "POST", effect: "write" })] })).toBeUndefined();
 		// A Worker secret only by the plugin's own prefix: no plugin can send another's key, or pi-term's own.
 		refused({ auth: { kind: "api-key", fields: { key: { env: "CONNECTORS_KEY" } }, apply: () => {} } }, /secret CONNECTORS_KEY must be named FAKE_<something>/);
-		expect(checkPlugin({ ...fake, auth: { kind: "api-key", fields: { key: { setting: "key" } }, apply: () => {} } })).toBeUndefined();
+		// A sealed setting only by a secret field of its own.
+		refused({ auth: { kind: "api-key", fields: { key: { setting: "key" } }, apply: () => {} } }, /secret setting key must be one of its settings/);
+		refused({ auth: { kind: "api-key", fields: { key: { setting: "key" } }, apply: () => {} }, settings: { key: { type: "string", label: "Key" } } }, /of type secret/);
+		expect(checkPlugin({ ...fake, auth: { kind: "api-key", fields: { key: { setting: "key" } }, apply: () => {} }, settings: { key: { type: "secret", label: "Key" } } })).toBeUndefined();
+		refused({ settings: { "a-b": { type: "string", label: "A" } } }, /letters and digits/);
+		refused({ settings: { pick: { type: "enum", label: "Pick" } } }, /enum with no options/);
+		refused({ settings: { writes: { type: "string", label: "Writes" } } }, /writes must be a boolean/);
+		// The sign-in's URLs carry codes and tokens: HTTPS on the default port, never a local address.
+		const oauth = { kind: "oauth2", pkce: true, authorizeUrl: "https://auth.fake.example/authorize", tokenUrl: "https://auth.fake.example/token", clientId: { env: "FAKE_CLIENT_ID" }, clientAuth: "body", scopes: { read: [], write: [] }, rotatingRefresh: false } as const;
+		expect(checkPlugin({ ...fake, auth: oauth })).toBeUndefined();
+		refused({ auth: { ...oauth, tokenUrl: "http://auth.fake.example/token" } }, /tokenUrl must be an https URL/);
+		refused({ auth: { ...oauth, authorizeUrl: "https://auth.fake.example:8443/authorize" } }, /authorizeUrl must be an https URL/);
+		refused({ auth: { ...oauth, revokeUrl: "https://user:pw@auth.fake.example/revoke" } }, /revokeUrl must be an https URL/);
+		refused({ auth: { ...oauth, tokenUrl: "https://127.0.0.1/token" } }, /local or private/);
 	});
 
 	it("loads the plugins that pass, leaving out the rest", () => {

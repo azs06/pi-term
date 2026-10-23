@@ -5,7 +5,7 @@
  * connector is a URL the agent may send data to.
  */
 
-import { type Sealed, Vault } from "../plugins/vault.ts";
+import { OneTime, type Sealed, Vault } from "../plugins/vault.ts";
 
 /** A server's credential: a token the user pasted, or (from signing in) OAuth tokens and how to renew them. */
 export type ConnectorSecret =
@@ -42,9 +42,6 @@ export type StoredConnector = {
 	readonly signInNeeded?: boolean;
 };
 
-/** A sign-in the user started and hasn't finished: what the callback needs, sealed, under its one-time `state`. */
-type Pending = { readonly state: string; readonly at: number; readonly sealed: Sealed };
-
 const LIST_KEY = "connectors";
 const PENDING_KEY = "connector-sign-ins";
 /** How long a sign-in may take, from leaving the app to coming back. */
@@ -54,6 +51,8 @@ export const MAX_TOKEN_CHARS = 8_000;
 
 export class Connectors {
 	private readonly vault: Vault;
+	/** Sign-ins the user started and hasn't finished: what the callback needs, under its one-time `state`. */
+	private readonly pending: OneTime;
 
 	constructor(
 		private readonly kv: SyncKvStorage,
@@ -61,6 +60,7 @@ export class Connectors {
 		keyMaterial: string | undefined,
 	) {
 		this.vault = new Vault("pi-term connectors", keyMaterial);
+		this.pending = new OneTime(kv, PENDING_KEY, this.vault, SIGN_IN_MS);
 	}
 
 	/** Whether credentials can be stored (the CONNECTORS_KEY secret is set). */
@@ -135,22 +135,13 @@ export class Connectors {
 	}
 
 	/** Keep a started sign-in under its `state` (sealed: it may hold a client secret) until the user comes back. */
-	async putPending(state: string, data: unknown, now = Date.now()): Promise<void> {
-		const kept = (this.kv.get<Pending[]>(PENDING_KEY) ?? []).filter((p) => now - p.at < SIGN_IN_MS).slice(-9);
-		this.kv.put(PENDING_KEY, [...kept, { state, at: now, sealed: await this.vault.seal(`sign-in ${state}`, data) }]);
+	putPending(state: string, data: unknown, now = Date.now()): Promise<void> {
+		return this.pending.put(state, data, now);
 	}
 
 	/** Take a started sign-in by its `state`: once only, and only while it is fresh. */
-	async takePending<T>(state: string, now = Date.now()): Promise<T | undefined> {
-		const all = this.kv.get<Pending[]>(PENDING_KEY) ?? [];
-		const found = all.find((p) => p.state === state);
-		if (found === undefined) return undefined;
-		this.kv.put(
-			PENDING_KEY,
-			all.filter((p) => p !== found && now - p.at < SIGN_IN_MS),
-		);
-		if (now - found.at >= SIGN_IN_MS) return undefined;
-		return (await this.vault.open(`sign-in ${state}`, found.sealed)) as T | undefined;
+	takePending<T>(state: string, now = Date.now()): Promise<T | undefined> {
+		return this.pending.take<T>(state, now);
 	}
 
 	remove(name: string): boolean {
