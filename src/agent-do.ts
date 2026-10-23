@@ -119,7 +119,7 @@ import { fetchRepoContext } from "./projects/github.ts";
 import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
-import { projectsRoute, receiveProjectFile } from "./projects/routes.ts";
+import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
 import {
 	baseAfterSyncDown,
 	batches,
@@ -1230,6 +1230,15 @@ export class AgentDO extends DurableObject<Env> {
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
 				send: (session, text, requestId) => this.sendToSession(session, text, requestId),
+				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
+				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
+				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
+				addProject: async (repo) => {
+					const added = await addGitHubProject(this.projects, this.github, repo);
+					return "error" in added ? added.error : added.project;
+				},
+				declined: () => this.projects.declined(),
+				decline: (repo) => this.projects.decline(repo),
 			});
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
@@ -1732,6 +1741,8 @@ export class AgentDO extends DurableObject<Env> {
 					return diff === undefined ? Response.json({ error: "can't read that diff" }, { status: 404 }) : Response.json(diff);
 				}
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
+				// Kept, so Main knows the sidebar's repos as projects without asking the machine (src/sessions/extension.ts).
+				this.projects.sawRepos(runnerId, repos.flatMap((repo) => (repo.github === undefined ? [] : [repo.github])));
 				const withPrs = repos.map((repo) => ({ ...repo, prs: prs.filter((pr) => pr.repo === repo.github) }));
 				return Response.json({ machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname, repos: withPrs, github: gitHubProjects(prs, repos) });
 			}

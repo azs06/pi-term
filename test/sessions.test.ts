@@ -427,6 +427,132 @@ describe("Main's coding_session for a pull request", () => {
 	});
 });
 
+/** Main's prompt, as the model was given it for its last turn. */
+function scriptMainSeeingPrompt(main: ReturnType<typeof fauxAssistantMessage>[]) {
+	const prompts: string[] = [];
+	const respond = (context: { systemPrompt?: string; messages: unknown[] }) => {
+		const messages = context.messages as Message[];
+		if (JSON.stringify(messages.filter((m) => m.role === "system")).includes("coding session in the user's project") || (context.systemPrompt ?? "").includes("coding session in the user's project")) return fauxAssistantMessage("working on it");
+		prompts.push(`${context.systemPrompt ?? ""}\n${JSON.stringify(messages.filter((m) => m.role === "system"))}`);
+		return main.shift() ?? fauxAssistantMessage("ok");
+	};
+	faux.setResponses(Array.from({ length: 8 }, () => respond));
+	return prompts;
+}
+
+const results = async (stub: DurableObjectStub) => (await entriesOf(stub, 1)).filter((entry) => entry.message?.role === "toolResult").map((entry) => plain(entry.message as Message));
+
+describe("Main's coding_session for a repo that isn't a project yet", () => {
+	it("adds a repo the sidebar lists (a clone on the machine, or one with the agent's PRs) and starts the session, with no question", async () => {
+		const stub = agent("sessions-sidebar-repo");
+		github["/repos/me/app"] = { full_name: "me/app", default_branch: "main" };
+		github["/repos/me/lib"] = { full_name: "me/lib", default_branch: "main" };
+		await inside(stub, (instance) => {
+			instance.projects.sawRepos("mac", ["Me/App"]);
+			instance.prs.opened({ repo: "me/lib", number: 3, title: "Lib", url: "https://github.com/me/lib/pull/3", head: "pi/lib" });
+		});
+		const prompts = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "app", task: "Fix the header.", title: "Header" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/lib", task: "Bump the lib.", title: "Bump" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started both."),
+		]);
+		await ask(stub, "fix the header in app and bump lib");
+		// Main's prompt names them as the user's projects before any is stored.
+		expect(prompts[0]).toContain("the user's GitHub projects are me/app, me/lib");
+		const listed = (await call(stub, "/projects")).body.projects as { kind: string; repo: string }[];
+		expect(listed.map((each) => each.repo).sort()).toEqual(["me/app", "me/lib"]);
+		const said = await results(stub);
+		expect(said[0]).toContain('"Header" (me/app · pi/header) started');
+		expect(said[0]).toContain("me/app is now one of the user's projects");
+		expect(said[1]).toContain('"Bump" (me/lib · pi/bump) started');
+	});
+
+	it("asks first for any other repo: adds it once the user says yes, and says why when the App can't reach it", async () => {
+		const stub = agent("sessions-ask-first");
+		github["/repos/me/other"] = { full_name: "me/other", default_branch: "main" };
+		scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/other", task: "Add a README." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Should I add me/other as a project?"),
+		]);
+		await ask(stub, "add a readme to me/other");
+		expect((await results(stub))[0]).toContain("me/other isn't one of the user's projects. Ask the user in one line whether to add it");
+		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+
+		scriptMain([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/other", task: "Add a README.", title: "Readme", add_project: true })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/hidden", task: "Fix it.", add_project: true })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started."),
+		]);
+		await ask(stub, "yes, add it");
+		const said = await results(stub);
+		expect(said[1]).toContain('"Readme" (me/other · pi/readme) started');
+		expect(said[1]).toContain("me/other is now one of the user's projects");
+		expect(said[2]).toContain("The pi-term App can't reach me/hidden");
+		expect(((await call(stub, "/projects")).body.projects as { repo: string }[]).map((each) => each.repo)).toEqual(["me/other"]);
+	});
+
+	it("remembers a no: that repo isn't asked about again, and Main's prompt says so", async () => {
+		const stub = agent("sessions-declined");
+		const prompts = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "decline", project: "me/scratch" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/scratch", task: "Tidy up." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("I'll do it here."),
+		]);
+		await ask(stub, "no, just do it here");
+		const said = await results(stub);
+		expect(said[0]).toContain("won't be asked to add it again");
+		expect(said[1]).toContain("The user chose not to add me/scratch as a project: do this work in this chat.");
+		expect(prompts.at(-1)).toContain("Not projects, by the user's choice (work on them here): me/scratch.");
+		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+
+		// Cloned since, so the sidebar lists it: still not added unless the user says yes.
+		github["/repos/me/scratch"] = { full_name: "me/scratch", default_branch: "main" };
+		await inside(stub, (instance) => instance.projects.sawRepos("mac", ["me/scratch"]));
+		const later = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "scratch", task: "Tidy more." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Here, then."),
+		]);
+		await ask(stub, "tidy more");
+		expect((await results(stub)).at(-1)).toContain("The user chose not to add me/scratch as a project");
+		expect(later[0]).toContain("the user's GitHub projects are none yet");
+		expect((await call(stub, "/projects")).body.projects).toEqual([]);
+
+		// The user changes their mind: added, and no longer named as declined.
+		const yes = scriptMainSeeingPrompt([
+			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/scratch", task: "Tidy more.", add_project: true })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Started."),
+			fauxAssistantMessage("ok"),
+		]);
+		await ask(stub, "actually, add it");
+		expect((await results(stub)).at(-1)).toContain("me/scratch is now one of the user's projects");
+		await ask(stub, "thanks");
+		expect(yes.at(-1)).toContain("the user's GitHub projects are me/scratch.");
+		expect(yes.at(-1)).not.toContain("Not projects, by the user's choice");
+	});
+
+	it("lists a stored project's sessions even when a sidebar repo shares its name", async () => {
+		const stub = agent("sessions-list-collide");
+		const project = await addRepo(stub, "alice/app");
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		await inside(stub, (instance) => instance.projects.sawRepos("mac", ["bob/app"]));
+		scriptMain([fauxAssistantMessage([fauxToolCall("coding_session", { action: "list", project: "app" })], { stopReason: "toolUse" }), fauxAssistantMessage("Listed.")]);
+		await ask(stub, "list my app sessions");
+		expect((await results(stub)).at(-1)).toContain('"Drawer" (alice/app · pi/drawer)');
+	});
+
+	it("keeps the sidebar's repos per machine, so the Mac's stay known while the cloud machine's are listed", async () => {
+		const stub = agent("sessions-seen-repos");
+		const seen = await inside(stub, (instance) => {
+			instance.projects.sawRepos("mac", ["me/app", "me/lib"]);
+			instance.projects.sawRepos("cloud", ["me/app"]);
+			instance.projects.sawRepos("mac", ["me/app", "me/web"]);
+			return instance.projects.seenRepos();
+		});
+		expect(seen.sort()).toEqual(["me/app", "me/web"]);
+	});
+});
+
 describe("GitHub news of a session", () => {
 	it("goes into the session; Main hears only that its PR was merged or closed", async () => {
 		const stub = agent("sessions-github");
