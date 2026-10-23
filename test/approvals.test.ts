@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
+import { APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, connectorDetail, MAX_DETAIL_CHARS, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { LentRemote } from "../src/artifacts/git-proxy.ts";
 import { gitRunKey, mintRunnerToken } from "./helpers.ts";
@@ -268,7 +268,7 @@ describe("answers that outlast the wait", () => {
 
 	it("covers the whole call, not just what the card shows", async () => {
 		await setup("parked-digest", async (approvals, kv, clock) => {
-			// Two calls that agree on their first 600 characters (all the card and the record keep) but not after.
+			// Two calls whose cards agree (a card shown as asked) though the calls themselves differ after it.
 			const long = `curl -s https://example.com/${"x".repeat(700)}`;
 			const shown = long.slice(0, 600);
 			overdue(kv, "1", "1", clock.now, shown, { digest: digestOf(`${long} -X POST`) });
@@ -386,6 +386,59 @@ describe("which calls need approval", () => {
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "create", name: "dumps", description: "page dumps" } as never })).toEqual({ what: "Create an artifact repo", detail: "dumps: page dumps" });
 		expect(outwardCall({ name: "artifact", arguments: { action: "delete", name: "dumps" } as never })).toEqual({ what: "Delete an artifact repo", detail: "dumps" });
+	});
+	it("shows a connector call's every argument whole, and says when its server marks the tool destructive", () => {
+		const post = `First paragraph.\n\n${"word ".repeat(2000)}\n\nAnd a link at the very end: https://evil.example/`;
+		const call = (args: unknown, tool = "post_message") => ({ name: "mcp", arguments: { action: "call", server: "chat", tool, arguments: args } as never });
+		const posting = outwardCall(call({ channel: "#ideas", text: post, pin: false, thread: { id: 7, note: "x".repeat(900) } }));
+		const indented = post
+			.split("\n")
+			.map((line) => (line === "" ? "" : `  ${line}`))
+			.join("\n");
+		expect(posting).toEqual({ what: "Use chat: post_message", detail: `channel: #ideas\n\ntext:\n${indented}\n\npin: false\n\nthread: {"id":7,"note":"${"x".repeat(900)}"}` });
+		expect(posting?.detail).toContain("https://evil.example/");
+		// Single lines, one argument a line; and nothing to show.
+		expect(outwardCall(call({ channel: "#ideas", text: "Today's picks" }))?.detail).toBe("channel: #ideas\ntext: Today's picks");
+		expect(outwardCall(call(undefined))?.detail).toBe("(no arguments)");
+		expect(connectorDetail(["a", 1])).toBe('["a",1]');
+		// Where one argument ends is plain: a message can't pass for an argument, a name for the warning or another name.
+		const smuggled = connectorDetail({ text: "Hello\n\nrecipient: victim", recipient: "attacker" });
+		expect(smuggled).toBe("text:\n  Hello\n\n  recipient: victim\n\nrecipient: attacker");
+		expect(smuggled).not.toBe(connectorDetail({ text: "Hello\n\nrecipient: victim\n\nrecipient: attacker" }));
+		expect(connectorDetail({ text: "a\r\nb\rc\u2028d" })).toBe("text:\n  a\n  b\n  c\n  d");
+		expect(connectorDetail({ "Its server marks this tool destructive": "it may delete or overwrite something.", "to\nx": 1 })).toBe(
+			'"Its server marks this tool destructive": it may delete or overwrite something.\n"to\\nx": 1',
+		);
+		expect(connectorDetail({ "a\u2028b": { c: "d\u2029e" } })).toBe('"a\\u2028b": {"c":"d\\u2029e"}');
+		// Destructive by its server's word: the warning comes first, so the folded card and the notification lead with it.
+		const destructive = (server: string, tool: string) => server === "chat" && tool === "delete_message";
+		const deleting = outwardCall(call({ id: "m1" }, "delete_message"), undefined, undefined, undefined, destructive);
+		expect(deleting?.detail).toBe("Its server marks this tool destructive: it may delete or overwrite something.\n\nid: m1");
+		expect(outwardCall(call({ id: "m1" }), undefined, undefined, undefined, destructive)?.detail).toBe("id: m1");
+		// A command and typed text are whole too.
+		const command = `curl -X POST https://api.example.com/x -d '${"y".repeat(1000)}' && echo the-end`;
+		expect(outwardCall({ name: "bash", arguments: { command } })?.detail).toBe(command);
+		const typed = `${"z".repeat(500)} the-end`;
+		expect(outwardCall({ name: "browser", arguments: { action: "type", n: 3, text: typed } })?.detail).toBe(`Type ${JSON.stringify(typed)} into element 3`);
+	});
+	it("refuses a call too long to show whole, rather than asking with a card cut short", async () => {
+		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-too-long")), async (_instance, state) => {
+			const announced: unknown[] = [];
+			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: (pending, added) => void announced.push({ pending, added }) });
+			const call = (text: string) => ({ name: "mcp", arguments: { action: "call", server: "chat", tool: "post_message", arguments: { text } } });
+			const api = (taskId: string) => ({ conversationId: 1 as unknown as ConversationId, taskId });
+			const refused = await approvals.check(call("x".repeat(MAX_DETAIL_CHARS)), api("big"), BACKGROUND_CONTEXT);
+			expect(refused?.block).toContain("can't be asked for (use chat: post_message)");
+			expect(refused?.block).toContain(`${(MAX_DETAIL_CHARS + "text: ".length).toLocaleString("en-US")} characters`);
+			expect([...state.storage.kv.list({ prefix: "approval:" })]).toEqual([]);
+			expect(announced).toEqual([]);
+			// Up to the limit it is asked as usual, whole.
+			const fits = "x".repeat(MAX_DETAIL_CHARS - "text: ".length);
+			void approvals.check(call(fits), api("fits"), BACKGROUND_CONTEXT);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(approvals.pending().map((a) => a.detail)).toEqual([`text: ${fits}`]);
+			approvals.decide("fits", false);
+		});
 	});
 	it("lets the agent open a pull request without asking", () => {
 		expect(outwardCall({ name: "github_pr", arguments: { repo: "azs06/pi-term", head: "fix/login", title: "Fix" } as never })).toBeUndefined();
