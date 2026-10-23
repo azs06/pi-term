@@ -4,6 +4,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
+import type { PluginCall } from "../plugins/types.ts";
 import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
@@ -24,7 +25,8 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * jobs) or one dedicated agent's (its chat and the helpers working for it). "Always allow" given to an agent is that
  * agent's only, never another's and never Main's, and Main's never reach an agent; an agent starts with none. Main can
  * always allow plain pushes, as before; an agent can also be always allowed a connector tool or comments on one repo
- * (`grantFor`). Anything else an agent does outward asks every time.
+ * (`grantFor`), or an integration's tool that its plugin lets be always allowed. Anything else an agent does outward
+ * asks every time.
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -146,13 +148,15 @@ export type Approval = {
 
 /**
  * What an agent may be always allowed (docs/threads.md §18.15, 1): a plain push, one connector tool (whatever its
- * arguments: the user trusts that tool to that agent), or comments on one repository. Browser clicks and typing, emails,
+ * arguments: the user trusts that tool to that agent), comments on one repository, or an integration's tool whose
+ * plugin says it may be (`plugin:<id>:<tool>`; none that posts in public does). Browser clicks and typing, emails,
  * requests, publishing and the rest have no lasting identity a grant could name, so they ask every time. In Main only
  * plain pushes can be always allowed, as before.
  */
-export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { readonly kind?: GrantKind }, scope: string): Grantable | undefined {
+export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { readonly kind?: GrantKind; readonly grant?: Grantable }, scope: string): Grantable | undefined {
 	if (outward.kind === "push") return { key: "push", label: "Plain pushes" };
 	if (scope === MAIN_SCOPE) return undefined;
+	if (outward.grant !== undefined) return outward.grant;
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "mcp" && args.action === "call" && typeof args.server === "string" && typeof args.tool === "string" && args.server && args.tool) {
 		return { key: `mcp:${args.server}:${args.tool}`, label: `Use ${args.server}: ${args.tool}` };
@@ -164,7 +168,10 @@ export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { 
 	return undefined;
 }
 
-/** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
+/**
+ * Why a call needs the user's approval, or undefined when it doesn't; `refuse` when it may not run at all (an
+ * integration's tool turned off). `skipsApproval` says which connector tools may run unasked.
+ */
 export function outwardCall(
 	call: Pick<ToolCall, "name" | "arguments">,
 	skipsApproval: (server: string, tool: string) => boolean = () => false,
@@ -172,7 +179,9 @@ export function outwardCall(
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
 	/** The user's own address (src/email/recipients.ts): an email only to them needs no approval. */
 	ownerEmail: () => string | undefined = () => undefined,
-): { what: string; detail: string; kind?: GrantKind } | undefined {
+	/** An integration's tool of this name (src/plugins/host.ts), if one. */
+	plugin: (name: string) => PluginCall | undefined = () => undefined,
+): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -235,6 +244,14 @@ export function outwardCall(
 		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
 		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
 	}
+	// An integration's tool: a write always asks, with the card its host builds (every argument in full); a read asks
+	// only when the user set it to, and one turned off is refused, in case a chat still has its schema.
+	const integration = plugin(call.name);
+	if (integration !== undefined) {
+		const card = () => integration.card(args);
+		if (integration.setting === "off") return { ...card(), refuse: `${call.name} is turned off in Settings.` };
+		if (integration.effect === "write" || integration.setting === "ask") return { ...card(), ...(integration.grant === undefined ? {} : { grant: integration.grant }) };
+	}
 	return undefined;
 }
 
@@ -277,6 +294,8 @@ export type ApprovalDeps = {
 	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
 	/** The dedicated agent a conversation works for (its own chat, or a helper's for it); none for Main's (threads, jobs too). */
 	readonly agentOf?: (conversationId: string) => string | undefined;
+	/** An integration's tool of this name (src/plugins/host.ts), if one: its writes always ask. */
+	readonly plugin?: (name: string) => PluginCall | undefined;
 	readonly now?: () => number;
 };
 
@@ -668,8 +687,9 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
-		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail);
+		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.plugin);
 		if (outward === undefined) return undefined;
+		if (outward.refuse !== undefined) return { block: outward.refuse };
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
@@ -721,7 +741,7 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
 				),
 			],
 			hooks: [

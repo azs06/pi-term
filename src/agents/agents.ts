@@ -27,10 +27,16 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
  * browser binding, approvals off); those are refused when chosen and left out when applied. Files and shell
  * (`coding-tools`) brings what runs on a machine with it (attachments, screenshots, the machine's prompt); usage,
  * approvals, reactions, standing instructions and skills are every agent's and never offered. Memory, projects,
- * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered.
+ * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered. Integrations
+ * (src/plugins/) are offered after these, by their ids (`agentExtensionNames`).
  */
 export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "reminders", "ticker"] as const;
 export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
+
+/** Every extension an agent may name in this build: AGENT_EXTENSIONS, then the plugins' ids. */
+export function agentExtensionNames(plugins: readonly string[]): string[] {
+	return [...AGENT_EXTENSIONS, ...plugins];
+}
 
 /** Hard ceilings on an agent's limits, whoever sets them (§18.2). */
 export const AGENT_MAX_DAILY_USD = 5;
@@ -182,8 +188,10 @@ export function runsInWords(scheduled: AgentSchedule | undefined): string {
 export type AgentChoices = {
 	/** Whether the registry has this model. */
 	readonly hasModel: (model: ModelRef) => boolean;
-	/** The `AGENT_EXTENSIONS` this deployment has installed. */
+	/** The `AGENT_EXTENSIONS` and plugins this deployment has installed. */
 	readonly extensions: ReadonlySet<string>;
+	/** The plugins this build has, by id (src/plugins/registry.ts): known names, as AGENT_EXTENSIONS are. */
+	readonly plugins: readonly string[];
 	/** The tools an offered extension brings, by name. */
 	readonly toolsOf: (extension: string) => readonly string[];
 	/** The configured MCP servers' names. */
@@ -226,7 +234,7 @@ function avatarOf(value: unknown): string {
 
 /**
  * Check an input against what the deployment offers (§18.2): the model against the registry, the extensions against
- * `AGENT_EXTENSIONS` (and what is installed), the tools against those extensions, the connectors against the servers
+ * `AGENT_EXTENSIONS` and the plugins (and what is installed), the tools against those extensions, the connectors against the servers
  * configured, and the limits against the hard ceilings. `current`: the record a PATCH changes; without it every
  * required field must be given. Nothing in the input is trusted beyond these checks.
  */
@@ -276,7 +284,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	if (given("extensions") || current === undefined) {
 		const names = list(input.extensions ?? fail("choose the agent's tools (extensions)"), "extensions");
 		for (const each of names) {
-			if (!(AGENT_EXTENSIONS as readonly string[]).includes(each)) fail(`unknown extension ${each}`);
+			if (!agentExtensionNames(choices.plugins).includes(each)) fail(`unknown extension ${each}`);
 			if (!choices.extensions.has(each)) fail(`${each} isn't set up on this deployment`);
 		}
 		extensions = names;
