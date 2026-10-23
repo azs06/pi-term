@@ -1,11 +1,14 @@
 import { checkHost } from "../ticker/isolate.ts";
+import { hn } from "./hn/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
 
 /**
- * The plugins this build has: adding one is its folder and a line here. None yet, so no chat sees any. Each is checked
- * as the module loads (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual.
+ * The plugins this build has: adding one is its folder and a line here. Each is checked as the module loads
+ * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. A dedicated agent gets
+ * one only by naming it, and a thread only once the user turns it on there; Main, temporary chats and coding sessions
+ * never do (src/agent-do.ts).
  */
-const ALL: readonly Plugin[] = [];
+const ALL: readonly Plugin[] = [hn];
 
 const ID = /^[a-z][a-z0-9]{1,15}$/;
 

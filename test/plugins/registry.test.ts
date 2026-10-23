@@ -9,8 +9,8 @@ const endpoint = (more: Partial<Endpoint>): Endpoint => ({ host: "api.fake.examp
 
 describe("the registry", () => {
 	it("passes every plugin of this build, and the test plugin", () => {
-		// None ships yet: nothing changes for anyone until one does.
-		expect(PLUGINS).toEqual([]);
+		// Hacker News, the first (its own tests: hn.test.ts).
+		expect(PLUGINS.map((plugin) => plugin.id)).toEqual(["hn"]);
 		for (const plugin of PLUGINS) expect(checkPlugin(plugin)).toBeUndefined();
 		expect(checkPlugin(fake)).toBeUndefined();
 	});

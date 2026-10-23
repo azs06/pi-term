@@ -819,8 +819,10 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
-	/** Integrations (src/plugins/): offered to dedicated agents by id, never to Main, threads, temporary chats or sessions. */
+	/** Integrations (src/plugins/): offered to dedicated agents by id and to a thread once turned on there, never to Main, temporary chats or sessions. */
 	private plugins: PluginHost | undefined;
+	/** A thread's extensions with its integrations changed to `on` (each in the thread set's order), once the extensions are built. */
+	private withPlugins: ((current: readonly Extension[], on: ReadonlySet<string>) => Extension[]) | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
 	private approvalsOn = false;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
@@ -1325,14 +1327,16 @@ export class AgentDO extends DurableObject<Env> {
 				},
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
+			this.clients.plugins = () => this.plugins?.choices() ?? [];
 			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
 			// gets the same list, and its reminders, tickers and background helpers refuse (they would outlive it).
 			// An agent (§18.1, §18.3) gets the ones it chose of this list (`AGENT_EXTENSIONS`, by name), in the same order.
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
-			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, which only an
-			// agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has none).
+			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, which an agent
+			// gets by naming it and a thread once the user turns it on there (`setThreadPlugins`); a chat that names none, a
+			// thread's as it starts, a temporary chat's or a session's, has none.
 			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
@@ -1360,6 +1364,18 @@ export class AgentDO extends DurableObject<Env> {
 			const known = agentExtensionNames(this.plugins.ids());
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
+			// Only the integrations change: the rest of a thread's list stays as it was made.
+			this.withPlugins = (current, on) => {
+				const order = chatSet.map((each) => each.extension.name);
+				const list = current.filter((extension) => !chatSet.some((each) => each.plugin === true && each.extension.name === extension.name));
+				for (const each of chatSet) {
+					if (each.plugin !== true || !on.has(each.extension.name)) continue;
+					const at = order.indexOf(each.extension.name);
+					const before = list.findIndex((extension) => order.indexOf(extension.name) > at);
+					list.splice(before < 0 ? list.length : before, 0, each.extension);
+				}
+				return list;
+			};
 			this.agentSpec = (spec) => {
 				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are left out.
 				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
@@ -1887,8 +1903,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's threads (docs/threads.md §4.3): `GET /conversations` lists them (`?q=` searches their words instead);
-	 * `POST /conversations {kind, model?, thinkingLevel?}` starts one; `PATCH /conversations/<id> {title?, pinned?}`
-	 * renames or pins one; `DELETE /conversations/<id>` deletes one.
+	 * `POST /conversations {kind, model?, thinkingLevel?}` starts one; `PATCH /conversations/<id> {title?, pinned?,
+	 * plugins?}` renames or pins one, or turns integrations on or off in a thread (`{plugins: {hn: true}}`);
+	 * `DELETE /conversations/<id>` deletes one.
 	 */
 	private async conversationsRoute(request: Request, url: URL): Promise<Response> {
 		const rest = url.pathname.slice("/conversations".length);
@@ -1920,7 +1937,7 @@ export class AgentDO extends DurableObject<Env> {
 			// An agent's chat is renamed and deleted with its record, so the two never part; it is pinned and marked unread
 			// as any chat is (its menu in the sidebar).
 			const agentId = this.conversations.row(id)?.agentId;
-			const body = request.method === "PATCH" ? ((await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown; unread?: unknown }) : {};
+			const body = request.method === "PATCH" ? ((await request.json().catch(() => ({}))) as { title?: unknown; pinned?: unknown; kind?: unknown; unread?: unknown; plugins?: unknown }) : {};
 			if (agentId !== undefined && (request.method !== "PATCH" || Object.keys(body).some((key) => key !== "pinned" && key !== "unread"))) {
 				return fail(`that is agent ${agentId}'s chat: change it at /agents/${agentId}`);
 			}
@@ -1931,6 +1948,8 @@ export class AgentDO extends DurableObject<Env> {
 					if (this.conversations.isTemp(id)) await this.keepChat(id as unknown as ConversationId);
 				}
 				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
+				// First: one refused changes nothing else.
+				if (body.plugins !== undefined) await this.setThreadPlugins(id, body.plugins);
 				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
 				if (body.pinned !== undefined) this.conversations.pin(id, body.pinned === true);
 				// Every device's rows count its last reply unread again.
@@ -1947,6 +1966,38 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			return fail(error);
 		}
+	}
+
+	/**
+	 * Turn integrations (src/plugins/) on or off in a thread, by id (`{hn: true}`): its agent's extensions change, and
+	 * clients showing it see that as the agent changing. Only a thread's: Main, temporary chats and coding sessions have
+	 * none, and an agent's are in its record (PATCH /agents/<id>). A thread whose extensions were never set (it would
+	 * follow Main's) is refused rather than given Main's list.
+	 */
+	private async setThreadPlugins(id: number, change: unknown): Promise<void> {
+		if (this.conversations.live(id)?.kind !== "thread") throw new Error("integrations are turned on in a thread only");
+		const plugins = this.plugins;
+		if (plugins === undefined || this.withPlugins === undefined) throw new Error("not started yet");
+		if (typeof change !== "object" || change === null || Array.isArray(change)) throw new Error("plugins must be an object of ids, each true or false");
+		const known = plugins.ids();
+		for (const [name, on] of Object.entries(change)) {
+			if (!known.includes(name)) throw new Error(`unknown integration ${name}`);
+			if (typeof on !== "boolean") throw new Error(`plugins.${name} must be true or false`);
+		}
+		const conversationId = id as unknown as ConversationId;
+		const stored = (await this.harness.snapshot(AgentDoc, conversationId, context)) as { extensions?: unknown } | undefined;
+		if (!Array.isArray(stored?.extensions)) throw new Error("this chat's tools aren't its own list: start a new chat to use integrations");
+		const conversation = await this.harness.conversation(conversationId, context);
+		if (conversation === undefined) throw new Error("unknown conversation");
+		const current = (await conversation.agent(context)).extensions;
+		const on = new Set(current.map((extension) => extension.name).filter((name) => known.includes(name)));
+		for (const [name, wanted] of Object.entries(change as Record<string, boolean>)) {
+			if (wanted) on.add(name);
+			else on.delete(name);
+		}
+		const next = this.withPlugins(current, on);
+		if (next.map((extension) => extension.name).join("\n") === current.map((extension) => extension.name).join("\n")) return;
+		await conversation.configure({ extensions: next }, context);
 	}
 
 	/**

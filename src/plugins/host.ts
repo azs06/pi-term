@@ -163,6 +163,11 @@ export class PluginHost {
 		return this.deps.plugins.map((plugin) => plugin.id);
 	}
 
+	/** The plugins as the app names them: id and display name. */
+	choices(): { readonly id: string; readonly label: string }[] {
+		return this.deps.plugins.map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
+	}
+
 	/** One extension per plugin. */
 	extensions(): readonly Extension[] {
 		return this.built;
