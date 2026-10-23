@@ -582,6 +582,8 @@ body[data-tab="project"] {
 	position: relative;
 	display: flex;
 	min-width: 0;
+	/* Before the agent's name beside it: the name is what the chat is with. */
+	flex-shrink: 100;
 }
 .model select {
 	font: 600 16px/1.2 var(--body);
