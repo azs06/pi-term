@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
-import { forgetInPluginApprovals } from "../../src/approvals/approvals.ts";
-import { forgetInPlugins } from "../../src/plugins/host.ts";
+import { eraseOnCards, forgetInPluginApprovals } from "../../src/approvals/approvals.ts";
+import { argsInFull, forgetInPlugins } from "../../src/plugins/host.ts";
 
 const withKv = <T>(name: string, fn: (kv: SyncKvStorage) => T) => runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), (_instance, state) => fn(state.storage.kv));
 
@@ -61,4 +61,20 @@ it("erases forgotten words from an integration's decided cards, drops its answer
 	expect(result.records["approval:thread"]).toMatchObject({ detail: `text: ${SECRET}` });
 	expect(result.records["approval-resume:9:thread"]).toMatchObject({ detail: `text: ${SECRET}` });
 	expect(result.records["approval:email"]).toMatchObject({ detail: `body: ${SECRET}` });
+});
+
+it("finds forgotten words of several lines as a card shows them, indented under their argument's name", async () => {
+	const words = "the launch is moved\nto the ninth of March\n\nkeep it quiet";
+	const detail = `As @me on X\n\n${argsInFull({ text: `Update: ${words} (more soon)`, reply_to: "11" })}`;
+	expect(detail).toContain("  to the ninth of March");
+	const erase = eraseOnCards([words], "(forgotten)");
+	expect(erase(detail)).toBe("As @me on X\n\ntext:\n  Update: (forgotten) (more soon)\n\nreply_to: 11");
+	expect(erase("Post on X: the launch is moved to the ninth of March  keep it quiet")).toBe("Post on X: (forgotten)");
+	expect(erase(`text: ${words}`)).toBe("text: (forgotten)");
+	const changed = await withKv("plugin-forget-indented", (kv) => {
+		kv.put("approval:decided", { id: "decided", what: "Post on X", detail, conversationId: "7", at: 1, plugin: "x", decision: "approved", decidedAt: 2 });
+		const changed = forgetInPluginApprovals(kv, erase, () => false);
+		return { changed, detail: kv.get<{ detail: string }>("approval:decided")?.detail };
+	});
+	expect(changed).toEqual({ changed: 1, detail: "As @me on X\n\ntext:\n  Update: (forgotten) (more soon)\n\nreply_to: 11" });
 });

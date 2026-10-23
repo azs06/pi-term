@@ -91,11 +91,11 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
-import { askOverrides, cachedTools, cacheTools, forgetServer, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
@@ -999,6 +999,7 @@ export class AgentDO extends DurableObject<Env> {
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
 				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
@@ -1343,7 +1344,7 @@ export class AgentDO extends DurableObject<Env> {
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
 			if (env.LOADER !== undefined) {
 				// An integration's tool turned off carries `what` with its refusal, so a script is refused it too.
-				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, (name) => this.plugins?.call(name))?.what;
+				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what;
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
@@ -4101,7 +4102,8 @@ export class AgentDO extends DurableObject<Env> {
 				// their cards keep no forgotten words, outside the user's threads.
 				forgetInPlugins(kv);
 				const threads = threadConversations(this.ctx.storage);
-				forgetInPluginApprovals(kv, erase, (id) => threads.has(Number(id)));
+				// A card shows a text of several lines indented under its name, so the words are looked for as shown there too.
+				forgetInPluginApprovals(kv, eraseOnCards(plan.strings, FORGOTTEN), (id) => threads.has(Number(id)));
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,
