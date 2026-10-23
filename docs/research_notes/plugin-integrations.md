@@ -219,7 +219,7 @@ export type Endpoint = {
   host: string;                                // "api.x.com"
   method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;                                // glob, see below: "/2/users/{me}/mentions"
-  effect: Effect;                              // declared per endpoint, so a GraphQL POST read can be a read
+  effect: Effect;                              // declared per endpoint; a shared endpoint (GraphQL) can't be a read, see below
   cost?: (res: { items: number }) => number;   // estimated USD; feeds the meter, never billing
 };
 
@@ -311,9 +311,11 @@ This is also the line along which tier (c) can later move plugin code into an is
   - The prompt section lists the tools with the same `[read-only]` / `[needs the user's approval]` labels as `mcp list`, so no `list` round-trip is needed.
 - **`ctx.http` enforcement**:
   - It resolves the request against `endpoints`. An undeclared request is refused.
+  - **HTTPS only, matched by origin.** An authenticated request must be `https:` on the declared host's default port; `http:`, another port, or a userinfo part is refused before credentials are attached. The same goes for the broker's authorize, token and revoke URLs. Tests cover the downgrade and the alternate port. (The ticker's `allowedUrl` accepts `http:` and checks only the hostname, `src/ticker/isolate.ts:98-110`, so it is not reused for this check.)
+  - **One endpoint, one effect.** An endpoint whose operation is chosen by the body (GraphQL, JSON-RPC) can't be declared a read: a mutation sent to it would pass the same host, method and path checks. Such a plugin either declares the endpoint a write (every call asks) or gives the host a validator for the body that it runs before attaching credentials. None of the v1 plugins (HN, X, Reddit) needs one. (Codex design review, 2026-10-23.)
   - A read tool may hit only `effect: "read"` endpoints.
   - A write tool may hit read endpoints freely and write endpoints up to its `writes` budget.
-  - It uses `redirect: "manual"`, blocks private, link-local and own-host addresses (reusing the ticker's `checkHost` and `allowedUrl`, `src/ticker/isolate.ts:66`, `:98`), applies a 10 s timeout and a 2 MB cap, adds auth and the User-Agent, strips auth headers from what it returns, and records a meter entry. `ctx.http` itself is new code: `fetchAllowed` (`:113-136`) is GET-only, sends a fixed `accept` header and throws on any non-2xx.
+  - It uses `redirect: "manual"`, blocks private, link-local and own-host addresses (reusing the ticker's `checkHost`, `src/ticker/isolate.ts:66`; not `allowedUrl`, see above), applies a 10 s timeout and a 2 MB cap, adds auth and the User-Agent, strips auth headers from what it returns, and records a meter entry. `ctx.http` itself is new code: `fetchAllowed` (`:113-136`) is GET-only, sends a fixed `accept` header and throws on any non-2xx.
   - **Rate limits:** when `fromHeaders` reports `remaining = 0`, or `perMinute` is used up, `ctx.http` refuses at once with the reset time. It never sleeps.
 - **Audit**: every write request's method, path and body hash, plus the first 2,000 characters, are appended to a ring at `plugin:<id>:audit:`. Entries older than 48 h are swept (see the cache below). The tool result ends with `Sent: POST /2/tweets (312 bytes)`.
 - **Cache expiry:** DO KV has no TTL (`SyncKvStorage` has only `get`, `list`, `put` and `delete`, workers-types `index.d.ts:4150`). So the host stores each cache, inbox and audit value as `{v, at, expiresAt}`, read paths ignore expired values (as `takePending` already does, `src/mcp/store.ts:151-160`), and a host sweep deletes them. The sweep is one step in `alarm()`, and `nextDue()` returns the earliest `expiresAt`.
@@ -383,7 +385,8 @@ if (t !== undefined) {
 
 - **Three cases, not one.** A write always returns a card. A read set to "Ask first" returns a card too. A tool set to "Off" is refused, in case a stale schema still names it. A read left on "auto" falls through to `return undefined` and runs unasked. The `refuse` shape is new to `outwardCall` **[inferred]**; codemode's `refuse()` already has one.
 - **The detail is built by the host.** It renders every string argument in full, as `send_email` and `github_comment` already do. A plugin can choose the label and add a note, such as "Has a link: $0.20", but it cannot hide or summarise what is sent.
-- **The approval flow is unchanged.** `check()`, the block on Main's side-conversation jobs (`approvals.ts:679`), the 30-minute wait, parking and `callDigest` resume all apply as they are. Plugin arguments are plain JSON, so the digest stays deterministic.
+- **The approval flow is unchanged, except that a write is bound to the account.** `check()`, the block on Main's side-conversation jobs (`approvals.ts:679`), the 30-minute wait, parking and `callDigest` resume all apply as they are. Plugin arguments are plain JSON, so the digest stays deterministic.
+- **An approval covers one account.** `callDigest` hashes only the tool name and arguments (`approvals.ts:100-103`), so an `x_post` waiting while you sign out and sign in as another account would otherwise post as the new one under the old approval. So: the card names the posting account (`@handle`); the host adds the account's id and the grant's generation (bumped on every sign-in and sign-out) to the arguments it digests; just before sending it checks that the live grant still has that id and generation, and refuses otherwise; and a sign-out or account change drops that plugin's pending and parked approvals. (Codex design review, 2026-10-23.)
 - **Grants:** `grantFor` returns `plugin:<id>:<tool>` only for agent scopes, and only when the tool sets `grantable: true`. No posting tool sets it by default (decision 6).
 - **Handoff links are checked like card links.** `handoff` returns a URL built from arguments the model wrote (`reddit_comment`'s is `a.permalink` verbatim). The host shows it only when its host is in `p.links`, and drops it otherwise.
 - **Temporary chats refuse plugin writes** through `chatOf`, as artifacts do (`agent-do.ts:1143`), so no parked approval outlives the chat.
@@ -628,6 +631,7 @@ export const hn: Plugin = {
 **The lethal trifecta would hold in Main.** Main combines your private memory, untrusted social text and the ability to post. Per-call approval is what breaks it. Two recommendations:
 
 - Put social plugins in a dedicated "scout" agent that has no memory, email or GitHub. This is the default placement (6.6, decision 16): plugins are not loaded in Main.
+- **A scout needs an enforced profile, not just a short extension list.** Every dedicated agent gets `ask_main`, `message_agent` and its notes whatever its allowlist (`src/agent-do.ts:1339-1350`), and `ask_main` answers from Main's memory (`src/agents/profile.ts:112-140`). An injected post could ask for something private through `ask_main` and then put the answer in an `x_search` query, with no approval anywhere. So an agent that has a social plugin gets a "scout" profile the host enforces: no `ask_main`, no `message_agent` to agents other than Main (reports only), and no USER.md sharing. This ships before X reads (PR 7). (Codex design review, 2026-10-23.)
 - Leave posting tools without "Always allow". ([Willison, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/))
 
 **Exfiltration through reads.** A read is not harmless. `x_search` sends whatever query the model writes to X. Mitigations:
@@ -662,12 +666,12 @@ Every PR targets `main`, ships on its own and comes with tests. Decisions marked
 |---|---|---|
 | 1 | **MCP approval cards show every string argument in full** and mark `destructiveHint` tools (`approvals.ts:189`). A standalone security fix. | — |
 | 2 | Extract `vault.ts` (sealing) from `mcp/store.ts`, and a generic `grant()` and serialized refresh from `mcp/oauth.ts` and `mcpTokenNow`. No behaviour change; `test/mcp.test.ts`, `test/connectors.test.ts`, `test/approvals.test.ts` and `test/codemode.test.ts` stay green (run locally; no CI runs them). | — |
-| 3 | `types.ts`, `registry.ts`, `host.ts` (endpoint-enforced `ctx.http`, rate-limit refusals, framing, expiry and sweep, meter → `usage`). Seams: the `outwardCall`/`grantFor` branch (write, Ask first, Off), the approvals prompt clause "posts and replies through integrations" (`approvals.ts:723-725`), `chatOf` refusal in temporary chats, codemode predicates, `AGENT_EXTENSIONS` widening, `reapplyAgents` fix. Ships with a test-only fake plugin. | D13 |
+| 3 | `types.ts`, `registry.ts`, `host.ts` (endpoint-enforced `ctx.http`, rate-limit refusals, framing, expiry and sweep, meter → `usage`). Seams: the `outwardCall`/`grantFor` branch (write, Ask first, Off), the approvals prompt clause "posts and replies through integrations" (`approvals.ts:723-725`), `chatOf` refusal in temporary chats, codemode predicates, `AGENT_EXTENSIONS` widening, `reapplyAgents` fix. HTTPS-and-origin check before credentials; shared-operation endpoints can't be reads. Ships with a test-only fake plugin. | D13 |
 | 4 | HN plugin in `chatSet`, offered to agents and opt-in per thread, not in Main; read tools in codemode. | D16 |
 | 5 | Settings → Integrations, `/plugins` routes (both `isData` lists), connect, callback (matched before `isData`) and sign-out for `api-key`/`oauth2`/`oauth1`; `GET /agents` labels. | D2 |
-| 6 | `{plugin, watch}` gate (ID hash, cursor, 429 as no change, agent-has-plugin check); gate plugin's read tools in `jobAgent`; helpers' read tools; `pt.plugin-event` in `notifyFrom`, memory log, client; the plugin rule for tool results in `log.ts`. | D9, D14, D15 |
-| 7 | X reads (`x_mentions`, `x_post_lookup`, `x_search`), the `mentions` watch, the daily spend stop. | D2, D4, D5, D12 |
-| 8 | X `x_post`: host card with the link-cost note, summoned-reply pre-check (own, mentioned or quoted; no new @handles), intent-link handoff checked against `links`, write budget, audit ring. | D3, D6 |
+| 6 | `{plugin, watch}` gate (ID hash, cursor, 429 as no change, agent-has-plugin check); gate plugin's read tools in `jobAgent`; helpers' read tools; `pt.plugin-event` in `notifyFrom`, memory log, client; the plugin rule for tool results in `log.ts`; the enforced scout profile (an agent with a social plugin loses `ask_main`, `message_agent` to anyone but Main, and USER.md sharing). | D9, D14, D15 |
+| 7 | X reads (`x_mentions`, `x_post_lookup`, `x_search`), the `mentions` watch, the daily spend stop. Needs the enforced scout profile (no `ask_main`, no USER.md) from PR 6. | D2, D4, D5, D12 |
+| 8 | X `x_post`: host card with the link-cost note, summoned-reply pre-check (own, mentioned or quoted; no new @handles), intent-link handoff checked against `links`, write budget, audit ring, approvals bound to the account id and grant generation (dropped on sign-out or account change). | D3, D6 |
 | 9 | Reddit plugin (full or draft-only). | **D5 (answer before 2026-10-31)** |
 | 10 | Forget: generic step in `applyForget` covering the cache, inbox and audit prefixes. | — |
 | 11 | (Optional) `/plugin-hooks/<id>` route, its prefix bypass in `setup-access.ts`, X Activity inbox. | D8 |
