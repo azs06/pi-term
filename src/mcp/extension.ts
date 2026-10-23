@@ -11,8 +11,11 @@ import { McpClient, McpHttpError, type McpServerConfig, type McpTool } from "./c
 
 const toolsKey = (server: string) => `mcp-tools:${server}`;
 const askKey = (server: string) => `mcp-ask:${server}`;
-/** A server's tools as last listed, for approvals and the Settings list. */
-export type CachedTool = { name: string; readOnly: boolean; description?: string };
+/**
+ * A server's tools as last listed, for approvals and the Settings list. `destructive`: the server says the tool may
+ * delete or overwrite something (its `destructiveHint`), so its approval card says so too.
+ */
+export type CachedTool = { name: string; readOnly: boolean; destructive?: true; description?: string };
 const MAX_RESULT_CHARS = 30_000;
 
 const Parameters = Type.Object({
@@ -33,7 +36,12 @@ export function cachedTools(kv: SyncKvStorage, server: string): CachedTool[] | u
 
 /** Remember a server's tools, as just listed. */
 export function cacheTools(kv: SyncKvStorage, server: string, tools: readonly McpTool[]): CachedTool[] {
-	const cached = tools.map((t) => ({ name: t.name, readOnly: t.annotations?.readOnlyHint === true, ...(t.description && { description: t.description.replace(/\s+/g, " ").slice(0, 200) }) }));
+	const cached = tools.map((t) => ({
+		name: t.name,
+		readOnly: t.annotations?.readOnlyHint === true,
+		...(destructiveTool(t) && { destructive: true as const }),
+		...(t.description && { description: t.description.replace(/\s+/g, " ").slice(0, 200) }),
+	}));
 	kv.put(toolsKey(server), cached);
 	return cached;
 }
@@ -76,10 +84,23 @@ export function mcpReadOnly(kv: SyncKvStorage, server: string, tool: string): bo
 	return askOverrides(kv, server)[tool] !== true && cachedTools(kv, server)?.find((t) => t.name === tool)?.readOnly === true;
 }
 
+/**
+ * Whether the server marks this connector tool destructive, by its last listing. Only an explicit `destructiveHint`
+ * counts: MCP takes an unmarked tool that writes as possibly destructive, which would mark nearly every one.
+ */
+export function mcpDestructive(kv: SyncKvStorage, server: string, tool: string): boolean {
+	return cachedTools(kv, server)?.find((t) => t.name === tool)?.destructive === true;
+}
+
+/** The server's own word: destructive, and not read-only (the hint means nothing on a read-only tool). */
+function destructiveTool(tool: McpTool): boolean {
+	return tool.annotations?.destructiveHint === true && tool.annotations.readOnlyHint !== true;
+}
+
 function describeTool(tool: McpTool, skipsApproval: boolean): string {
 	const schema = JSON.stringify(tool.inputSchema ?? {});
 	const flag = skipsApproval ? (tool.annotations?.readOnlyHint === true ? " [read-only]" : " [runs without approval]") : " [needs the user's approval]";
-	return `- ${tool.name}${flag}: ${(tool.description ?? "").replace(/\s+/g, " ").slice(0, 300)}\n  input: ${schema.length > 1500 ? `${schema.slice(0, 1500)}…` : schema}`;
+	return `- ${tool.name}${flag}${destructiveTool(tool) ? " [destructive]" : ""}: ${(tool.description ?? "").replace(/\s+/g, " ").slice(0, 300)}\n  input: ${schema.length > 1500 ? `${schema.slice(0, 1500)}…` : schema}`;
 }
 
 /**
