@@ -5144,21 +5144,26 @@ a.agent-row {
 		font-size: 15px;
 		max-width: 40vw;
 	}
-	.agent-more {
-		min-width: 44px;
-		min-height: 44px;
-	}
 }
-body:not([data-tab="agent"]) .agent-more {
-	display: none;
+/* Over today's limit, the spend says so in the danger color. */
+.bar-agent-status[data-over] {
+	color: var(--danger);
 }
-/* Full strength, not muted, with heavier dots: it is the agent's menu on the bar, far from its name on a wide screen. */
-.agent-more {
-	color: var(--text);
-}
-.agent-more svg,
+/* Heavier dots than other ⋯: it is the agent's menu, on its row. */
 .agent-row-more svg {
 	stroke-width: 2.5;
+}
+/* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
+.agent-next {
+	max-width: 720px;
+	margin: 0 auto;
+	font: var(--type-hint);
+	color: var(--muted);
+	text-align: center;
+	padding: 6px 0 12px;
+}
+body:not([data-tab="agent"]) .agent-next {
+	display: none;
 }
 
 /* Over today's limit or paused: what the composer says above the input. */

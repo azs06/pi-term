@@ -7,6 +7,7 @@ import {
 	agentErrorText,
 	agentFormFields,
 	agentPayload,
+	agentNextLine,
 	agentPreview,
 	agentRows,
 	agentRunsLine,
@@ -147,9 +148,9 @@ describe("agent rows", () => {
 describe("an agent's bar and composer", () => {
 	it("says Paused, or the day's spend against its limit, or that it has none", () => {
 		expect(agentStatusLine(agent("a", { paused: true, today: day(0.12) }))).toBe("Paused");
-		expect(agentStatusLine(agent("a", { today: day(0.123) }))).toBe("$0.12 of $0.50 today");
-		expect(agentStatusLine(agent("a", { dailyUsd: null, today: day(0.12) }))).toBe("$0.12 today · no limit");
-		expect(agentStatusLine(agent("a", { today: undefined }))).toBe("$0.00 of $0.50 today");
+		expect(agentStatusLine(agent("a", { today: day(0.123) }))).toBe("$0.12 of $0.50");
+		expect(agentStatusLine(agent("a", { dailyUsd: null, today: day(0.12) }))).toBe("$0.12");
+		expect(agentStatusLine(agent("a", { today: undefined }))).toBe("$0.00 of $0.50");
 		expect(agentStatusLine(undefined)).toBe("");
 	});
 
@@ -480,7 +481,7 @@ describe("when an agent runs (PR 12)", () => {
 		expect(scheduleWords({ daily: "08:00", days: [0, 1, 2, 3, 4, 5, 6] })).toBe("Every day at 8:00");
 	});
 
-	it("says settings' next and last check, and the bar's next one", () => {
+	it("says settings' next and last check, and the chat's next one", () => {
 		const now = new Date(2026, 9, 22, 12, 0).getTime();
 		const tomorrow = new Date(2026, 9, 23, 8, 0).getTime();
 		const earlier = new Date(2026, 9, 22, 7, 58).getTime();
@@ -492,9 +493,14 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentRunsLine({ ...scheduled, checking: true, lastRun: { at: earlier, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } }, now)).toEqual({ text: "Every day at 8:00, Mon–Fri", next: "checking now", last: "last: 7:58 · skipped (the Mac stayed asleep)" });
 		expect(agentRunsLine({ ...scheduled, paused: true }, now).next).toBe("paused");
 		expect(agentRunsLine(agent("a2"), now)).toEqual({ text: "When you message it" });
-		expect(agentStatusLine(scheduled, now)).toBe("$0.00 of $0.50 today · next tomorrow 8:00");
-		expect(agentStatusLine({ ...scheduled, checking: true }, now)).toBe("$0.00 of $0.50 today · checking");
-		expect(agentStatusLine(agent("a2"), now)).toBe("$0.00 of $0.50 today");
+		// The bar keeps to the spend; the next check is a muted line after the chat.
+		expect(agentStatusLine(scheduled)).toBe("$0.00 of $0.50");
+		expect(agentNextLine(scheduled, now)).toBe("Next check tomorrow 8:00");
+		expect(agentNextLine({ ...scheduled, checking: true }, now)).toBe("Checking now…");
+		expect(agentNextLine({ ...scheduled, paused: true }, now)).toBe("");
+		expect(agentNextLine({ ...scheduled, nextAt: undefined }, now)).toBe("");
+		expect(agentNextLine(agent("a2"), now)).toBe("");
+		expect(agentNextLine(undefined, now)).toBe("");
 	});
 
 	it("shows a scheduled check's input as a divider with its time, and its preview as pi-term's", () => {
