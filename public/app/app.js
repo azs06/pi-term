@@ -3719,8 +3719,8 @@ function renderProjectTrash(project) {
 		empty.append(tag("p", "modal-empty-title", "Nothing deleted"), tag("p", "", `Files deleted or replaced in ${project.name} wait here for 30 days, each to restore.`));
 		return projectUi.trashList.replaceChildren(empty);
 	}
-	// In a card, as Settings' rows.
-	const list = tag("ul", "project-files settings-card");
+	// A card each, with room between them.
+	const list = tag("ul", "project-files trash-cards");
 	for (const file of deleted) {
 		const item = tag("li", "project-file");
 		const text = tag("span", "project-file-text");

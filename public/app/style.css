@@ -1228,13 +1228,30 @@ a.side-row.session-link[aria-current="page"] {
 .project-trash > .modal-body {
 	padding-inline: 8px;
 }
-/* The line over the files, in line with the card's rows. */
+/* The line over the files, in line with the cards' text. */
 .project-trash #project-trash-note {
 	font: var(--type-hint);
 	padding: 2px 14px 10px;
 }
-.project-trash .project-file {
-	padding: 6px 8px 6px 14px;
+/* Each file a card of its own (Settings' surface and corner), with room between them. */
+.trash-cards {
+	display: grid;
+	gap: 10px;
+}
+.trash-cards > .project-file {
+	padding: 10px 10px 10px 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.trash-cards > li + li {
+	border-top: 0;
+}
+@media (min-width: 720px) {
+	/* On the dialog's own surface, as its other cards: flat, on a rule. */
+	.trash-cards > .project-file {
+		background: transparent;
+		border: 1px solid var(--rule);
+	}
 }
 /* A modal with nothing to list: an icon, a title and a line, in the middle of what it has. */
 .modal-empty {
