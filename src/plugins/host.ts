@@ -7,6 +7,7 @@ import type { PluginGate, WatchReading } from "../jobs/gate.ts";
 import { capText } from "../memory/log.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { readCapped } from "../web/extension.ts";
+import { TokenTurns } from "./broker.ts";
 import type { Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus, PluginTool, SecretRef, ToolCtx, ToolOutput, ToolSetting, Watch } from "./types.ts";
 
 /**
@@ -103,6 +104,9 @@ export function argsInFull(args: Record<string, unknown>): string {
 	return argumentsDetail(args);
 }
 
+/** A watch read's items: those with an id. */
+const itemsOf = (read: { readonly items?: unknown } | undefined): Item[] => (Array.isArray(read?.items) ? (read.items as Item[]) : []).filter((item) => typeof item?.id === "string" && item.id !== "");
+
 /** A tool's estimated spend as pi-durable's usage: no tokens, only the cost. */
 export function usageOf(total: number): Usage {
 	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total } };
@@ -185,6 +189,8 @@ export class PluginHost {
 	private readonly tools = new Map<string, { readonly plugin: Plugin; readonly tool: PluginTool }>();
 	private readonly built: Extension[];
 	private readonly limits = new Map<string, Limit>();
+	/** Each plugin with a daily spend stop runs its calls and watch reads one at a time (`paidTurn`). */
+	private readonly paid = new TokenTurns();
 
 	constructor(private readonly deps: PluginHostDeps) {
 		for (const plugin of deps.plugins) for (const tool of plugin.tools) this.tools.set(tool.name, { plugin, tool });
@@ -362,6 +368,15 @@ export class PluginHost {
 		return daily !== undefined && this.spentToday(plugin) >= daily ? nextUtcDay(this.now()) : undefined;
 	}
 
+	/**
+	 * Run a tool's call or a watch's read, counting its spend before it ends, after the plugin's calls before it when it
+	 * has a daily spend stop: its spend is counted only once its items are, so calls sent together would otherwise each
+	 * find the stop unreached and all go out. The stop can still be passed by the one call that crosses it.
+	 */
+	private paidTurn<T>(plugin: Plugin, work: () => Promise<T>): Promise<T> {
+		return plugin.limits?.dailyUsd === undefined ? work() : this.paid.take(plugin.id, work);
+	}
+
 	/** Add a call's or a read's estimated spend to today's, dropping an earlier day's. */
 	private charge(plugin: Plugin, amount: number): void {
 		if (!(amount > 0)) return;
@@ -387,19 +402,26 @@ export class PluginHost {
 		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, reader, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "", ...(me === undefined ? {} : { me }) };
 		let read: Awaited<ReturnType<Watch["read"]>>;
 		try {
-			read = await watch.read(gate.params ?? {}, cursor, ctx);
+			// Counted before its turn ends (`paidTurn`); a scheduled check's reads count toward the daily spend stop as a tool's do.
+			read = await this.paidTurn(plugin, async () => {
+				try {
+					const done = await watch.read(gate.params ?? {}, cursor, ctx);
+					this.charge(plugin, this.costOf(plugin, undefined, undefined, itemsOf(done).length, state.hits));
+					return done;
+				} catch (error) {
+					// What it reached before failing counts still, as far as it can be priced without items.
+					this.charge(plugin, this.costOf(plugin, undefined, undefined, 0, state.hits));
+					throw error;
+				}
+			});
 		} catch (error) {
-			// What it reached before failing counts still, as far as it can be priced without items.
-			this.charge(plugin, this.costOf(plugin, undefined, undefined, 0, state.hits));
 			const until = this.limitedUntil(plugin);
 			if (until !== undefined) return { limitedUntil: until };
 			// Plugin code's error may quote the API's answer: cut short, as the job's last outcome shows it.
 			const why = (error instanceof Error ? error.message : String(error)).slice(0, 300);
 			throw error instanceof PluginRefused ? error : new Error(`${plugin.displayName} (${watch.name}): ${why}`);
 		}
-		const items = (Array.isArray(read?.items) ? read.items : []).filter((item) => typeof item?.id === "string" && item.id !== "");
-		// A scheduled check's reads count toward the daily spend stop as a tool's do.
-		this.charge(plugin, this.costOf(plugin, undefined, undefined, items.length, state.hits));
+		const items = itemsOf(read);
 		const next = typeof read?.cursor === "string" && read.cursor !== "" ? read.cursor.slice(0, 1024) : cursor;
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
 	}
@@ -626,25 +648,31 @@ export class PluginHost {
 						...(me === undefined ? {} : { me }),
 					};
 					let output: ToolOutput;
+					// Counted before its turn ends (`paidTurn`). A refusal after a request that went out still counts what
+					// it can: a plugin that read something and then failed returns what it read instead, so its items are
+					// priced (src/plugins/x/manifest.ts).
+					let cost = 0;
 					try {
-						output = await tool.execute(args, ctx);
+						output = await this.paidTurn(plugin, async () => {
+							try {
+								const done = await tool.execute(args, ctx);
+								cost = this.costOf(plugin, tool, args, done.refused === undefined ? (done.items ?? []).length : 0, state.hits);
+								this.charge(plugin, cost);
+								return done;
+							} catch (thrown) {
+								// What it reached before failing is counted still, as far as the host can price it without items.
+								this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
+								throw thrown;
+							}
+						});
 					} catch (thrown) {
-						// What it reached before failing is counted still, as far as the host can price it without items.
-						this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
 						// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
 						if (thrown instanceof PluginRefused) return error(`${tool.name} failed: ${thrown.message}`);
 						return error(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`);
 					}
 					// A refusal is the plugin's text, which may quote the API's error: framed like any other.
-					if (output.refused !== undefined) {
-						// A refusal after a request that went out still counts what it can: a plugin that read something
-						// and then failed returns what it read instead, so its items are priced (src/plugins/x/manifest.ts).
-						this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
-						return error(framed(plugin, { text: output.refused }));
-					}
+					if (output.refused !== undefined) return error(framed(plugin, { text: output.refused }));
 					const items = output.items ?? [];
-					const cost = this.costOf(plugin, tool, args, items.length, state.hits);
-					this.charge(plugin, cost);
 					return { content: [{ type: "text", text: framed(plugin, output) }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},
 			}),
