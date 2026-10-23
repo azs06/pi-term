@@ -261,12 +261,9 @@ function showTab(name) {
 	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
 	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
-	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
-	// the composer is back, which shortens it).
-	if (onAgent) {
-		stickToBottom = stuckBeforeFiles;
-		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
-	}
+	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (at the
+	// end, after the composer is back, which shortens it).
+	if (onAgent) stickToBottom = stuckBeforeFiles;
 	document.body.dataset.tab = name;
 	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views. On the
 	// chat, the thread shown (#c/<id>) stays in it, or #temp for the temporary chat; on a project's page, its #p/<id>.
@@ -279,6 +276,8 @@ function showTab(name) {
 	if (name === "memory") void loadMemory();
 	if (name === "usage") void loadUsage();
 	renderChats();
+	// Pinned once the chat's rows are drawn: a scheduled agent's next check is a line after its messages.
+	if (onAgent && stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 
 // Picking a view closes the drawer on a phone; a docked sidebar stays.
@@ -5237,7 +5236,8 @@ agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked)
  * ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ----------
  * Each agent is a row under Main, as a messenger lists its conversations: its tile, name, the last thing said and when,
  * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
- * Its chat has its tile, name and day in the bar, the model pill, and a ⋯ menu (Settings, Pause or Resume, Delete).
+ * Its chat has its tile, name and day in the bar, which open its menu (Pin, Mark as unread, Edit profile, Pause or
+ * Resume, Delete), and the model pill.
  * New agent opens the form (NewAgent.dc.html); Settings opens the same fields in a side sheet (Settings.dc.html). On a
  * phone both are bottom sheets. The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the
  * notes the agent keeps (editable). Both have "When it runs": only when messaged, every so many hours or minutes, or
@@ -5250,7 +5250,7 @@ const agentUi = {
 	barAvatar: $("bar-agent-avatar"),
 	barName: $("bar-agent-name"),
 	barStatus: $("bar-agent-status"),
-	more: $("agent-more"),
+	next: $("agent-next"),
 	sheet: $("agent-sheet"),
 	sheetAvatar: $("agent-sheet-avatar"),
 	sheetTitle: $("agent-sheet-title"),
@@ -5411,11 +5411,19 @@ function agentRow(row, shown) {
 	return item;
 }
 
-/** The bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50 today"), and its ⋯; Main's otherwise. */
+// Imported here, next to its one use, so this change stays apart from others to the import line above.
+import { agentNextLine } from "./state.js";
+
+/**
+ * The bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its sidebar
+ * row's ⋯ is the other way in); Main's otherwise. A scheduled agent's next check is a muted line after its chat.
+ */
 function renderBarAgent(tab) {
 	const agent = tab === "agent" ? shownAgent() : undefined;
 	agentsUi.bar.toggleAttribute("data-agent", agent !== undefined);
-	agentUi.more.hidden = agent === undefined;
+	const next = agentNextLine(agent?.agent);
+	agentUi.next.textContent = next;
+	agentUi.next.hidden = !next;
 	// On an agent's chat its name is a button that opens its menu; Main's is a plain name.
 	if (agent === undefined) {
 		agentsUi.bar.removeAttribute("role");
@@ -5440,6 +5448,7 @@ function renderBarAgent(tab) {
 	const line = agentStatusLine(agent.agent);
 	agentUi.barStatus.textContent = line;
 	agentUi.barStatus.hidden = !line;
+	agentUi.barStatus.toggleAttribute("data-over", Boolean(agent.agent?.today?.overLimit) && !agent.agent?.paused);
 }
 
 agentUi.add.addEventListener("click", () => {
@@ -5532,12 +5541,7 @@ async function markAgentUnread(row) {
 	scheduleRender();
 }
 
-agentUi.more.addEventListener("click", () => {
-	const row = shownAgent();
-	if (row?.agent) openAgentMenu(row, agentUi.more);
-});
-
-// The agent's name in the bar opens its menu too: on a wide screen the ⋯ is far off at the bar's other end.
+// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 agentsUi.bar.addEventListener("click", () => {
 	const row = shownAgent();
 	if (row?.agent) openAgentMenu(row, agentsUi.bar);

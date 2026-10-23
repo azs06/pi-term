@@ -1596,20 +1596,27 @@ export function dollars(usd) {
 }
 
 /**
- * The line under an agent's name in the bar: "Paused", else the day's spend against its limit ("$0.12 of $0.50
- * today"), or with none ("$0.12 today · no limit"); on a schedule, then its next check ("· next 14:00", "· checking").
+ * The line under an agent's name in the bar, kept short for a phone: "Paused", else today's spend against its limit
+ * ("$0.12 of $0.50"), or just the spend with none ("$0.12"). Its next check is a line in the chat (agentNextLine).
  * @param {SummaryAgent | undefined} agent
- * @param {number} [now]
  */
-export function agentStatusLine(agent, now = Date.now()) {
+export function agentStatusLine(agent) {
 	if (!agent) return "";
 	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
-	const day = agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
-	// A scheduled agent's next check (or the one underway), after the day.
-	if (agent.schedule && agent.checking) return `${day} · checking`;
-	if (agent.schedule && Number.isFinite(agent.nextAt)) return `${day} · next ${nearTime(agent.nextAt, now)}`;
-	return day;
+	return agent.dailyUsd === null || agent.dailyUsd === undefined ? spent : `${spent} of ${dollars(agent.dailyUsd)}`;
+}
+
+/**
+ * A scheduled agent's next check, muted at the end of its chat: "Next check tomorrow 8:00", or "Checking now…" while
+ * one runs; nothing when it has no schedule, is paused, or has no next time.
+ * @param {SummaryAgent | undefined} agent
+ * @param {number} [now]
+ */
+export function agentNextLine(agent, now = Date.now()) {
+	if (!agent?.schedule || agent.paused) return "";
+	if (agent.checking) return "Checking now…";
+	return Number.isFinite(agent.nextAt) ? `Next check ${nearTime(agent.nextAt, now)}` : "";
 }
 
 /** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */

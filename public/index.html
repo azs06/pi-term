@@ -44,7 +44,7 @@
 		</div>
 		<div class="bar-center">
 			<!-- The agent this chat is with: its avatar and name, before the model it answers on. -->
-			<!-- Experimental (Dedicated agents): an agent's tile, name and its day ("Paused", "$0.12 of $0.50 today") under it. -->
+			<!-- Experimental (Dedicated agents): an agent's tile, name and its day ("Paused", "$0.12 of $0.50") under it; a tap opens its menu. -->
 			<span id="bar-agent" class="bar-agent"><span id="bar-agent-avatar" class="agent-avatar" aria-hidden="true">M</span><span class="bar-agent-text"><span id="bar-agent-name" class="bar-agent-name">Main</span><span id="bar-agent-status" class="bar-agent-status" hidden></span></span></span>
 			<label class="model" id="model-wrap" hidden>
 				<span class="visually-hidden">Model</span>
@@ -73,10 +73,6 @@
 			<!-- A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. -->
 			<button type="button" id="temp-toggle" class="temp-toggle" aria-pressed="false" aria-label="Temporary chat" title="Temporary chat: not saved, not remembered">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="7" stroke-dasharray="2.4 2.2" /></svg><span class="temp-toggle-label">Temporary</span>
-			</button>
-			<!-- Experimental (Dedicated agents): an agent's ⋯ menu, on its chat. -->
-			<button type="button" id="agent-more" class="icon-button agent-more" aria-label="Agent menu" aria-haspopup="menu" title="Settings, pause, delete" hidden>
-				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
 			</button>
 		</div>
 	</header>
@@ -194,6 +190,8 @@
 			<p id="empty-title" class="empty-title">Nothing here yet.</p>
 			<p id="empty-text">Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.</p>
 		</section>
+		<!-- Experimental (Dedicated agents): a scheduled agent's next check, muted after its chat. -->
+		<p id="agent-next" class="agent-next" hidden></p>
 	</div>
 
 	<section id="files" class="files-panel" aria-label="Files" data-view="tree" hidden>
