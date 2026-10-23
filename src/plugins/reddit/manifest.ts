@@ -14,9 +14,10 @@ const HOSTS = ["reddit.com", "www.reddit.com", "old.reddit.com"] as const;
 
 /**
  * A post's or a comment's path: `/r/<subreddit>/comments/<post id>/<slug>/<comment id>/` (the slug and the comment
- * optional), or the same under `/user/<name>/` (`/u/<name>/`) for a profile's post, or with neither.
+ * optional), or the same under `/user/<name>/` (`/u/<name>/`) for a profile's post, or with neither. The slug is held to
+ * 200 characters (Reddit's own are a title cut short), so the link handed back carries nothing much beyond what names it.
  */
-const THREAD = /^\/(?:(r|u|user)\/([A-Za-z0-9_-]{1,32})\/)?comments\/([a-z0-9]{1,13})(?:\/([^/]*)(?:\/([a-z0-9]{1,13}))?)?\/?$/;
+const THREAD = /^\/(?:(r|u|user)\/([A-Za-z0-9_-]{1,32})\/)?comments\/([a-z0-9]{1,13})(?:\/([^/]{0,200})(?:\/([a-z0-9]{1,13}))?)?\/?$/;
 
 /** Reddit's own caps: a comment's text, and a text post's. */
 export const REPLY_CHARS = 10_000;

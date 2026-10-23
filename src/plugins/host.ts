@@ -388,7 +388,7 @@ export class PluginHost {
 	/** A read's result, then its link to do the rest by hand (the thread a draft answers), when it gives one the plugin's `links` allow. */
 	private withReadHandoff(plugin: Plugin, tool: PluginTool, args: unknown, result: string): string {
 		const link = this.linkable(plugin, safely(() => tool.handoff?.(args as never)));
-		return link === undefined ? result : `${result}\nNothing was sent from here: the user does it by hand on ${plugin.displayName}, at ${link}`;
+		return link === undefined ? result : `${result}\nNothing is posted from here: the user does it by hand on ${plugin.displayName}, at ${link}`;
 	}
 
 	/** Whether a codemode script may call this tool: a read left to run unasked. A read set to ask first stays out. */
