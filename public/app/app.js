@@ -2351,7 +2351,7 @@ const settingsUi = {
 	forget: $("token-forget"),
 };
 /** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
-const settingsWide = matchMedia("(min-width: 760px)");
+const settingsWide = matchMedia("(min-width: 720px)");
 /** The page Settings opens on next: General, unless a sign-in sends it back to Connectors. */
 let settingsStart = "general";
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
