@@ -4464,6 +4464,10 @@ label.setting {
 	gap: 18px;
 	margin-top: 14px;
 }
+/* None in this build: one muted line under the note, as an empty Connectors list has. */
+.integrations-list > .connector-empty {
+	margin: 0;
+}
 .integration > .settings-head {
 	margin-top: 0;
 }

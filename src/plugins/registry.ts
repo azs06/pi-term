@@ -9,6 +9,9 @@ import { x } from "./x/manifest.ts";
  * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. A dedicated agent gets
  * one only by naming it, and a thread only once the user turns it on there; Main, temporary chats and coding sessions
  * never do (src/agent-do.ts).
+ *
+ * Switched on together with the scout profile (`SCOUT_REFUSES`, src/agents/agents.ts): a chat with one can't also reach
+ * the machine or private data, so what it reads can't steer either into one of its searches.
  */
 const ALL: readonly Plugin[] = [hn, x];
 
