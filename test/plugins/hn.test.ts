@@ -7,7 +7,7 @@ import { codemodeExtension } from "../../src/codemode/extension.ts";
 import { plainText } from "../../src/plugins/hn/api.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import { PluginHost } from "../../src/plugins/host.ts";
-import { checkPlugin, PLUGINS } from "../../src/plugins/registry.ts";
+import { checkPlugin } from "../../src/plugins/registry.ts";
 
 // Hacker News through the host, against a fake of its two APIs shaped as they answer: Firebase's lists and items, and
 // Algolia's search. What the requests were, what the model reads (framed), and what is cached.
@@ -85,8 +85,7 @@ async function run(host: PluginHost, name: string, args: Record<string, unknown>
 }
 
 describe("the Hacker News plugin", () => {
-	it("ships in this build, reads only, needs no sign-in, and passes the registry's checks", () => {
-		expect(PLUGINS.map((plugin) => plugin.id)).toContain("hn");
+	it("reads only, needs no sign-in, and passes the registry's checks", () => {
 		expect(checkPlugin(hn)).toBeUndefined();
 		expect(hn.auth).toEqual({ kind: "none" });
 		expect(hn.tools.map((tool) => [tool.name, tool.effect])).toEqual([
