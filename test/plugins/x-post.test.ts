@@ -112,6 +112,19 @@ describe("x_post: allowed, and the card", () => {
 		});
 	});
 
+	it("is refused before any card while the sign-in hasn't said which account it is", async () => {
+		await withKv("x-post-no-account", async (kv) => {
+			const { fetcher, posted } = xApi();
+			const { host } = hostOf(kv, fetcher, { signIn: { generation: 3, writes: true }, approvedAs: () => "3:" });
+			const refused = host.call("x_post")!.refused!({ text: "hi" });
+			expect(refused).toContain("X hasn't said which account is signed in, so no card could name it");
+			expect(refused).toContain(intent({ text: "hi" }));
+			expect((await run(host, { text: "hi" })).text).toContain("X hasn't said which account is signed in");
+			expect(await host.extensions()[0]!.sections![0]!.render({} as never, BACKGROUND_CONTEXT)).toContain("x_post [off for now: X hasn't said which account is signed in");
+			expect(posted()).toEqual([]);
+		});
+	});
+
 	it("tells links and @handles apart from what only looks like them", () => {
 		expect(["see https://a.example", "www.example.org", "example.com/x", "pi-term.dev"].every(hasLink)).toBe(true);
 		expect(["no link here", "3.14 and e.g. this", "a.m."].some(hasLink)).toBe(false);
@@ -202,6 +215,20 @@ describe("x_post: what it sends", () => {
 			expect(result.text).toMatch(/Sent: POST \/2\/tweets \(\d+ bytes\)$/);
 		});
 	});
+
+	it("says a post X failed on (a 5xx or 408) may be up already, with no link to post it again by hand", async () => {
+		await withKv("x-post-uncertain", async (kv) => {
+			for (const status of [500, 503, 408]) {
+				const { fetcher } = xApi({ post: () => Response.json({ title: "Service Unavailable" }, { status }) });
+				const { host } = hostOf(kv, fetcher);
+				const result = await run(host, { text: `maybe up ${status}` });
+				expect(result.isError).toBe(true);
+				expect(result.text).toContain(`X answered HTTP ${status}: Service Unavailable, so it may have been posted anyway: the user looks on x.com before posting it again`);
+				expect(result.text).not.toContain("refused");
+				expect(result.text).not.toContain("x.com/intent/post");
+			}
+		});
+	});
 });
 
 describe("x_post: held to its approval", () => {
@@ -239,6 +266,42 @@ describe("x_post: held to its approval", () => {
 			// Signed out altogether: refused before anything is read.
 			signIn = undefined;
 			expect((await run(host, { text: "again" })).text).toMatch(/X isn't connected/);
+			expect(posted()).toEqual([]);
+		});
+	});
+});
+
+describe("x_post: allowed up to the moment it is sent", () => {
+	it("isn't sent once posting or x_post is turned off while it read the post replied to", async () => {
+		const turnOffs = { posting: (kv: SyncKvStorage) => kv.put("plugin:x:settings", { writes: false }), tool: (kv: SyncKvStorage) => kv.put("plugin:x:tools", { x_post: "off" }) };
+		for (const [name, turnOff] of Object.entries(turnOffs)) {
+			await withKv(`x-post-turned-off-${name}`, async (kv) => {
+				const { fetcher, posted } = xApi();
+				const turning = (async (input: string, init: RequestInit = {}) => {
+					const response = await fetcher(input, init);
+					if ((init.method ?? "GET") === "GET") turnOff(kv);
+					return response;
+				}) as unknown as typeof fetch;
+				const { host } = hostOf(kv, turning, { approvedAs: () => `3:${ME}` });
+				const result = await run(host, { text: "reply", reply_to: "10" });
+				expect(result.isError).toBe(true);
+				expect(result.text).toMatch(/x_post failed: x_post wasn't sent: (the user hasn't allowed it|it was turned off in Settings → Integrations → X)/);
+				expect(posted()).toEqual([]);
+			});
+		}
+	});
+
+	it("isn't sent once posting is turned off while it waited for a token", async () => {
+		await withKv("x-post-turned-off-token", async (kv) => {
+			const { fetcher, posted } = xApi();
+			const { host } = hostOf(kv, fetcher, {
+				approvedAs: () => `3:${ME}`,
+				accessToken: async () => {
+					kv.put("plugin:x:settings", { writes: false });
+					return "x-token";
+				},
+			});
+			expect((await run(host, { text: "plain post" })).text).toMatch(/x_post wasn't sent: the user hasn't allowed it/);
 			expect(posted()).toEqual([]);
 		});
 	});

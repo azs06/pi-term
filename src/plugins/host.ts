@@ -209,8 +209,9 @@ export type Probe = { readonly token?: string; readonly secrets?: Readonly<Recor
  * One tool call's requests so far: the endpoints it reached (for the meter) and the changes it made. `probe`: a check
  * of credentials not yet kept (a sign-in finishing, an API key being connected). `bound`: the sign-in a write was
  * approved under, which must still be the plugin's as each change is sent. `sent`: the changes sent, for the result.
+ * `landed`: a change sent may have gone through (no answer seen, or not a refusal), so it isn't offered to do by hand.
  */
-type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined; readonly probe?: Probe; readonly bound?: string; readonly sent?: string[] };
+type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal: AbortSignal | undefined; readonly probe?: Probe; readonly bound?: string; readonly sent?: string[]; landed?: boolean };
 
 /** Why a write is refused in a run a watch woke (src/approvals/approvals.ts says the same). */
 export const WATCH_WOKEN = (name: string) =>
@@ -350,14 +351,18 @@ export class PluginHost {
 	}
 
 	/**
-	 * Why the plugin's writes can't run now, or undefined: its `writes` setting (when it has one) is off, or its OAuth
-	 * sign-in wasn't given the write scopes (they are asked for only once that setting is on).
+	 * Why the plugin's writes can't run now, or undefined: its `writes` setting (when it has one) is off, its OAuth
+	 * sign-in wasn't given the write scopes (they are asked for only once that setting is on), or the sign-in hasn't
+	 * said which account it is, so no card could name the account a write goes out as.
 	 */
 	private writesOff(plugin: Plugin): string | undefined {
 		const field = plugin.settings?.writes;
-		if (field === undefined) return undefined;
-		if (this.settingsOf(plugin).writes !== true) return `the user hasn't allowed it ("${field.label}" is off under Settings → Integrations → ${plugin.displayName})`;
-		if (plugin.auth.kind === "oauth2" && this.ready(plugin.id) && this.deps.signIn?.(plugin)?.writes !== true) return `${plugin.displayName} was signed in before writing was allowed, so this sign-in can't: the user signs in again under Settings → Integrations → ${plugin.displayName}`;
+		if (field !== undefined) {
+			if (this.settingsOf(plugin).writes !== true) return `the user hasn't allowed it ("${field.label}" is off under Settings → Integrations → ${plugin.displayName})`;
+			if (plugin.auth.kind === "oauth2" && this.ready(plugin.id) && this.deps.signIn?.(plugin)?.writes !== true) return `${plugin.displayName} was signed in before writing was allowed, so this sign-in can't: the user signs in again under Settings → Integrations → ${plugin.displayName}`;
+		}
+		const live = plugin.auth.kind === "none" ? undefined : this.deps.signIn?.(plugin);
+		if (live !== undefined && live.id === undefined) return `${plugin.displayName} hasn't said which account is signed in, so no card could name it: the user presses Check under Settings → Integrations → ${plugin.displayName}`;
 		return undefined;
 	}
 
@@ -693,13 +698,17 @@ export class PluginHost {
 		const size = new TextEncoder().encode(body ?? "").length;
 		// Kept before it is sent: a change whose answer is lost is on record as one that may have gone through.
 		const audit = hash === undefined ? undefined : this.audited(plugin, { tool: tool.name, method, path, hash, body: (body ?? "").slice(0, AUDIT_CHARS), bytes: size, ...(account === undefined ? {} : { account }) });
-		if (hash !== undefined) state.sent?.push(`${method} ${url.pathname} (${size} bytes)`);
+		if (hash !== undefined) {
+			state.sent?.push(`${method} ${url.pathname} (${size} bytes)`);
+			state.landed = true;
+		}
 		const answer = await withTimeout(pluginTiming.fetchMs, `${url.host} took over ${pluginTiming.fetchMs / 1000} s`, state.signal, async (signal) => {
 			// Never followed: a redirect would carry the credentials wherever it points. The plugin may ask for the new place.
 			const response = await this.deps.fetch(url.href, { method, headers, body, redirect: "manual", signal });
 			if (audit !== undefined) {
 				const kept = this.deps.kv.get<Cached>(audit);
 				if (kept !== undefined) this.deps.kv.put(audit, { ...kept, v: { ...(kept.v as AuditEntry), status: response.status } } satisfies Cached);
+				if (!mayHaveGone(response.status)) state.landed = false;
 			}
 			this.noteLimit(plugin, response);
 			const { bytes, cut } = await readCapped(response, FETCH_BYTES);
@@ -716,12 +725,15 @@ export class PluginHost {
 
 	/**
 	 * Whether a change may go out now, as the last check before it is sent (nothing awaited after): still under the
-	 * sign-in it was approved under, and not the same request (method, path and body) as one sent as this account in the
+	 * sign-in it was approved under, still allowed (its writes setting on, the tool not turned off), and not the same request (method, path and body) as one sent as this account in the
 	 * last AUDIT_MS that went through or may have (no answer seen), so a retry after a lost answer can't post twice. The
 	 * account it goes out as.
 	 */
 	private mayWrite(plugin: Plugin, name: string, state: CallState, method: string, path: string, hash: string): string | undefined {
 		if (state.bound !== undefined && this.binding(plugin) !== state.bound) refuse(SIGN_IN_CHANGED(plugin, name));
+		// Turned off while it read or waited for a token: what was approved may no longer be done.
+		const off = this.writesOff(plugin) ?? (this.setting(name) === "off" ? `it was turned off in Settings → Integrations → ${plugin.displayName}` : undefined);
+		if (off !== undefined) refuse(`${name} wasn't sent: ${off}`);
 		const account = state.bound === undefined ? undefined : this.deps.signIn?.(plugin)?.id;
 		const earlier = this.audit(plugin).find(({ entry }) => entry.hash === hash && entry.account === account && mayHaveGone(entry.status));
 		if (earlier !== undefined) {
@@ -805,7 +817,8 @@ export class PluginHost {
 						// and then failed returns what it read instead, so its items are priced (src/plugins/x/manifest.ts).
 						this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits, state.writes));
 						const refused = framed(plugin, { text: output.refused });
-						return error(withSent(tool.effect === "write" ? this.withHandoff(plugin, tool, args, refused) : refused));
+						// No link to post it by hand when it may have gone through already: that would post it twice.
+						return error(withSent(tool.effect === "write" && state.landed !== true ? this.withHandoff(plugin, tool, args, refused) : refused));
 					}
 					const items = output.items ?? [];
 					const cost = this.costOf(plugin, tool, args, items.length, state.hits, state.writes);
@@ -814,8 +827,12 @@ export class PluginHost {
 				},
 			}),
 		);
-		// Said as it is now: a write the user hasn't allowed yet is listed as off.
-		const listed = () => offered.map((tool) => `${tool.name} [${tool.effect === "read" ? "read-only" : this.writesOff(plugin) === undefined ? "needs the user's approval" : "off until the user allows it in Settings"}]`).join(", ");
+		// Said as it is now: a write the user hasn't allowed yet is listed as off, and one off for another reason with that reason.
+		const listed = () => {
+			const off = this.writesOff(plugin);
+			const why = off === undefined ? "needs the user's approval" : plugin.settings?.writes !== undefined && this.settingsOf(plugin).writes !== true ? "off until the user allows it in Settings" : `off for now: ${off}`;
+			return offered.map((tool) => `${tool.name} [${tool.effect === "read" ? "read-only" : why}]`).join(", ");
+		};
 		return defineExtension({
 			name: plugin.id,
 			tools,

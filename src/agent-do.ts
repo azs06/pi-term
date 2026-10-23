@@ -1382,7 +1382,11 @@ export class AgentDO extends DurableObject<Env> {
 					const record = grants.record(plugin);
 					return record.connected ? { generation: record.generation, ...(record.account?.id && { id: record.account.id }), ...(record.account?.handle && { handle: record.account.handle }), ...(record.writes && { writes: true }) } : undefined;
 				},
-				approvedAs: (taskId) => this.approvals?.find(taskId)?.binding,
+				// Only a card the user approved (or a late approval's rerun) answers for a task: one asked and not answered never does.
+				approvedAs: (taskId) => {
+					const approval = this.approvals?.find(taskId);
+					return approval?.decision === "approved" ? approval.binding : undefined;
+				},
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
 			this.clients.plugins = () => this.plugins?.choices() ?? [];

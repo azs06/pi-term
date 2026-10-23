@@ -184,7 +184,10 @@ const post = pluginTool({
 				body: JSON.stringify({ text: args.text, ...(args.reply_to === undefined ? {} : { reply: { in_reply_to_tweet_id: args.reply_to } }) }),
 			});
 			const body = (await response.json().catch(() => undefined)) as { data?: { id?: string }; title?: string; detail?: string } | undefined;
-			if (!response.ok) return { refused: `X refused it (HTTP ${response.status})${body?.detail ?? body?.title ? `: ${String(body?.detail ?? body?.title).slice(0, 300)}` : ""}` };
+			const said = body?.detail ?? body?.title ? `: ${String(body?.detail ?? body?.title).slice(0, 300)}` : "";
+			// A timeout or X's own failure may come after the post was made: never said to be refused, nor offered again.
+			if (response.status === 408 || response.status >= 500) return { refused: `X answered HTTP ${response.status}${said}, so it may have been posted anyway: the user looks on x.com before posting it again` };
+			if (!response.ok) return { refused: `X refused it (HTTP ${response.status})${said}` };
 			const id = body?.data?.id;
 			return { text: id !== undefined && ID.test(id) ? `Posted: ${postUrl(id)}` : `X took it (HTTP ${response.status}) but gave no post id: look on x.com` };
 		}),
