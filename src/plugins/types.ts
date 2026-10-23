@@ -118,8 +118,9 @@ export interface PluginTool<A extends TSchema = TSchema> {
 	 */
 	cost?(args: Static<A>, res: { readonly items: number; readonly writes: number }): number;
 	/**
-	 * A write's link to do the same by hand (a provider's own compose page), for when it can't be done here: posting off,
-	 * the sign-in without the write scope, or the plugin's own refusal. Shown only when it is HTTPS to one of `links`.
+	 * A link to do it by hand on the provider's own site. A write's (its compose page) is given when it can't be done here:
+	 * posting off, the sign-in without the write scope, or the plugin's own refusal. A read's (the thread a draft answers)
+	 * is given with its result, after the frame. Shown only when it is HTTPS to one of `links`.
 	 */
 	handoff?(args: Static<A>): string | undefined;
 	execute(args: Static<A>, ctx: ToolCtx): Promise<ToolOutput>;
@@ -179,7 +180,9 @@ export interface Plugin {
 	/**
 	 * Whether its credentials work, asked through a read-only `ctx` once the user signs in or connects (and again from
 	 * Settings): `me` is the signed-in account's own id, which `{me}` in an endpoint's path then matches, and `handle`
-	 * what Settings and cards call it ("@pi_term"). `sunset`: when the provider ends this access, for a banner.
+	 * what Settings and cards call it ("@pi_term"). `sunset`: when the provider ends this access, for a banner. A plugin
+	 * that needs no sign-in is asked each time Settings lists it, and what it says (a sunset, or with `ok: false` why it
+	 * can't do more) is shown as it is: whether it is offered doesn't depend on it.
 	 */
 	status?(ctx: ToolCtx): Promise<PluginStatus>;
 }

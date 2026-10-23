@@ -332,6 +332,30 @@ describe("Settings → Integrations, tools and the rest", () => {
 		expect((await call(stub, "/agents")).body.offered).toContain("fake");
 	});
 
+	it("shows what a plugin that needs no sign-in says of its access (a sunset, why it can't do more), still offering it", { timeout: 60_000 }, async () => {
+		let asked = 0;
+		plugin = fakePlugin(
+			{ kind: "none" },
+			{
+				status: async () => {
+					asked++;
+					return { ok: false, reason: "Draft only: no API access", sunset: "March 2027 (no new requests after 2026-10-31; apps without approval cut off from 2027-01-12)" };
+				},
+			},
+		);
+		const stub = agent("plugins-open-status");
+		expect(await view(stub)).toMatchObject({ auth: "none", ready: true, connected: false, problem: { reason: "Draft only: no API access", sunset: "March 2027 (no new requests after 2026-10-31; apps without approval cut off from 2027-01-12)" } });
+		// Asked again each time Settings shows it, a change too, never through a sign-in.
+		expect((await call(stub, "/plugins/fake/tools/fake_items", "PUT", { setting: "ask" })).body.plugin.problem.sunset).toMatch(/^March 2027/);
+		expect(asked).toBe(2);
+		expect(server.seen).toEqual([]);
+		expect((await call(stub, "/plugins/fake/check", "POST")).status).toBe(409);
+		expect((await call(stub, "/agents")).body.offered).toContain("fake");
+		// One with nothing to say shows nothing.
+		plugin = fakePlugin({ kind: "none" }, { status: async () => ({ ok: true }) });
+		expect((await view(agent("plugins-open-status-ok"))).problem).toBeNull();
+	});
+
 	it("refuses a sign-in it doesn't have (OAuth 1.0a), and secrets without CONNECTORS_KEY", { timeout: 60_000 }, async () => {
 		plugin = signingIn({ kind: "oauth1", consumerKey: { env: "FAKE_CK" }, consumerSecret: { env: "FAKE_CS" }, token: { env: "FAKE_T" }, tokenSecret: { env: "FAKE_TS" } });
 		const stub = agent("plugins-oauth1");

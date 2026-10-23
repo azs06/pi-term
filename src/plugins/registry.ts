@@ -1,6 +1,7 @@
 import { MIN_GATED_MINUTES } from "../jobs/schedule.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { hn } from "./hn/manifest.ts";
+import { reddit } from "./reddit/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
 import { x } from "./x/manifest.ts";
 
@@ -10,7 +11,7 @@ import { x } from "./x/manifest.ts";
  * one only by naming it, and a thread only once the user turns it on there; Main, temporary chats and coding sessions
  * never do (src/agent-do.ts).
  */
-const ALL: readonly Plugin[] = [hn, x];
+const ALL: readonly Plugin[] = [hn, x, reddit];
 
 const ID = /^[a-z][a-z0-9]{0,15}$/;
 

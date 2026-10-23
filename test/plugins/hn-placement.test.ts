@@ -199,10 +199,11 @@ describe("Hacker News, where it is offered", () => {
 			throw new Error("never came");
 		};
 		const snapshot = (await until((message) => message.type === "snapshot" && message.conversationId === thread)) as Extract<ServerToClient, { type: "snapshot" }>;
-		// X needs a sign-in first, so it isn't ready.
+		// X needs a sign-in first, so it isn't ready; Reddit, draft only, needs none.
 		expect(snapshot.plugins).toEqual([
 			{ id: "hn", label: "Hacker News", ready: true },
 			{ id: "x", label: "X", ready: false },
+			{ id: "reddit", label: "Reddit", ready: true },
 		]);
 		expect((await turn(stub, thread, true)).status).toBe(200);
 		await until((message) => message.type === "events" && message.events.some((event) => event.type === "agent_changed" && (event.agent.extensions as string[] | undefined)?.includes("hn") === true));

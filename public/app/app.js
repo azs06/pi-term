@@ -2963,8 +2963,9 @@ function integrationCard(plugin, approvals, canStoreSecrets) {
 	if (!plugin.supported) banner(`Its sign-in (${plugin.auth}) isn't supported yet.`);
 	else if (signsIn && !canStoreSecrets) banner(ENCRYPTION_NOTE);
 	if (plugin.missing.length > 0) banner(`Set ${plugin.missing.join(" and ")} first: npx wrangler secret put ${plugin.missing[0]}`);
-	if (plugin.problem?.reason) banner(`${plugin.label} said: ${plugin.problem.reason}`);
-	if (plugin.problem?.sunset) banner(`${plugin.label} ends this access on ${plugin.problem.sunset}.`, false);
+	// One that needs no sign-in says this of itself, not as the provider's answer to a sign-in.
+	if (plugin.problem?.reason) banner(plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`);
+	if (plugin.problem?.sunset) banner(`${plugin.label} ends this access: ${plugin.problem.sunset}.`, false);
 	if (plugin.writesNeedSignIn) banner("Posting is allowed, but this sign-in can't post yet: sign in again to allow it.", false);
 	// What it cost today, as pi-term estimates it (the provider's bill is the real count), against its daily stop.
 	const { today = 0, limit = null } = plugin.spend ?? {};

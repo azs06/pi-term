@@ -277,7 +277,7 @@ export class PluginHost {
 			const me = text(said?.me, 128);
 			const handle = text(said?.handle, 128);
 			const reason = text(said?.reason, 300);
-			const sunset = text(said?.sunset, 40);
+			const sunset = text(said?.sunset, 200);
 			return { ok: said?.ok === true, ...(reason && { reason }), ...(sunset && { sunset }), ...(me && { me }), ...(handle && { handle }) };
 		} catch (error) {
 			return { ok: false, reason: (error instanceof Error ? error.message : String(error)).slice(0, 300) };
@@ -383,6 +383,12 @@ export class PluginHost {
 	private withHandoff(plugin: Plugin, tool: PluginTool, args: unknown, why: string): string {
 		const link = this.linkable(plugin, safely(() => tool.handoff?.(args as never)));
 		return link === undefined ? why : `${why}\nThe user can do it by hand here (it opens ${plugin.displayName} with it filled in; nothing is sent until they send it there): ${link}`;
+	}
+
+	/** A read's result, then its link to do the rest by hand (the thread a draft answers), when it gives one the plugin's `links` allow. */
+	private withReadHandoff(plugin: Plugin, tool: PluginTool, args: unknown, result: string): string {
+		const link = this.linkable(plugin, safely(() => tool.handoff?.(args as never)));
+		return link === undefined ? result : `${result}\nNothing was sent from here: the user does it by hand on ${plugin.displayName}, at ${link}`;
 	}
 
 	/** Whether a codemode script may call this tool: a read left to run unasked. A read set to ask first stays out. */
@@ -823,7 +829,9 @@ export class PluginHost {
 					const items = output.items ?? [];
 					const cost = this.costOf(plugin, tool, args, items.length, state.hits, state.writes);
 					this.charge(plugin, cost);
-					return { content: [{ type: "text", text: withSent(framed(plugin, output)) }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
+					// A read's link to do the rest by hand comes after the frame, in the host's words, once checked against `links`.
+					const text = withSent(tool.effect === "read" ? this.withReadHandoff(plugin, tool, args, framed(plugin, output)) : framed(plugin, output));
+					return { content: [{ type: "text", text }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},
 			}),
 		);

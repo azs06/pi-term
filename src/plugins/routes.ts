@@ -141,8 +141,19 @@ function problemOf(status: PluginStatus): GrantRecord["problem"] | undefined {
 	return status.ok && status.sunset === undefined ? undefined : { ...(!status.ok && { reason: status.reason ?? "it refused" }), ...(status.sunset && { sunset: status.sunset }) };
 }
 
-/** What Settings shows of a plugin: never a credential, only whether each is set. */
-export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: string) => string | undefined) {
+/**
+ * What a plugin that needs no sign-in says of its access, asked as Settings lists it (one that signs in is asked when it
+ * does, and on Check, and what it said is kept with the grant); undefined for one that signs in or has no `status`.
+ */
+async function openStatus(plugin: Plugin, host: PluginHost): Promise<PluginStatus | undefined> {
+	return plugin.auth.kind === "none" && plugin.status !== undefined ? await host.status(plugin) : undefined;
+}
+
+/**
+ * What Settings shows of a plugin: never a credential, only whether each is set. `open`: what a plugin that needs no
+ * sign-in said of its access just now (`openStatus`).
+ */
+export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: string) => string | undefined, open?: PluginStatus) {
 	const { host, grants } = deps;
 	const record = grants.record(plugin);
 	const settings = host.settingsOf(plugin);
@@ -159,7 +170,7 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		connected: record.connected,
 		signInNeeded: record.connected && record.signInNeeded === true,
 		account: record.connected ? (record.account ?? null) : null,
-		problem: record.connected ? (record.problem ?? null) : null,
+		problem: record.connected ? (record.problem ?? null) : open === undefined ? null : (problemOf(open) ?? null),
 		// Writing turned on since signing in without it: the write scopes come with the next sign-in.
 		writesNeedSignIn: plugin.auth.kind === "oauth2" && record.connected && wantsWrites(plugin, host) && record.writes !== true,
 		missing: supported ? missingSecrets(plugin, env) : [],
@@ -188,18 +199,19 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 export async function pluginsRoute(request: Request, url: URL, deps: PluginRoutesDeps, env: (name: string) => string | undefined): Promise<Response> {
 	const { host, grants } = deps;
 	const [, , rawId, part, rawTool, extra] = url.pathname.split("/");
-	const list = () => ({ approvals: deps.approvals, canStoreSecrets: grants.canSeal, plugins: host.ids().map((id) => pluginView(host.plugin(id)!, deps, env)) });
+	const viewOf = async (plugin: Plugin) => pluginView(plugin, deps, env, await openStatus(plugin, host));
+	const list = async () => ({ approvals: deps.approvals, canStoreSecrets: grants.canSeal, plugins: await Promise.all(host.ids().map((id) => viewOf(host.plugin(id)!))) });
 	try {
 		if (rawId === undefined || rawId === "") {
 			if (request.method !== "GET") fail("not found", 404);
-			return Response.json(list());
+			return Response.json(await list());
 		}
 		const plugin = host.plugin(decodeURIComponent(rawId)) ?? fail(`no integration ${decodeURIComponent(rawId)}`, 404);
 		const body = request.method === "PUT" || request.method === "POST" ? (((await request.json().catch(() => ({}))) ?? {}) as Record<string, unknown>) : {};
-		const answer = (more: Record<string, unknown> = {}) => Response.json({ plugin: pluginView(plugin, deps, env), ...more });
+		const answer = async (more: Record<string, unknown> = {}) => Response.json({ plugin: await viewOf(plugin), ...more });
 		if (part === "settings" && rawTool === undefined && request.method === "PUT") {
 			await saveSettings(plugin, body.values, deps);
-			return answer();
+			return await answer();
 		}
 		if (part === "tools" && rawTool !== undefined && extra === undefined && request.method === "PUT") {
 			const name = decodeURIComponent(rawTool);
@@ -210,7 +222,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			} catch (error) {
 				fail(error instanceof Error ? error.message : String(error));
 			}
-			return answer();
+			return await answer();
 		}
 		if (part === "connect" && rawTool === undefined && request.method === "POST") {
 			const auth = plugin.auth;
@@ -241,7 +253,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 				} catch (error) {
 					fail(error instanceof Error ? error.message : String(error), 409);
 				}
-				return answer();
+				return await answer();
 			}
 		}
 		if (part === "check" && rawTool === undefined && request.method === "POST") {
@@ -249,12 +261,12 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			const generation = grants.record(plugin).generation;
 			const status = await host.status(plugin);
 			grants.checked(plugin, generation, accountOf(status), problemOf(status));
-			return answer();
+			return await answer();
 		}
 		if (part === "sign-out" && rawTool === undefined && request.method === "POST") {
 			if (plugin.auth.kind === "none") fail(`${plugin.displayName} needs no sign-in`, 409);
 			const revoked = await grants.signOut(plugin);
-			return answer(revoked === undefined ? {} : { revoked });
+			return await answer(revoked === undefined ? {} : { revoked });
 		}
 		fail("not found", 404);
 	} catch (error) {
