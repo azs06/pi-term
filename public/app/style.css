@@ -1228,6 +1228,44 @@ a.side-row.session-link[aria-current="page"] {
 .project-trash > .modal-body {
 	padding-inline: 8px;
 }
+/* The line over the files, in line with the card's rows. */
+.project-trash #project-trash-note {
+	font: var(--type-hint);
+	padding: 2px 14px 10px;
+}
+.project-trash .project-file {
+	padding: 6px 8px 6px 14px;
+}
+/* A modal with nothing to list: an icon, a title and a line, in the middle of what it has. */
+.modal-empty {
+	display: grid;
+	justify-items: center;
+	gap: 6px;
+	padding: 48px 16px;
+	text-align: center;
+	color: var(--muted);
+	font: var(--type-text);
+}
+.modal-empty p {
+	margin: 0;
+	max-width: 320px;
+}
+.modal-empty .icon {
+	width: 32px;
+	height: 32px;
+	margin-bottom: 6px;
+	stroke-width: 1.4;
+}
+.modal-empty-title {
+	font: var(--type-label);
+	color: var(--text);
+}
+@media (max-width: 719px) {
+	/* The whole screen: the empty state in its middle. */
+	.project-trash .modal-empty {
+		padding-top: 22vh;
+	}
+}
 @media (min-width: 720px) {
 	/* The page has the name as its heading: the bar doesn't repeat it. */
 	body[data-tab="project"] .view-title {

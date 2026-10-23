@@ -2441,7 +2441,18 @@ settingsUi.back.addEventListener("click", () => showSettingsPage("general"));
 // The token is a page only on a phone; widened, it is back on General.
 settingsWide.addEventListener("change", () => settingsWide.matches && settingsUi.dialog.dataset.page === "token" && showSettingsPage("general"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
-settingsUi.dialog.addEventListener("click", (event) => event.target === settingsUi.dialog && settingsUi.dialog.close());
+/**
+ * A tap on a modal's dimmed backdrop closes it; one on its own blank space doesn't (on a phone a modal is the whole
+ * screen, with no backdrop to tap). A tap on the backdrop is a click on the dialog, outside its box.
+ */
+function closeOnBackdrop(dialog) {
+	dialog.addEventListener("click", (event) => {
+		if (event.target !== dialog) return;
+		const box = dialog.getBoundingClientRect();
+		if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+	});
+}
+closeOnBackdrop(settingsUi.dialog);
 settingsUi.theme.addEventListener("change", (event) => {
 	const theme = event.target.value;
 	try {
@@ -3691,6 +3702,7 @@ function renderProjectTrash(project) {
 	const { id } = project;
 	const deleted = projectTrash.get(id);
 	projectUi.trashNote.textContent = `Files deleted or overwritten in ${project.name}. Kept 30 days.`;
+	projectUi.trashNote.hidden = false;
 	const shown = trashShown?.id === id ? trashShown : undefined;
 	if (shown?.error) {
 		const said = tag("span", "project-trash-error", shown.error);
@@ -3699,8 +3711,16 @@ function renderProjectTrash(project) {
 	}
 	if (!deleted) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", "Loading…"));
 	if (deleted.error) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", `Could not list them: ${deleted.error}`));
-	if (!deleted.length) return projectUi.trashList.replaceChildren(tag("p", "sheet-note", "Nothing deleted in the last 30 days."));
-	const list = tag("ul", "project-files");
+	if (!deleted.length) {
+		// The page's middle, not two grey lines at its top: what would be here, and for how long.
+		projectUi.trashNote.hidden = !shown?.error;
+		const empty = tag("div", "modal-empty");
+		empty.innerHTML = iconSvg(TRASH_ICON);
+		empty.append(tag("p", "modal-empty-title", "Nothing deleted"), tag("p", "", `Files deleted or replaced in ${project.name} wait here for 30 days, each to restore.`));
+		return projectUi.trashList.replaceChildren(empty);
+	}
+	// In a card, as Settings' rows.
+	const list = tag("ul", "project-files settings-card");
 	for (const file of deleted) {
 		const item = tag("li", "project-file");
 		const text = tag("span", "project-file-text");
@@ -3730,7 +3750,7 @@ function renderProjectTrash(project) {
 
 projectUi.trashClose.addEventListener("click", () => projectUi.trash.close());
 projectUi.trash.addEventListener("close", () => (trashShown = undefined));
-projectUi.trash.addEventListener("click", (event) => event.target === projectUi.trash && projectUi.trash.close());
+closeOnBackdrop(projectUi.trash);
 
 /** The top bar's chip: the open project's name; a tap shows its page. */
 const projectChip = { button: $("project-chip"), name: $("project-chip-name") };
@@ -3958,7 +3978,7 @@ projectSheet.pickFolder.addEventListener("click", () => {
 projectSheet.filter.addEventListener("input", renderSheetRepos);
 projectSheet.back.addEventListener("click", () => projectSheetPane("pick"));
 projectSheet.close.addEventListener("click", () => projectSheet.dialog.close());
-projectSheet.dialog.addEventListener("click", (event) => event.target === projectSheet.dialog && projectSheet.dialog.close());
+closeOnBackdrop(projectSheet.dialog);
 projectSheet.form.addEventListener("submit", async (event) => {
 	event.preventDefault();
 	const name = projectSheet.form.elements.name.value.trim();
@@ -5675,7 +5695,7 @@ function scrollSheetTop() {
 }
 
 agentUi.sheetClose.addEventListener("click", () => agentUi.sheet.close());
-agentUi.sheet.addEventListener("click", (event) => event.target === agentUi.sheet && agentUi.sheet.close());
+closeOnBackdrop(agentUi.sheet);
 agentUi.sheet.addEventListener("close", () => {
 	agentSheet = undefined;
 	agentUi.form.replaceChildren();
