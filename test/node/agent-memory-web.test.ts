@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-	agentBriefFolds,
+	agentTextFolds,
 	agentBriefHead,
 	agentNotesConflict,
 	agentTodayLine,
@@ -65,10 +65,10 @@ describe("settings' Brief and Notes", () => {
 	});
 
 	it("folds a long brief, not a short one", () => {
-		expect(agentBriefFolds("Lisbon in May.")).toBe(false);
-		expect(agentBriefFolds("x".repeat(1500))).toBe(true);
-		expect(agentBriefFolds(Array.from({ length: 8 }, (_, i) => `- ${i}`).join("\n"))).toBe(true);
-		expect(agentBriefFolds(undefined)).toBe(false);
+		expect(agentTextFolds("Lisbon in May.")).toBe(false);
+		expect(agentTextFolds("x".repeat(1500))).toBe(true);
+		expect(agentTextFolds(Array.from({ length: 8 }, (_, i) => `- ${i}`).join("\n"))).toBe(true);
+		expect(agentTextFolds(undefined)).toBe(false);
 	});
 
 	it("shows some spend under a cent as under a cent, not $0.00", () => {

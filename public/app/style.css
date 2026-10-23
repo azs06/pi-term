@@ -1160,23 +1160,28 @@ a.side-row.session-link[aria-current="page"] {
 .project-card .project-more {
 	margin: 2px 0 4px 6px;
 }
-/* The agent's notes, read as a reply is, cut when long (Show all). */
-.project-notes {
+/* The agent's notes (a project's, an agent's) and an agent's brief, read as a reply is, cut when long (Show all). */
+.project-notes,
+.agent-markdown {
 	font: var(--type-text);
 	font-family: var(--reading);
 }
-.project-notes > :first-child {
+.project-notes > :first-child,
+.agent-markdown > :first-child {
 	margin-top: 0;
 }
-.project-notes > :last-child {
+.project-notes > :last-child,
+.agent-markdown > :last-child {
 	margin-bottom: 0;
 }
-.project-notes :is(h1, h2, h3, h4) {
+.project-notes :is(h1, h2, h3, h4),
+.agent-markdown :is(h1, h2, h3, h4) {
 	font: var(--type-label);
 	font-weight: 600;
 	margin: 12px 0 4px;
 }
-.project-notes.clamped {
+.project-notes.clamped,
+.agent-markdown.clamped {
 	max-height: 360px;
 	overflow: hidden;
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
@@ -3315,6 +3320,13 @@ button:disabled {
 		overscroll-behavior: contain;
 		padding: 14px 20px 20px;
 	}
+	/* Code in Markdown is on the surface colour, which is the dialog's here: the page's colour instead, so it shows. */
+	.modal .body :is(pre, code) {
+		background: var(--bg);
+	}
+	.modal .body pre code {
+		background: none;
+	}
 	/* On the dialog's own surface the cards go flat: their rows on rules. */
 	.modal .settings-card {
 		background: transparent;
@@ -5417,6 +5429,8 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .agent-form {
 	display: grid;
+	/* One column as wide as the sheet: no field or code block widens it. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 14px;
 	padding: 4px 8px 8px;
 }
@@ -5722,20 +5736,31 @@ body:not([data-tab="agent"]) .agent-next {
 	text-decoration: none;
 	cursor: default;
 }
-/* A long brief, folded to six lines until "Show all". */
-.agent-brief-text {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+/* As wide as the sheet, whatever a code block's longest line: that scrolls in its own box. */
+.agent-summary-purpose {
+	grid-template-columns: minmax(0, 1fr);
 }
-.agent-brief-text.folded {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 6;
-	line-clamp: 6;
-	overflow: hidden;
+.agent-markdown {
+	min-width: 0;
 }
-.agent-brief-more {
+/* Markdown's own paragraphs and lists, not the summary's pre-wrapped lines. */
+.agent-summary-purpose .agent-markdown p {
+	margin: 6px 0;
+	white-space: normal;
+}
+.agent-markdown :is(ul, ol) {
+	margin: 6px 0;
+	padding-left: 20px;
+}
+.agent-markdown li + li {
+	margin-top: 2px;
+}
+.agent-text-more {
 	justify-self: start;
+}
+/* The summary's tile: a tap edits its colour and letter (the pencil beside the close button edits the rest). */
+.agent-sheet[data-mode="settings"] #agent-sheet-avatar {
+	cursor: pointer;
 }
 .agent-notes-theirs {
 	white-space: pre-wrap;

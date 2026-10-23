@@ -516,10 +516,10 @@ export function agentBriefHead(record) {
 }
 
 /**
- * Whether settings folds a brief to a few lines (with "Show all"): a long one, by length or lines.
+ * Whether settings folds an agent's brief or notes (with "Show all"): a long one, by length or lines.
  * @param {string | undefined} brief
  */
-export function agentBriefFolds(brief) {
+export function agentTextFolds(brief) {
 	const text = String(brief ?? "");
 	return text.length > 360 || text.split("\n").length > 6;
 }

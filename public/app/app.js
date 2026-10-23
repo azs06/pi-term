@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -980,7 +980,7 @@ function scheduleRender() {
 
 // Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
-marked.use({
+const doubleTildes = {
 	tokenizer: {
 		del(src) {
 			const cap = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?=[^~]|$)/.exec(src);
@@ -988,7 +988,28 @@ marked.use({
 			return undefined;
 		},
 	},
+};
+marked.use(doubleTildes);
+
+/**
+ * Notes and briefs an agent keeps: Markdown, with any HTML in them shown as written. They name placeholders like `<id>`
+ * and `subreddit=<s>&limit=100`, which as HTML would vanish or strike out everything after them.
+ */
+const notesMarked = new Marked(doubleTildes, {
+	renderer: {
+		html: ({ text }) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+	},
 });
+const notesCache = new Map();
+function notesMarkdown(text) {
+	let html = notesCache.get(text);
+	if (html === undefined) {
+		html = enhance(DOMPurify.sanitize(notesMarked.parse(text)));
+		if (notesCache.size > 50) notesCache.clear();
+		notesCache.set(text, html);
+	}
+	return html;
+}
 
 const markdownCache = new Map();
 function markdown(text) {
@@ -3629,7 +3650,7 @@ function drawNotes(project) {
 		if (!notes) body.append(tag("p", "project-hint", "The agent keeps notes here as it works."));
 		else {
 			const text = tag("div", "body project-notes");
-			text.innerHTML = markdown(notes);
+			text.innerHTML = notesMarkdown(notes);
 			text.classList.toggle("clamped", !all);
 			const more = textButton(all ? "Show less" : "Show all", () => {
 				if (all) notesShownAll.delete(id);
@@ -5286,6 +5307,7 @@ const agentUi = {
 	sheet: $("agent-sheet"),
 	sheetAvatar: $("agent-sheet-avatar"),
 	sheetTitle: $("agent-sheet-title"),
+	sheetEdit: $("agent-sheet-edit"),
 	sheetClose: $("agent-sheet-close"),
 	form: $("agent-form"),
 	remove: $("agent-delete"),
@@ -5634,7 +5656,7 @@ function confirmAgentDelete(id, name) {
  * (`before`) and, once a save found the agent had written new ones, those (`theirs`). `reloading`: the record is read
  * again for a new brief.
  * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
- * @type {{ mode: "new" | "settings", id?: string, record?: any, proposal?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean, grants?: { kind: string, label?: string, at?: number }[], grantsFailed?: boolean } | undefined}
+ * @type {{ mode: "new" | "settings", id?: string, record?: any, proposal?: any, fields: any, errors: Record<string, string>, requestId?: string, busy: boolean, picking: boolean, limits: boolean, editing?: boolean, notesEditing?: { text: string, before: string, theirs?: string, error?: string }, reloading?: boolean, briefOpen?: boolean, notesOpen?: boolean, grants?: { kind: string, label?: string, at?: number }[], grantsFailed?: boolean } | undefined}
  */
 let agentSheet;
 
@@ -5695,6 +5717,20 @@ function scrollSheetTop() {
 }
 
 agentUi.sheetClose.addEventListener("click", () => agentUi.sheet.close());
+agentUi.sheetEdit.addEventListener("click", () => agentSheet && startAgentEdit(agentSheet));
+// The summary's tile: its colour and letter, picked in the fields.
+agentUi.sheetAvatar.addEventListener("click", () => agentSheet?.mode === "settings" && !agentSheet.editing && agentSheet.record && !agentSheet.busy && startAgentEdit(agentSheet, true));
+
+/** Settings' Edit: the fields, from the record as it is now; `picking` opens the colour and letter picker too. */
+function startAgentEdit(sheet, picking = false) {
+	sheet.editing = true;
+	sheet.fields = agentFormFields(sheet.record);
+	sheet.errors = {};
+	sheet.picking = picking;
+	drawAgentForm();
+	scrollSheetTop();
+	agentUi.form.querySelector("input[type='text']")?.focus();
+}
 closeOnBackdrop(agentUi.sheet);
 agentUi.sheet.addEventListener("close", () => {
 	agentSheet = undefined;
@@ -5800,6 +5836,9 @@ function drawAgentForm() {
 	agentUi.sheetTitle.textContent = settings ? (sheet.record?.name ?? "Agent") : sheet.proposal ? "New agent from Main" : "New agent";
 	// The summary's tile is in the head; the fields have their own (the colour and letter picker), so only one shows.
 	agentUi.sheetAvatar.hidden = !settings || sheet.editing;
+	// The way to the name, the tile and the rest, in reach whatever the summary's length (the summary's Edit is at its end).
+	agentUi.sheetEdit.hidden = !settings || sheet.editing;
+	agentUi.sheetEdit.disabled = sheet.busy || !sheet.record;
 	if (settings) paintAvatar(agentUi.sheetAvatar, sheet.record ?? fields);
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, ...(textContent === undefined ? {} : { textContent }) });
 	if (settings && !sheet.editing) return drawAgentSummary(sheet, el);
@@ -6100,14 +6139,7 @@ function drawAgentSummary(sheet, el) {
 	const edit = el("button", "ghost", "Edit");
 	edit.type = "button";
 	edit.disabled = sheet.busy || !record;
-	edit.addEventListener("click", () => {
-		sheet.editing = true;
-		sheet.fields = agentFormFields(record);
-		sheet.errors = {};
-		drawAgentForm();
-		scrollSheetTop();
-		agentUi.form.querySelector("input[type='text']")?.focus();
-	});
+	edit.addEventListener("click", () => startAgentEdit(sheet));
 	const remove = el("button", "ghost agent-delete-button", "Delete agent");
 	remove.type = "button";
 	remove.disabled = !record;
@@ -6183,21 +6215,29 @@ function agentBriefSection(sheet, el) {
 		}
 	});
 	top.append(el("h3", "agent-section", head.title), refresh);
-	section.append(top, el("p", record.brief ? "agent-brief-text" : "agent-summary-note", record.brief || (head.asked ? "Main is writing it." : "None yet.")));
-	// A long brief (up to 4,000 characters) folds to a few lines, so the rest of settings stays in reach on a phone.
-	if (agentBriefFolds(record.brief)) {
-		const text = section.querySelector(".agent-brief-text");
-		text.classList.toggle("folded", !sheet.briefOpen);
-		const more = el("button", "link-button agent-brief-more", sheet.briefOpen ? "Show less" : "Show all");
-		more.type = "button";
-		more.setAttribute("aria-expanded", String(Boolean(sheet.briefOpen)));
-		more.addEventListener("click", () => {
-			sheet.briefOpen = !sheet.briefOpen;
-			drawAgentForm();
-		});
-		section.append(more);
-	}
+	section.append(top);
+	if (record.brief) section.append(...agentMarkdown(record.brief, sheet.briefOpen, () => (sheet.briefOpen = !sheet.briefOpen), el));
+	else section.append(el("p", "agent-summary-note", head.asked ? "Main is writing it." : "None yet."));
 	return section;
+}
+
+/**
+ * The brief or the notes, read as a reply is (markdown), and folded when long until Show all, so the rest of settings
+ * stays in reach on a phone. `toggle` flips the sheet's open flag.
+ */
+function agentMarkdown(text, open, toggle, el) {
+	const body = el("div", "body agent-markdown");
+	body.innerHTML = notesMarkdown(text);
+	if (!agentTextFolds(text)) return [body];
+	body.classList.toggle("clamped", !open);
+	const more = el("button", "link-button agent-text-more", open ? "Show less" : "Show all");
+	more.type = "button";
+	more.setAttribute("aria-expanded", String(Boolean(open)));
+	more.addEventListener("click", () => {
+		toggle();
+		drawAgentForm();
+	});
+	return [body, more];
 }
 
 /** Settings' Notes: the agent's own, which the user can read and rewrite (PATCH {notes}). */
@@ -6216,7 +6256,9 @@ function agentNotesSection(sheet, el) {
 			agentUi.form.querySelector(".agent-notes-input")?.focus();
 		});
 		top.append(edit);
-		section.append(top, el("p", record.notes ? "" : "agent-summary-note", record.notes || "None yet. It writes them as it works."));
+		section.append(top);
+		if (record.notes) section.append(...agentMarkdown(record.notes, sheet.notesOpen, () => (sheet.notesOpen = !sheet.notesOpen), el));
+		else section.append(el("p", "agent-summary-note", "None yet. It writes them as it works."));
 		return section;
 	}
 	const editing = sheet.notesEditing;
