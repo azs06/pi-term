@@ -1695,7 +1695,11 @@ function approvalCard(approval) {
 		card.classList.add("approval-agent");
 	}
 	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
-	if (!ci && !schedule && approval.detail) title.append(" ", el("span", "approval-peek", peek(approval.detail).replace(/:$/, "")));
+	// The opened card wraps it, so a long one (a post or command on one line) is cut here: the detail below has all of it.
+	if (!ci && !schedule && approval.detail) {
+		const line = peek(approval.detail).replace(/:$/, "");
+		title.append(" ", el("span", "approval-peek", line.length > 200 ? `${line.slice(0, 200)}…` : line));
+	}
 	// Asked in a thread: which one, above the question.
 	if (approval.conversationTitle && !view) title.prepend(el("span", "approval-chat", approval.conversationTitle));
 	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.

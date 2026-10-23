@@ -169,8 +169,61 @@ export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { 
 }
 
 /**
+ * The most a card may show. A call whose card would be longer is refused rather than asked: a card cut short is one
+ * the user could approve without seeing all of what is sent, and a note saying so would still offer Approve. The
+ * record is stored twice (the card, then the rerun a late approval allows) in rows of at most 2 MB, and every
+ * pending card goes to every open app, so this stays well under that; a GitHub comment (65,536 characters at most)
+ * fits.
+ */
+export const MAX_DETAIL_CHARS = 100_000;
+
+/** Anything a card's text box may show as a new line: a string holding one is shown as several lines. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+/** JSON on one line: JSON.stringify leaves these line breaks as they are, so they are escaped here. */
+const oneLineJson = (value: unknown): string | undefined => JSON.stringify(value)?.replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** A one-line text (a card's label): its line breaks as spaces, so it can't start a line of the card's own. */
+export const oneLine = (text: string): string => text.split(LINE_BREAK).join(" ");
+
+/**
+ * A call's arguments as its card shows them, a connector's or an integration's (src/plugins/host.ts): every one, each
+ * string whole and as written (a post's line breaks as line breaks, not \n), the rest as JSON on one line.
+ *
+ * Where one argument ends must be plain, or a message could pass for an argument of its own ("Hello\n\nto: someone"
+ * beside a real `to`): only an argument's name starts a line, a text of several lines is indented under it, and a
+ * name that isn't a plain word (a space, a colon, a line break) is shown quoted, so it can't pass for a warning or a
+ * note or for another name.
+ */
+export function argumentsDetail(args: unknown): string {
+	if (args === undefined || args === null) return "(no arguments)";
+	if (typeof args !== "object" || Array.isArray(args)) return oneLineJson(args) ?? String(args);
+	const entries = Object.entries(args);
+	if (entries.length === 0) return "(no arguments)";
+	const shown = entries.map(([key, value]) => {
+		const name = /^[\w.-]+$/.test(key) ? key : oneLineJson(key);
+		if (typeof value !== "string") return `${name}: ${oneLineJson(value) ?? String(value)}`;
+		if (!LINE_BREAK.test(value)) return `${name}: ${value}`;
+		return `${name}:\n${value
+			.split(LINE_BREAK)
+			.map((line) => (line === "" ? "" : `  ${line}`))
+			.join("\n")}`;
+	});
+	// A text of several lines gets a blank line either side too, so where it ends is plainer still.
+	return shown.join(shown.some((entry) => entry.includes("\n")) ? "\n\n" : "\n");
+}
+
+/**
+ * A connector call's arguments as its card shows them (`argumentsDetail`), after the server's own warning that the tool
+ * is destructive, so the folded card and the notification lead with it.
+ */
+export function connectorDetail(args: unknown, destructive = false): string {
+	return `${destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : ""}${argumentsDetail(args)}`;
+}
+
+/**
  * Why a call needs the user's approval, or undefined when it doesn't; `refuse` when it may not run at all (an
- * integration's tool turned off). `skipsApproval` says which connector tools may run unasked.
+ * integration's tool turned off). `skipsApproval` says which connector tools may run unasked; `destructive`, which
+ * ones their server marks destructive.
  */
 export function outwardCall(
 	call: Pick<ToolCall, "name" | "arguments">,
@@ -179,6 +232,7 @@ export function outwardCall(
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
 	/** The user's own address (src/email/recipients.ts): an email only to them needs no approval. */
 	ownerEmail: () => string | undefined = () => undefined,
+	destructive: (server: string, tool: string) => boolean = () => false,
 	/** An integration's tool of this name (src/plugins/host.ts), if one. */
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
 ): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable } | undefined {
@@ -189,13 +243,14 @@ export function outwardCall(
 		const where = `${element ? JSON.stringify(element.label) : `element ${args.n}`}${element?.url ? ` on ${element.url}` : ""}`;
 		return args.action === "click"
 			? { what: "Click on a web page", detail: `Click ${where}` }
-			: { what: "Type into a web page", detail: `Type ${JSON.stringify(String(args.text ?? "").slice(0, 300))} into ${where}${args.submit ? ", then submit" : ""}` };
+			: { what: "Type into a web page", detail: `Type ${JSON.stringify(String(args.text ?? ""))} into ${where}${args.submit ? ", then submit" : ""}` };
 	}
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
 		const tool = String(args.tool ?? "");
 		if (skipsApproval(server, tool)) return undefined;
-		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
+		// Every argument whole, not a prefix: approving sends all of it (a post, a message), so all of it is what the user approves.
+		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
 	}
 	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
 	if (call.name === "artifact" && (args.action === "create" || args.action === "delete")) {
@@ -239,10 +294,10 @@ export function outwardCall(
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
-			return { what: matched[0]![1], detail: args.command.slice(0, 600), ...kind };
+			return { what: matched[0]![1], detail: args.command, ...kind };
 		}
 		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
-		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
+		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command };
 	}
 	// An integration's tool: a write always asks, with the card its host builds (every argument in full); a read asks
 	// only when the user set it to, and one turned off is refused, in case a chat still has its schema.
@@ -266,6 +321,8 @@ export type ApprovalDeps = {
 	 * chosen in Settings. An agent never inherits Settings' "run without approval" (§18.15, 1): its own grant does that.
 	 */
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
+	/** Connector tools their server marks destructive, which their card says. */
+	readonly destructive?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
@@ -687,7 +744,7 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
-		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.plugin);
+		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
 		if (outward === undefined) return undefined;
 		if (outward.refuse !== undefined) return { block: outward.refuse };
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
@@ -706,6 +763,12 @@ export class Approvals {
 			// command kept running can't hold it open.
 			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
 			return undefined;
+		}
+		// Too long to show whole: refused, not asked with a card cut short (MAX_DETAIL_CHARS).
+		if (outward.detail.length > MAX_DETAIL_CHARS) {
+			return {
+				block: `This can't be asked for (${outward.what.toLowerCase()}): the user would have to approve ${outward.detail.length.toLocaleString("en-US")} characters, more than the ${MAX_DETAIL_CHARS.toLocaleString("en-US")} an approval shows, so it didn't run. Shorten it or send it in parts, each asked on its own.`,
+			};
 		}
 		const asked = {
 			...(outward.kind ? { kind: outward.kind } : {}),
