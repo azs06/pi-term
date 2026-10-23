@@ -14,10 +14,10 @@ export const API_KEY_AUTH: AuthSpec = { kind: "api-key", fields: { key: { env: "
 const probe = pluginTool({
 	name: "fake_fetch",
 	description: "Send one request (tests: anything, to see what the host refuses).",
-	parameters: Type.Object({ url: Type.String(), method: Type.Optional(Type.String()), body: Type.Optional(Type.String()) }),
+	parameters: Type.Object({ url: Type.String(), method: Type.Optional(Type.String()), body: Type.Optional(Type.String()), headers: Type.Optional(Type.Record(Type.String(), Type.String())) }),
 	effect: "read",
 	async execute(args, ctx) {
-		const response = await ctx.http(args.url, { method: args.method ?? "GET", ...(args.body === undefined ? {} : { body: args.body }) });
+		const response = await ctx.http(args.url, { method: args.method ?? "GET", ...(args.body === undefined ? {} : { body: args.body }), ...(args.headers === undefined ? {} : { headers: args.headers }) });
 		return { text: JSON.stringify({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() }) };
 	},
 });
@@ -47,13 +47,18 @@ const items = pluginTool({
 
 const post = pluginTool({
 	name: "fake_post",
-	description: "Post text (twice: try a second change in the same call).",
-	parameters: Type.Object({ text: Type.String(), twice: Type.Optional(Type.Boolean()) }),
+	description: "Post text (twice, or two at once: try a second change in the same call).",
+	parameters: Type.Object({ text: Type.String(), twice: Type.Optional(Type.Boolean()), together: Type.Optional(Type.Boolean()) }),
 	effect: "write",
 	approval: { what: () => "Post to Fake", note: (args) => (args.text.includes("http") ? "Has a link: $0.20" : undefined) },
 	cost: (args) => (args.text.includes("http") ? 0.2 : 0.015),
 	async execute(args, ctx) {
 		const send = () => ctx.http(`${API}/v1/posts`, { method: "POST", body: JSON.stringify({ text: args.text }), headers: { "content-type": "application/json" } });
+		if (args.together) {
+			// Two at once: the budget holds however the requests are timed.
+			const sent = await Promise.allSettled([send(), send()]);
+			return { text: sent.map((each) => (each.status === "fulfilled" ? `posted: ${each.value.status}` : `refused: ${(each.reason as Error).message}`)).join("\n") };
+		}
 		const response = await send();
 		if (args.twice) await send();
 		return { text: `posted: ${response.status}` };

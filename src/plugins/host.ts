@@ -43,6 +43,8 @@ const refuse = (why: string): never => {
 
 /** Response headers that may carry credentials; those the host itself added are dropped too. */
 const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie", "set-cookie2"];
+/** Request headers some APIs read as the real method: a read sent with one could change something. */
+const METHOD_OVERRIDES = ["x-http-method-override", "x-http-method", "x-method-override"];
 
 /**
  * Whether `path` matches an endpoint's `pattern`: `*` is one segment, or the rest of one at the pattern's end; `**` any
@@ -121,7 +123,7 @@ export type PluginHostDeps = {
 	readonly fetch: typeof fetch;
 	/** The Worker's own hosts (src/ticker/isolate.ts `ownHosts`): never reached. */
 	readonly own: readonly string[];
-	/** Whether write tools are offered: only with approvals on, since otherwise they would run unasked. */
+	/** Whether approvals are on: write tools are offered only then, and a read set to ask first runs only then, since otherwise they would run unasked. */
 	readonly writes: boolean;
 	/** Which of the user's chats a conversation is: a temporary chat's writes are refused (a parked card would outlive it). */
 	readonly chatOf: ChatOf;
@@ -284,8 +286,15 @@ export class PluginHost {
 		return refuse(`${plugin.displayName}'s sign-in (${auth.kind}) isn't supported yet`);
 	}
 
-	/** Refuse while the plugin's rate limit is used up (never wait for it); else count the request. */
-	private spend(plugin: Plugin): void {
+	/** Give back a request `spend` counted at `at` that wasn't sent. */
+	private unspend(plugin: Plugin, at: number): void {
+		const limit = this.limits.get(plugin.id);
+		const index = limit?.minute.indexOf(at) ?? -1;
+		if (index >= 0) limit!.minute.splice(index, 1);
+	}
+
+	/** Refuse while the plugin's rate limit is used up (never wait for it); else count the request, returning when. */
+	private spend(plugin: Plugin): number {
 		const now = this.now();
 		const limit = this.limits.get(plugin.id) ?? { minute: [] };
 		this.limits.set(plugin.id, limit);
@@ -295,6 +304,7 @@ export class PluginHost {
 		const perMinute = plugin.limits?.perMinute;
 		if (perMinute !== undefined && limit.minute.length >= perMinute) refuse(until(limit.minute[0]! + 60_000));
 		limit.minute.push(now);
+		return now;
 	}
 
 	/** What the provider said of its limit: its own headers, else a 429's Retry-After (a minute when it gives none). */
@@ -338,11 +348,21 @@ export class PluginHost {
 		}
 		if (endpoint.readOnly !== undefined && safely(() => endpoint.readOnly!(url, body)) !== true) refuse(`${method} ${url.pathname}: this request isn't one that only reads`);
 		const headers = new Headers(init.headers);
+		// An override header can turn a read's GET or POST into a change on APIs that honour it.
+		for (const name of METHOD_OVERRIDES) if (headers.has(name)) refuse(`${name} is refused: a request's method is its own`);
 		headers.set("user-agent", safely(() => plugin.userAgent?.(this.settingsOf(plugin))) || "pi-term");
-		const added = await this.authorize(plugin, headers);
-		// Counted once it will be sent: a request refused before then spends no limit and no change.
-		this.spend(plugin);
+		// Counted before anything is awaited, so requests sent together can't all pass one budget; given back if the
+		// credentials are missing, since then nothing is sent.
+		const minute = this.spend(plugin);
 		if (endpoint.effect === "write") state.writes++;
+		let added: string[];
+		try {
+			added = await this.authorize(plugin, headers);
+		} catch (error) {
+			this.unspend(plugin, minute);
+			if (endpoint.effect === "write") state.writes--;
+			throw error;
+		}
 		state.hits.add(endpoint);
 		return await withTimeout(pluginTiming.fetchMs, `${url.host} took over ${pluginTiming.fetchMs / 1000} s`, state.signal, async (signal) => {
 			// Never followed: a redirect would carry the credentials wherever it points. The plugin may ask for the new place.
@@ -374,7 +394,10 @@ export class PluginHost {
 				replay: tool.effect === "read" ? "safe" : "unsafe",
 				execute: async (args, api, context): Promise<ToolExecutionResult> => {
 					const error = (text: string): ToolExecutionResult => ({ content: [{ type: "text", text }], isError: true });
-					if (this.setting(tool.name) === "off") return error(`${tool.name} is turned off in Settings.`);
+					const setting = this.setting(tool.name);
+					if (setting === "off") return error(`${tool.name} is turned off in Settings.`);
+					// Set to ask first, with nobody to ask (approvals off, as `writes` says): it would run unasked, so it doesn't.
+					if (setting === "ask" && !this.deps.writes) return error(`${tool.name} is set to ask first, and approvals are off here, so it can't run.`);
 					if (tool.effect === "write" && this.deps.chatOf(api.conversationId as ConversationId) === "temp") {
 						return error(`A temporary chat can't post or reply through ${plugin.displayName}: its approval would outlive the chat. Suggest a regular chat or an agent instead.`);
 					}
@@ -392,9 +415,12 @@ export class PluginHost {
 					try {
 						output = await tool.execute(args, ctx);
 					} catch (thrown) {
-						return error(`${tool.name} failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
+						// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
+						if (thrown instanceof PluginRefused) return error(`${tool.name} failed: ${thrown.message}`);
+						return error(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`);
 					}
-					if (output.refused !== undefined) return error(output.refused);
+					// A refusal is the plugin's text, which may quote the API's error: framed like any other.
+					if (output.refused !== undefined) return error(framed(plugin, { text: output.refused }));
 					const items = output.items ?? [];
 					const cost = this.costOf(tool, args, items.length, state.hits);
 					return { content: [{ type: "text", text: framed(plugin, output) }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
