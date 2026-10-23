@@ -388,6 +388,8 @@ export class PluginHost {
 		try {
 			read = await watch.read(gate.params ?? {}, cursor, ctx);
 		} catch (error) {
+			// What it reached before failing counts still, as far as it can be priced without items.
+			this.charge(plugin, this.costOf(plugin, undefined, undefined, 0, state.hits));
 			const until = this.limitedUntil(plugin);
 			if (until !== undefined) return { limitedUntil: until };
 			// Plugin code's error may quote the API's answer: cut short, as the job's last outcome shows it.
@@ -396,7 +398,7 @@ export class PluginHost {
 		}
 		const items = (Array.isArray(read?.items) ? read.items : []).filter((item) => typeof item?.id === "string" && item.id !== "");
 		// A scheduled check's reads count toward the daily spend stop as a tool's do.
-		this.charge(plugin, this.costOf(undefined, undefined, items.length, state.hits));
+		this.charge(plugin, this.costOf(plugin, undefined, undefined, items.length, state.hits));
 		const next = typeof read?.cursor === "string" && read.cursor !== "" ? read.cursor.slice(0, 1024) : cursor;
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
 	}
@@ -584,8 +586,9 @@ export class PluginHost {
 	}
 
 	/** The call's estimated spend: the tool's own estimate, else each endpoint it reached once (a watch's read: the latter). */
-	private costOf(tool: PluginTool | undefined, args: unknown, items: number, hits: ReadonlySet<Endpoint>): number {
-		const estimate = tool?.cost !== undefined ? safely(() => tool.cost!(args as never, { items })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items })) ?? 0), 0);
+	private costOf(plugin: Plugin, tool: PluginTool | undefined, args: unknown, items: number, hits: ReadonlySet<Endpoint>): number {
+		const settings = this.settingsOf(plugin);
+		const estimate = tool?.cost !== undefined ? safely(() => tool.cost!(args as never, { items })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items, settings })) ?? 0), 0);
 		return estimate !== undefined && Number.isFinite(estimate) && estimate > 0 ? estimate : 0;
 	}
 
@@ -625,14 +628,21 @@ export class PluginHost {
 					try {
 						output = await tool.execute(args, ctx);
 					} catch (thrown) {
+						// What it reached before failing is counted still, as far as the host can price it without items.
+						this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
 						// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
 						if (thrown instanceof PluginRefused) return error(`${tool.name} failed: ${thrown.message}`);
 						return error(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`);
 					}
 					// A refusal is the plugin's text, which may quote the API's error: framed like any other.
-					if (output.refused !== undefined) return error(framed(plugin, { text: output.refused }));
+					if (output.refused !== undefined) {
+						// A refusal after a request that went out still counts what it can: a plugin that read something
+						// and then failed returns what it read instead, so its items are priced (src/plugins/x/manifest.ts).
+						this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
+						return error(framed(plugin, { text: output.refused }));
+					}
 					const items = output.items ?? [];
-					const cost = this.costOf(tool, args, items.length, state.hits);
+					const cost = this.costOf(plugin, tool, args, items.length, state.hits);
 					this.charge(plugin, cost);
 					return { content: [{ type: "text", text: framed(plugin, output) }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},

@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { type Plugin, pluginTool, pluginWatch, type ToolCtx, type ToolOutput } from "../types.ts";
+import { type Item, type Plugin, pluginTool, pluginWatch, type ToolCtx, type ToolOutput } from "../types.ts";
 import { API, byId, clamp, getJson, ID, itemsOf, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, rateHeaders, type XPage, XError, type XUser } from "./api.ts";
 
 /**
@@ -38,9 +38,15 @@ function me(ctx: ToolCtx): string {
 
 const query = (params: Record<string, string>) => new URLSearchParams({ ...params, ...POST_FIELDS });
 
+/**
+ * A mention's estimated price: an Owned Read ($0.001) only when the signed-in account owns the developer app the
+ * client id is from, which pi-term can't see, so only once Settings say so; else what any other post costs.
+ */
+const mentionUsd = (settings: Readonly<Record<string, unknown>>) => (settings.ownsApp === true ? OWNED_READ_USD : POST_READ_USD);
+
 const mentions = pluginTool({
 	name: "x_mentions",
-	description: `Posts on X that mention the user's account, newest first, each with its author, when, its counts, and what it replies to. About $${OWNED_READ_USD} a post.`,
+	description: `Posts on X that mention the user's account, newest first, each with its author, when, its counts, and what it replies to. About $${OWNED_READ_USD} a post when that account owns the X app, else $${POST_READ_USD}.`,
 	parameters: Type.Object({
 		limit: Type.Optional(Type.Integer({ description: `How many (${MENTIONS_MIN}-${X_MAX}, default 10)`, minimum: MENTIONS_MIN, maximum: X_MAX })),
 		since_id: Type.Optional(Type.String({ description: "Only those newer than this post's id", pattern: ID.source })),
@@ -73,7 +79,14 @@ const lookup = pluginTool({
 			const items = itemsOf(found);
 			if ((args.replies ?? 0) === 0) return { items };
 			const conversation = post.conversation_id !== undefined && ID.test(post.conversation_id) ? post.conversation_id : post.id;
-			const replies = await getJson<XPage>(ctx, `${API}/tweets/search/recent?${query({ query: `conversation_id:${conversation}`, max_results: String(clamp(args.replies, SEARCH_MIN, X_MAX, SEARCH_MIN)), sort_order: "recency" })}`);
+			let replies: XPage;
+			try {
+				replies = await getJson<XPage>(ctx, `${API}/tweets/search/recent?${query({ query: `conversation_id:${conversation}`, max_results: String(clamp(args.replies, SEARCH_MIN, X_MAX, SEARCH_MIN)), sort_order: "recency" })}`);
+			} catch (error) {
+				// The post was read (and billed): it comes back, so it is counted toward the day's spend, with why the replies
+				// weren't (X's answer, a limit or the spend stop reached).
+				return { items, text: `Its replies couldn't be read: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}` };
+			}
 			const more = itemsOf(replies).filter((reply) => reply.id !== post.id);
 			return { items: [...items, ...more], ...(more.length === 0 ? { text: "No replies in the last seven days." } : {}) };
 		}),
@@ -99,9 +112,28 @@ const search = pluginTool({
 });
 
 /**
+ * Where the mentions watch is: the newest mention it has shown (`since`), and, while a burst bigger than one look is
+ * being read, the oldest it has shown of it (`until`) and the newest of all (`newest`). Kept as the bare id, or as JSON
+ * while a burst is read.
+ */
+type MentionsCursor = { readonly since: string; readonly until?: string; readonly newest?: string };
+
+function mentionsCursor(cursor: string | undefined): MentionsCursor | undefined {
+	if (cursor === undefined) return undefined;
+	if (ID.test(cursor)) return { since: cursor };
+	try {
+		const { since, until, newest } = JSON.parse(cursor) as Record<string, unknown>;
+		if (typeof since === "string" && ID.test(since) && typeof until === "string" && ID.test(until) && typeof newest === "string" && ID.test(newest)) return { since, until, newest };
+	} catch {}
+	return undefined;
+}
+
+/**
  * New mentions of the user's account, for a scheduled check: its first look gives the newest few (what is there now);
- * each later one what came since the newest it saw (`since_id`), page after page (WATCH_PAGES at most), so a burst
- * bigger than one page isn't skipped when the cursor moves past it. The cursor is the newest mention's id.
+ * each later one what came since the newest it saw (`since_id`), page after page (WATCH_PAGES at most). X gives the
+ * newest first, so when more came than one look reads (or a later page fails), the look keeps where it got to and the
+ * next reads on below it (`until_id`), down to where the burst began, before it moves on past the burst: nothing in
+ * it is skipped, only shown later.
  */
 const newMentions = pluginWatch({
 	name: "mentions",
@@ -109,19 +141,37 @@ const newMentions = pluginWatch({
 	params: Type.Object({}, { additionalProperties: false }),
 	minEveryMinutes: 15,
 	async read(_params, cursor, ctx) {
-		const since = cursor !== undefined && ID.test(cursor) ? cursor : undefined;
-		const pages: XPage[] = [];
+		const at = mentionsCursor(cursor);
+		if (at === undefined) {
+			const found = await getJson<XPage>(ctx, `${API}/users/${me(ctx)}/mentions?${query({ max_results: String(WATCH_FIRST) })}`);
+			const items = itemsOf(found);
+			const newest = [found.meta?.newest_id, ...items.map((item) => item.id)].filter((id): id is string => id !== undefined && ID.test(id)).sort(byId).at(-1);
+			return { items, ...(newest === undefined ? {} : { cursor: newest }) };
+		}
+		const items: Item[] = [];
 		let next: string | undefined;
-		for (let page = 0; page < (since === undefined ? 1 : WATCH_PAGES); page++) {
-			const params = { max_results: String(since === undefined ? WATCH_FIRST : X_MAX), ...(since === undefined ? {} : { since_id: since }), ...(next === undefined ? {} : { pagination_token: next }) };
-			const found = await getJson<XPage>(ctx, `${API}/users/${me(ctx)}/mentions?${query(params)}`);
-			pages.push(found);
+		let more = false;
+		for (let page = 0; page < WATCH_PAGES; page++) {
+			const params = { max_results: String(X_MAX), since_id: at.since, ...(at.until === undefined ? {} : { until_id: at.until }), ...(next === undefined ? {} : { pagination_token: next }) };
+			let found: XPage;
+			try {
+				found = await getJson<XPage>(ctx, `${API}/users/${me(ctx)}/mentions?${query(params)}`);
+			} catch (error) {
+				// The first page failing is the look failing (or a limit reached); a later one keeps what came before it.
+				if (page === 0) throw error;
+				more = true;
+				break;
+			}
+			items.push(...itemsOf(found).filter((item) => byId(item.id, at.since) > 0 && (at.until === undefined || byId(item.id, at.until) < 0)));
 			next = found.meta?.next_token;
 			if (next === undefined || (found.data ?? []).length === 0) break;
+			if (page === WATCH_PAGES - 1) more = true;
 		}
-		const items = pages.flatMap(itemsOf);
-		const newest = [since, pages[0]?.meta?.newest_id, ...items.map((item) => item.id)].filter((id): id is string => id !== undefined && ID.test(id)).sort(byId).at(-1);
-		return { items: items.filter((item) => since === undefined || byId(item.id, since) > 0), ...(newest === undefined ? {} : { cursor: newest }) };
+		const ids = items.map((item) => item.id).sort(byId);
+		const newest = [at.newest ?? at.since, ...ids].sort(byId).at(-1)!;
+		// Read to where the burst began: past it all at once. Else on below the oldest shown, next look.
+		if (!more || ids.length === 0) return { items, cursor: newest };
+		return { items, cursor: JSON.stringify({ since: at.since, until: ids[0], newest } satisfies MentionsCursor) };
 	},
 });
 
@@ -132,8 +182,8 @@ export const x: Plugin = {
 	links: ["x.com", "twitter.com"],
 	endpoints: [
 		{ host: "api.x.com", method: "GET", path: "/2/users/me", effect: "read" },
-		// An Owned Read only for the account's own id, so `{me}` and nobody else's.
-		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/mentions", effect: "read", cost: ({ items }) => items * OWNED_READ_USD },
+		// The account's own id only, so `{me}` and nobody else's: an Owned Read when that account owns the app too.
+		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/mentions", effect: "read", cost: ({ items, settings }) => items * mentionUsd(settings) },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets", effect: "read", cost: ({ items }) => items * POST_READ_USD },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets/search/recent", effect: "read", cost: ({ items }) => items * POST_READ_USD },
 	],
@@ -154,6 +204,8 @@ export const x: Plugin = {
 	},
 	settings: {
 		searchMax: { type: "number", label: "Most posts a search reads", help: `${SEARCH_MIN}-${X_MAX}; about $${POST_READ_USD} each`, default: SEARCH_DEFAULT },
+		// X prices your own mentions at $0.001 only when the account signed in owns the developer app.
+		ownsApp: { type: "boolean", label: "The account I sign in with made this X app", help: `X then charges $${OWNED_READ_USD} a mention, not $${POST_READ_USD}; the spend stop counts $${POST_READ_USD} until this is on`, default: false },
 	},
 	// The spend stop is pi-term's estimate: set a spending limit in X's developer console too.
 	limits: { dailyUsd: 1, fromHeaders: rateHeaders },

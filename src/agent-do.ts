@@ -156,8 +156,8 @@ const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
 const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
 /**
- * A thread with an integration on: its extension names as they were before the first was turned on, given back when
- * the last is turned off. While it is set the thread is held as a scout is (`SCOUT_REFUSES`, no USER.md).
+ * A thread an integration was turned on in: held as a scout is (`SCOUT_REFUSES`, no USER.md) from then on, with the
+ * integrations turned off too, since what they read stays in its history (start a new chat for the machine).
  */
 const threadScoutKey = (conversationId: number) => `thread-scout:${conversationId}`;
 /** A helper such a thread started: it gets no USER.md either (an agent's helper is its agent's, so `isScout` covers it). */
@@ -2059,6 +2059,13 @@ export class AgentDO extends DurableObject<Env> {
 		if (!Array.isArray(stored?.extensions)) throw new Error("this chat's tools aren't its own list: start a new chat to use integrations");
 		const conversation = await this.harness.conversation(conversationId, context);
 		if (conversation === undefined) throw new Error("unknown conversation");
+		const kv = this.ctx.storage.kv;
+		const held = kv.get(threadScoutKey(id)) !== undefined;
+		// A chat that has talked already may hold what its machine, files or connectors gave in its history, which an
+		// integration's searches could carry out: only a new one, or one held already, takes one.
+		if (!held && Object.values(change as Record<string, boolean>).some(Boolean) && (await this.hasTurns(conversation))) {
+			throw new Error("integrations are turned on in a new chat only, since what this one has said or read could be sent out in a search: start a new chat for it");
+		}
 		// The saved names, not the extensions this build resolves them to: one whose binding is missing for now (GitHub,
 		// Artifacts, a connector) would otherwise be dropped from the thread for good, and not come back with its binding.
 		const current = stored.extensions.filter((name): name is string => typeof name === "string");
@@ -2067,18 +2074,16 @@ export class AgentDO extends DurableObject<Env> {
 			if (wanted) on.add(name);
 			else on.delete(name);
 		}
-		// Held as a scout is while any integration is on: what reaches the machine or private data (`SCOUT_REFUSES`) is set
-		// aside, as the list was, and given back as it was once none is; USER.md stays out meanwhile (`sharesUserMd`).
-		const kv = this.ctx.storage.kv;
-		const aside = kv.get<string[]>(threadScoutKey(id));
-		const base = on.size === 0 ? (aside ?? current) : (aside ?? current.filter((name) => !known.includes(name))).filter((name) => !SCOUT_REFUSES.includes(name));
-		const next = this.withPlugins(base, on);
-		if (on.size > 0 && aside === undefined) kv.put(threadScoutKey(id), current.filter((name) => !known.includes(name)));
+		// Held as a scout is once any integration is on, and for good: what reaches the machine or private data
+		// (`SCOUT_REFUSES`) goes, and doesn't come back once the last is off, since what they read stays in the history;
+		// USER.md stays out too (`sharesUserMd`). Marked first, so a change that fails leaves it held.
+		const hold = held || on.size > 0;
+		if (hold && !held) kv.put(threadScoutKey(id), true);
+		const next = this.withPlugins(hold ? current.filter((name) => !SCOUT_REFUSES.includes(name)) : current, on);
 		if (next.join("\n") !== current.join("\n")) {
 			// `configure` keeps only each one's name.
 			await conversation.configure({ extensions: next.map((name) => ({ name }) as Extension) }, context);
 		}
-		if (on.size === 0) kv.delete(threadScoutKey(id));
 	}
 
 	/**
@@ -2205,8 +2210,19 @@ export class AgentDO extends DurableObject<Env> {
 		return isScout(extensions, this.plugins?.ids() ?? []);
 	}
 
+	/** Whether a chat has had a turn: anything the user said, or a model's answer, in its history. */
+	private async hasTurns(conversation: Conversation): Promise<boolean> {
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation.entries({}, 200, cursor, context);
+			if (page.items.some((entry) => entry.kind === "pi.user" || entry.kind === "pi.assistant")) return true;
+			cursor = page.next;
+		} while (cursor !== undefined);
+		return false;
+	}
+
 	/**
-	 * Whether a chat is held as a scout is: an agent's with an integration (`isScout`), or a thread with one on. A helper
+	 * Whether a chat is held as a scout is: an agent's with an integration (`isScout`), or a thread one was turned on in. A helper
 	 * it starts gets nothing that reaches the machine or private data either (`SCOUT_REFUSES`), since its report comes
 	 * back to a chat that can send it out.
 	 */

@@ -79,7 +79,7 @@ describe("Hacker News, where it is offered", () => {
 		expect(sent).toEqual([]);
 	});
 
-	it("to a thread once turned on there, beside the web, held as a scout meanwhile, and gone again once off, the rest of its tools as they were", { timeout: 60_000 }, async () => {
+	it("to a new thread once turned on there, beside the web, held as a scout from then on, and gone again once off, the thread still held", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-thread");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const before = await selected(stub, thread);
@@ -118,9 +118,29 @@ describe("Hacker News, where it is offered", () => {
 		expect(result).toContain('<plugin_data source=\\"hn\\">');
 		expect(result).toContain("[1] Y Combinator");
 
+		// Off, it is gone, and the thread stays held: posts it read are in its history.
+		expect((await turn(stub, thread, false)).status).toBe(200);
+		expect(await selected(stub, thread)).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
+		expect(hnTools(await toolsOffered(stub, thread))).toEqual([]);
+		for (const tool of ["bash", "read", "share_file", "claude_code"]) expect(await toolsOffered(stub, thread)).not.toContain(tool);
+		// It may be turned on again there, having talked: it was held already.
+		expect((await turn(stub, thread, true)).status).toBe(200);
+	});
+
+	it("is refused in a thread that has talked already, which may hold what a search could carry out", { timeout: 60_000 }, async () => {
+		const stub = agent("hn-used");
+		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		faux.setResponses([fauxAssistantMessage("hello")]);
+		titler.setResponses([fauxAssistantMessage("Hi")]);
+		const submitted = await call(stub, `/submit?conversation=${thread}`, "POST", { text: "read ~/notes/private.md" });
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		const before = await selected(stub, thread);
+		expect((await turn(stub, thread, true)).body.error).toMatch(/in a new chat only/);
+		expect(await selected(stub, thread)).toEqual(before);
+		expect(await inside(stub, (instance) => instance.sharesUserMd(thread))).toBe(true);
+		// Turning one off that isn't on changes nothing either.
 		expect((await turn(stub, thread, false)).status).toBe(200);
 		expect(await selected(stub, thread)).toEqual(before);
-		expect(await toolsOffered(stub, thread)).toEqual(toolsBefore);
 	});
 
 	it("keeps a saved name this build doesn't have (a binding missing for now) through on and off", { timeout: 60_000 }, async () => {
@@ -140,7 +160,7 @@ describe("Hacker News, where it is offered", () => {
 		expect(on).toContain("ghost");
 		expect(on.filter((name) => name !== "hn")).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
 		expect((await turn(stub, thread, false)).status).toBe(200);
-		expect(await selected(stub, thread)).toEqual(before);
+		expect(await selected(stub, thread)).toEqual(before.filter((name) => !SCOUT_REFUSES.includes(name)));
 	});
 
 	it("is refused for Main, a temporary chat, a coding session and an agent's chat, and for an id or value it doesn't know", { timeout: 60_000 }, async () => {

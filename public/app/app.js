@@ -778,7 +778,7 @@ function renderAddPlugins() {
 			const row = Object.assign(document.createElement("button"), { type: "button", className: "menu-row" });
 			row.setAttribute("role", "menuitemcheckbox");
 			row.setAttribute("aria-checked", String(plugin.on));
-			row.title = plugin.on ? `Turn ${plugin.label} off in this chat` : `Let this chat read ${plugin.label} (its files, shell, GitHub and USER.md stay off while it does)`;
+			row.title = plugin.on ? `Turn ${plugin.label} off in this chat` : `Let this chat read ${plugin.label} (a new chat only; its files and shell, GitHub, connectors and USER.md are off from then on)`;
 			row.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${plugin.on ? BOX_CHECKED_ICON : BOX_ICON}" /></svg><span></span>`;
 			row.querySelector("span").textContent = plugin.label;
 			row.addEventListener("click", () => {
@@ -791,13 +791,13 @@ function renderAddPlugins() {
 }
 
 /**
- * Turn an integration on or off in a thread; its row's check changes when the thread's agent does. While any is on, the
- * server sets aside what reaches the machine or private data, and gives it back once none is.
+ * Turn an integration on or off in a thread; its row's check changes when the thread's agent does. Only a new thread
+ * takes one, and from then on the server keeps what reaches the machine or private data out of it, even once it is off.
  */
 async function setThreadPlugin(id, plugin, on) {
 	try {
 		await api(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ plugins: { [plugin.id]: on } }) });
-		toast("info", on ? `${plugin.label} is on in this chat. Files and shell, Claude Code, GitHub, connectors and USER.md are off here while an integration is.` : `${plugin.label} is off in this chat.`);
+		toast("info", on ? `${plugin.label} is on in this chat. Files and shell, Claude Code, shared files, Artifacts, the browser, connectors, GitHub and USER.md are off here for good: start a new chat for them.` : `${plugin.label} is off in this chat.`);
 	} catch (error) {
 		toast("error", `Could not turn ${plugin.label} ${on ? "on" : "off"}: ${error.message ?? error}`);
 	}

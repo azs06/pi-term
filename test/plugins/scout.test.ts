@@ -8,7 +8,7 @@ import { SCOUT_REFUSES, scoutProblem } from "../../src/agents/agents.ts";
 
 // What an integration's chat can't have besides it: an agent with one is refused files and shell, Claude Code, shared
 // files, Artifacts, the browser, connectors and GitHub, and one saved with them before is held to that when it starts;
-// a thread with one on sets those aside (and USER.md) until the last is off; the helpers either starts get none of them;
+// a thread with one on (a new one only) is held so (and has no USER.md) from then on; the helpers either starts get none of them;
 // and a job an integration's watch wakes gets no machine or GitHub.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -82,7 +82,7 @@ describe("an agent with an integration", () => {
 });
 
 describe("a thread with an integration on", () => {
-	it("has no USER.md, nor its helpers, and starts helpers with no machine; all as before once it is off", { timeout: 60_000 }, async () => {
+	it("has no USER.md, nor its helpers, and starts helpers with no machine, still once it is off", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-thread");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const shares = (id: number) => inside(stub, (instance) => instance.sharesUserMd(id));
@@ -98,9 +98,10 @@ describe("a thread with an integration on", () => {
 		await inside(stub, (instance) => instance.attributeHelper(9_999, thread));
 		expect(await shares(9_999)).toBe(false);
 
+		// Off, it stays held: what the integration read is in its history, and the machine would be in reach of it.
 		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { hn: false } })).status).toBe(200);
-		expect(await shares(thread)).toBe(true);
-		expect(await helper(thread)).toContain("coding-tools");
+		expect(await shares(thread)).toBe(false);
+		for (const each of SCOUT_REFUSES) expect(await helper(thread)).not.toContain(each);
 	});
 });
 

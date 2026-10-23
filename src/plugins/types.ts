@@ -35,8 +35,11 @@ export type Endpoint = {
 	 * attaching credentials and refuses a request it doesn't pass; without it the registry refuses the plugin.
 	 */
 	readOnly?(url: URL, body: string | undefined): boolean;
-	/** Estimated USD for one request that brought `items` items: an estimate for the meter, never billing. */
-	cost?(res: { readonly items: number }): number;
+	/**
+	 * Estimated USD for the requests to it that brought `items` items, under the plugin's `settings` (a price can depend
+	 * on one): an estimate for the meter, never billing.
+	 */
+	cost?(res: { readonly items: number; readonly settings: Readonly<Record<string, unknown>> }): number;
 };
 
 /** One field of a plugin's settings: `options` are an enum's choices; a list is of strings. */
