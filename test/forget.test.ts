@@ -390,3 +390,28 @@ it("forgets the gate's excerpt a scheduled check kept: the next change's Before 
 	expect(tick).not.toContain(SECRET);
 	expect(tick).toContain(FORGOTTEN);
 });
+
+it("deletes what integrations cached and the record of their writes, and erases the words from their cards, keeping their sign-ins and settings", async () => {
+	const stub = agent("forget-plugins");
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	main.setResponses([fauxAssistantMessage("Noted.")]);
+	await ask(stub, SECRET);
+	await settledView(stub);
+	const kept = { v: SECRET, at: Date.now(), expiresAt: Date.now() + 3_600_000 };
+	await inside(real(stub), (_instance, state) => {
+		const kv = state.storage.kv;
+		kv.put("plugin:hn:c:top", kept);
+		kv.put("plugin:x:audit:000000000000001:abcd1234", kept);
+		kv.put("plugin:gone:c:anything", kept);
+		kv.put("plugin:x:settings", { posting: true });
+		kv.put("plugin:x:grant", { generation: 2 });
+		kv.put("approval:plugin-card", { id: "plugin-card", what: "Post on X as @me", detail: `text: ${SECRET}`, conversationId: "1", at: Date.now(), decision: "approved", decidedAt: Date.now(), plugin: "x", binding: "42:2" });
+	});
+
+	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
+	await applied(stub, 1);
+	const after = await inside(real(stub), (_instance, state) => Object.fromEntries([...state.storage.kv.list({ prefix: "plugin:" }), ...state.storage.kv.list({ prefix: "approval:" })]));
+	expect(Object.keys(after).filter((key) => key.startsWith("plugin:")).sort()).toEqual(["plugin:x:grant", "plugin:x:settings"]);
+	expect(after["approval:plugin-card"]).toMatchObject({ id: "plugin-card", decision: "approved", detail: `text: ${FORGOTTEN}` });
+	expect(JSON.stringify(after)).not.toContain(SECRET);
+});

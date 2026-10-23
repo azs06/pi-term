@@ -41,6 +41,11 @@ const SWEEP_KEY = "plugin-sweep-at";
  * kept as {v, at, expiresAt} since Durable Object storage has no expiry of its own.
  */
 const EXPIRING = /^plugin:[a-z][a-z0-9]*:(?:c|audit):/;
+/**
+ * What a forget deletes whole (`forgetInPlugins`): what expires, and a watch's inbox (`plugin:<id>:inbox:`), which
+ * webhooks are to fill and nothing writes yet.
+ */
+const FORGOTTEN_WHOLE = /^plugin:[a-z][a-z0-9]*:(?:c|audit|inbox):/;
 type Cached = { readonly v: unknown; readonly at: number; readonly expiresAt: number };
 /** How long a write's audit entry is kept, how many a plugin keeps (the oldest go first), and how much of its body. */
 export const AUDIT_MS = 48 * 3_600_000;
@@ -70,6 +75,23 @@ export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 const nextUtcDay = (at: number) => Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), new Date(at).getUTCDate() + 1);
 /** Dollars as Settings and refusals say them: cents, or a tenth of one below a cent. */
 export const usd = (amount: number) => `$${amount > 0 && amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2)}`;
+
+/**
+ * Forget (src/memory/erase.ts) reaching what integrations keep of other people's words and the user's: every plugin's
+ * cache, audit ring and watch inboxes are deleted whole, by key, so a plugin no longer in the registry is reached too,
+ * and its words needn't be found in the provider's encoding. Its sign-in, secrets, settings, tool choices and day's
+ * spend are kept. The audit ring going means a write sent before the forget is no longer refused as one already sent.
+ * How many keys went.
+ */
+export function forgetInPlugins(kv: SyncKvStorage): number {
+	let deleted = 0;
+	for (const [key] of kv.list({ prefix: "plugin:" })) {
+		if (!FORGOTTEN_WHOLE.test(key)) continue;
+		kv.delete(key);
+		deleted++;
+	}
+	return deleted;
+}
 
 /** A request or call the host refused: the tool's error, with why. */
 export class PluginRefused extends Error {}

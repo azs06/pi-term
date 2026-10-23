@@ -1,0 +1,64 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { expect, it } from "vitest";
+import { forgetInPluginApprovals } from "../../src/approvals/approvals.ts";
+import { forgetInPlugins } from "../../src/plugins/host.ts";
+
+const withKv = <T>(name: string, fn: (kv: SyncKvStorage) => T) => runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), (_instance, state) => fn(state.storage.kv));
+
+const SECRET = "the launch is moved to the ninth of March";
+const erase = (text: string) => text.split(SECRET).join("(forgotten)");
+
+it("deletes every plugin's cache, audit ring and inbox whole, a plugin no longer in the registry's too, and keeps its sign-in and settings", async () => {
+	const { deleted, left } = await withKv("plugin-forget-prefixes", (kv) => {
+		const kept = { v: SECRET, at: 1, expiresAt: Date.now() + 60_000 };
+		kv.put("plugin:x:c:mentions", kept);
+		kv.put("plugin:x:audit:000000000000001:abcd1234", { ...kept, v: { tool: "x_post", method: "POST", path: "/2/tweets", hash: "h", body: `{"text":"${SECRET}"}`, bytes: 40 } });
+		kv.put("plugin:x:inbox:1850000000000000000", kept);
+		kv.put("plugin:gone:c:anything", kept);
+		kv.put("plugin:hn:c:top", { ...kept, expiresAt: 1 });
+		// What stays: credentials, the sign-in's record, settings, tool choices, the day's spend, and the sweep's mark.
+		kv.put("plugin:x:secret", { iv: "i", data: "d" });
+		kv.put("plugin:x:secrets", { set: ["clientSecret"], sealed: { iv: "i", data: "d" } });
+		kv.put("plugin:x:grant", { generation: 3, account: { id: "42", handle: "me" } });
+		kv.put("plugin:x:settings", { posting: true });
+		kv.put("plugin:x:tools", { x_search: "ask" });
+		kv.put("plugin:x:spend:2026-10-24", 0.12);
+		kv.put("plugin-sweep-at", Date.now() + 60_000);
+		kv.put("pluginish:c:other", "not a plugin's");
+		const deleted = forgetInPlugins(kv);
+		return { deleted, left: [...kv.list()].map(([key]) => key).filter((key) => key.startsWith("plugin")) };
+	});
+	expect(deleted).toBe(5);
+	expect(left.sort()).toEqual(
+		["plugin-sweep-at", "plugin:x:grant", "plugin:x:secret", "plugin:x:secrets", "plugin:x:settings", "plugin:x:spend:2026-10-24", "plugin:x:tools", "pluginish:c:other"].sort(),
+	);
+});
+
+it("erases forgotten words from an integration's decided cards, drops its answerable ones and late approvals that show them, and leaves threads' and other cards alone", async () => {
+	const result = await withKv("plugin-forget-approvals", (kv) => {
+		const card = { what: "Post on X as @me", detail: `text: ${SECRET}`, conversationId: "7", at: 1, plugin: "x", binding: "42:3", digest: "d" };
+		kv.put("approval:decided", { ...card, id: "decided", decision: "approved", decidedAt: 2 });
+		kv.put("approval:parked", { ...card, id: "parked", parkedAt: 2 });
+		kv.put("approval:other-words", { ...card, id: "other-words", detail: "text: hello", decision: "approved", decidedAt: 2 });
+		kv.put("approval:thread", { ...card, id: "thread", conversationId: "9", parkedAt: 2 });
+		kv.put("approval:email", { id: "email", what: "Send an email", detail: `body: ${SECRET}`, conversationId: "7", at: 1, decision: "approved", decidedAt: 2 });
+		kv.put("approval-resume:7:decided", { id: "decided", at: 1, what: card.what, detail: card.detail, plugin: "x", binding: "42:3", digest: "d", until: Date.now() + 60_000 });
+		kv.put("approval-resume:9:thread", { id: "thread", at: 1, what: card.what, detail: card.detail, plugin: "x", until: Date.now() + 60_000 });
+		kv.put("approval-resume:7:other", { id: "other", at: 1, what: card.what, detail: "text: hello", plugin: "x", until: Date.now() + 60_000 });
+		const changed = forgetInPluginApprovals(kv, erase, (id) => id === "9");
+		return { changed, records: Object.fromEntries([...kv.list({ prefix: "approval" })]) as Record<string, any> };
+	});
+	expect(result.changed).toBe(3);
+	// Decided: kept, for a late approval's rerun to be checked against, without the words.
+	expect(result.records["approval:decided"]).toMatchObject({ id: "decided", decision: "approved", detail: "text: (forgotten)", digest: "d", plugin: "x", binding: "42:3" });
+	// Still answerable, or approved late and not yet acted on: gone, so the forgotten words can't be sent on them.
+	expect(result.records["approval:parked"]).toBeUndefined();
+	expect(result.records["approval-resume:7:decided"]).toBeUndefined();
+	// Not showing the words, a thread's, or not an integration's: as they were.
+	expect(result.records["approval:other-words"]).toMatchObject({ detail: "text: hello" });
+	expect(result.records["approval-resume:7:other"]).toMatchObject({ detail: "text: hello" });
+	expect(result.records["approval:thread"]).toMatchObject({ detail: `text: ${SECRET}` });
+	expect(result.records["approval-resume:9:thread"]).toMatchObject({ detail: `text: ${SECRET}` });
+	expect(result.records["approval:email"]).toMatchObject({ detail: `body: ${SECRET}` });
+});

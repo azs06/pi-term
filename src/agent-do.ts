@@ -82,7 +82,7 @@ import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./gi
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { skillsExtension, storeSkills } from "./skills.ts";
-import { applyForget, FORGOTTEN, type ForgetRequest, planForget } from "./memory/erase.ts";
+import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
@@ -91,7 +91,7 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -114,7 +114,7 @@ import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
 import { PluginGrants } from "./plugins/grants.ts";
-import { PluginHost } from "./plugins/host.ts";
+import { forgetInPlugins, PluginHost } from "./plugins/host.ts";
 import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } from "./plugins/routes.ts";
 import { loadable, PLUGINS } from "./plugins/registry.ts";
 import { type Plugin, PLUGIN_EVENT_KIND } from "./plugins/types.ts";
@@ -4097,6 +4097,11 @@ export class AgentDO extends DurableObject<Env> {
 				forgetInWork(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
+				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
+				// their cards keep no forgotten words, outside the user's threads.
+				forgetInPlugins(kv);
+				const threads = threadConversations(this.ctx.storage);
+				forgetInPluginApprovals(kv, erase, (id) => threads.has(Number(id)));
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,

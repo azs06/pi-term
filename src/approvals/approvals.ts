@@ -323,6 +323,35 @@ export type ApprovalDeps = {
 	readonly now?: () => number;
 };
 
+/**
+ * Forget (src/memory/erase.ts) reaching integrations' cards, which show what a write would send in full: a decided card
+ * keeps its record (a late approval's rerun is checked against it, `holds`) with `erase` applied to what it says; a
+ * card still answerable (parked too) and a late approval not yet acted on go, if they show forgotten text, so no
+ * approval can send it after all. Run at startup, so nobody waits on a card. The cards of the user's threads (`thread`,
+ * by conversation id) are left alone, as forget leaves threads; other cards (emails, comments) are not reached. How
+ * many changed.
+ */
+export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string) => string, thread: (conversationId: string) => boolean): number {
+	let changed = 0;
+	for (const [key, approval] of kv.list<Approval>({ prefix: PREFIX })) {
+		if (approval?.plugin === undefined || thread(approval.conversationId)) continue;
+		const what = erase(approval.what);
+		const detail = erase(approval.detail);
+		if (what === approval.what && detail === approval.detail) continue;
+		if (approval.decision === undefined) kv.delete(key);
+		else kv.put(key, { ...approval, what, detail } satisfies Approval);
+		changed++;
+	}
+	for (const [key, resume] of kv.list<Resume>({ prefix: RESUME_PREFIX })) {
+		// `approval-resume:<conversationId>:<id>`.
+		if (resume?.plugin === undefined || thread(key.slice(RESUME_PREFIX.length).split(":")[0]!)) continue;
+		if (erase(resume.what) === resume.what && erase(resume.detail) === resume.detail) continue;
+		kv.delete(key);
+		changed++;
+	}
+	return changed;
+}
+
 /** What a call is, for matching it to a late approval. */
 type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string; readonly plugin?: string; readonly binding?: string };
 
