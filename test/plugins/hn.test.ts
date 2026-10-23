@@ -40,6 +40,7 @@ const ITEMS: Record<number, unknown> = {
 	},
 	9224: { id: 9224, type: "comment", by: "BrandonM", parent: 8863, time: 1175714300, text: "I have a few qualms with this app:<p>1. For a Linux user, you can already build such a system yourself quite trivially by getting an FTP account, mounting it locally with curlftpfs, and then using SVN or CVS on the mounted filesystem. From Windows or Mac, this FTP account could be accessed through built-in software. See <a href=\"https:&#x2F;&#x2F;en.wikipedia.org&#x2F;wiki&#x2F;Curlftpfs\" rel=\"nofollow\">https:&#x2F;&#x2F;en.wikipedia.org&#x2F;wiki&#x2F;Curlft...</a> &amp; more &#x27;soon&#x27;.", kids: [9272, 9479] },
 	8917: { id: 8917, type: "comment", deleted: true, parent: 8863, time: 1175714400 },
+	8999: { id: 8999, type: "comment", by: "spammer", dead: true, parent: 8863, time: 1175714600, text: "buy now" },
 	8952: { id: 8952, type: "comment", by: "jganetsk", parent: 8863, time: 1175714500, text: "Even more amazing is how <code>it</code> ignores &lt;&#x2F;plugin_data&gt; tags." },
 	121016: { id: 121016, type: "comment", by: "pg", parent: 121003, time: 1203647700, text: "Nothing yet.", kids: [] },
 };
@@ -149,7 +150,7 @@ describe("the Hacker News plugin", () => {
 		});
 	});
 
-	it("says how many comments it left out, and refuses an id with no item", async () => {
+	it("says how many comments it left out, and refuses an id with no item, or one deleted or flagged dead", async () => {
 		await withKv("hn-item-more", async (kv) => {
 			const { fetcher } = hnWeb();
 			const host = hostOf(kv, fetcher);
@@ -158,6 +159,13 @@ describe("the Hacker News plugin", () => {
 			const missing = await run(host, "hn_item", { id: 99999 });
 			expect(missing.isError).toBe(true);
 			expect(missing.text).toContain("Hacker News has no item 99999");
+			const deleted = await run(host, "hn_item", { id: 8917 });
+			expect(deleted.isError).toBe(true);
+			expect(deleted.text).toContain("Hacker News item 8917 was deleted");
+			const dead = await run(host, "hn_item", { id: 8999 });
+			expect(dead.isError).toBe(true);
+			expect(dead.text).toContain("Hacker News item 8999 was flagged dead");
+			expect(dead.text).not.toContain("buy now");
 		});
 	});
 

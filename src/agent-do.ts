@@ -821,8 +821,8 @@ export class AgentDO extends DurableObject<Env> {
 	private approvals!: Approvals;
 	/** Integrations (src/plugins/): offered to dedicated agents by id and to a thread once turned on there, never to Main, temporary chats or sessions. */
 	private plugins: PluginHost | undefined;
-	/** A thread's extensions with its integrations changed to `on` (each in the thread set's order), once the extensions are built. */
-	private withPlugins: ((current: readonly Extension[], on: ReadonlySet<string>) => Extension[]) | undefined;
+	/** A thread's saved extension names with its integrations changed to `on` (each in the thread set's order), once the extensions are built. */
+	private withPlugins: ((current: readonly string[], on: ReadonlySet<string>) => string[]) | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
 	private approvalsOn = false;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
@@ -1364,15 +1364,15 @@ export class AgentDO extends DurableObject<Env> {
 			const known = agentExtensionNames(this.plugins.ids());
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
-			// Only the integrations change: the rest of a thread's list stays as it was made.
+			// Only the integrations change: the rest of a thread's list stays as it was made, names this build lacks included.
 			this.withPlugins = (current, on) => {
 				const order = chatSet.map((each) => each.extension.name);
-				const list = current.filter((extension) => !chatSet.some((each) => each.plugin === true && each.extension.name === extension.name));
+				const list = current.filter((name) => !chatSet.some((each) => each.plugin === true && each.extension.name === name));
 				for (const each of chatSet) {
 					if (each.plugin !== true || !on.has(each.extension.name)) continue;
 					const at = order.indexOf(each.extension.name);
-					const before = list.findIndex((extension) => order.indexOf(extension.name) > at);
-					list.splice(before < 0 ? list.length : before, 0, each.extension);
+					const before = list.findIndex((name) => order.indexOf(name) > at);
+					list.splice(before < 0 ? list.length : before, 0, each.extension.name);
 				}
 				return list;
 			};
@@ -1989,15 +1989,18 @@ export class AgentDO extends DurableObject<Env> {
 		if (!Array.isArray(stored?.extensions)) throw new Error("this chat's tools aren't its own list: start a new chat to use integrations");
 		const conversation = await this.harness.conversation(conversationId, context);
 		if (conversation === undefined) throw new Error("unknown conversation");
-		const current = (await conversation.agent(context)).extensions;
-		const on = new Set(current.map((extension) => extension.name).filter((name) => known.includes(name)));
+		// The saved names, not the extensions this build resolves them to: one whose binding is missing for now (GitHub,
+		// Artifacts, a connector) would otherwise be dropped from the thread for good, and not come back with its binding.
+		const current = stored.extensions.filter((name): name is string => typeof name === "string");
+		const on = new Set(current.filter((name) => known.includes(name)));
 		for (const [name, wanted] of Object.entries(change as Record<string, boolean>)) {
 			if (wanted) on.add(name);
 			else on.delete(name);
 		}
 		const next = this.withPlugins(current, on);
-		if (next.map((extension) => extension.name).join("\n") === current.map((extension) => extension.name).join("\n")) return;
-		await conversation.configure({ extensions: next }, context);
+		if (next.join("\n") === current.join("\n")) return;
+		// `configure` keeps only each one's name.
+		await conversation.configure({ extensions: next.map((name) => ({ name }) as Extension) }, context);
 	}
 
 	/**

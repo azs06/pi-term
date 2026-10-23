@@ -51,6 +51,8 @@ const item = pluginTool({
 		answered(async () => {
 			const found = await readItem(ctx, args.id);
 			if (found === undefined) return { refused: `Hacker News has no item ${args.id}` };
+			// As a list leaves them out: a deleted one has nothing left, and a dead one was flagged off the site.
+			if (found.deleted === true || found.dead === true) return { refused: `Hacker News item ${args.id} was ${found.deleted === true ? "deleted" : "flagged dead"}` };
 			const kids = found.kids ?? [];
 			const comments = await readItems(ctx, kids.slice(0, args.comments ?? 10));
 			const more = kids.length - Math.min(kids.length, args.comments ?? 10);

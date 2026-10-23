@@ -117,6 +117,26 @@ describe("Hacker News, where it is offered", () => {
 		expect(await toolsOffered(stub, thread)).toEqual(toolsBefore);
 	});
 
+	it("keeps a saved name this build doesn't have (a binding missing for now) through on and off", { timeout: 60_000 }, async () => {
+		const stub = agent("hn-ghost");
+		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		// A thread made where, say, GitHub was set up: its saved list names an extension this build hasn't installed.
+		await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(thread, BACKGROUND_CONTEXT);
+			const saved = ((await instance.harness.snapshot(AgentDoc, thread as ConversationId, BACKGROUND_CONTEXT)) as { extensions: string[] }).extensions;
+			await conversation.configure({ extensions: [...saved, "ghost"].map((name) => ({ name })) }, BACKGROUND_CONTEXT);
+		});
+		const before = await selected(stub, thread);
+		expect(before).toContain("ghost");
+
+		expect((await turn(stub, thread, true)).status).toBe(200);
+		const on = await selected(stub, thread);
+		expect(on).toContain("ghost");
+		expect(on.filter((name) => name !== "hn")).toEqual(before);
+		expect((await turn(stub, thread, false)).status).toBe(200);
+		expect(await selected(stub, thread)).toEqual(before);
+	});
+
 	it("is refused for Main, a temporary chat, a coding session and an agent's chat, and for an id or value it doesn't know", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-refused");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
