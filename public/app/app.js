@@ -261,12 +261,9 @@ function showTab(name) {
 	// Approvals stay in view on every view: they have deadlines.
 	els.composer.hidden = !onAgent;
 	if (!onAgent && els.addMenu.matches(":popover-open")) els.addMenu.hidePopover();
-	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (after
-	// the composer is back, which shortens it).
-	if (onAgent) {
-		stickToBottom = stuckBeforeFiles;
-		if (stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
-	}
+	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again (at the
+	// end, after the composer is back, which shortens it).
+	if (onAgent) stickToBottom = stuckBeforeFiles;
 	document.body.dataset.tab = name;
 	// The view in the URL, so a reload comes back to it; replaced, not pushed, so Back doesn't walk through views. On the
 	// chat, the thread shown (#c/<id>) stays in it, or #temp for the temporary chat; on a project's page, its #p/<id>.
@@ -279,6 +276,8 @@ function showTab(name) {
 	if (name === "memory") void loadMemory();
 	if (name === "usage") void loadUsage();
 	renderChats();
+	// Pinned once the chat's rows are drawn: a scheduled agent's next check is a line after its messages.
+	if (onAgent && stickToBottom) els.scroller.scrollTop = els.scroller.scrollHeight;
 }
 
 // Picking a view closes the drawer on a phone; a docked sidebar stays.

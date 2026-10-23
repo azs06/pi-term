@@ -548,10 +548,15 @@ body[data-tab="project"] {
 	flex-shrink: 1;
 	overflow: hidden;
 	padding: 4px 10px;
+	/* Its name's column may be 0 wide, so the least the bar's side keeps for it is the folder (.bar's min-content
+	   sides): the name gives way to the picker, and shows whole (up to 10em) when there is room. */
+	display: inline-grid;
+	grid-template-columns: auto minmax(0, max-content);
 }
 @media (max-width: 480px) {
 	.project-chip {
 		padding: 4px 8px;
+		grid-template-columns: auto;
 	}
 	.project-chip span {
 		display: none;
@@ -5123,7 +5128,7 @@ a.agent-row {
 	background: var(--waiting);
 }
 
-/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50 today"). */
+/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
 	display: grid;
 	min-width: 0;
