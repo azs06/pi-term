@@ -5150,6 +5150,40 @@ a.agent-row {
 body:not([data-tab="agent"]) .agent-more {
 	display: none;
 }
+/* A phone's bar on an agent's chat: the name, its day, the model and the ⋯ do not fit three equal columns (the middle
+   grew over the menu button). The sides keep their size, the middle takes the rest and its text gives way with an ellipsis. */
+@media (max-width: 959px) {
+	.bar:has(.bar-agent[data-agent]) {
+		display: flex;
+		gap: 4px;
+	}
+	.bar:has(.bar-agent[data-agent]) :is(.bar-start, .bar-end) {
+		flex: none;
+	}
+	.bar:has(.bar-agent[data-agent]) .bar-center {
+		flex: 1 1 0;
+		justify-content: flex-start;
+	}
+	.bar:has(.bar-agent[data-agent]) .bar-agent {
+		flex: 0 1 auto;
+		min-width: 0;
+		padding-left: 0;
+	}
+	.bar:has(.bar-agent[data-agent]) .bar-agent-text {
+		min-width: 0;
+	}
+	.bar:has(.bar-agent[data-agent]) .bar-agent-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.bar:has(.bar-agent[data-agent]) .model {
+		flex: 0 1 auto;
+	}
+	.bar:has(.bar-agent[data-agent]) .model select {
+		max-width: 100%;
+	}
+}
+
 /* Full strength, not muted, with heavier dots: it is the agent's menu on the bar, far from its name on a wide screen. */
 .agent-more {
 	color: var(--text);
