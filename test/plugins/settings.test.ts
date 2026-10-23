@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { PluginGrants } from "../../src/plugins/grants.ts";
@@ -391,6 +391,50 @@ describe("the sign-in store", () => {
 			expect(grants.record(keyed)).toMatchObject({ connected: true, generation: 2 });
 			expect(await grants.secret(keyed, { setting: "apiKey" })).toBe("good-key");
 		});
+	});
+});
+
+describe("a write held to its sign-in", () => {
+	/** The approvals waiting, once there are `n`. */
+	async function pending(stub: DurableObjectStub, n: number) {
+		let list: { id: string; what: string; detail: string; plugin?: string; binding?: string }[] = [];
+		for (let i = 0; i < 100 && list.length !== n; i++) {
+			list = (await call(stub, "/approvals")).body.pending;
+			if (list.length !== n) await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		return list;
+	}
+
+	it("names the account on its card and posts once approved; a sign-out drops a card still waiting, and nothing is sent", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-write-bound");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret", writes: true } });
+		await signIn(stub);
+		const made = (await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Post for me", model: { provider: "faux", modelId: "chat" }, extensions: ["fake"] })).body;
+		const results: string[] = [];
+		const answered = (context: { messages: unknown[] }) => {
+			results.push(JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? ""));
+			return fauxAssistantMessage("done");
+		};
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("fake_post", { text: "first" })], { stopReason: "toolUse" }), answered, fauxAssistantMessage([fauxToolCall("fake_post", { text: "second" })], { stopReason: "toolUse" }), answered]);
+		const posts = () => server.seen.filter((each) => each.method === "POST" && each.url === `${API}/v1/posts`);
+
+		const first = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "post it" });
+		const [card] = await pending(stub, 1);
+		expect(card).toMatchObject({ what: "Post to Fake", detail: "As @me on Fake\n\ntext: first", plugin: "fake", binding: "1:u-42" });
+		await call(stub, `/approvals/${card!.id}`, "POST", { approve: true });
+		await call(stub, `/wait?submission=${first.body.submissionId}`);
+		// Approved under this sign-in, and sent under it: the tool found its approval by its task.
+		expect(posts()).toHaveLength(1);
+		expect(posts()[0]!.headers.get("authorization")).toBe("Bearer access-1");
+		expect(results[0]).toContain("Sent: POST /v1/posts");
+
+		const second = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "and again" });
+		expect(await pending(stub, 1)).toHaveLength(1);
+		await call(stub, "/plugins/fake/sign-out", "POST");
+		expect(await pending(stub, 0)).toEqual([]);
+		await call(stub, `/wait?submission=${second.body.submissionId}`);
+		expect(results[1]).toMatch(/denied/);
+		expect(posts()).toHaveLength(1);
 	});
 });
 

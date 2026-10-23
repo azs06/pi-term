@@ -55,6 +55,11 @@ export type PluginGrantsDeps = {
 	readonly fetch: typeof fetch;
 	/** A Worker secret by name. */
 	readonly env: (name: string) => string | undefined;
+	/**
+	 * The grant moved on to a new generation (signed in, signed out, or another account found): whatever was approved
+	 * under the old one is dropped (src/approvals/approvals.ts `dropPlugin`).
+	 */
+	readonly changed?: (plugin: Plugin) => void;
 	readonly now?: () => number;
 };
 
@@ -83,8 +88,10 @@ export class PluginGrants {
 	}
 
 	private change(plugin: Plugin, change: (record: GrantRecord) => GrantRecord): GrantRecord {
-		const next = change(this.record(plugin));
+		const before = this.record(plugin);
+		const next = change(before);
 		this.deps.kv.put(`plugin:${plugin.id}:grant`, next);
+		if (next.generation !== before.generation) this.deps.changed?.(plugin);
 		return next;
 	}
 

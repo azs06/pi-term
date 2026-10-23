@@ -85,7 +85,7 @@ async function run(host: PluginHost, name: string, args: Record<string, unknown>
 const cost = (result: ToolExecutionResult) => result.usage?.cost.total ?? 0;
 
 describe("the X plugin", () => {
-	it("ships in this build, reads only, signs in with OAuth 2 and PKCE for the reading scopes, and passes the registry's checks", () => {
+	it("ships in this build, signs in with OAuth 2 and PKCE for the reading scopes, posting off, and passes the registry's checks", () => {
 		expect(PLUGINS.map((plugin) => plugin.id)).toContain("x");
 		expect(checkPlugin(x)).toBeUndefined();
 		expect(x.auth).toMatchObject({
@@ -100,14 +100,18 @@ describe("the X plugin", () => {
 			scopes: { read: ["tweet.read", "users.read", "offline.access"], write: ["tweet.write"] },
 			rotatingRefresh: true,
 		});
-		// No writes setting yet: signing in never asks for tweet.write in this build.
-		expect(x.settings?.writes).toBeUndefined();
+		// Posting is off until the user allows it, and only then does signing in ask for tweet.write.
+		expect(x.settings?.writes).toMatchObject({ type: "boolean", default: false });
 		expect(x.tools.map((tool) => [tool.name, tool.effect])).toEqual([
 			["x_mentions", "read"],
 			["x_post_lookup", "read"],
 			["x_search", "read"],
+			["x_post", "write"],
 		]);
-		expect(x.endpoints.every((endpoint) => endpoint.effect === "read" && endpoint.method === "GET" && endpoint.host === "api.x.com")).toBe(true);
+		// Never always allowed, one post a call.
+		expect(x.tools.find((tool) => tool.name === "x_post")).toMatchObject({ writes: 1, approval: { grantable: false } });
+		expect(x.endpoints.filter((endpoint) => endpoint.effect === "write").map((endpoint) => `${endpoint.method} ${endpoint.host}${endpoint.path}`)).toEqual(["POST api.x.com/2/tweets"]);
+		expect(x.endpoints.every((endpoint) => endpoint.host === "api.x.com" && (endpoint.effect === "write" || endpoint.method === "GET"))).toBe(true);
 		expect(x.limits?.dailyUsd).toBe(1);
 	});
 

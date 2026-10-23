@@ -1353,7 +1353,14 @@ export class AgentDO extends DurableObject<Env> {
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
 			// Sign-ins sealed under CONNECTORS_KEY, as connectors' are; their token requests go out as the plugins' do.
-			const grants = new PluginGrants({ kv: ctx.storage.kv, keyMaterial: connectorsKey ?? env.CONNECTORS_KEY, fetch: pluginFetch ?? ((input, init) => fetch(input, init)), env: (name) => workerSecret(env, name) });
+			const grants = new PluginGrants({
+				kv: ctx.storage.kv,
+				keyMaterial: connectorsKey ?? env.CONNECTORS_KEY,
+				fetch: pluginFetch ?? ((input, init) => fetch(input, init)),
+				env: (name) => workerSecret(env, name),
+				// An approval covers one sign-in: a new one (or none) drops that plugin's cards, parked ones too.
+				changed: (plugin) => this.approvals?.dropPlugin(plugin.id),
+			});
 			this.pluginGrants = grants;
 			this.plugins = new PluginHost({
 				kv: ctx.storage.kv,
@@ -1370,6 +1377,12 @@ export class AgentDO extends DurableObject<Env> {
 				ready: (plugin) => grants.ready(plugin),
 				me: (plugin) => grants.me(plugin),
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
+				// A write is held to the sign-in its card was approved under, until it is sent.
+				signIn: (plugin) => {
+					const record = grants.record(plugin);
+					return record.connected ? { generation: record.generation, ...(record.account?.id && { id: record.account.id }), ...(record.account?.handle && { handle: record.account.handle }), ...(record.writes && { writes: true }) } : undefined;
+				},
+				approvedAs: (taskId) => this.approvals?.find(taskId)?.binding,
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
 			this.clients.plugins = () => this.plugins?.choices() ?? [];

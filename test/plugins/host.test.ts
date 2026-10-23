@@ -271,7 +271,7 @@ describe("plugin tools", () => {
 			expect((await run(host, "fake_post", { text: "hi", twice: true })).text).toMatch(/fake_post makes at most 1 change per approved call/);
 			expect(seen).toHaveLength(2);
 			// Sent together, before either's credentials are looked up: still one change.
-			const together = await run(host, "fake_post", { text: "hi", together: true });
+			const together = await run(host, "fake_post", { text: "hey", together: true });
 			expect(together.text).toContain("posted: 201");
 			expect(together.text).toMatch(/refused: fake_post makes at most 1 change per approved call/);
 			expect(seen).toHaveLength(3);

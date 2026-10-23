@@ -1,11 +1,12 @@
 import { Type } from "typebox";
 import { type Item, type Plugin, pluginTool, pluginWatch, type ToolCtx, type ToolOutput } from "../types.ts";
-import { API, byId, clamp, getJson, ID, itemsOf, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, rateHeaders, type XPage, XError, type XUser } from "./api.ts";
+import { API, byId, clamp, getJson, handlesIn, hasLink, ID, itemsOf, LINK_POST_USD, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, POST_USD, postUrl, REPLY_USD, rateHeaders, type XPage, type XPost, XError, type XUser } from "./api.ts";
 
 /**
- * X, read as the user's own account: their mentions, a post with the replies under it, and search. Every request is
- * billed by the post (an estimate of each feeds the meter and the daily spend stop, $1 by default), so reads are narrow
- * and capped. Nothing here posts yet, and the sign-in asks for reading scopes only.
+ * X, as the user's own account: their mentions, a post with the replies under it, and search; and, once the user allows
+ * posting, a post or a reply each time they approve it. Every request is billed by the post (an estimate of each feeds
+ * the meter and the daily spend stop, $1 by default), so reads are narrow and capped. The sign-in asks for the reading
+ * scopes, and for tweet.write only once posting is allowed.
  */
 
 /** Posts X gives per request at most, and at least for mentions (5) and for search (10). */
@@ -30,9 +31,9 @@ async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
 	}
 }
 
-/** The signed-in account's id: mentions are read under it, and the host lets them be read under no other. */
+/** The signed-in account's id: mentions are read under it (the host lets them be read under no other), and replies checked against it. */
 function me(ctx: ToolCtx): string {
-	if (ctx.me === undefined || !ID.test(ctx.me)) throw new XError("X doesn't know whose mentions these are yet: the user presses Check under Settings → Integrations → X");
+	if (ctx.me === undefined || !ID.test(ctx.me)) throw new XError("X doesn't know which account is signed in yet: the user presses Check under Settings → Integrations → X");
 	return ctx.me;
 }
 
@@ -111,6 +112,84 @@ const search = pluginTool({
 		}),
 });
 
+/** What a post costs to send: one with a link (or what X may take for one) far more than any other, then a reply. */
+const postUsd = (args: { readonly text: string; readonly reply_to?: string }) => (hasLink(args.text) ? LINK_POST_USD : args.reply_to !== undefined ? REPLY_USD : POST_USD);
+
+/** X's own page to write the same post by hand, filled in (a reply under its post): nothing is sent until the user sends it. */
+const intentUrl = (args: { readonly text: string; readonly reply_to?: string }) => `https://x.com/intent/post?${new URLSearchParams({ text: args.text, ...(args.reply_to === undefined ? {} : { in_reply_to: args.reply_to }) })}`;
+
+/**
+ * Why X wouldn't take this reply from an app, or undefined: X lets one reply only where it was summoned (the post is the
+ * user's own, or mentions, quotes or replies to them), and @mention only people already in that conversation. Read
+ * from the post replied to (its author, mentions and what it quotes or answers, expanded in the same request).
+ */
+function unsummoned(parent: XPost, page: XPage, me: string, text: string): string | undefined {
+	const users = page.includes?.users ?? [];
+	const named = new Map(users.flatMap((user) => (user.username === undefined ? [] : [[user.username.toLowerCase(), user.id] as const])));
+	const mentions = parent.entities?.mentions ?? [];
+	const quoted = (parent.referenced_tweets ?? []).filter((ref) => ref.type === "quoted").map((ref) => page.includes?.tweets?.find((post) => post.id === ref.id));
+	const summoned =
+		parent.author_id === me ||
+		parent.in_reply_to_user_id === me ||
+		mentions.some((mention) => mention.id === me || (mention.username !== undefined && named.get(mention.username.toLowerCase()) === me)) ||
+		quoted.some((post) => post?.author_id === me);
+	if (!summoned) return `X lets an app reply only to the user's own posts and to posts that mention, quote or reply to them; post ${parent.id} does none of those, so it wasn't sent`;
+	// Who is in the conversation already: the post's author, whom it mentions, answers or quotes, and the user.
+	const ids = new Set([parent.author_id, parent.in_reply_to_user_id, me, ...mentions.map((mention) => mention.id), ...quoted.map((post) => post?.author_id)]);
+	const inThread = new Set([...users.filter((user) => ids.has(user.id)).flatMap((user) => (user.username === undefined ? [] : [user.username.toLowerCase()])), ...mentions.flatMap((mention) => (mention.username === undefined ? [] : [mention.username.toLowerCase()]))]);
+	const added = handlesIn(text).filter((handle) => !inThread.has(handle));
+	if (added.length > 0) return `X lets an app's reply @mention only people already in the conversation, and ${added.map((handle) => `@${handle}`).join(", ")} ${added.length === 1 ? "isn't" : "aren't"}, so it wasn't sent`;
+	return undefined;
+}
+
+const post = pluginTool({
+	name: "x_post",
+	description: `Post on X as the user, or reply to a post (reply_to): each one waits for the user's approval of its text first. X lets an app reply only to the user's own posts and to posts that mention, quote or reply to them, and @mention only people already in that conversation; otherwise nothing is sent, and the user gets a link to post it by hand. About $${POST_USD} a post and $${REPLY_USD} a reply, but $${LINK_POST_USD} with a link in it.`,
+	parameters: Type.Object({
+		// No maxLength: X counts a post's length its own way (a link is 23, some characters 2), and refuses one too long.
+		text: Type.String({ description: "The post's text, exactly as it is to appear", minLength: 1 }),
+		reply_to: Type.Optional(Type.String({ description: "The id of the post this replies to (the number at the end of its x.com/<user>/status/ link)", pattern: ID.source })),
+	}),
+	effect: "write",
+	writes: 1,
+	approval: {
+		what: (args) => (args.reply_to === undefined ? "Post on X" : "Reply on X"),
+		note: (args) =>
+			[
+				args.reply_to === undefined ? undefined : `Replying to ${postUrl(args.reply_to)}`,
+				hasLink(args.text) ? `Has a link (or what X may take for one): this post costs $${LINK_POST_USD.toFixed(2)}` : `Costs $${postUsd(args).toFixed(3)}`,
+			]
+				.filter(Boolean)
+				.join("\n"),
+		// Every post asks: none may be always allowed.
+		grantable: false,
+	},
+	// The post replied to is read first ($0.005); the post itself only once it went out.
+	cost: (args, { writes }) => (args.reply_to === undefined ? 0 : POST_READ_USD) + (writes > 0 ? postUsd(args) : 0),
+	handoff: intentUrl,
+	execute: (args, ctx) =>
+		answered(async () => {
+			const owner = me(ctx);
+			if (args.reply_to !== undefined) {
+				const fields = { ids: args.reply_to, "tweet.fields": "author_id,conversation_id,in_reply_to_user_id,referenced_tweets,entities", expansions: "author_id,in_reply_to_user_id,entities.mentions.username,referenced_tweets.id.author_id", "user.fields": "username" };
+				const found = await getJson<XPage>(ctx, `${API}/tweets?${new URLSearchParams(fields)}`);
+				const parent = found.data?.find((each) => each.id === args.reply_to);
+				if (parent === undefined) return { refused: `X has no post ${args.reply_to} that this account can see, so nothing was sent` };
+				const why = unsummoned(parent, found, owner, args.text);
+				if (why !== undefined) return { refused: why };
+			}
+			const response = await ctx.http(`${API}/tweets`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ text: args.text, ...(args.reply_to === undefined ? {} : { reply: { in_reply_to_tweet_id: args.reply_to } }) }),
+			});
+			const body = (await response.json().catch(() => undefined)) as { data?: { id?: string }; title?: string; detail?: string } | undefined;
+			if (!response.ok) return { refused: `X refused it (HTTP ${response.status})${body?.detail ?? body?.title ? `: ${String(body?.detail ?? body?.title).slice(0, 300)}` : ""}` };
+			const id = body?.data?.id;
+			return { text: id !== undefined && ID.test(id) ? `Posted: ${postUrl(id)}` : `X took it (HTTP ${response.status}) but gave no post id: look on x.com` };
+		}),
+});
+
 /**
  * Where the mentions watch is: the newest mention it has shown (`since`), and, while a burst bigger than one look is
  * being read, the oldest it has shown of it (`until`) and the newest of all (`newest`). Kept as the bare id, or as JSON
@@ -178,7 +257,7 @@ const newMentions = pluginWatch({
 export const x: Plugin = {
 	id: "x",
 	displayName: "X",
-	summary: "your mentions, posts and the replies under them, and search",
+	summary: "your mentions, posts and the replies under them, search, and posts you approve",
 	links: ["x.com", "twitter.com"],
 	endpoints: [
 		{ host: "api.x.com", method: "GET", path: "/2/users/me", effect: "read" },
@@ -186,6 +265,8 @@ export const x: Plugin = {
 		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/mentions", effect: "read", cost: ({ items, settings }) => items * mentionUsd(settings) },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets", effect: "read", cost: ({ items }) => items * POST_READ_USD },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets/search/recent", effect: "read", cost: ({ items }) => items * POST_READ_USD },
+		// Priced by x_post itself: a link, a reply or neither.
+		{ host: "api.x.com", method: "POST", path: "/2/tweets", effect: "write" },
 	],
 	auth: {
 		kind: "oauth2",
@@ -197,19 +278,21 @@ export const x: Plugin = {
 		clientId: { env: "X_CLIENT_ID" },
 		clientSecret: { env: "X_CLIENT_SECRET" },
 		clientAuth: "basic",
-		// tweet.write only once posting is allowed, which needs a setting this build doesn't have yet.
+		// tweet.write only once posting is allowed (the writes setting), with the sign-in after that.
 		scopes: { read: ["tweet.read", "users.read", "offline.access"], write: ["tweet.write"] },
 		// X's refresh tokens are single-use: each renewal spends the old one.
 		rotatingRefresh: true,
 	},
 	settings: {
+		// Off until the user allows it: x_post is refused before any card, and the sign-in asks to read only.
+		writes: { type: "boolean", label: "Allow posting (each post still asks)", help: "Signing in again then asks X for permission to post", default: false },
 		searchMax: { type: "number", label: "Most posts a search reads", help: `${SEARCH_MIN}-${X_MAX}; about $${POST_READ_USD} each`, default: SEARCH_DEFAULT },
 		// X prices your own mentions at $0.001 only when the account signed in owns the developer app.
 		ownsApp: { type: "boolean", label: "The account I sign in with made this X app", help: `X then charges $${OWNED_READ_USD} a mention, not $${POST_READ_USD}; the spend stop counts $${POST_READ_USD} until this is on`, default: false },
 	},
 	// The spend stop is pi-term's estimate: set a spending limit in X's developer console too.
 	limits: { dailyUsd: 1, fromHeaders: rateHeaders },
-	tools: [mentions, lookup, search],
+	tools: [mentions, lookup, search, post],
 	watches: [newMentions],
 	async status(ctx) {
 		const response = await ctx.http(`${API}/users/me`);

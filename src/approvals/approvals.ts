@@ -97,12 +97,18 @@ type Resume = {
 	readonly kind?: ApprovalKind;
 	readonly runnerId?: string;
 	readonly pushTo?: string;
+	/** An integration's write: its plugin, and the sign-in it was approved under. */
+	readonly plugin?: string;
+	readonly binding?: string;
 	readonly until: number;
 };
 
-/** The whole call (the card shows only its start), as a hash: a late approval covers exactly this call. */
-export async function callDigest(call: Pick<ToolCall, "name" | "arguments">): Promise<string> {
-	const bytes = new TextEncoder().encode(JSON.stringify([call.name, call.arguments ?? {}]));
+/**
+ * The whole call (the card shows only its start), as a hash: a late approval covers exactly this call. `binding`: an
+ * integration's sign-in it acts under (`PluginCall.binding`), so the approval covers that sign-in too.
+ */
+export async function callDigest(call: Pick<ToolCall, "name" | "arguments">, binding?: string): Promise<string> {
+	const bytes = new TextEncoder().encode(JSON.stringify(binding === undefined ? [call.name, call.arguments ?? {}] : [call.name, call.arguments ?? {}, binding]));
 	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -134,6 +140,13 @@ export type Approval = {
 	readonly digest?: string;
 	/** Where a plain push's remotes send it, resolved on the machine when asked. */
 	readonly pushTo?: string;
+	/**
+	 * Server-owned, on an integration's write: its plugin, and the sign-in it was asked under (`PluginCall.binding`),
+	 * which is all an approval covers: a sign-out or another sign-in drops the card (`dropPlugin`), and the call is
+	 * refused if the sign-in changed before it is sent.
+	 */
+	readonly plugin?: string;
+	readonly binding?: string;
 	/** Server-owned: the dedicated agent that asked (its chat, or a helper working for it); none for Main's. */
 	readonly agentId?: string;
 	/** Server-owned: what "Always allow for <agent>" would grant; only on an agent's card, and only for a call it may be given for. */
@@ -182,7 +195,7 @@ export function outwardCall(
 	ownerEmail: () => string | undefined = () => undefined,
 	/** An integration's tool of this name (src/plugins/host.ts), if one. */
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
-): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable } | undefined {
+): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -251,7 +264,12 @@ export function outwardCall(
 	if (integration !== undefined) {
 		const card = () => integration.card(args);
 		if (integration.setting === "off") return { ...card(), refuse: `${call.name} is turned off in Settings.` };
-		if (integration.effect === "write" || integration.setting === "ask") return { ...card(), ...(integration.grant === undefined ? {} : { grant: integration.grant }) };
+		// A write that can't run now (posting not allowed, not signed in to write) is refused before any card.
+		const refused = integration.effect === "write" ? integration.refused?.(args) : undefined;
+		if (refused !== undefined) return { ...card(), refuse: refused };
+		if (integration.effect === "write" || integration.setting === "ask") {
+			return { ...card(), ...(integration.grant === undefined ? {} : { grant: integration.grant }), plugin: integration.plugin, ...(integration.binding === undefined ? {} : { binding: integration.binding }) };
+		}
 	}
 	return undefined;
 }
@@ -306,7 +324,7 @@ export type ApprovalDeps = {
 };
 
 /** What a call is, for matching it to a late approval. */
-type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
+type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string; readonly plugin?: string; readonly binding?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
 /** An approved push still running: its scope and machine (none from before scopes: Main's, on any machine). */
@@ -382,6 +400,17 @@ export class Approvals {
 	 */
 	cancelFor(scope: string, obsolete: (approval: Approval) => boolean): void {
 		this.cancelWhere((approval) => this.ownerOf(approval) === scope && obsolete(this.owned(approval)));
+	}
+
+	/**
+	 * An integration was signed out, or into a new sign-in (another account, maybe): its cards still unanswered, parked
+	 * ones too, go at once, as do late approvals not yet acted on and what agents were always allowed of it. Each covered
+	 * only the sign-in it was asked under.
+	 */
+	dropPlugin(id: string): void {
+		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.plugin === id) this.deps.kv.delete(key);
+		for (const [key, grant] of this.deps.kv.list<Grant>({ prefix: GRANT_PREFIX })) if (grant?.kind?.startsWith(`plugin:${id}:`) === true) this.deps.kv.delete(key);
+		this.cancelWhere((approval) => approval.plugin === id);
 	}
 
 	private cancelWhere(cancels: (approval: Approval) => boolean): void {
@@ -559,7 +588,7 @@ export class Approvals {
 		this.waiters.delete(id);
 		// Nobody waits on a parked approval any more: approving it starts the task again, and its rerun goes through.
 		if (found.parkedAt !== undefined && !waiting?.size && approve) {
-			const { what, detail, conversationId, kind, runnerId, digest, pushTo } = found;
+			const { what, detail, conversationId, kind, runnerId, digest, pushTo, plugin, binding } = found;
 			const resume: Resume = {
 				id,
 				at: found.at,
@@ -569,6 +598,8 @@ export class Approvals {
 				...(kind ? { kind } : {}),
 				...(runnerId ? { runnerId } : {}),
 				...(pushTo ? { pushTo } : {}),
+				...(plugin ? { plugin } : {}),
+				...(binding ? { binding } : {}),
 				until: this.now() + RESUME_WINDOW_MS,
 			};
 			this.deps.kv.put(`${RESUME_PREFIX}${conversationId}:${id}`, resume);
@@ -613,10 +644,11 @@ export class Approvals {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding } = call;
+			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
-				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at } } satisfies Approval);
+				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at }, ...bound } satisfies Approval);
 				return "approved";
 			}
 			record = {
@@ -632,6 +664,7 @@ export class Approvals {
 				...(agentId ? { agentId } : {}),
 				...(grant ? { grant } : {}),
 				...(wake ? { wake } : {}),
+				...bound,
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -721,11 +754,18 @@ export class Approvals {
 			...(outward.kind ? { kind: outward.kind } : {}),
 			...(runnerId ? { runnerId } : {}),
 			...(pushTo ? { pushTo } : {}),
-			digest: await callDigest(call),
+			// An integration's write covers the sign-in it is asked under, and only that (a rerun after a late approval too).
+			digest: await callDigest(call, outward.binding),
+			...(outward.plugin ? { plugin: outward.plugin } : {}),
+			...(outward.binding ? { binding: outward.binding } : {}),
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
 		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
+		// Signed out, or in again, while the card waited: what was approved was another sign-in's.
+		if (answer === "approved" && outward.binding !== undefined && this.deps.plugin?.(call.name)?.binding !== outward.binding) {
+			return { block: `Approved, but not run: the integration was signed out or signed in again while the card waited, and an approval covers only the sign-in it was given under (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
+		}
 		if (answer === "approved") {
 			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken since): the
 			// window opens where it really runs, which the pin decides from now on.

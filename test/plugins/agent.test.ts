@@ -125,17 +125,17 @@ describe("approvals of integration tools", () => {
 	const lookup = (calls: Record<string, PluginCall>) => (name: string) => calls[name];
 	const card = (args: Record<string, unknown>) => ({ what: "Post to Fake", detail: JSON.stringify(args) });
 	const calls = {
-		fake_post: { effect: "write", setting: "ask", card },
-		fake_like: { effect: "write", setting: "ask", card, grant: { key: "plugin:fake:fake_like", label: "Use Fake: fake_like" } },
-		fake_items: { effect: "read", setting: "auto", card },
-		fake_slow: { effect: "read", setting: "ask", card },
-		fake_gone: { effect: "read", setting: "off", card },
+		fake_post: { plugin: "fake", effect: "write", setting: "ask", card },
+		fake_like: { plugin: "fake", effect: "write", setting: "ask", card, grant: { key: "plugin:fake:fake_like", label: "Use Fake: fake_like" } },
+		fake_items: { plugin: "fake", effect: "read", setting: "auto", card },
+		fake_slow: { plugin: "fake", effect: "read", setting: "ask", card },
+		fake_gone: { plugin: "fake", effect: "read", setting: "off", card },
 	} satisfies Record<string, PluginCall>;
 	const outward = (name: string, args: Record<string, string> = { text: "hi" }) => outwardCall({ name, arguments: args }, undefined, undefined, undefined, lookup(calls));
 
 	it("asks for every write and a read set to ask first, refuses one turned off, and lets other reads run", () => {
 		const text = "x".repeat(5_000);
-		expect(outward("fake_post", { text })).toEqual({ what: "Post to Fake", detail: JSON.stringify({ text }) });
+		expect(outward("fake_post", { text })).toEqual({ what: "Post to Fake", detail: JSON.stringify({ text }), plugin: "fake" });
 		expect(outward("fake_items")).toBeUndefined();
 		expect(outward("fake_slow")).toMatchObject({ what: "Post to Fake" });
 		expect(outward("fake_gone")).toMatchObject({ refuse: "fake_gone is turned off in Settings." });

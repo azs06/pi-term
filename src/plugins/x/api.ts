@@ -18,6 +18,10 @@ export const POST_FIELDS = {
 /** Estimated USD per post (docs.x.com pricing, 2026-10): one of your own (mentions are "Owned Reads"), and any other. */
 export const OWNED_READ_USD = 0.001;
 export const POST_READ_USD = 0.005;
+/** Estimated USD per post written (the same pricing): a post, a reply, and either with a link in it. */
+export const POST_USD = 0.015;
+export const REPLY_USD = 0.01;
+export const LINK_POST_USD = 0.2;
 
 export type XUser = { readonly id: string; readonly username?: string; readonly name?: string };
 
@@ -31,12 +35,14 @@ export type XPost = {
 	readonly referenced_tweets?: readonly { readonly type?: string; readonly id?: string }[];
 	readonly public_metrics?: { readonly reply_count?: number; readonly retweet_count?: number; readonly like_count?: number; readonly quote_count?: number };
 	readonly note_tweet?: { readonly text?: string };
+	/** Who it @mentions (`tweet.fields=entities`). */
+	readonly entities?: { readonly mentions?: readonly { readonly username?: string; readonly id?: string }[] };
 };
 
-/** A page of posts as X answers it. */
+/** A page of posts as X answers it: `includes.tweets`, the posts its posts quote or reply to, when expanded. */
 export type XPage = {
 	readonly data?: readonly XPost[];
-	readonly includes?: { readonly users?: readonly XUser[] };
+	readonly includes?: { readonly users?: readonly XUser[]; readonly tweets?: readonly XPost[] };
 	readonly meta?: { readonly result_count?: number; readonly newest_id?: string; readonly oldest_id?: string; readonly next_token?: string };
 	readonly errors?: readonly { readonly title?: string; readonly detail?: string; readonly message?: string }[];
 };
@@ -52,6 +58,15 @@ export class XError extends Error {}
 
 /** A post's page on X: under its author's handle when known. */
 export const postUrl = (id: string, username?: string) => (username ? `https://x.com/${username}/status/${id}` : `https://x.com/i/status/${id}`);
+
+/**
+ * Whether a post's text has a link in it, or what X may take for one (a bare domain: X links those too), so its price
+ * is a linked post's: an estimate on the safe side.
+ */
+export const hasLink = (text: string) => /\bhttps?:\/\/|\bwww\.|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/i.test(text);
+
+/** The @handles in a post's text, lowercased: an @ that doesn't follow a letter, digit or _ (an email address's doesn't count). */
+export const handlesIn = (text: string) => [...new Set([...text.matchAll(/(?<![A-Za-z0-9_@])[@＠]([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_@])/g)].map((match) => match[1]!.toLowerCase()))];
 
 /** X escapes these three in a post's text. */
 const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");

@@ -112,8 +112,16 @@ export interface PluginTool<A extends TSchema = TSchema> {
 		/** Whether a dedicated agent may be always allowed this tool (default false: every call asks). */
 		readonly grantable?: boolean;
 	};
-	/** Overrides the endpoints' estimate when the price depends on the arguments. */
-	cost?(args: Static<A>, res: { readonly items: number }): number;
+	/**
+	 * Overrides the endpoints' estimate when the price depends on the arguments: `items`, the items it gave back;
+	 * `writes`, the changes that went out (none when it refused before sending one).
+	 */
+	cost?(args: Static<A>, res: { readonly items: number; readonly writes: number }): number;
+	/**
+	 * A write's link to do the same by hand (a provider's own compose page), for when it can't be done here: posting off,
+	 * the sign-in without the write scope, or the plugin's own refusal. Shown only when it is HTTPS to one of `links`.
+	 */
+	handoff?(args: Static<A>): string | undefined;
 	execute(args: Static<A>, ctx: ToolCtx): Promise<ToolOutput>;
 }
 
@@ -155,7 +163,8 @@ export interface Plugin {
 	readonly auth: AuthSpec;
 	/**
 	 * What the user sets in Settings → Integrations, by key: a `secret` is sealed and never shown again (an auth field's
-	 * `{setting}` names one); a boolean `writes`, when declared, says whether signing in asks for the write scopes too.
+	 * `{setting}` names one); a boolean `writes`, when declared, says whether its writes may run at all (while it is off
+	 * they are refused before any card) and whether signing in asks for the write scopes too.
 	 */
 	readonly settings?: Readonly<Record<string, SettingField>>;
 	readonly tools: readonly PluginTool[];
@@ -183,12 +192,21 @@ export type ToolSetting = "auto" | "ask" | "off";
 
 /** What approvals need of a plugin tool's call (src/approvals/approvals.ts). */
 export type PluginCall = {
+	/** The plugin's id: a sign-out or a new account drops its cards. */
+	readonly plugin: string;
 	readonly effect: Effect;
 	readonly setting: ToolSetting;
-	/** The card, built by the host: the label, then every argument in full. */
+	/** The card, built by the host: the label and the account it acts as, then every argument in full. */
 	card(args: Record<string, unknown>): { readonly what: string; readonly detail: string };
 	/** What "Always allow for <agent>" would grant, for a tool that may be always allowed. */
 	readonly grant?: { readonly key: string; readonly label: string };
+	/**
+	 * A write's sign-in now, `<generation>:<account id>`: what its approval covers (hashed with the call), checked again
+	 * once approved and before anything is sent. Unset for a plugin that needs no sign-in.
+	 */
+	readonly binding?: string;
+	/** Why this write can't run at all now (posting off, not signed in to write), with its handoff link: no card is shown. */
+	refused?(args: Record<string, unknown>): string | undefined;
 };
 
 /**
