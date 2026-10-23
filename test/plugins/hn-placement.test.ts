@@ -7,11 +7,13 @@ import { AgentDoc, type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-w
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import type { ServerToClient } from "../../src/clients.ts";
+import { hn } from "../../src/plugins/hn/manifest.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, extensionLabel, MAIN_CONVERSATION, reduce, threadPlugins } from "../../public/app/state.js";
 
-// Where Hacker News, this build's own integration (the default registry, no test plugin), is offered: to an agent that
-// names it, and to a thread once the user turns it on there; never to Main, temporary chats or coding sessions.
+// Where Hacker News, given as the registry will have it (no test plugin; this build switches none on yet), is offered:
+// to an agent that names it, and to a thread once the user turns it on there; never to Main, temporary chats or coding
+// sessions.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
@@ -29,6 +31,7 @@ beforeEach(() => {
 			models,
 			model: { provider: "faux", modelId: "chat" },
 			jobModel: { provider: "titler", modelId: "haiku" },
+			plugins: [hn],
 			pluginFetch: (async (url: string) => {
 				sent.push(String(url));
 				if (String(url).endsWith("/topstories.json")) return Response.json([1]);
