@@ -59,6 +59,8 @@ const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =
 function hostOf(kv: SyncKvStorage, fetcher: typeof fetch, more: Omit<Partial<PluginHostDeps>, "signIn"> & { allow?: boolean; signIn?: { generation: number; id?: string; handle?: string; writes?: boolean } | undefined } = {}) {
 	const { allow = true, signIn: _, ...deps } = more;
 	if (allow) kv.put("plugin:x:settings", { writes: true });
+	// Added, as the user adds it in Settings: one not added runs nothing.
+	kv.put("plugin:x:added", true);
 	const clock = { now: Date.parse("2026-10-23T12:00:00Z") };
 	const signIn = "signIn" in more ? more.signIn : { generation: 3, id: ME, handle: "@pi_owner", writes: true };
 	const host = new PluginHost({ kv, plugins: [x], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "agent", accessToken: async () => "x-token", ready: () => true, me: () => ME, signIn: () => signIn, now: () => clock.now, ...deps });
@@ -262,6 +264,7 @@ describe("x_post: held to its approval", () => {
 			}) as unknown as typeof fetch;
 			const host = new PluginHost({ kv, plugins: [x], fetch: switching, own: [], writes: true, chatOf: () => "agent", accessToken: async () => "x-token", ready: () => signIn !== undefined, me: () => ME, signIn: () => signIn, approvedAs: () => `3:${ME}` });
 			kv.put("plugin:x:settings", { writes: true });
+			kv.put("plugin:x:added", true);
 			const result = await run(host, { text: "reply", reply_to: "10" });
 			expect(result.text).toContain("x_post failed: x_post wasn't sent: X was signed out, or signed in again, since the user approved it");
 			expect(posted()).toEqual([]);
