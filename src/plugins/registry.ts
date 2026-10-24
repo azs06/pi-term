@@ -4,8 +4,7 @@ import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
 /**
  * The plugins this build has: adding one is its folder and a line here. Each is checked as the module loads
  * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. A dedicated agent gets
- * one only by naming it, and a thread only once the user turns it on there; Main, temporary chats and coding sessions
- * never do (src/agent-do.ts).
+ * one only by naming it; Main, threads, temporary chats and coding sessions never do (src/agent-do.ts).
  *
  * None is switched on yet: Hacker News (src/plugins/hn/) is built and tested, and goes on here together with the scout
  * profile, which keeps what it reads from steering a private read into one of its searches.
