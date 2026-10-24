@@ -101,8 +101,10 @@ describe("Main and integrations", () => {
 		])!;
 		expect(text).toContain("Integrations set up: Hacker News (hn).");
 		expect(text).not.toContain("X (x)");
-		expect(text).toContain("can't also have coding-tools, browser, connectors, github, claude-code, files, artifacts, apps");
+		expect(text).toContain("(not coding-tools, browser, connectors, github, claude-code, files, artifacts, apps)");
 		expect(text).toContain("agent_report tellMain");
+		// One line, in every turn of Main's.
+		expect(text).not.toContain("\n");
 	});
 
 	it("tells Main which are set up, has it propose a scout with just the integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
