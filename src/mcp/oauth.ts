@@ -2,10 +2,14 @@
  * Signing in to an MCP server (MCP authorization, 2025-06-18): the server's 401 points at its protected-resource
  * metadata (RFC 9728), which names its authorization server (RFC 8414 metadata); pi-term registers itself there as a
  * public client (RFC 7591), sends the user to log in with PKCE (S256) and the server's resource indicator (RFC 8707),
- * and swaps the code for tokens, renewing them with the refresh token later. Every URL involved must be https.
+ * and swaps the code for tokens, renewing them with the refresh token later. Every URL involved must be https. The
+ * grants themselves are the generic ones in src/plugins/broker.ts.
  */
 
+import { authorizeUrl as authorizeAt, exchangeCode as exchangeAt, GrantRefused, type OAuthClient, refreshTokens, revokeTokens, type Tokens } from "../plugins/broker.ts";
 import type { ConnectorSecret } from "./store.ts";
+
+export { challengeOf, GrantRefused, randomToken } from "../plugins/broker.ts";
 
 type OAuthSecret = Extract<ConnectorSecret, { kind: "oauth" }>;
 
@@ -20,13 +24,10 @@ export type SignInPlan = {
 };
 
 /** A client registration at the server's authorization server. */
-export type Client = { readonly clientId: string; readonly clientSecret?: string; readonly basicAuth: boolean };
+export type Client = OAuthClient;
 
 /** Why the server can't be signed in to automatically; the user can paste a token instead. */
 export class SignInUnsupported extends Error {}
-
-/** The authorization server refused the grant (a used or revoked code or refresh token): sign in again. */
-export class GrantRefused extends Error {}
 
 const TIMEOUT_MS = 20_000;
 
@@ -147,63 +148,15 @@ export async function register(plan: SignInPlan, redirectUri: string, fetcher: t
 	};
 }
 
-function base64Url(bytes: Uint8Array): string {
-	let text = "";
-	for (const byte of bytes) text += String.fromCharCode(byte);
-	return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export function authorizeUrl(plan: SignInPlan, client: Client, redirectUri: string, state: string, verifier: string): Promise<string> {
+	return authorizeAt(plan.authorizationEndpoint, client.clientId, redirectUri, state, verifier, { resource: plan.resource, scope: plan.scope });
 }
 
-/** A random URL-safe string with `bytes` bytes of entropy. */
-export function randomToken(bytes = 32): string {
-	return base64Url(crypto.getRandomValues(new Uint8Array(bytes)));
-}
-
-/** The PKCE challenge (S256) for a verifier. */
-export async function challengeOf(verifier: string): Promise<string> {
-	return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-}
-
-export async function authorizeUrl(plan: SignInPlan, client: Client, redirectUri: string, state: string, verifier: string): Promise<string> {
-	const url = new URL(plan.authorizationEndpoint);
-	url.searchParams.set("response_type", "code");
-	url.searchParams.set("client_id", client.clientId);
-	url.searchParams.set("redirect_uri", redirectUri);
-	url.searchParams.set("state", state);
-	url.searchParams.set("code_challenge", await challengeOf(verifier));
-	url.searchParams.set("code_challenge_method", "S256");
-	url.searchParams.set("resource", plan.resource);
-	if (plan.scope) url.searchParams.set("scope", plan.scope);
-	return url.href;
-}
-
-/** The token endpoint's answer to a grant, as a stored credential. */
-async function grant(
-	tokenEndpoint: string,
-	revocationEndpoint: string | undefined,
-	client: Client,
-	resource: string,
-	params: Record<string, string>,
-	fetcher: typeof fetch,
-	now: number,
-	previous?: OAuthSecret,
-): Promise<OAuthSecret> {
-	const form = new URLSearchParams({ ...params, resource, ...(client.basicAuth ? {} : { client_id: client.clientId }) });
-	if (client.clientSecret && !client.basicAuth) form.set("client_secret", client.clientSecret);
-	const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
-	if (client.basicAuth) headers.authorization = `Basic ${btoa(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret ?? "")}`)}`;
-	// Never followed: a redirect would carry the code, verifier or refresh token to wherever it points.
-	const response = await fetcher(tokenEndpoint, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
-	const body = (await response.json().catch(() => ({}))) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; error?: unknown; error_description?: unknown };
-	if (!response.ok || typeof body.access_token !== "string") {
-		const why = `sign-in failed: ${String(body.error_description ?? body.error ?? `HTTP ${response.status}`).slice(0, 200)}`;
-		throw response.status === 400 || response.status === 401 ? new GrantRefused(why) : new Error(why);
-	}
-	const refresh = typeof body.refresh_token === "string" ? body.refresh_token : previous?.refresh;
+/** Tokens from a grant as a stored credential, with what renewing and revoking them needs. */
+function secretOf(tokens: Tokens, tokenEndpoint: string, revocationEndpoint: string | undefined, client: Client, resource: string): OAuthSecret {
 	return {
 		kind: "oauth",
-		access: body.access_token,
-		...(refresh && { refresh }),
-		...(typeof body.expires_in === "number" && body.expires_in > 0 && { expiresAt: now + body.expires_in * 1000, obtainedAt: now }),
+		...tokens,
 		clientId: client.clientId,
 		...(client.clientSecret && { clientSecret: client.clientSecret }),
 		...(client.basicAuth && { basicAuth: true }),
@@ -213,15 +166,21 @@ async function grant(
 	};
 }
 
-export function exchangeCode(plan: Pick<SignInPlan, "tokenEndpoint" | "revocationEndpoint" | "resource">, client: Client, code: string, verifier: string, redirectUri: string, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
-	return grant(plan.tokenEndpoint, plan.revocationEndpoint, client, plan.resource, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri }, fetcher, now);
+function clientOf(secret: OAuthSecret): Client {
+	return { clientId: secret.clientId, ...(secret.clientSecret && { clientSecret: secret.clientSecret }), basicAuth: secret.basicAuth === true };
+}
+
+export async function exchangeCode(plan: Pick<SignInPlan, "tokenEndpoint" | "revocationEndpoint" | "resource">, client: Client, code: string, verifier: string, redirectUri: string, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
+	const tokens = await exchangeAt(plan.tokenEndpoint, client, code, verifier, redirectUri, fetcher, now, { resource: plan.resource });
+	return secretOf(tokens, plan.tokenEndpoint, plan.revocationEndpoint, client, plan.resource);
 }
 
 /** New tokens from the refresh token; a server that sends no new refresh token keeps the old one valid. */
-export function renew(secret: OAuthSecret, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
+export async function renew(secret: OAuthSecret, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
 	if (!secret.refresh) throw new GrantRefused("no refresh token: sign in again");
-	const client: Client = { clientId: secret.clientId, ...(secret.clientSecret && { clientSecret: secret.clientSecret }), basicAuth: secret.basicAuth === true };
-	return grant(secret.tokenEndpoint, secret.revocationEndpoint, client, secret.resource, { grant_type: "refresh_token", refresh_token: secret.refresh }, fetcher, now, secret);
+	const client = clientOf(secret);
+	const tokens = await refreshTokens(secret.tokenEndpoint, client, secret.refresh, fetcher, now, { resource: secret.resource });
+	return secretOf(tokens, secret.tokenEndpoint, secret.revocationEndpoint, client, secret.resource);
 }
 
 /**
@@ -230,19 +189,5 @@ export function renew(secret: OAuthSecret, fetcher: typeof fetch, now = Date.now
  */
 export async function revoke(secret: OAuthSecret, fetcher: typeof fetch): Promise<boolean> {
 	if (secret.revocationEndpoint === undefined) return false;
-	let revoked = true;
-	for (const [token, hint] of [
-		[secret.refresh, "refresh_token"],
-		[secret.access, "access_token"],
-	] as const) {
-		if (!token) continue;
-		const form = new URLSearchParams({ token, token_type_hint: hint, ...(secret.basicAuth ? {} : { client_id: secret.clientId }) });
-		if (secret.clientSecret && !secret.basicAuth) form.set("client_secret", secret.clientSecret);
-		const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
-		if (secret.basicAuth) headers.authorization = `Basic ${btoa(`${encodeURIComponent(secret.clientId)}:${encodeURIComponent(secret.clientSecret ?? "")}`)}`;
-		const response = await fetcher(secret.revocationEndpoint, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => undefined);
-		await response?.body?.cancel();
-		if (!response?.ok) revoked = false;
-	}
-	return revoked;
+	return revokeTokens(secret.revocationEndpoint, clientOf(secret), secret, fetcher);
 }
