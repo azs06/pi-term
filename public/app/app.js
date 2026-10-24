@@ -2882,6 +2882,8 @@ function integrationButton(label, run, className = "", confirm = false) {
 		} finally {
 			button.disabled = false;
 		}
+		// What agents are offered may have changed (added, removed, signed in or out): the agent form asks again.
+		agentOffered = undefined;
 		await loadIntegrations();
 	});
 	return button;
