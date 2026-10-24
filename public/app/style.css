@@ -6208,11 +6208,3 @@ a.setup-chip:hover {
 	flex: 1;
 	min-width: 0;
 }
-.integrations-list > li.integration-unadded > .integration-setup {
-	background: none;
-	cursor: pointer;
-}
-/* What a built-in connector not added would let an agent do: its tools, one plain line each. */
-.integration-can {
-	border-top: 1px solid var(--rule);
-}
