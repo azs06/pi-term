@@ -474,6 +474,29 @@ describe("a write held to its sign-in", () => {
 		expect(results[1]).toMatch(/denied/);
 		expect(posts()).toHaveLength(1);
 	});
+
+	it("is dropped, still waiting, when the integration is removed, as a sign-out drops it", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-write-removed");
+		await addPlugins(stub, "fake");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret", writes: true } });
+		await signIn(stub);
+		const made = (await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Post for me", model: { provider: "faux", modelId: "chat" }, extensions: ["fake"] })).body;
+		let result = "";
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("fake_post", { text: "first" })], { stopReason: "toolUse" }),
+			(context: { messages: unknown[] }) => {
+				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const submitted = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "post it" });
+		expect(await pending(stub, 1)).toHaveLength(1);
+		expect((await call(stub, "/plugins/fake/remove", "POST")).status).toBe(200);
+		expect(await pending(stub, 0)).toEqual([]);
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		expect(result).toMatch(/denied/);
+		expect(server.seen.filter((each) => each.method === "POST" && each.url === `${API}/v1/posts`)).toEqual([]);
+	});
 });
 
 describe("the Worker", () => {
