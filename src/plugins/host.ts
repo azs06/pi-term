@@ -157,6 +157,9 @@ type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal
 /** What `status` runs as: a read tool, so its requests reach read endpoints only. */
 const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
 
+/** Whether the user has added a plugin (`PluginHost.added`): kept beside its other records, under its id. */
+const addedKey = (id: string) => `plugin:${id}:added`;
+
 /** A plugin's rate limit as last seen: the provider's own count, and this minute's requests. */
 type Limit = { remaining?: number; resetAt?: number; minute: number[] };
 
@@ -179,9 +182,28 @@ export class PluginHost {
 		return this.deps.plugins.map((plugin) => plugin.id);
 	}
 
-	/** The plugins as the app names them: id and display name. */
+	/**
+	 * Whether the user has added the plugin in Settings (`plugin:<id>:added`): none is, until then. Only an added one is
+	 * offered to agents, named to the model, or watched; one not added keeps its settings and keys for when it is again.
+	 */
+	added(id: string): boolean {
+		return this.plugin(id) !== undefined && this.deps.kv.get<boolean>(addedKey(id)) === true;
+	}
+
+	/** Add the plugin, or take it away (its settings and keys stay). */
+	setAdded(id: string, added: boolean): void {
+		if (added) this.deps.kv.put(addedKey(id), true);
+		else this.deps.kv.delete(addedKey(id));
+	}
+
+	/** The ids of the plugins the user has added (`added`). */
+	addedIds(): string[] {
+		return this.ids().filter((id) => this.added(id));
+	}
+
+	/** The plugins the user has added, as the app names them: id and display name. */
 	choices(): { readonly id: string; readonly label: string }[] {
-		return this.deps.plugins.map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
+		return this.deps.plugins.filter((plugin) => this.added(plugin.id)).map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
 	}
 
 	/** The plugin of this id, if hosted. */
