@@ -22,6 +22,12 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
+ * A run a scout's words started (an agent with an integration, src/agents/agents.ts `isScout`: its `agent_report
+ * tellMain` or `message_agent` to Main, and helpers, reports and late approvals that follow from that run) asks for
+ * everything outward, also what Main does unasked (`scoutToldCall`): a plain push to GitHub, a pull request, an app
+ * published or deleted, an email to the user, a connector set to run without approval. No grant applies there, and its
+ * cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
+ *
  * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
  * jobs) or one dedicated agent's (its chat and the helpers working for it). "Always allow" given to an agent is that
  * agent's only, never another's and never Main's, and Main's never reach an agent; an agent starts with none. Main can
@@ -158,6 +164,8 @@ export type Approval = {
 	 * its id and `at`, kept here so the decision outlives the parked card's record (pruned first, decided earlier).
 	 */
 	readonly resumedFrom?: { readonly id: string; readonly at: number };
+	/** Server-owned: asked in a run a scout's words started (`scoutTold`), so a late approval's rerun run is held so too. */
+	readonly scoutTold?: true;
 };
 
 /**
@@ -329,6 +337,45 @@ export function outwardCall(
 	return undefined;
 }
 
+/**
+ * What else asks in a run a scout's words started (`ApprovalDeps.scoutTold`), beyond `outwardCall`: what Main otherwise
+ * does unasked because the user asked for it or it only proposes (a pull request, an app published, made private or
+ * deleted, an email to the user), and a connector tool its server doesn't mark read-only (`readOnly`), whatever
+ * Settings says. Reads stay unasked.
+ */
+export function scoutToldCall(
+	call: Pick<ToolCall, "name" | "arguments">,
+	readOnly: (server: string, tool: string) => boolean = () => false,
+	destructive: (server: string, tool: string) => boolean = () => false,
+	ownerEmail: () => string | undefined = () => undefined,
+): ReturnType<typeof outwardCall> {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name === "github_pr") {
+		const base = typeof args.base === "string" && args.base ? args.base : "its default branch";
+		return { what: "Open a pull request", detail: `${String(args.repo ?? "?")}: ${String(args.head ?? "?")} into ${base}${args.draft === true ? " (draft)" : ""}\n\n${String(args.title ?? "")}\n\n${String(args.body ?? "")}` };
+	}
+	if (call.name === "app" && (args.action === "publish" || args.action === "delete" || args.action === "unshare")) {
+		const name = String(args.name ?? "?");
+		if (args.action === "delete") return { what: "Delete an app", detail: `${name}: every version, and its public link if it has one` };
+		if (args.action === "unshare") return { what: "Make an app private", detail: `${name}: its public link stops working` };
+		const files = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
+		return { what: "Publish an app", detail: `${name}: a new version replaces the current one (${files.length} files: ${files.join(", ")})` };
+	}
+	if (call.name === "send_email") {
+		const owner = ownerEmail();
+		const cc = addressList(args.cc, owner);
+		const lines = [`To: ${addressList(args.to, owner).join(", ") || "?"}`, ...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []), `Subject: ${String(args.subject ?? "")}`];
+		return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}` };
+	}
+	if (call.name === "mcp" && args.action === "call") {
+		const server = String(args.server ?? "");
+		const tool = String(args.tool ?? "");
+		if (readOnly(server, tool)) return undefined;
+		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
+	}
+	return undefined;
+}
+
 export type ApprovalDeps = {
 	readonly kv: SyncKvStorage;
 	/** Whether the conversation is a scheduled job's run (nobody to ask). */
@@ -377,6 +424,14 @@ export type ApprovalDeps = {
 	 * a helper of one (decision 14): it asks nothing, so text the watch brought can't put a card in front of the user.
 	 */
 	readonly watchWoken?: (conversationId: string) => Promise<boolean>;
+	/**
+	 * Whether the run going in a conversation was started by a scout's words (its message or report to Main), or follows
+	 * from one (a helper, a helper's report, a late approval's rerun): everything outward asks there (`scoutToldCall`),
+	 * and no grant applies.
+	 */
+	readonly scoutTold?: (conversationId: string) => Promise<boolean>;
+	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
+	readonly readOnly?: (server: string, tool: string) => boolean;
 	readonly now?: () => number;
 };
 
@@ -694,14 +749,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"] } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly scoutTold?: true } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, scoutTold } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -722,6 +777,7 @@ export class Approvals {
 				...(grant ? { grant } : {}),
 				...(wake ? { wake } : {}),
 				...bound,
+				...(scoutTold ? { scoutTold } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -783,7 +839,12 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
-		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
+		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
+		// In a run a scout's words started, what would otherwise run unasked asks too. Only a call that would is looked
+		// up, so everyday work doesn't read the run's inputs.
+		const strict = asked ?? scoutToldCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail);
+		const told = (asked !== undefined || strict !== undefined) && (await this.deps.scoutTold?.(conversationId)) === true;
+		const outward = told ? strict : asked;
 		if (outward === undefined) return undefined;
 		if (outward.refuse !== undefined) return { block: outward.refuse };
 		// Before a push's probe or a grant: what an integration's watch brought decides nothing that would ask.
@@ -794,12 +855,13 @@ export class Approvals {
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
 		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: it runs unasked, a scheduled
-		// job's too. It opens no Artifacts write window.
-		if (probed?.github === true) return undefined;
+		// job's too (not where a scout's words started the run). It opens no Artifacts write window.
+		if (probed?.github === true && !told) return undefined;
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		const grant = grantFor(call, outward, scope);
+		// No grant where a scout's words started the run: neither one given before, nor "Always" on its card.
+		const grant = told ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
@@ -813,8 +875,9 @@ export class Approvals {
 				block: `This can't be asked for (${outward.what.toLowerCase()}): the user would have to approve ${outward.detail.length.toLocaleString("en-US")} characters, more than the ${MAX_DETAIL_CHARS.toLocaleString("en-US")} an approval shows, so it didn't run. Shorten it or send it in parts, each asked on its own.`,
 			};
 		}
-		const asked = {
-			...(outward.kind ? { kind: outward.kind } : {}),
+		const options = {
+			// A plain push's kind offers "Always", which a scout's run doesn't.
+			...(outward.kind && !told ? { kind: outward.kind } : {}),
 			...(runnerId ? { runnerId } : {}),
 			...(pushTo ? { pushTo } : {}),
 			// An integration's write covers the sign-in it is asked under, and only that (a rerun after a late approval too).
@@ -823,8 +886,9 @@ export class Approvals {
 			...(outward.binding ? { binding: outward.binding } : {}),
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
+			...(told ? { scoutTold: true as const } : {}),
 		};
-		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
+		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, options);
 		// Signed out, or in again, while the card waited: what was approved was another sign-in's.
 		if (answer === "approved" && outward.binding !== undefined && this.deps.plugin?.(call.name)?.binding !== outward.binding) {
 			return { block: `Approved, but not run: the integration was signed out or signed in again while the card waited, and an approval covers only the sign-in it was given under (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
@@ -854,7 +918,7 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too. In a run started by a message from an agent with integrations, every outward action asks, these too.",
 				),
 			],
 			hooks: [
