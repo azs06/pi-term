@@ -222,6 +222,7 @@ describe("Settings → Integrations, OAuth 2", () => {
 
 	it("renews a refused token one caller at a time, and a lost rotation asks for a sign-in on the next 401", { timeout: 60_000 }, async () => {
 		const stub = agent("plugins-oauth-renew");
+		await addPlugins(stub, "fake");
 		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
 		await signIn(stub);
 		// The server stops taking access-1: the 401 renews it (refresh-1 spent, refresh-2 kept), and the next call works.
@@ -315,6 +316,34 @@ describe("Settings → Integrations, adding and removing", () => {
 		expect(kept.settings.find((field: { key: string }) => field.key === "max")).toMatchObject({ value: 20 });
 		expect((await call(stub, "/plugins/fake/add", "POST")).body.plugin).toMatchObject({ added: true, connected: false });
 		expect((await call(stub, "/plugins/nope/add", "POST")).status).toBe(404);
+	});
+
+	it("takes it off an agent being made as it is removed", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-removed-making");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
+		await signIn(stub);
+		await addPlugins(stub, "fake");
+		const extensions = await inside(stub, async (instance) => {
+			// The agent's conversation is being made (its tools checked, fake among them) when Remove comes.
+			let reached!: () => void;
+			let release!: () => void;
+			const making = new Promise<void>((resolve) => (reached = resolve));
+			const held = new Promise<void>((resolve) => (release = resolve));
+			const create = instance.harness.createConversation.bind(instance.harness);
+			instance.harness.createConversation = async (...args: unknown[]) => {
+				reached();
+				await held;
+				return await create(...args);
+			};
+			const made = instance.createAgent({ name: "Reader", purpose: "Read Fake", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "fake"] });
+			await making;
+			instance.plugins.setAdded("fake", false);
+			const removing = instance.integrationAdded(instance.plugins.plugin("fake"), false);
+			release();
+			await removing;
+			return instance.agents.live((await made).id).extensions;
+		});
+		expect(extensions).toEqual(["web"]);
 	});
 });
 
@@ -523,6 +552,29 @@ describe("a write held to its sign-in", () => {
 		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
 		expect(result).toMatch(/denied/);
 		expect(server.seen.filter((each) => each.method === "POST" && each.url === `${API}/v1/posts`)).toEqual([]);
+	});
+
+	it("drops a read's card with it when an integration with no sign-in is removed", { timeout: 60_000 }, async () => {
+		plugin = fakePlugin({ kind: "none" });
+		const stub = agent("plugins-read-removed");
+		await addPlugins(stub, "fake");
+		expect((await call(stub, "/plugins/fake/tools/fake_items", "PUT", { setting: "ask" })).status).toBe(200);
+		const made = (await call(stub, "/agents", "POST", { name: "Reader", purpose: "Read Fake", model: { provider: "faux", modelId: "chat" }, extensions: ["fake"] })).body;
+		let result = "";
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("fake_items", { ids: ["1"] })], { stopReason: "toolUse" }),
+			(context: { messages: unknown[] }) => {
+				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const submitted = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "read it" });
+		expect(await pending(stub, 1)).toHaveLength(1);
+		expect((await call(stub, "/plugins/fake/remove", "POST")).status).toBe(200);
+		expect(await pending(stub, 0)).toEqual([]);
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		expect(result).toMatch(/denied/);
+		expect(server.seen.filter((each) => each.url.startsWith(`${API}/v1/items`))).toEqual([]);
 	});
 });
 
