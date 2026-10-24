@@ -104,7 +104,12 @@ describe("the Hacker News plugin", () => {
 			expect(result.isError).toBeFalsy();
 			expect(seen.map((each) => each.url)).toEqual([`${FIREBASE}/topstories.json`, `${FIREBASE}/item/8863.json`, `${FIREBASE}/item/99999.json`, `${FIREBASE}/item/121003.json`]);
 			expect(seen.every((each) => each.method === "GET")).toBe(true);
-			expect(result.details).toEqual({ items: 2 });
+			expect(result.details).toMatchObject({ items: 2 });
+			// For a report's chips (src/agents/reports.ts): each story's discussion on HN, its title and points, no text.
+			expect((result.details as { sources: { link: string; figure?: string }[] }).sources.map((each) => [each.link, each.figure])).toEqual([
+				["https://news.ycombinator.com/item?id=8863", "111 points"],
+				["https://news.ycombinator.com/item?id=121003", "25 points"],
+			]);
 			expect(result.text).toMatch(/^<plugin_data source="hn">\n\[8863\] My YC app: Dropbox - Throw away your USB drive\nby dhouston, 2007-04-04T/);
 			expect(result.text).toContain("http://www.getdropbox.com/u/2/screencast.html\npoints: 111 · comments: 71 · discussion: https://news.ycombinator.com/item?id=8863");
 			// An Ask HN's own text, as plain text and cut in a list; its link is its discussion.
@@ -134,7 +139,7 @@ describe("the Hacker News plugin", () => {
 			const host = hostOf(kv, fetcher);
 			const result = await run(host, "hn_item", { id: 8863, comments: 3 });
 			expect(seen.map((each) => each.url)).toEqual([`${FIREBASE}/item/8863.json`, `${FIREBASE}/item/9224.json`, `${FIREBASE}/item/8917.json`, `${FIREBASE}/item/8952.json`]);
-			expect(result.details).toEqual({ items: 3 });
+			expect(result.details).toMatchObject({ items: 3 });
 			expect(result.text).toContain("[9224]\nby BrandonM");
 			expect(result.text).toContain("replies: 2 · parent: 8863\nI have a few qualms with this app:\n\n1. For a Linux user");
 			expect(result.text).toContain("See https://en.wikipedia.org/wiki/Curlftpfs & more 'soon'.");

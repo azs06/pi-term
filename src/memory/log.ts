@@ -1,6 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { AGENT_ANSWER_KIND, type AgentAnswerData } from "../agents/drafts.ts";
 import { parseMessage } from "../agents/messages.ts";
+import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
@@ -77,6 +78,9 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 		const { text } = (entry.data ?? {}) as Partial<AgentAnswerData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "user", text: `(the user answered your proposal on its card in the app; not a request) ${text.trim()}` }] : [];
 	}
+	// What the app's card for an agent's message needs (src/agents/reports.ts): the message is logged as itself, below,
+	// and its chips are what an integration read, which memory doesn't keep.
+	if (entry.kind === AGENT_REPORT_KIND) return [];
 	if (entry.kind === REACTION_KIND) {
 		const { emoji, on, excerpt } = (entry.data ?? {}) as Partial<ReactionData>;
 		// A forgotten reaction keeps its shape with its words erased: nothing to log.

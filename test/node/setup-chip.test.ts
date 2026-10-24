@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
+import { agentAskView, learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
 
 // Main's link to an integration's setup (src/agents/extension.ts `setupLink`) is drawn as a "Set up X" chip that opens
 // Settings there: only that exact link, to an integration this build has. Main's ask by integration reads as such.
@@ -40,8 +40,9 @@ describe("a setup link", () => {
 	});
 
 	it("reads Main's message to an agent by integration, or by agent", () => {
-		expect(toolSummary("agents", { action: "message", integration: "hn", text: "Rust posts this week" })).toBe("for Hacker News: Rust posts this week");
-		expect(toolSummary("agents", { action: "message", agentId: "a1b2c", text: "hi" }, new Map([["a1b2c", "Scout"]]))).toBe("to Scout: hi");
+		// Its own step (test/node/report-card.test.ts), named for the integration until the host says which agent took it.
+		expect(agentAskView({ args: { action: "message", integration: "hn", text: "Rust posts this week" }, status: "running" }).line).toBe("Asking the Hacker News agent: Rust posts this week");
+		expect(agentAskView({ args: { action: "message", agentId: "a1b2c", text: "hi" }, status: "running" }, new Map([["a1b2c", "Scout"]])).line).toBe("Asking Scout: hi");
 		expect(toolSummary("agents", { action: "list" })).toBe("list");
 	});
 });

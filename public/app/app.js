@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalLead, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalLead, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash, agentAskView, reportPieces } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1275,6 +1275,44 @@ function renderItem(item) {
 		li.innerHTML = `<span class="from-label"></span><div class="body"></div>`;
 		li.querySelector(".from-label").textContent = `from ${item.name}`;
 		li.querySelector(".body").textContent = item.text;
+	} else if (item.kind === "report") {
+		// An agent's message to Main: its tile, "Scout answered" and Open chat over its words, then chips for what its
+		// integrations read that the words cite. Plain text, never Markdown: its words quote what it read, so only a link
+		// to one of its integrations' own hosts is a link.
+		li.innerHTML = `<article class="report-card"><header class="report-head"><span class="agent-avatar agent-tile report-tile" aria-hidden="true"></span><span class="report-title"></span><a class="report-open" hidden>Open chat</a></header><div class="report-body"></div></article>`;
+		paintAvatar(li.querySelector(".report-tile"), item.tile ?? { name: item.name });
+		li.querySelector(".report-title").textContent = item.answers ? `${item.name} answered` : `From ${item.name}`;
+		// Its chat, while the agent is there (transcript's followAgents).
+		const open = li.querySelector(".report-open");
+		if (item.chat !== undefined) {
+			open.href = chatHash(item.chat);
+			open.hidden = false;
+		}
+		li.querySelector(".report-body").append(
+			...reportPieces(item.text, item.hosts).map((piece) => ("href" in piece ? Object.assign(document.createElement("a"), { href: piece.href, target: "_blank", rel: "noopener noreferrer", textContent: piece.text }) : piece.text)),
+		);
+		if (item.sources.length > 0) {
+			const chips = Object.assign(document.createElement("div"), { className: "report-sources" });
+			chips.append(
+				...item.sources.map((source) =>
+					Object.assign(document.createElement("a"), { className: "report-source", href: source.url, target: "_blank", rel: "noopener noreferrer", textContent: [source.source, source.title, source.figure].filter(Boolean).join(" · ") }),
+				),
+			);
+			li.querySelector(".report-card").append(chips);
+		}
+	} else if (item.kind === "agent-ask") {
+		// Main's message to an agent: one folded line, "Asked Scout: …", then "Scout is working…" while it does; opened,
+		// all of what Main sent (or why it wasn't sent) and a link to the agent's chat.
+		const names = new Map(state.summaries.flatMap((row) => (row.agent ? [[row.agent.id, row.agent.name]] : [])));
+		const view = agentAskView(item, names);
+		li.dataset.status = item.status;
+		li.dataset.working = String(Boolean(item.working));
+		li.innerHTML = `<details class="ask-card"><summary><svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 4l6 6-6 6" /></svg><span class="ask-question"></span><span class="ask-state"></span></summary><div class="body"></div></details>`;
+		li.querySelector(".ask-question").textContent = view.line;
+		li.querySelector(".ask-state").textContent = view.state ? `· ${view.state}` : "";
+		const body = li.querySelector(".body");
+		body.textContent = item.agentId === undefined && item.status === "done" ? (item.result ?? "") : String(item.args?.text ?? "");
+		if (item.chat !== undefined) body.append(" ", Object.assign(document.createElement("a"), { className: "session-open", href: chatHash(item.chat), textContent: "Open chat" }));
 	} else if (item.kind === "assistant") {
 		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;
 	} else if (item.kind === "thinking") {

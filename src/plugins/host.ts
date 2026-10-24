@@ -7,6 +7,7 @@ import type { PluginGate, WatchReading } from "../jobs/gate.ts";
 import { capText } from "../memory/log.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { readCapped } from "../web/extension.ts";
+import type { ReadSource } from "../agents/reports.ts";
 import { TokenTurns } from "./broker.ts";
 import type { CardLead, Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus, PluginTool, Precheck, Quote, SecretRef, ToolCtx, ToolOutput, ToolSetting, Watch } from "./types.ts";
 
@@ -79,6 +80,10 @@ const nextUtcDay = (at: number) => Date.UTC(new Date(at).getUTCFullYear(), new D
 /** Characters of other people's words a write's card quotes (head and tail), and of each line of its own. */
 export const QUOTE_CHARS = 1_000;
 const LINE_CHARS = 300;
+/** Items of one read a report's chips may come from (src/agents/reports.ts), at most. */
+export const READ_SOURCES = 50;
+/** The count a chip shows of an item, the first it has: an HN story's points, an X post's likes, comments. */
+const FIGURES = ["points", "likes", "comments"] as const;
 /** Dollars as Settings and refusals say them: cents, or a tenth of one below a cent. */
 export const usd = (amount: number) => `$${amount > 0 && amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2)}`;
 
@@ -489,6 +494,32 @@ export class PluginHost {
 	private linkable(plugin: Plugin, url: string | undefined): string | undefined {
 		const parsed = url === undefined ? null : URL.parse(url);
 		return parsed !== null && parsed.protocol === "https:" && parsed.port === "" && parsed.username === "" && parsed.password === "" && plugin.links.includes(parsed.hostname) ? parsed.href : undefined;
+	}
+
+	/**
+	 * A read's items as a report's chips may show them (src/agents/reports.ts): those with a page on one of the plugin's
+	 * `links` hosts (the item's own URL, else an HN story's discussion), `READ_SOURCES` at most, each with its title or
+	 * author on one line and its first count. Never its text: chips are the host's, and say only what the item is.
+	 */
+	private readSources(plugin: Plugin, items: readonly Item[]): ReadSource[] {
+		const sources: ReadSource[] = [];
+		for (const item of items) {
+			if (sources.length === READ_SOURCES) break;
+			const discussion = item.meta?.discussion;
+			const link = this.linkable(plugin, item.url) ?? this.linkable(plugin, typeof discussion === "string" ? discussion : undefined);
+			if (link === undefined || typeof item.id !== "string") continue;
+			const figure = FIGURES.find((key) => typeof item.meta?.[key] === "number");
+			sources.push({
+				id: item.id.slice(0, 64),
+				source: plugin.displayName,
+				link,
+				...(item.url !== undefined && item.url !== link && item.url.length <= 500 ? { url: item.url } : {}),
+				...(item.title ? { title: oneLine(item.title).slice(0, 120) } : {}),
+				...(item.author ? { author: oneLine(item.author).slice(0, 64) } : {}),
+				...(figure === undefined ? {} : { figure: `${item.meta![figure]} ${figure}` }),
+			});
+		}
+		return sources;
 	}
 
 	/** `why`, then the tool's link to do it by hand, when it gives one the plugin's `links` allow. */
@@ -968,7 +999,9 @@ export class PluginHost {
 					const items = output.items ?? [];
 					// A read's link to do the rest by hand comes after the frame, in the host's words, once checked against `links`.
 					const text = withSent(tool.effect === "read" ? this.withReadHandoff(plugin, tool, args, framed(plugin, output)) : framed(plugin, output));
-					return { content: [{ type: "text", text }], details: { items: items.length }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
+					// What a report citing them shows as chips (src/agents/reports.ts): each item's link, title and a figure, no text.
+					const sources = this.readSources(plugin, items);
+					return { content: [{ type: "text", text }], details: { items: items.length, ...(sources.length === 0 ? {} : { sources }) }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},
 			}),
 		);

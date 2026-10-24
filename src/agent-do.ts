@@ -14,6 +14,7 @@ import {
 	type Conversation,
 	type ConversationId,
 	createRegistry,
+	type Cursor,
 	defineExtension,
 	defineTool,
 	type EntryId,
@@ -37,8 +38,9 @@ import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_E
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension, setupLink } from "./agents/extension.ts";
-import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
+import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
+import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
 import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
@@ -2428,6 +2430,8 @@ export class AgentDO extends DurableObject<Env> {
 			// Main has no limits of its own: the chain's limits are what bound it.
 			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 			await this.submitted(this.root.id);
+			const sender = from.id === "main" ? undefined : this.agents.live(from.id);
+			if (sender !== undefined) await this.writeReport(sender, from.conversationId, text, ref, admitted.record);
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
 		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
@@ -2442,6 +2446,42 @@ export class AgentDO extends DurableObject<Env> {
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/**
+	 * Beside an agent's message to Main, what the app's card for it needs (src/agents/reports.ts): whether it answers
+	 * Main's own request to that agent, the hosts its links may go to (its integrations'), and chips for what those
+	 * read in its chat that the words cite. A `write`, never an input: it starts no run and no model reads it. Keyed by
+	 * the message's ref, so a rerun writes it once. A failure is only logged: the message stands without its chips.
+	 */
+	private async writeReport(agent: AgentRecord, conversationId: ConversationId, text: string, ref: string, record: MessageRecord): Promise<void> {
+		try {
+			// The message the sending run answers is the one before this in its chain: Main's to this agent, for an answer.
+			const answers = record.hop > 1 && (await this.messages.incoming(conversationId))?.from === "main";
+			const plugins = agent.extensions.flatMap((name) => {
+				const plugin = this.plugins?.plugin(name);
+				return plugin === undefined ? [] : [plugin];
+			});
+			const read: ReadSource[] = [];
+			if (plugins.length > 0) {
+				const chat = await this.harness.conversation(conversationId, context);
+				let cursor: Cursor | undefined;
+				// Its last hundred entries, newest first: the run that sends this, and the runs just before it.
+				for (let pages = 0; pages < 2 && chat !== undefined; pages++) {
+					const page = await chat.entries({}, 50, cursor, context);
+					for (const entry of page.items) {
+						const result = entry.kind === "pi.tool-result" ? (entry.model?.[0] as { toolName?: string; isError?: boolean; details?: unknown } | undefined) : undefined;
+						if (result !== undefined && !result.isError && result.toolName !== undefined && this.plugins?.sourceOf(result.toolName) !== undefined) read.push(...readSourcesOf(result.details));
+					}
+					cursor = page.next;
+					if (cursor === undefined) break;
+				}
+			}
+			const data: AgentReportData = { ref, agentId: agent.id, answers, hosts: [...new Set(plugins.flatMap((plugin) => plugin.links))], sources: reportSources(text, read), at: Date.now() };
+			await this.root.submit({ type: "write", entry: { kind: AGENT_REPORT_KIND, data }, requestId: `agent-report:${ref}` }, context);
+		} catch (error) {
+			console.warn(`agent report ${ref}: no card data: ${String(error)}`);
+		}
 	}
 
 	/** Who an integration's requests go to (src/agents/scouts.ts): the shared Scout, unless Settings gives it its own agent. */
@@ -2559,17 +2599,19 @@ export class AgentDO extends DurableObject<Env> {
 	 * The answer comes later, as the agent's message to Main. One not set up sends nothing and makes nothing: Main is
 	 * told to link the user to its setup. A rerun of the call goes where the first run sent it.
 	 */
-	private async askIntegration(id: string, text: string, ref: string): Promise<string> {
+	private async askIntegration(id: string, text: string, ref: string): Promise<{ readonly text: string; readonly agent?: AgentRecord }> {
 		const plugin = this.plugins?.plugin(id);
 		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.ids() ?? []).join(", ") || "none here"}.`);
 		const label = plugin.displayName;
 		// A rerun goes to the agent the first run sent it to (`sendMessage`), and makes none: one deleted since is refused.
 		const admitted = this.messages.admitted(`${MESSAGE_PREFIX}${ref}`)?.to;
 		if (admitted === undefined && !this.plugins!.ready(id)) {
-			return `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}`;
+			return { text: `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}` };
 		}
 		const to = admitted ?? (await this.assignedScout(id)).id;
-		return await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, to, `${text}\n\n${TELL_MAIN}`, ref, { text });
+		const said = await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, to, `${text}\n\n${TELL_MAIN}`, ref, { text });
+		const agent = this.agents.live(to);
+		return agent === undefined ? { text: said } : { text: said, agent };
 	}
 
 	/**

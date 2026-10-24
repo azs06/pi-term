@@ -18,23 +18,25 @@ const user = (id: number, text: string) => ({ id, kind: "pi.user", model: [{ rol
 
 describe("a message from another agent", () => {
 	it("is read back from its header, and nothing else is", () => {
-		expect(agentMessageFor(`${header("Inbox manager", "a7k2q")}\n\nTwo founders emailed.`)).toEqual({ name: "Inbox manager", id: "a7k2q", text: "Two founders emailed." });
-		expect(agentMessageFor(`${header("Main", "main")}\n\nLook at r/startups.`)).toEqual({ name: "Main", id: "main", text: "Look at r/startups." });
+		expect(agentMessageFor(`${header("Inbox manager", "a7k2q")}\n\nTwo founders emailed.`)).toEqual({ name: "Inbox manager", id: "a7k2q", ref: "12:toolu_1", text: "Two founders emailed." });
+		expect(agentMessageFor(`${header("Main", "main")}\n\nLook at r/startups.`)).toEqual({ name: "Main", id: "main", ref: "12:toolu_1", text: "Look at r/startups." });
 		expect(agentMessageFor("[Message from agent Inbox manager (a7k2q), not from the us")).toBeUndefined();
 		expect(agentMessageFor("hello [Message from agent X (a1), not from the user · ref 1]")).toBeUndefined();
 		expect(agentMessageFor(undefined)).toBeUndefined();
 	});
 
-	it("shows as a 'from <name>' item, in Main's chat as in an agent's, with no reactions; the user's words stay theirs", () => {
-		const state = {
-			...emptyState(),
-			entries: [user(1, "check the inbox"), user(2, `${header("Inbox manager", "a7k2q")}\n\nTwo founders emailed about revenue digests.`), user(3, `${header("Main", "main")}\n\nAnything new?`)],
-		};
-		const items = transcript(state);
+	it("shows as a 'from <name>' item in an agent's chat, and an agent's in Main's as its card, with no reactions; the user's words stay theirs", () => {
+		const entries = [user(1, "check the inbox"), user(2, `${header("Inbox manager", "a7k2q")}\n\nTwo founders emailed about revenue digests.`), user(3, `${header("Main", "main")}\n\nAnything new?`)];
+		const items = transcript({ ...emptyState(), focusId: 9, focus: { kind: "agent", title: "Writer" }, entries });
 		expect(items.map((item: any) => item.kind)).toEqual(["user", "agent-message", "agent-message"]);
 		expect(items[1]).toEqual({ kind: "agent-message", id: 2, name: "Inbox manager", agentId: "a7k2q", text: "Two founders emailed about revenue digests." });
 		expect(items[2].name).toBe("Main");
 		expect(items[1].reactions).toBeUndefined();
+		// In Main's chat an agent's message is a card (test/node/report-card.test.ts); Main's own never comes in there.
+		const main = transcript({ ...emptyState(), entries });
+		expect(main.map((item: any) => item.kind)).toEqual(["user", "report", "agent-message"]);
+		expect(main[1]).toMatchObject({ name: "Inbox manager", agentId: "a7k2q", text: "Two founders emailed about revenue digests.", answers: false, sources: [] });
+		expect(main[1].reactions).toBeUndefined();
 	});
 
 	it("previews as '<name>: …' on the row, from the server's summary, one from before it parsed the header, or the transcript on screen", () => {

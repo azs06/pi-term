@@ -334,10 +334,16 @@ export function transcript(state) {
 	const items = [];
 	const toolItems = new Map();
 	const answering = { key: undefined };
+	// What the host wrote beside each agent's message to Main (src/agents/reports.ts), by the message's ref: its card's.
+	const reports = new Map(state.entries.filter((entry) => entry.kind === "pt.agent-report" && typeof entry.data?.ref === "string").map((entry) => [entry.data.ref, entry.data]));
+	const main = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION;
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
 		const sent = entry.kind === "pi.user" ? agentMessageFor(userText(message)) : undefined;
-		if (sent !== undefined) {
+		if (sent !== undefined && main && sent.id !== "main") {
+			// An agent's message to Main, its answer as often as not: a card with its tile, its words and its chips.
+			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)) });
+		} else if (sent !== undefined) {
 			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
 			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
@@ -352,6 +358,8 @@ export function transcript(state) {
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
+			// Main's message to an agent: the agent it went to (src/agents/extension.ts), none when it wasn't sent.
+			if (item?.kind === "agent-ask" && typeof message.details?.agentId === "string") Object.assign(item, { agentId: message.details.agentId, name: String(message.details.agentName ?? "") });
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
@@ -373,8 +381,102 @@ export function transcript(state) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
 	}
+	followAgents(items, state.summaries ?? []);
 	attachReactions(items, reactions(state));
 	return items;
+}
+
+/**
+ * A report card's item: the agent's name, id and words, and what the host wrote beside them (none for a message from
+ * before it did): whether it answers Main's request, its integrations' hosts, and its chips.
+ * @param {{ name: string, id: string, text: string }} sent
+ * @param {any} report
+ */
+function reportOf(sent, report) {
+	const hosts = Array.isArray(report?.hosts) ? report.hosts.filter((host) => typeof host === "string") : [];
+	const sources = (Array.isArray(report?.sources) ? report.sources : [])
+		.filter((each) => typeof each?.title === "string" && typeof each.url === "string" && linkTo(each.url, hosts) !== undefined)
+		.slice(0, 5)
+		.map((each) => ({ source: String(each.source ?? ""), title: each.title, ...(typeof each.figure === "string" && { figure: each.figure }), url: linkTo(each.url, hosts) }));
+	return { name: sent.name, agentId: sent.id, text: sent.text, answers: report?.answers === true, hosts, sources };
+}
+
+/**
+ * Main's messages to agents and their reports, as the agent is now (the sidebar's row): named as it is called now, with
+ * its tile and its chat (none once it is deleted). A message, once sent, is answered when a message from that agent
+ * comes in after it, else working while its chat has a run going.
+ * @param {any[]} items
+ * @param {Summary[]} summaries
+ */
+function followAgents(items, summaries) {
+	items.forEach((item, index) => {
+		if ((item.kind !== "agent-ask" && item.kind !== "report") || item.agentId === undefined) return;
+		const row = summaries.find((each) => each.agent?.id === item.agentId);
+		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }) } });
+		if (item.kind !== "agent-ask") return;
+		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
+		item.working = !item.answered && row?.busy === true;
+	});
+}
+
+/**
+ * Where a link in an agent's report may go: an HTTPS URL on its default port, with no user in it, to one of `hosts`
+ * (its integrations' own); its href, or undefined.
+ * @param {string} url
+ * @param {readonly string[]} hosts
+ */
+export function linkTo(url, hosts) {
+	let parsed;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return undefined;
+	}
+	return parsed.protocol === "https:" && parsed.port === "" && parsed.username === "" && parsed.password === "" && hosts.includes(parsed.hostname) ? parsed.href : undefined;
+}
+
+/**
+ * A report's words as the card shows them, plain text in pieces: a URL to one of `hosts` is a link (`href`), anything
+ * else stays text, a URL to any other host included. A sentence's closing mark after a URL isn't part of it.
+ * @param {string} text
+ * @param {readonly string[]} hosts
+ * @returns {({ text: string } | { text: string, href: string })[]}
+ */
+export function reportPieces(text, hosts) {
+	const pieces = [];
+	let from = 0;
+	for (const match of String(text).matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+		const url = match[0].replace(/[.,;:!?)\]}*_]+$/, "");
+		const href = linkTo(url, hosts);
+		if (href === undefined) continue;
+		if (match.index > from) pieces.push({ text: text.slice(from, match.index) });
+		pieces.push({ text: url, href });
+		from = match.index + url.length;
+	}
+	if (from < text.length) pieces.push({ text: text.slice(from) });
+	return pieces;
+}
+
+/**
+ * The step of Main's message to an agent: "Asked Scout: Find posts about…" with its state, "Scout is working…" while it
+ * works on it, or the words it wasn't sent with. `who` before it is sent: the agent by its id, or the integration's.
+ * @param {{ args?: any, status?: string, isError?: boolean, result?: string, agentId?: string, name?: string, answered?: boolean, working?: boolean }} item
+ * @param {Map<string, string>} [names]
+ * @returns {{ line: string, state: string }}
+ */
+export function agentAskView(item, names) {
+	const text = typeof item.args?.text === "string" ? item.args.text.trim() : "";
+	const first = text.split("\n")[0];
+	// Its first words, cut at a word's end.
+	const cut = first.slice(0, 60);
+	const words = first.length > 60 ? `${(cut.lastIndexOf(" ") > 40 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).replace(/[\s,.;:]+$/, "")}…` : first;
+	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
+	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
+	if (item.status !== "done") return { line: `Asking ${who}: ${words}`, state: "" };
+	if (item.agentId === undefined) return { line: `Asked ${who}: ${words}`, state: "not sent" };
+	if (item.working) return { line: `${who} is working…`, state: "" };
+	if (item.answered) return { line: `Asked ${who}: ${words}`, state: "answered" };
+	return { line: `Asked ${who}: ${words}`, state: /waits for the Mac/.test(item.result ?? "") ? "waiting for the Mac" : "" };
 }
 
 /**
@@ -428,15 +530,15 @@ export function briefRequestFor(text) {
 
 /**
  * A message from another agent or Main (src/agents/messages.ts `messageHeader`: "[Message from agent <name> (<id>), not
- * from the user · ref <ref>]" and its words): who sent it, and the words without the header. Undefined for any other
- * text, and for a header cut short.
+ * from the user · ref <ref>]" and its words): who sent it, its ref, and the words without the header. Undefined for any
+ * other text, and for a header cut short.
  * @param {string} text
- * @returns {{ name: string, id: string, text: string } | undefined}
+ * @returns {{ name: string, id: string, ref: string, text: string } | undefined}
  */
 export function agentMessageFor(text) {
 	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
-	return { name: match[1], id: match[2], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
+	return { name: match[1], id: match[2], ref: match[3], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
 }
 
 /** How a scheduled check's input starts: src/jobs/jobs.ts TICK_INPUT_PREFIX, which this must match. */
@@ -687,6 +789,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 			items.push(item);
 			if (block.id) toolItems.set(block.id, item);
 		}
+		// Main's message to an agent (src/agents/extension.ts): a step of its own, "Asked Scout: …", not a burst of work.
+		else if (block.type === "toolCall" && block.name === "agents" && block.arguments?.action === "message") {
+			const item = { kind: "agent-ask", id: key, callId: block.id, args: block.arguments ?? {}, status: live ? "pending" : "running" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
 		// Main's handing of coding work to a session (src/sessions/extension.ts): a card linking to it, not a burst of work.
 		else if (block.type === "toolCall" && block.name === "coding_session" && block.arguments?.action !== "list") {
 			const item = { kind: "session", id: key, callId: block.id, args: block.arguments ?? {}, status: live ? "pending" : "running", output: "" };
@@ -715,11 +823,6 @@ export function toolSummary(name, args, names) {
 	if (name === "message_agent" && typeof args.to === "string") {
 		const to = args.to.trim().toLowerCase() === "main" ? "Main" : (names?.get(args.to.trim()) ?? args.to);
 		return typeof args.text === "string" ? `to ${to}: ${args.text}` : `to ${to}`;
-	}
-	// Main's message to an agent: by its id, or by an integration, for the agent pi-term keeps for it.
-	if (name === "agents" && args.action === "message" && typeof args.text === "string") {
-		if (typeof args.integration === "string") return `for ${extensionLabel(args.integration)}: ${args.text}`;
-		if (typeof args.agentId === "string") return `to ${names?.get(args.agentId) ?? args.agentId}: ${args.text}`;
 	}
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
 	if (name === "date" && Number.isInteger(args.id)) return `message ${args.id}`;

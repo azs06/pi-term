@@ -224,7 +224,8 @@ describe("which agent an integration's requests go to", () => {
 			return await asked;
 		});
 		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
-		expect(result).toContain("Asked Hacker News scout: Rust posts?");
+		expect(result.text).toContain("Asked Hacker News scout: Rust posts?");
+		expect(result.agent.name).toBe("Hacker News scout");
 		const own = (await agents(stub)).find((each) => each.name === "Hacker News scout")!;
 		expect(own.extensions).toEqual(["web", "hn"]);
 		expect(await chatOf(stub, own.conversationId)).toContain("Rust posts?");

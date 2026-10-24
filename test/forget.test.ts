@@ -6,6 +6,9 @@ import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { openRunnerSocket } from "./helpers.ts";
 import { FORGOTTEN } from "../src/memory/erase.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { messageHeader } from "../src/agents/messages.ts";
+import { AGENT_REPORT_KIND } from "../src/agents/reports.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
 let compactorCount = 0;
@@ -193,6 +196,26 @@ it("forgets the user's reactions to a forgotten reply, though they quote it cut 
 	await applied(stub, 1);
 	expect(await everything(stub)).not.toContain("vault code");
 	expect(await settledView(stub)).not.toContain("reacted");
+});
+
+it("forgets the card data beside a forgotten agent's message, whose chips name what it cited by short titles", async () => {
+	const stub = agent("forget-report");
+	main.setResponses([fauxAssistantMessage("Worth a look.")]);
+	const ref = "5:call1";
+	await (runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<void>) => Promise<void>)(real(stub), async (instance) => {
+		await instance.root.submit({ type: "input", content: `${messageHeader("Scout", "a1abc", ref)}\n\nOne to read: https://news.ycombinator.com/item?id=121003, ${SECRET}.`, requestId: `agent-msg:${ref}` }, BACKGROUND_CONTEXT);
+		await instance.root.submit({ type: "write", entry: { kind: AGENT_REPORT_KIND, data: { ref, agentId: "a1abc", answers: true, hosts: ["news.ycombinator.com"], sources: [{ source: "Hacker News", title: "Arc Effect", url: "https://news.ycombinator.com/item?id=121003" }], at: 1 } }, requestId: `agent-report:${ref}` }, BACKGROUND_CONTEXT);
+		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+	});
+	expect(await settledView(stub)).toContain("message from the user's agent Scout");
+	expect(await everything(stub)).toContain("Arc Effect");
+
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: 1 });
+	expect(forgot.body).toMatchObject({ scheduled: true, repeating: 1 });
+	await applied(stub, 1);
+	expect(await everything(stub)).not.toContain("Arc Effect");
+	expect(await everything(stub)).not.toContain("vault code");
+	expect(await settledView(stub)).toContain("talk: Worth a look.");
 });
 
 it("forgets a recall result that showed a forgotten message, though it shows it respaced", async () => {

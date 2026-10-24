@@ -2376,6 +2376,98 @@ button.project-add:hover {
 	}
 }
 
+/*
+ * An agent's message to Main: a card, its tile, "Scout answered" and Open chat over its words, then its chips (the
+ * Apps SDK's app name over its result). Its words are plain text; only links to its integrations' hosts are links.
+ */
+.item.report {
+	padding-top: 16px;
+}
+.report-card {
+	max-width: min(100%, 600px);
+	box-sizing: border-box;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	padding: 12px 14px;
+}
+.report-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.report-tile {
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	font-size: 12px;
+}
+.report-title {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-label);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-open {
+	flex: none;
+	font: var(--type-hint);
+	font-weight: 600;
+	color: var(--mine);
+	text-decoration: none;
+}
+.report-body {
+	margin-top: 8px;
+	font: var(--type-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.report-body a {
+	color: var(--mine);
+}
+.report-sources {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+.report-source {
+	max-width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	font: var(--type-hint);
+	color: var(--muted);
+	text-decoration: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-source:hover {
+	color: var(--text);
+	border-color: var(--muted);
+}
+/* On a phone it fills the column, as an agent's message did. */
+@media (max-width: 640px) {
+	.report-card {
+		max-width: none;
+	}
+}
+/* Main's message to an agent, opened: what it sent, as written, then Open chat. */
+.item.agent-ask .body {
+	white-space: pre-wrap;
+}
+.item.agent-ask .ask-state:empty {
+	display: none;
+}
+.item.agent-ask .session-open {
+	padding-left: 0;
+	white-space: nowrap;
+}
+
 .item.assistant .body {
 	font-family: var(--reading);
 }
