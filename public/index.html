@@ -539,8 +539,9 @@
 						</div>
 					</div>
 				</section>
-				<!-- Built into pi-term (src/plugins/): a row each, drawn from GET /plugins, opening its own page. -->
-				<section class="integrations" data-page="connectors" aria-labelledby="integrations-title">
+				<!-- Built into pi-term (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
+				     list names one: a build with none looks as if there were no such group. -->
+				<section id="integrations-group" class="integrations" data-page="connectors" aria-labelledby="integrations-title" hidden>
 					<h3 id="integrations-title" class="settings-head">Built in · used by agents, never by Main</h3>
 					<p id="integrations-intro" class="sheet-note" hidden>Ask Main things like “any new X mentions?”. It hands them to an agent that uses the service and the web, but nothing private of yours. Every post asks you first.</p>
 					<p id="integrations-note" class="sheet-note connectors-warn" hidden></p>

@@ -20,12 +20,15 @@ export type Gate = { readonly url: string } | { readonly github: string } | Plug
 /**
  * What the gate saw: a hash to compare, and the start of the text for the model. A watch's also says whether it found
  * anything new (`fresh`), and the cursor to keep once the run it starts finishes well; one whose rate limit is used up
- * found nothing, and isn't looked at again before `retryAt`.
+ * found nothing, and isn't looked at again before `retryAt`; one of an integration the user hasn't added is `idle`.
  */
-export type GateReading = { readonly hash: string; readonly excerpt: string; readonly fresh?: boolean; readonly cursor?: string; readonly retryAt?: number };
+export type GateReading = { readonly hash: string; readonly excerpt: string; readonly fresh?: boolean; readonly cursor?: string; readonly retryAt?: number; readonly idle?: true };
 
-/** A watch as the plugin host reads it (src/plugins/host.ts): the new items' ids, framed, and the cursor; or a rate limit. */
-export type WatchReading = { readonly ids: readonly string[]; readonly excerpt: string; readonly cursor?: string } | { readonly limitedUntil: number };
+/**
+ * A watch as the plugin host reads it (src/plugins/host.ts): the new items' ids, framed, and the cursor; or a rate limit;
+ * or nothing, for an integration the user hasn't added (removed since the watch was set).
+ */
+export type WatchReading = { readonly ids: readonly string[]; readonly excerpt: string; readonly cursor?: string } | { readonly limitedUntil: number } | { readonly notAdded: true };
 
 /** What gates need of the plugin host (src/plugins/host.ts). */
 export type PluginWatches = {
@@ -113,6 +116,8 @@ export async function readGate(gate: Gate, deps: GateDeps, cursor?: string): Pro
 		if (plugins === undefined) throw new Error("integrations aren't available here");
 		const read = await plugins.readWatch(gate, cursor, EXCERPT_CHARS);
 		if ("limitedUntil" in read) return { hash: "", excerpt: "", fresh: false, ...(cursor === undefined ? {} : { cursor }), retryAt: read.limitedUntil };
+		// Its integration isn't added: nothing to look at, and nothing wrong (`idle`).
+		if ("notAdded" in read) return { hash: "", excerpt: "", fresh: false, ...(cursor === undefined ? {} : { cursor }), idle: true };
 		// The ids alone: a score or a count that moved isn't something new.
 		return { hash: await sha256([...read.ids].sort().join("\n")), excerpt: read.excerpt, fresh: read.ids.length > 0, ...(read.cursor === undefined ? {} : { cursor: read.cursor }) };
 	}

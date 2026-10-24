@@ -9,6 +9,7 @@ import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { AGENT_REPORT_KIND, reportSources } from "../../src/agents/reports.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { entryToMessages } from "../../src/memory/log.ts";
+import { addAllPlugins } from "./fake.ts";
 
 // A scout's answer to Main, as the app's card shows it (src/agents/reports.ts): beside the message the host writes
 // whether it answers Main, its integrations' hosts, and chips for what they read that the answer cites, from the
@@ -58,6 +59,7 @@ const REPORT = "Two to read: https://news.ycombinator.com/item?id=121003 (25 poi
 describe("a scout's answer to Main", () => {
 	it("comes with the host's card data beside it: answers Main, its hosts, and chips for what it cites, in the order it cites them", { timeout: 60_000 }, async () => {
 		const stub = agent("report-card");
+		await addAllPlugins(stub);
 		const results: string[] = [];
 		let mainTurns = 0;
 		let scoutTurns = 0;
