@@ -155,6 +155,14 @@ const TELEGRAM_REPLY_KEY = "telegram-reply";
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
 const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
+/** A helper started by a run a scout's words started (`scoutTold`): everything outward asks there too. */
+const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
+/**
+ * An input whose words are a scout's, or follow from them, by its requestId, into the chat it goes to (the value): a
+ * scout's message or report to Main, a message or a helper's report from a run they started, a late approval's rerun
+ * there. The run it starts asks for everything outward. Gone when that run ends, or with its chat at the purge.
+ */
+const scoutToldInputKey = (requestId: string) => `scout-told-input:${requestId}`;
 /**
  * An agent saved with an integration, by its chat: held as a scout (`agentScout`) for good, since what it read stays
  * in its history, whatever its extensions are later and whichever plugins a later build has. Written as
@@ -1016,6 +1024,8 @@ export class AgentDO extends DurableObject<Env> {
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
 				plugin: (name) => this.plugins?.call(name),
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
+				scoutTold: (conversationId) => this.scoutTold(conversationId),
+				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
@@ -1568,6 +1578,10 @@ export class AgentDO extends DurableObject<Env> {
 					// What a helper of a run a watch woke found is still the watch's words: the run it starts asks nothing either.
 					if (deliverTo !== undefined && this.ctx.storage.kv.get<boolean>(watchWokenKey(helper as unknown as number)) === true) {
 						this.ctx.storage.kv.put(watchWokenReportKey(report.requestId), deliverTo);
+					}
+					// So is what a helper of a run a scout's words started found: the run it starts asks for everything outward.
+					if (this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) === true) {
+						this.ctx.storage.kv.put(scoutToldInputKey(report.requestId), deliverTo ?? (ROOT_CONVERSATION_ID as unknown as number));
 					}
 					const agentId = deliverTo === undefined ? undefined : this.conversations.agentOf(deliverTo);
 					const record = agentId === undefined ? undefined : this.agents.live(agentId);
@@ -2234,6 +2248,32 @@ export class AgentDO extends DurableObject<Env> {
 		return false;
 	}
 
+	/**
+	 * Whether the run going in a conversation was started by a scout's words (an agent with an integration, `agentScout`):
+	 * its message or report to Main, or what follows from one (`scoutToldInputKey`), or the conversation is a helper such
+	 * a run started. What the scout read is other people's words, so everything outward asks there, also what Main does
+	 * unasked, and no grant applies (src/approvals/approvals.ts `scoutToldCall`).
+	 */
+	private async scoutTold(conversationId: string): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const id = Number(conversationId) as unknown as ConversationId;
+		if (kv.get<boolean>(scoutToldKey(id as unknown as number)) === true) return true;
+		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined && kv.get(scoutToldInputKey(requestId)) !== undefined) return true;
+		}
+		return false;
+	}
+
+	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */
+	private async scoutToldAnswered(inputs: readonly (SubmissionId | string)[]): Promise<void> {
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined) this.ctx.storage.kv.delete(scoutToldInputKey(requestId));
+		}
+	}
+
 	/** A run in an agent's chat ended: the watch-woken helpers' reports it answered need no mark any more. */
 	private async reportsAnswered(inputs: readonly (SubmissionId | string)[]): Promise<void> {
 		for (const input of inputs) {
@@ -2243,11 +2283,13 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`), and one a watch-woken run made is marked so.
+	 * A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`), and one a watch-woken run, or a run a
+	 * scout's words started, made is marked so.
 	 */
 	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
 		await this.agentCaps.attribute(helper, parent, ctx);
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
+		if (await this.scoutTold(String(parent))) this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
 	}
 
 	/**
@@ -2367,6 +2409,10 @@ export class AgentDO extends DurableObject<Env> {
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
 		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
 		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
+		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`scoutTold`).
+		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.scoutTold(String(from.conversationId)))) {
+			this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		}
 		if (current === undefined) {
 			// Main has no limits of its own: the chain's limits are what bound it.
 			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
@@ -3508,6 +3554,7 @@ export class AgentDO extends DurableObject<Env> {
 					helperThreadKey(id),
 					conversationAgentKey(id),
 					watchWokenKey(id),
+					scoutToldKey(id),
 					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					gitRunKey(id, DEFAULT_RUNNER),
@@ -3527,6 +3574,8 @@ export class AgentDO extends DurableObject<Env> {
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
 					// A watch-woken helper's report into a purged agent's chat (`watchWokenReportKey`).
 					{ prefix: "watch-woken-report:", conversationOf: (deliverTo) => (typeof deliverTo === "number" ? deliverTo : undefined) },
+					// The scout's words, or what followed from them, into a purged chat (`scoutToldInputKey`).
+					{ prefix: "scout-told-input:", conversationOf: (into) => (typeof into === "number" ? into : undefined) },
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
 					// A job's run in progress: a job's own conversation's, or a deleted agent's scheduled check in its chat.
@@ -3659,6 +3708,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * was asked on, and the agent reruns it.
 	 */
 	private async resumeApproved(approval: Approval): Promise<void> {
+		// Asked in a run a scout's words started: the run its rerun starts asks for everything outward too.
+		if (approval.scoutTold === true) this.ctx.storage.kv.put(scoutToldInputKey(`approval:${approval.id}`), Number(approval.conversationId));
 		if (approval.kind === "cloud-wake") {
 			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
 			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
@@ -5760,6 +5811,7 @@ export class AgentDO extends DurableObject<Env> {
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === PLUGIN_EVENT_KIND ? (data.source ?? "Integration") : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
+				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
