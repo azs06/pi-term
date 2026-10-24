@@ -2861,7 +2861,7 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 // Imported here, next to its use, so this change stays apart from others to the import line above.
 import { dollars, integrationsView } from "./state.js";
 
-const integrationsUi = { list: $("integrations-list"), note: $("integrations-note"), intro: $("integrations-intro"), page: $("integration-page") };
+const integrationsUi = { group: $("integrations-group"), list: $("integrations-list"), note: $("integrations-note"), intro: $("integrations-intro"), page: $("integration-page") };
 /** What GET /plugins said last, drawn again as pages change. */
 let integrations;
 /** The integration whose page is open, or opens next with Settings. */
@@ -2892,6 +2892,7 @@ async function loadIntegrations() {
 		integrationsUi.note.hidden = false;
 		integrationsUi.note.textContent = `Could not load the built-in connectors: ${error.message}`;
 		integrationsUi.intro.hidden = !integrationsView(integrations, integrationsFailure).intro;
+		integrationsUi.group.hidden = !integrationsView(integrations, integrationsFailure).group;
 		// An integration's page opened before any list came says why, rather than "Loading…" for good.
 		if (settingsUi.dialog.dataset.page === "integration") renderIntegrationPage();
 		return;
@@ -2906,9 +2907,9 @@ function renderIntegrations() {
 	integrationsUi.note.hidden = note === undefined;
 	integrationsUi.note.textContent = note ?? "";
 	integrationsUi.intro.hidden = !integrationsView(integrations, integrationsFailure).intro;
-	const { plugins } = integrations;
-	// A build with none switched on (src/plugins/registry.ts) says so, as an empty list of servers does.
-	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map(integrationRow) : [tag("li", "connector-empty", "None in this build yet.")]));
+	// A build with none (src/plugins/registry.ts) has no Built in group at all, as before there were any.
+	integrationsUi.group.hidden = !integrationsView(integrations, integrationsFailure).group;
+	integrationsUi.list.replaceChildren(...integrations.plugins.map(integrationRow));
 	if (settingsUi.dialog.dataset.page === "integration") renderIntegrationPage();
 }
 
@@ -2922,6 +2923,7 @@ function integrationTile(plugin) {
 
 /** Where it stands, at the row's far end: ready, a button to set it up, or the account it is signed in as. */
 function integrationStatus(plugin) {
+	if (!plugin.added) return tag("span", "setting-value", "Not added");
 	if (plugin.draftOnly) return tag("span", "setting-value", "Drafts only");
 	if (plugin.auth === "none") return tag("span", "setting-value", "Ready");
 	if (!plugin.supported) return tag("span", "setting-value", "Not available");
@@ -2937,11 +2939,66 @@ function integrationRow(plugin) {
 	row.dataset.plugin = plugin.id;
 	const text = tag("span", "setting-text");
 	text.append(tag("span", "", plugin.label), tag("small", "", plugin.tagline ?? plugin.summary));
-	row.append(integrationTile(plugin), text, integrationStatus(plugin));
-	row.insertAdjacentHTML("beforeend", ROW_CHEVRON);
 	row.addEventListener("click", () => openIntegration(plugin.id));
 	li.append(row);
+	// Not added: its row still opens its page, and Add sits at its end, a button of its own.
+	if (!plugin.added) {
+		li.className = "integration-unadded";
+		row.append(integrationTile(plugin), text);
+		const add = addButton(plugin);
+		add.setAttribute("aria-label", `Add ${plugin.label}`);
+		li.append(add);
+		return li;
+	}
+	row.append(integrationTile(plugin), text, integrationStatus(plugin));
+	row.insertAdjacentHTML("beforeend", ROW_CHEVRON);
 	return li;
+}
+
+/** Add: on, and offered to agents from now on (its row, or its page). A failure shows where it was tapped. */
+function addButton(plugin, className = "integration-setup") {
+	const button = tag("button", className, "Add");
+	button.type = "button";
+	button.addEventListener("click", async () => {
+		button.disabled = true;
+		try {
+			await api(`${pluginPath(plugin)}/add`, { method: "POST" });
+		} catch (error) {
+			if (integrationShown === plugin.id && settingsUi.dialog.dataset.page === "integration") integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
+			else integrationsListNote = `Could not add ${plugin.label}: ${error.message}`;
+		} finally {
+			button.disabled = false;
+		}
+		await loadIntegrations();
+	});
+	return button;
+}
+
+/** Not added yet: what it does, what it would let an agent do, and Add. Nothing of it reaches an agent until then. */
+function integrationIntro(plugin) {
+	const card = tag("div", "settings-card");
+	const row = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", plugin.summary), tag("small", "", "Not added. No agent can use it, and Main doesn't hear of it, until you add it."));
+	row.append(text, addButton(plugin, "primary"));
+	card.append(row);
+	if (plugin.tools.length > 0) {
+		const list = tag("ul", "connector-tool-list integration-can");
+		for (const tool of plugin.tools) {
+			const item = tag("li", "setting");
+			const words = tag("span", "setting-text");
+			words.append(tag("span", "", tool.description), tag("small", "", tool.effect === "read" ? "Reads" : "Posts or changes something: asks you first, every time"));
+			item.append(words);
+			list.append(item);
+		}
+		card.append(list);
+	}
+	return card;
+}
+
+/** Remove: signed out, off every agent and off the Scout; its keys and settings stay, for adding it again. */
+function removeButton(plugin) {
+	return integrationButton("Remove", () => api(`${pluginPath(plugin)}/remove`, { method: "POST" }), "danger", true);
 }
 
 /** Open an integration's page, over Connectors (Back returns there). */
@@ -2973,7 +3030,8 @@ function renderIntegrationPage() {
 	head.append(integrationTile(plugin), tag("p", "", plugin.tagline ?? plugin.summary));
 	const notice = integrationNoticeLine(plugin);
 	const signsIn = plugin.auth === "oauth2" && plugin.supported;
-	page.replaceChildren(head, ...(notice ? [notice] : []), ...(signsIn && !plugin.connected ? [setupChecklist(plugin)] : integrationSettings(plugin)));
+	const body = !plugin.added ? [integrationIntro(plugin)] : signsIn && !plugin.connected ? [setupChecklist(plugin), removeCard(plugin)] : integrationSettings(plugin);
+	page.replaceChildren(head, ...(notice ? [notice] : []), ...body);
 	for (const [key, value] of typed) {
 		const input = page.querySelector(`input[data-key="${CSS.escape(key)}"]`);
 		if (input) input.value = value;
@@ -3239,11 +3297,22 @@ function integrationSettings(plugin) {
 	if (plugin.supported && plugin.auth !== "none" && plugin.connected) {
 		const card = tag("div", "settings-card");
 		const row = tag("div", "setting integration-actions");
-		row.append(integrationButton("Check", () => api(`${path}/check`, { method: "POST" })), integrationButton(plugin.auth === "oauth2" ? "Sign out" : "Disconnect", () => api(`${path}/sign-out`, { method: "POST" }), "danger", true));
+		row.append(integrationButton("Check", () => api(`${path}/check`, { method: "POST" })), integrationButton(plugin.auth === "oauth2" ? "Sign out" : "Disconnect", () => api(`${path}/sign-out`, { method: "POST" }), "danger", true), removeButton(plugin));
 		card.append(row);
 		parts.push(card);
-	}
+	} else parts.push(removeCard(plugin));
 	return parts;
+}
+
+/** Remove, last on an added one's page, with what it does. */
+function removeCard(plugin) {
+	const card = tag("div", "settings-card");
+	const row = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", `Remove ${plugin.label}`), tag("small", "", plugin.auth === "none" ? "Takes it off every agent. Its settings stay for next time." : "Signs out and takes it off every agent. Its keys and settings stay for next time."));
+	row.append(text, removeButton(plugin));
+	card.append(row);
+	return card;
 }
 
 /** A setting asked once, of the account signed in ("Did you create this X app with @handle?"): Yes or No. */

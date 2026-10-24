@@ -59,4 +59,12 @@ describe("the built-in connectors before or without their list", () => {
 		expect(integrationsView({ plugins: [{ id: "x" }] }, "offline").intro).toBe(false);
 		expect(integrationsView({ plugins: [{ id: "x" }] }, undefined).intro).toBe(true);
 	});
+
+	it("has no Built in group at all in a build with none, as before there were any", () => {
+		expect(integrationsView({ plugins: [] }, undefined).group).toBe(false);
+		expect(integrationsView(undefined, undefined).group).toBe(false);
+		expect(integrationsView({ plugins: [{ id: "x" }] }, undefined).group).toBe(true);
+		// Couldn't load: shown, to say why.
+		expect(integrationsView(undefined, "offline").group).toBe(true);
+	});
 });
