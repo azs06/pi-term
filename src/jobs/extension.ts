@@ -68,12 +68,24 @@ function draftOf(args: ScheduleArgs): JobDraft | string {
 	return { id: args.id, title: args.title, prompt: args.prompt, schedule, gate, machine: args.machine };
 }
 
-/** `watches`: whether an integration this build has declares a watch; without one, `watch_plugin` isn't offered. */
-export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], dailyCapUsd: number, watches = true) {
+/** The schedule tool's description: `watches`, with watch_plugin (`scheduleExtension`). */
+function scheduleDescription(watches: boolean, dailyCapUsd: number): string {
+	return `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal with its code. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`;
+}
+
+/**
+ * `watches`: whether an integration the user has added declares a watch; without one, `watch_plugin` isn't offered. Read
+ * each turn, as the tool's description and parameters are, so adding or removing one shows at the next.
+ */
+export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], dailyCapUsd: number, watches: () => boolean = () => true) {
 	const schedule = defineTool({
 		name: "schedule",
-		description: `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal with its code. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`,
-		parameters: watches ? ScheduleParameters : (WatchlessParameters as unknown as typeof ScheduleParameters),
+		get description() {
+			return scheduleDescription(watches(), dailyCapUsd);
+		},
+		get parameters() {
+			return watches() ? ScheduleParameters : (WatchlessParameters as unknown as typeof ScheduleParameters);
+		},
 		async execute(args, api) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Scheduling is only available in the main chat.", true);
 			const all = jobs();

@@ -12,7 +12,9 @@ import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from 
  * only tighter than its default; `PUT /plugins/<id>/use {use: "shared" | "own"}` sets which agent Main's requests for it
  * go to (src/agents/scouts.ts); `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
  * the page to sign in at (`{signIn}`); `POST /plugins/<id>/check` asks the plugin again whether its access works;
- * `POST /plugins/<id>/sign-out` forgets its credentials. The browser comes back from signing in at
+ * `POST /plugins/<id>/sign-out` forgets its credentials. `POST /plugins/<id>/add` adds it, and `POST /plugins/<id>/remove`
+ * takes it away again: signed out, off every agent, its settings and keys kept for adding it again (none is added until
+ * the user adds it, `PluginHost.added`). The browser comes back from signing in at
  * `GET /plugins/<id>/oauth/callback` (`pluginCallback`), which the Worker lets through without the app's token: the
  * one-time state is its credential. An app's keys may be pasted as secret settings (`{env, setting}` refs): a Worker
  * secret set wins, and neither is ever sent back.
@@ -39,6 +41,8 @@ export type PluginRoutesDeps = {
 		get(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null };
 		set(plugin: string, use: IntegrationUse): Promise<void>;
 	};
+	/** An integration added or removed (src/agent-do.ts): taken off every agent that has it when removed. */
+	readonly addedChanged?: (plugin: Plugin, added: boolean) => Promise<void>;
 };
 
 /** The callback's path, matched before the app's token is asked for (src/index.ts). */
@@ -245,6 +249,7 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		draftOnly: plugin.endpoints.length === 0,
 		auth: plugin.auth.kind,
 		supported,
+		added: host.added(plugin.id),
 		ready: host.ready(plugin.id),
 		usedBy: deps.usedBy?.get(plugin.id) ?? null,
 		connected: record.connected,
@@ -375,6 +380,18 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			if (plugin.auth.kind === "none") fail(`${plugin.displayName} needs no sign-in`, 409);
 			const revoked = await grants.signOut(plugin);
 			return await answer(revoked === undefined ? {} : { revoked });
+		}
+		if (part === "add" && rawTool === undefined && request.method === "POST") {
+			host.setAdded(plugin.id, true);
+			await deps.addedChanged?.(plugin, true);
+			return answer();
+		}
+		if (part === "remove" && rawTool === undefined && request.method === "POST") {
+			// Signed out as Sign out does (a sign-in under way then finds its grant gone), then off every agent.
+			host.setAdded(plugin.id, false);
+			const revoked = plugin.auth.kind === "none" ? undefined : await grants.signOut(plugin);
+			await deps.addedChanged?.(plugin, false);
+			return answer(revoked === undefined ? {} : { revoked });
 		}
 		fail("not found", 404);
 	} catch (error) {

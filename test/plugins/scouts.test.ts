@@ -11,7 +11,7 @@ import { TELL_MAIN } from "../../src/agents/scouts.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
-import { API, fakePlugin } from "./fake.ts";
+import { addAllPlugins, addPlugins, API, fakePlugin } from "./fake.ts";
 
 // pi-term's own agents for integrations (src/agents/scouts.ts): Main asks by integration, and the host hands the request
 // to the agent it is assigned to, the shared Scout unless Settings gives it its own, making it the first time and again
@@ -96,8 +96,32 @@ const agents = async (stub: DurableObjectStub) => (await call(stub, "/agents")).
 const usedBy = async (stub: DurableObjectStub, id: string) => (await call(stub, "/plugins")).body.plugins.find((each: { id: string }) => each.id === id).usedBy;
 
 describe("asking by integration", () => {
+	it("refuses one the user hasn't added, making no agent, and the Scout follows what is added and removed", { timeout: 60_000 }, async () => {
+		const stub = agent("scouts-added");
+		await addPlugins(stub, "hn");
+		const seen = await ask(stub, [
+			{ action: "message", integration: "reddit", text: "Draft a reply to this post: …" },
+			{ action: "message", integration: "hn", text: "Top stories?" },
+		]);
+		// Only the added one is named; one not added is as if there were none, and nothing is made for it.
+		expect(seen.main[0]).toContain("Integrations: Hacker News (hn).");
+		expect(seen.main[0]).not.toContain("Reddit");
+		expect(seen.results[0]).toContain("There is no integration reddit: hn.");
+		const [scout, ...others] = await agents(stub);
+		expect(others).toEqual([]);
+		expect(scout).toMatchObject({ name: "Scout", extensions: ["web", "hn"] });
+		// Added: it joins the Scout. Removed: it leaves it, and the Scout stays held as one.
+		await addPlugins(stub, "reddit");
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "reddit"]);
+		expect((await call(stub, "/plugins/hn/remove", "POST")).status).toBe(200);
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "reddit"]);
+		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "reddit", "coding-tools"] })).status).toBe(400);
+		expect((await ask(stub, [{ action: "message", integration: "hn", text: "Top stories now?" }])).results[0]).toContain("There is no integration hn: reddit.");
+	});
+
 	it("makes the shared Scout the first time, with pi-term's brief and limits, and delivers Main's words in the same turn with the request for the answer back", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-first");
+		await addAllPlugins(stub);
 		expect(await agents(stub)).toEqual([]);
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Find HN posts about Rust from this week." }]);
 		const [scout, ...others] = await agents(stub);
@@ -132,6 +156,7 @@ describe("asking by integration", () => {
 
 	it("makes it again after the user deleted it, never taking a user's agent of that name", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-again");
+		await addAllPlugins(stub);
 		await ask(stub, [{ action: "message", integration: "hn", text: "Top stories?" }]);
 		const [first] = await agents(stub);
 		expect((await call(stub, `/agents/${first.id}`, "DELETE")).status).toBe(200);
@@ -148,6 +173,7 @@ describe("asking by integration", () => {
 
 	it("sends nothing for an integration not set up, and has Main link to its setup, which its prompt lists", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-unset");
+		await addAllPlugins(stub);
 		const seen = await ask(stub, [{ action: "message", integration: "x", text: "Any new mentions?" }, { action: "message", integration: "nope", text: "?" }, { action: "message", integration: "hn", agentId: "a1234", text: "?" }]);
 		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
 		expect(seen.main[0]).toContain("[Set up <label>](#settings/connectors/<id>)");
@@ -161,6 +187,7 @@ describe("asking by integration", () => {
 describe("which agent an integration's requests go to", () => {
 	it("follows Settings only: the Scout, or the integration's own; a user's agent with it never; and a move leaves the Scout held", { timeout: 90_000 }, async () => {
 		const stub = agent("scouts-assign");
+		await addAllPlugins(stub);
 		const reader = await call(stub, "/agents", "POST", { name: "HN reader", purpose: "Read HN", model, extensions: ["web", "hn"] });
 		expect(reader.status).toBe(201);
 		expect(await usedBy(stub, "hn")).toEqual({ use: "shared", agent: null });
@@ -203,6 +230,7 @@ describe("which agent an integration's requests go to", () => {
 
 	it("keeps the assignment when the Scout's watch needs the integration, saying why", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-watch");
+		await addAllPlugins(stub);
 		await ask(stub, [{ action: "message", integration: "hn", text: "First question" }]);
 		const [scout] = await agents(stub);
 		const watched = await call(stub, `/agents/${scout.id}`, "PATCH", { schedule: { every: 60 }, gate: { plugin: "hn", watch: "search_new", params: { query: "rust" } } });
@@ -216,6 +244,7 @@ describe("which agent an integration's requests go to", () => {
 
 	it("goes where Settings says once the agent is ready: moved while the Scout was being made, to the integration's own", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-race");
+		await addAllPlugins(stub);
 		model_([], { main: [], results: [], scouts: [] });
 		// Main asks for HN, and before its Scout is made the user gives HN its own agent.
 		const result = await inside(stub, async (instance) => {
@@ -237,6 +266,7 @@ describe("which agent an integration's requests go to", () => {
 
 	it("sends a rerun where the first run did, making none when that agent was deleted since", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-rerun");
+		await addAllPlugins(stub);
 		model_([], { main: [], results: [], scouts: [] });
 		await inside(stub, (instance) => instance.askIntegration("hn", "First question", "0:rerun"));
 		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
@@ -249,6 +279,7 @@ describe("which agent an integration's requests go to", () => {
 
 	it("configures a Scout whose last edit was stored but not configured, the next time it is brought in step", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-unapplied");
+		await addAllPlugins(stub);
 		await ask(stub, [{ action: "message", integration: "hn", text: "First question" }]);
 		const [scout] = await agents(stub);
 		const behind = await inside(stub, async (instance) => {
@@ -306,6 +337,7 @@ describe("an integration set up later", () => {
 	it("joins the Scout once signed in, though the Scout has talked, and stays with it signed out", { timeout: 60_000 }, async () => {
 		deps({ plugins: [hn, signsIn], fetch: provider });
 		const stub = agent("scouts-sign-in");
+		await addAllPlugins(stub);
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "First question" }]);
 		const [scout] = await agents(stub);
 		expect(scout.extensions).toEqual(["web", "hn"]);
