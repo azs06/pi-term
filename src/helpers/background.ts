@@ -69,7 +69,10 @@ export type BackgroundDeps = {
 	readonly carry?: (requestId: string, starter: ConversationId) => Promise<string | undefined>;
 	/** The helper carried for `requestId` failed to start before its run was kept: its place in the chain goes back. */
 	readonly release?: (requestId: string) => void;
-	/** A helper's conversation was made for a chat (`deliverTo`): an agent's helper's spend counts against the agent. */
+	/**
+	 * A helper's conversation was made for a chat (`deliverTo`, or the main chat's id): an agent's helper's spend counts
+	 * against the agent, and one a run bound by what it answers started is bound too (src/agent-do.ts `attributeHelper`).
+	 */
 	readonly attribute?: (helper: ConversationId, deliverTo: number) => Promise<void>;
 	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
 	readonly stopFor?: (helper: ConversationId) => Promise<string | undefined>;
@@ -117,10 +120,8 @@ export class BackgroundHelpers {
 		try {
 			const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(machine, deliverTo === undefined ? undefined : (deliverTo as unknown as ConversationId)) }, context);
 			run = { id, title: title.slice(0, 80), task, machine, conversationId: conversation.id, startedAt: Date.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
-			if (deliverTo !== undefined) {
-				this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
-				await this.deps.attribute?.(conversation.id, deliverTo);
-			}
+			if (deliverTo !== undefined) this.deps.kv.put(helperThreadKey(conversation.id as unknown as number), deliverTo);
+			await this.deps.attribute?.(conversation.id, deliverTo ?? (this.deps.root().id as unknown as number));
 		} catch (error) {
 			// Not started, and nothing will follow it: the next call has another id, so its chain slot would be lost.
 			this.deps.release?.(reportRequestId(id));
