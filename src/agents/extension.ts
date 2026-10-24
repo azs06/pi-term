@@ -73,11 +73,8 @@ const SCOUT_REFUSED: readonly string[] = AGENT_EXTENSIONS.filter((name) => SCOUT
 export function integrationsText(integrations: readonly Integration[]): string | undefined {
 	const ready = integrations.filter((each) => each.ready);
 	if (ready.length === 0) return undefined;
-	return [
-		`Integrations set up: ${ready.map((each) => `${each.label} (${each.id})`).join(", ")}. You can't use them; dedicated agents can (\`agents list\` names an agent's).`,
-		`When a request needs one, \`agents message\` an agent that has it; if none does, \`agents propose_agent\` one with just the integration, and web if useful (it can't also have ${SCOUT_REFUSED.join(", ")}), and a brief without anything private it doesn't need.`,
-		"It answers in its own chat after your turn, not in the tool's result: to relay its answer, ask it in your message to send it to you with agent_report tellMain (it comes in here as its message); otherwise tell the user where to find it, or read it later with `agents read`.",
-	].join("\n");
+	// One line: it is in every turn of Main's.
+	return `Integrations set up: ${ready.map((each) => `${each.label} (${each.id})`).join(", ")}. You can't use them: for a request that needs one, \`agents message\` an agent that has it (\`agents list\`), or \`agents propose_agent\` one with just it and maybe web (not ${SCOUT_REFUSED.join(", ")}), with nothing private in its brief. It answers in its own chat after your turn: to relay its answer, ask it in your message to send it to you with agent_report tellMain; else say where to find it.`;
 }
 
 /** A page of `read`: about 8k tokens, and one message at most this long. */
