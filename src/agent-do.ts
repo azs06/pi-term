@@ -1302,6 +1302,8 @@ export class AgentDO extends DurableObject<Env> {
 				declined: () => this.projects.declined(),
 				decline: (repo) => this.projects.decline(repo),
 			});
+			// Whether an integration here has a watch: without one, `schedule` and `agents` don't offer `watch_plugin`.
+			const watches = pluginList.some((plugin) => (plugin.watches ?? []).length > 0);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1329,7 +1331,7 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
-				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
 					isRoot: (conversationId) => conversationId === this.root.id,
@@ -1349,6 +1351,7 @@ export class AgentDO extends DurableObject<Env> {
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
 					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id) })),
+					watches,
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),

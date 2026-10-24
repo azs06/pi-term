@@ -56,6 +56,8 @@ export type AgentsExtensionDeps = {
 	readonly proposeEdit: (agent: AgentRecord, changes: AgentInput, requestId: string) => Promise<{ readonly applied: AgentRecord } | { readonly draft: AgentDraft }>;
 	/** The integrations this build has, by id and name, and whether each is set up now (signed in, or needing nothing). */
 	readonly integrations?: () => readonly Integration[];
+	/** Whether an integration this build has declares a watch; without one, a schedule's `watch_plugin` isn't offered. */
+	readonly watches?: boolean;
 };
 
 /** An integration as Main's prompt and `list` name it. */
@@ -99,6 +101,22 @@ export const framedInput = (text: string) => FRAMED.some((prefix) => text.starts
 
 const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
+/** What a schedule takes (propose_agent, propose_edit), an integration's watch apart. */
+const ScheduleFields = {
+	every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
+	daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
+	days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
+	watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
+	watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
+};
+const ScheduleArg = <Fields extends typeof ScheduleFields>(fields: Fields) =>
+	Type.Optional(
+		Type.Union([Type.Object(fields), Type.Null()], {
+			description:
+				"propose_agent, propose_edit: when it checks on its own, in its own chat, on its model and under its limits (each check is one of its runs); omitted or null, it works only when the user or you message it. propose_edit: the whole new schedule, or null to remove it",
+		}),
+	);
+
 const Limit = (description: string) => Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Null()], { description }));
 const Parameters = Type.Object({
 	action: Type.Union(
@@ -134,27 +152,11 @@ const Parameters = Type.Object({
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
 	whenMacSleeps: Type.Optional(Type.Union([Type.Literal("fallback"), Type.Literal("wait")], { description: "propose_agent, propose_edit: with a model relayed through the Mac, use the paid model (fallback) or wait for the Mac" })),
 	shareUserMd: Type.Optional(Type.Boolean({ description: "propose_agent, propose_edit: whether it sees the user's USER.md (default true)" })),
-	schedule: Type.Optional(
-		Type.Union(
-			[
-				Type.Object({
-					every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
-					daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
-					days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
-					watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
-					watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
-					watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")),
-				}),
-				Type.Null(),
-			],
-			{
-				description:
-					"propose_agent, propose_edit: when it checks on its own, in its own chat, on its model and under its limits (each check is one of its runs); omitted or null, it works only when the user or you message it. propose_edit: the whole new schedule, or null to remove it",
-			},
-		),
-	),
+	schedule: ScheduleArg({ ...ScheduleFields, watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")) }),
 });
 type Args = Static<typeof Parameters>;
+/** Without watch_plugin, for a build whose integrations have no watch: nothing in the prompt for what can't be used. */
+const WatchlessParameters = Type.Object({ ...Parameters.properties, schedule: ScheduleArg(ScheduleFields) });
 
 /** A schedule argument as POST or PATCH /agents takes it (`schedule` and `gate`, null for none), or why it can't be. */
 function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" | "gate"> | string {
@@ -287,7 +289,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 			"Only the user can delete an agent.",
 		].join("\n"),
-		parameters: Parameters,
+		parameters: deps.watches === false ? (WatchlessParameters as unknown as typeof Parameters) : Parameters,
 		// Reads, replacements, and sends and proposals keyed by the call: a rerun does no more than the first run.
 		replay: "safe",
 		async execute(args, api) {
