@@ -213,6 +213,64 @@ describe("which agent an integration's requests go to", () => {
 		expect(await usedBy(stub, "hn")).toMatchObject({ use: "shared" });
 		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "reddit"]);
 	});
+
+	it("goes where Settings says once the agent is ready: moved while the Scout was being made, to the integration's own", { timeout: 60_000 }, async () => {
+		const stub = agent("scouts-race");
+		model_([], { main: [], results: [], scouts: [] });
+		// Main asks for HN, and before its Scout is made the user gives HN its own agent.
+		const result = await inside(stub, async (instance) => {
+			const asked = instance.askIntegration("hn", "Rust posts?", "0:race");
+			await instance.setIntegrationUse("hn", "own");
+			return await asked;
+		});
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		expect(result).toContain("Asked Hacker News scout: Rust posts?");
+		const own = (await agents(stub)).find((each) => each.name === "Hacker News scout")!;
+		expect(own.extensions).toEqual(["web", "hn"]);
+		expect(await chatOf(stub, own.conversationId)).toContain("Rust posts?");
+		const scout = (await agents(stub)).find((each) => each.name === "Scout");
+		if (scout !== undefined) {
+			expect(scout.extensions).not.toContain("hn");
+			expect(await chatOf(stub, scout.conversationId)).not.toContain("Rust posts?");
+		}
+	});
+
+	it("sends a rerun where the first run did, making none when that agent was deleted since", { timeout: 60_000 }, async () => {
+		const stub = agent("scouts-rerun");
+		model_([], { main: [], results: [], scouts: [] });
+		await inside(stub, (instance) => instance.askIntegration("hn", "First question", "0:rerun"));
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		const [scout] = await agents(stub);
+		expect((await call(stub, `/agents/${scout.id}`, "DELETE")).status).toBe(200);
+		const rerun = await inside(stub, (instance) => instance.askIntegration("hn", "First question", "0:rerun").then(String, (error: Error) => error.message));
+		expect(rerun).toContain("no longer there");
+		expect(await agents(stub)).toEqual([]);
+	});
+
+	it("configures a Scout whose last edit was stored but not configured, the next time it is brought in step", { timeout: 60_000 }, async () => {
+		const stub = agent("scouts-unapplied");
+		await ask(stub, [{ action: "message", integration: "hn", text: "First question" }]);
+		const [scout] = await agents(stub);
+		const behind = await inside(stub, async (instance) => {
+			const apply = instance.applyAgent;
+			instance.applyAgent = async () => {
+				throw new Error("configure failed");
+			};
+			// Reddit moves to its own agent behind Settings' back, and the Scout's edit is stored but not configured.
+			instance.ctx.storage.kv.put("integration-use:reddit", "own");
+			await instance.syncScout().catch(() => {});
+			instance.applyAgent = apply;
+			const record = instance.agents.get(scout.id);
+			return { extensions: record.extensions, behind: record.appliedRev < record.rev };
+		});
+		expect(behind).toEqual({ extensions: ["web", "hn"], behind: true });
+		const after = await inside(stub, async (instance) => {
+			await instance.syncScout();
+			const record = instance.agents.get(scout.id);
+			return record.appliedRev === record.rev;
+		});
+		expect(after).toBe(true);
+	});
 });
 
 const OAUTH: AuthSpec = {

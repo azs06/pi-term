@@ -2502,7 +2502,12 @@ export class AgentDO extends DurableObject<Env> {
 			if (record === undefined || (plugin !== undefined && this.integrationUse(plugin) !== "own")) return record;
 			const ids = this.plugins?.ids() ?? [];
 			const wanted = this.scoutPlugins(record, plugin);
-			if (record.extensions.filter((name) => ids.includes(name)).join("\n") === wanted.join("\n")) return record;
+			if (record.extensions.filter((name) => ids.includes(name)).join("\n") === wanted.join("\n")) {
+				// In step, but an edit before was stored and not configured (its configure failed): configured now, so its
+				// chat has the tools its record names.
+				if (record.appliedRev < record.rev) await this.applyAgent(record);
+				return this.agents.live(record.id);
+			}
 			const extensions = [...record.extensions.filter((name) => !ids.includes(name)), ...wanted];
 			return await this.writeEdit(record.id, this.narrowedTools(record, { extensions }));
 		});
@@ -2563,11 +2568,27 @@ export class AgentDO extends DurableObject<Env> {
 		const plugin = this.plugins?.plugin(id);
 		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.ids() ?? []).join(", ") || "none here"}.`);
 		const label = plugin.displayName;
-		if (!this.plugins!.ready(id) && this.messages.admitted(`${MESSAGE_PREFIX}${ref}`) === undefined) {
+		// A rerun goes to the agent the first run sent it to (`sendMessage`), and makes none: one deleted since is refused.
+		const admitted = this.messages.admitted(`${MESSAGE_PREFIX}${ref}`)?.to;
+		if (admitted === undefined && !this.plugins!.ready(id)) {
 			return `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}`;
 		}
-		const agent = await this.scoutFor(id);
-		return await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, `${text}\n\n${TELL_MAIN}`, ref, { text });
+		const to = admitted ?? (await this.assignedScout(id)).id;
+		return await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, to, `${text}\n\n${TELL_MAIN}`, ref, { text });
+	}
+
+	/**
+	 * pi-term's agent for an integration (`scoutFor`), checked still to be the one it is assigned to and to have it: a move
+	 * in Settings while that agent was made or brought in step sends the request where it goes now. Refused after three
+	 * tries, which only a user moving it back and forth meanwhile would need.
+	 */
+	private async assignedScout(id: string): Promise<AgentRecord> {
+		for (let tries = 0; tries < 3; tries++) {
+			const agent = await this.scoutFor(id);
+			const now = this.hostScout(this.integrationUse(id) === "own" ? id : undefined);
+			if (now?.id === agent.id && now.extensions.includes(id)) return now;
+		}
+		throw new AgentInputError(`Not sent: which agent has ${this.plugins?.plugin(id)?.displayName ?? id} changed in Settings meanwhile. Ask again.`);
 	}
 
 	/** An integration as Settings shows who uses it: its assignment, and pi-term's agent for it if there is one now. */

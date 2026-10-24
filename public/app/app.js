@@ -7097,14 +7097,15 @@ function goTo(hash) {
 	else location.hash = hash;
 }
 
-/** Shows what the URL names, closing any page it no longer names. */
-function route() {
+/** Shows what the URL names, closing any page it no longer names. `event`: the hashchange or popstate that called it. */
+function route(event) {
 	// A setup chip's link (#settings/connectors/<id>): Settings, on that integration's card. Integrations has its own page
-	// for now, so that is where it opens.
+	// for now, so that is where it opens. A tap on the chip pushed the entry, which closing goes back from; a page opened
+	// at the link has nothing to go back to in the app.
 	const setup = setupTarget(location.hash);
 	if (setup !== undefined) {
 		history.replaceState(null, "", "#settings");
-		pagePushed = true;
+		pagePushed = event?.type === "hashchange";
 		integrationFocus = setup;
 		if (settingsUi.dialog.open) {
 			showSettingsPage("integrations");
