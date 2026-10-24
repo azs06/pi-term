@@ -3055,7 +3055,7 @@ function integrationRow(plugin) {
 }
 
 /** Add: on, and offered to agents from now on (its row, or its page). A failure shows where it was tapped. */
-function addButton(plugin, className = "integration-setup") {
+function addButton(plugin, className = "") {
 	const button = tag("button", className, "Add");
 	button.type = "button";
 	button.addEventListener("click", async () => {
@@ -3073,25 +3073,15 @@ function addButton(plugin, className = "integration-setup") {
 	return button;
 }
 
-/** Not added yet: what it does, what it would let an agent do, and Add. Nothing of it reaches an agent until then. */
+/** Not added yet: what it would give an agent, and Add. Nothing of it reaches an agent until then. */
 function integrationIntro(plugin) {
 	const card = tag("div", "settings-card");
 	const row = tag("div", "setting");
 	const text = tag("span", "setting-text");
-	text.append(tag("span", "", plugin.summary), tag("small", "", "Not added. No agent can use it, and Main doesn't hear of it, until you add it."));
+	const posts = plugin.tools.some((tool) => tool.effect === "write");
+	text.append(tag("span", "", `What it gives an agent: ${plugin.summary}.`), tag("small", "", `Not added. No agent can use it, and Main doesn't hear of it, until you add it.${posts ? " Anything it posts asks you first, every time." : ""}`));
 	row.append(text, addButton(plugin, "primary"));
 	card.append(row);
-	if (plugin.tools.length > 0) {
-		const list = tag("ul", "connector-tool-list integration-can");
-		for (const tool of plugin.tools) {
-			const item = tag("li", "setting");
-			const words = tag("span", "setting-text");
-			words.append(tag("span", "", tool.description), tag("small", "", tool.effect === "read" ? "Reads" : "Posts or changes something: asks you first, every time"));
-			item.append(words);
-			list.append(item);
-		}
-		card.append(list);
-	}
 	return card;
 }
 
