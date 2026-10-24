@@ -469,6 +469,21 @@ export function askNotSent(item) {
 }
 
 /**
+ * Why Main's message to an agent wasn't sent, as its opened step says it: for an integration not set up, that in the
+ * user's words with its setup chip, not the tool's result (Main's instruction); for a refusal, the result as it is.
+ * @param {{ args?: any, isError?: boolean, result?: string }} item
+ * @returns {{ text: string, setup?: { id: string, label: string } }}
+ */
+export function askNotSentBody(item) {
+	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
+	if (item.isError !== true && integration !== undefined && /isn't set up/.test(item.result ?? "")) {
+		const setup = setupChip(`#settings/connectors/${integration}`);
+		return { text: `Nothing was sent: ${extensionLabel(integration)} isn't set up.`, ...(setup && { setup }) };
+	}
+	return { text: item.result ?? "" };
+}
+
+/**
  * The step of Main's message to an agent: "Asked Scout: Find posts about…" with its state, "Scout is working…" while it
  * works on it, or the words it wasn't sent with. `who` before it is sent: the agent by its id, or the integration's.
  * @param {{ args?: any, status?: string, isError?: boolean, result?: string, agentId?: string, name?: string, answered?: boolean, working?: boolean }} item

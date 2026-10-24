@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentAskView, askNotSent, emptyState, groupTools, linkTo, reportPieces, transcript } from "../../public/app/state.js";
+import { agentAskView, askNotSent, askNotSentBody, emptyState, groupTools, learnPluginLabels, linkTo, reportPieces, transcript } from "../../public/app/state.js";
 
 // Main asking an agent, and the agent's answer, in Main's chat (ranked change 5 of the integrations review): the step
 // reads "Asked Scout: …", then "Scout is working…" while it does, and the answer is a card with the agent's tile, its
@@ -42,6 +42,16 @@ describe("Main's message to an agent", () => {
 		expect(agentAskView(renamed[1]).line).toMatch(/^Asked Finder: /);
 		expect(agentAskView({ ...renamed[1], result: "Asked Scout: … It waits for the Mac to answer (up to 6 hours)." }).state).toBe("waiting for the Mac");
 		expect(agentAskView({ ...renamed[1], result: "Scout couldn't take it now (paused or over its limit); the request is in its chat for its next turn." }).state).toBe("waits for its next turn");
+	});
+
+	it("opened, says in the user's words that an integration not set up got nothing, with its setup chip, not Main's instruction", () => {
+		learnPluginLabels([{ id: "x", label: "X" }]);
+		const said = "X isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: [Set up X](#settings/connectors/x)";
+		const unset = transcript({ ...emptyState(), entries: [asked[0], ask(2, { action: "message", integration: "x", text: "Any mentions?" }), result(3, 2, said)] });
+		expect(askNotSent(unset[1])).toBe(true);
+		expect(askNotSentBody(unset[1])).toEqual({ text: "Nothing was sent: X isn't set up.", setup: { id: "x", label: "Set up X" } });
+		// A refusal says why as it is.
+		expect(askNotSentBody({ args: { action: "message", agentId: "a1scout", text: "Again?" }, isError: true, result: "Scout is paused, so it takes no messages." })).toEqual({ text: "Scout is paused, so it takes no messages." });
 	});
 
 	it("says it wasn't sent when it was refused, and not of one sent before results named the agent", () => {

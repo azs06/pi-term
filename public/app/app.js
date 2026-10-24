@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus, agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash, learnPluginLabels, approvalLead, agentAskView, askNotSent, reportPieces } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus, agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash, learnPluginLabels, approvalLead, agentAskView, askNotSent, askNotSentBody, reportPieces } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1307,11 +1307,17 @@ function renderItem(item) {
 		const view = agentAskView(item, names);
 		li.dataset.status = item.status;
 		li.dataset.working = String(Boolean(item.working));
+		// Not sent: "· not sent" in the colour of a failure, not of a step that went.
+		if (askNotSent(item)) li.dataset.error = "true";
 		li.innerHTML = `<details class="ask-card"><summary><svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 4l6 6-6 6" /></svg><span class="ask-question"></span><span class="ask-state"></span></summary><div class="body"></div></details>`;
 		li.querySelector(".ask-question").textContent = view.line;
 		li.querySelector(".ask-state").textContent = view.state ? `· ${view.state}` : "";
 		const body = li.querySelector(".body");
-		body.textContent = askNotSent(item) ? (item.result ?? "") : String(item.args?.text ?? "");
+		if (askNotSent(item)) {
+			const why = askNotSentBody(item);
+			body.textContent = why.text;
+			if (why.setup) body.append(" ", Object.assign(document.createElement("a"), { className: "setup-chip", href: `#settings/connectors/${why.setup.id}`, textContent: why.setup.label }));
+		} else body.textContent = String(item.args?.text ?? "");
 		if (item.chat !== undefined) body.append(" ", Object.assign(document.createElement("a"), { className: "session-open", href: chatHash(item.chat), textContent: "Open chat" }));
 	} else if (item.kind === "assistant") {
 		li.innerHTML = `<div class="body">${markdown(item.text)}</div>`;

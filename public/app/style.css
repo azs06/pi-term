@@ -2460,6 +2460,9 @@ button.project-add:hover {
 .item.agent-ask .ask-state:empty {
 	display: none;
 }
+.item.agent-ask[data-error="true"] .ask-state {
+	color: var(--danger);
+}
 .item.agent-ask .session-open {
 	padding-left: 0;
 	white-space: nowrap;
