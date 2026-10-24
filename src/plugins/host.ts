@@ -653,6 +653,8 @@ export class PluginHost {
 			const why = (error instanceof Error ? error.message : String(error)).slice(0, 300);
 			throw error instanceof PluginRefused ? error : new Error(`${plugin.displayName} (${watch.name}): ${why}`);
 		}
+		// Removed while it was read: what it found starts nothing.
+		if (!this.added(plugin.id)) return { notAdded: true };
 		const items = itemsOf(read);
 		const next = typeof read?.cursor === "string" && read.cursor !== "" ? read.cursor.slice(0, 1024) : cursor;
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
@@ -922,6 +924,8 @@ export class PluginHost {
 				replay: tool.effect === "read" ? "safe" : "unsafe",
 				execute: async (args, api, context): Promise<ToolExecutionResult> => {
 					const error = (text: string): ToolExecutionResult => ({ content: [{ type: "text", text }], isError: true });
+					// Removed since the chat was given it (a turn under way, a late approval): nothing of it runs.
+					if (!this.added(plugin.id)) return error(`${tool.name} can't run: ${plugin.displayName} isn't added: the user adds it in Settings → Connectors.`);
 					const setting = this.setting(tool.name);
 					if (setting === "off") return error(`${tool.name} is turned off in Settings.`);
 					// Set to ask first, with nobody to ask (approvals off, as `writes` says): it would run unasked, so it doesn't.

@@ -3024,6 +3024,8 @@ function addButton(plugin, className = "") {
 		} finally {
 			button.disabled = false;
 		}
+		// The agent form asks again what it can offer, as after any change here (`integrationButton`).
+		agentOffered = undefined;
 		await loadIntegrations();
 	});
 	return button;
@@ -3128,6 +3130,8 @@ function integrationButton(label, run, className = "", confirm = false) {
 		} finally {
 			button.disabled = false;
 		}
+		// What agents are offered may have changed (added, removed, signed in or out): the agent form asks again.
+		agentOffered = undefined;
 		await loadIntegrations();
 	});
 	return button;
