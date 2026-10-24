@@ -1221,26 +1221,14 @@ export function threadsFlag(storage) {
 }
 
 /**
- * A route as the app follows it: with the thread UI off, a thread's link (`#c/<id>`) shows the main chat instead.
- * @param {ReturnType<typeof parseRoute>} route
+ * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread
+ * while the thread UI is off. `#c/<id>` is always opened, as it may be an agent's chat (its push, a link); only the
+ * `opened` frame says which it was.
+ * @param {{ kind?: string }} message an `opened` frame
  * @param {boolean} threads whether the thread UI is on
  */
-export function chatRoute(route, threads, agents = false) {
-	// With dedicated agents on, `#c/<id>` may be an agent's chat (its push, a link): opened, and an `opened` that names
-	// a thread while the thread UI is off goes to the main chat then (openedFallsBack).
-	return route.kind === "thread" && !threads && !agents ? { kind: "main", fallback: true } : route;
-}
-
-/**
- * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread let
- * through by dedicated agents' `#c/<id>` (chatRoute) while the thread UI is off, or an agent's chat (its push, a link,
- * let through by the thread UI's `#c/<id>`) while dedicated agents are off.
- * @param {{ kind?: string }} message an `opened` frame
- * @param {{ threads: boolean, agents: boolean }} flags
- */
-export function openedFallsBack(message, flags) {
-	if (message.kind === "agent") return !flags.agents;
-	return flags.agents && !flags.threads && message.kind === "thread";
+export function openedFallsBack(message, threads) {
+	return !threads && message.kind === "thread";
 }
 
 /**
@@ -1576,27 +1564,23 @@ export function leavesTemp(route) {
  * unread when its last message is the agent's and newer than the one the user saw; each such reply that comes adds
  * one. The conversation in sight (`inSight`: on screen, the tab visible) is read up to its last message, and so is one
  * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
- * device) reads it too. Conversations no longer listed are dropped. With `seen` (dedicated agents on), each row's
- * server marker (`Summary.seen`, the newest entry any device showed) counts too, an agent's absent one as nothing seen.
- * Without it, agents' rows aren't shown, and aren't tracked: a mark made then would read replies nobody has seen once
- * they show, so theirs are dropped and the server's marker decides.
+ * device) reads it too. Conversations no longer listed are dropped. Each row's server marker (`Summary.seen`, the
+ * newest entry any device showed) counts too, an agent's absent one as nothing seen.
  * @param {Record<string, Mark>} marks
  * @param {Summary[]} list
  * @param {number | undefined} inSight
- * @param {{ seen?: boolean }} [options]
  * @returns {Record<string, Mark>}
  */
-export function markUnread(marks, list, inSight, options = {}) {
+export function markUnread(marks, list, inSight) {
 	/** @type {Record<string, Mark>} */
 	const next = {};
 	for (const row of list) {
-		if (!options.seen && row.kind === "agent") continue;
 		const last = row.last;
 		const newest = last?.entryId ?? 0;
-		// The server's seen marker (with dedicated agents on): what any device showed is read here too, and a row met for
-		// the first time is unread from it, not read in full. An agent's row without one was never shown on any device, so
-		// it counts from zero; a thread's (made before markers) is still read in full when first met.
-		const shared = !options.seen ? undefined : Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
+		// The server's seen marker: what any device showed is read here too, and a row met for the first time is unread
+		// from it, not read in full. An agent's row without one was never shown on any device, so it counts from zero; a
+		// thread's (made before markers) is still read in full when first met.
+		const shared = Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
 		let mark = marks[row.id];
 		// A mark past the last message (one kept from a server marker before they were checked) would hide every reply
 		// to come; at the last message it reads the same.
@@ -1609,7 +1593,7 @@ export function markUnread(marks, list, inSight, options = {}) {
 			else mark = { seen: shared, n: Math.min(mark.n, 1), counted: mark.counted };
 		}
 		// "Mark as unread" on any device (the server's reset): this device's mark comes down to it, once per reset.
-		const reset = options.seen ? row.unreadMark : undefined;
+		const reset = row.unreadMark;
 		if (reset && mark?.resetAt !== reset.at && (mark === undefined || mark.seen > reset.seen)) mark = { seen: reset.seen, n: 1, counted: newest, resetAt: reset.at };
 		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
 		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
@@ -1667,23 +1651,7 @@ export function previewText(last) {
 	return last.from === "user" ? `You: ${last.text}` : last.text;
 }
 
-/* ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ---------- */
-
-/** Where this device keeps Settings → Experimental → Dedicated agents ("off", or nothing; "on" from before it was on by default). */
-export const AGENTS_FLAG_KEY = "pi-term.flag.agents";
-
-/**
- * Whether dedicated agents show on this device: on unless turned off here (docs/threads.md §18.14, PR 10), and on where
- * storage can't be read.
- * @param {{ getItem(key: string): string | null } | undefined} storage
- */
-export function agentsFlag(storage) {
-	try {
-		return storage?.getItem(AGENTS_FLAG_KEY) !== "off";
-	} catch {
-		return true;
-	}
-}
+/* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */
 
 /**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they

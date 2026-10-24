@@ -1925,9 +1925,6 @@ button.project-add:hover {
 	max-height: 14em;
 	overflow-y: auto;
 }
-.agent-proposal-note {
-	margin: 0;
-}
 .agent-proposal-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -5676,9 +5673,8 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 
 /*
- * Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents. An agent's tile takes a
- * colour of its own (its record's `color`), each a token here, a shade that holds white text in light and dark alike;
- * the plain tile is ink on paper, as Main's.
+ * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), each a
+ * token here, a shade that holds white text in light and dark alike; the plain tile is ink on paper, as Main's.
  */
 :root {
 	--avatar-orange: #c2410c;
