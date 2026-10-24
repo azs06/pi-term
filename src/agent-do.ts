@@ -4227,6 +4227,8 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
 		if (added) return;
+		// Its cards go, parked ones too, as a sign-out drops them: one with no sign-in (a read set to ask first) has none to end.
+		this.approvals?.dropPlugin(plugin.id);
 		await this.oneAgentWrite(async () => {
 			for (const record of this.agents.list()) {
 				const current = this.agents.live(record.id);

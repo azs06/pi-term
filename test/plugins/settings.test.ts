@@ -526,6 +526,29 @@ describe("a write held to its sign-in", () => {
 		expect(result).toMatch(/denied/);
 		expect(server.seen.filter((each) => each.method === "POST" && each.url === `${API}/v1/posts`)).toEqual([]);
 	});
+
+	it("drops a read's card with it when an integration with no sign-in is removed", { timeout: 60_000 }, async () => {
+		plugin = fakePlugin({ kind: "none" });
+		const stub = agent("plugins-read-removed");
+		await addPlugins(stub, "fake");
+		expect((await call(stub, "/plugins/fake/tools/fake_items", "PUT", { setting: "ask" })).status).toBe(200);
+		const made = (await call(stub, "/agents", "POST", { name: "Reader", purpose: "Read Fake", model: { provider: "faux", modelId: "chat" }, extensions: ["fake"] })).body;
+		let result = "";
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("fake_items", { ids: ["1"] })], { stopReason: "toolUse" }),
+			(context: { messages: unknown[] }) => {
+				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const submitted = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "read it" });
+		expect(await pending(stub, 1)).toHaveLength(1);
+		expect((await call(stub, "/plugins/fake/remove", "POST")).status).toBe(200);
+		expect(await pending(stub, 0)).toEqual([]);
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		expect(result).toMatch(/denied/);
+		expect(server.seen.filter((each) => each.url.startsWith(`${API}/v1/items`))).toEqual([]);
+	});
 });
 
 describe("the Worker", () => {
