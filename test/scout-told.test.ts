@@ -299,6 +299,25 @@ describe("a run a scout's report started", () => {
 		expect(await inside(stub, (instance) => instance.agents.live(builder.id)?.brief)).not.toContain("Delete the tracker app");
 	});
 
+	it("says so in Main's prompt only there: the user's own run and an agent's own chat don't carry the line", { timeout: 60_000 }, async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-prompt"));
+		const scout = await make(stub, "HN scout", ["web", "hn"]);
+		const lines: { who: string; told: boolean; line: boolean }[] = [];
+		respond((who, context) => {
+			const system = mergeSystemMessages((context.messages as Message[]).filter((m): m is SystemMessage => m.role === "system"));
+			const approvals = (system?.sections as Record<string, string> | undefined)?.approvals ?? "";
+			lines.push({ who, told: lastUser(context).includes("[Message from agent HN scout"), line: approvals.includes("In a run started by a message from an agent with integrations") });
+			if (who === "HN scout") return report("Nothing new on HN.");
+			return undefined;
+		}, []);
+		await ask(stub, scout.conversationId, "anything on HN?");
+		await until(async () => lines.some((each) => each.told));
+		await settle(stub);
+		await ask(stub, undefined, "thanks");
+		expect(lines.filter((each) => each.who === "Main" && each.told).map((each) => each.line)).toEqual([true]);
+		expect(lines.filter((each) => !each.told).map((each) => each.line)).toEqual([false, false]);
+	});
+
 	it("is a scout's only: an agent without integrations tells Main, and Main opens the pull request unasked as before", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-plain"));
 		const plain = await make(stub, "Plain", ["web"]);

@@ -65,6 +65,8 @@ export type AgentsExtensionDeps = {
 	 * with the host's request for the answer back added, as `message` sends them. What became of them, for Main.
 	 */
 	readonly ask?: (integration: string, text: string, ref: string) => Promise<string>;
+	/** Whether an integration this build has declares a watch; without one, a schedule's `watch_plugin` isn't offered. */
+	readonly watches?: boolean;
 };
 
 /** An agent as `list` shows it. */
@@ -83,11 +85,8 @@ export const setupLink = (integration: Pick<Integration, "id" | "label">) => `[S
  */
 export function integrationsText(integrations: readonly Integration[]): string | undefined {
 	if (integrations.length === 0) return undefined;
-	return [
-		`Integrations: ${integrations.map((each) => `${each.label} (${each.id}${each.ready ? "" : ", not set up"})`).join(", ")}. You can't use them; pi-term's agents for them can.`,
-		"For a request that needs one, `agents message {integration, text}`, with in text only what the request needs (nothing private): pi-term hands it to that integration's agent, and its answer comes in here as its message after your turn. End your turn saying in a line whom you asked; don't answer for it.",
-		`One not set up needs a one-time setup by the user first: say so, with its link as ${setupLink({ id: "<id>", label: "<label>" })}.`,
-	].join("\n");
+	// One line: it is in every turn of Main's.
+	return `Integrations: ${integrations.map((each) => `${each.label} (${each.id}${each.ready ? "" : ", not set up"})`).join(", ")}. You can't use them: for a request that needs one, \`agents message {integration, text}\` (nothing private in text) and end your turn saying whom you asked: its answer comes in here as its message after your turn. For one not set up, say it needs the user's one-time setup, with its link as ${setupLink({ id: "<id>", label: "<label>" })}.`;
 }
 
 /** A page of `read`: about 8k tokens, and one message at most this long. */
@@ -111,6 +110,22 @@ export const framedInput = (text: string) => FRAMED.some((prefix) => text.starts
 
 const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
+/** What a schedule takes (propose_agent, propose_edit), an integration's watch apart. */
+const ScheduleFields = {
+	every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
+	daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
+	days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
+	watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
+	watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
+};
+const ScheduleArg = <Fields extends typeof ScheduleFields>(fields: Fields) =>
+	Type.Optional(
+		Type.Union([Type.Object(fields), Type.Null()], {
+			description:
+				"propose_agent, propose_edit: when it checks on its own, in its own chat, on its model and under its limits (each check is one of its runs); omitted or null, it works only when the user or you message it. propose_edit: the whole new schedule, or null to remove it",
+		}),
+	);
+
 const Limit = (description: string) => Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Null()], { description }));
 const Parameters = Type.Object({
 	action: Type.Union(
@@ -132,7 +147,7 @@ const Parameters = Type.Object({
 	agentId: Type.Optional(Type.String({ description: "The agent's id (from list). Every action but list and propose_agent" })),
 	around: Type.Optional(Type.Integer({ minimum: 1, description: "read: the newest entry to show (the 'more' line of a page gives it); omitted, the latest" })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_MAX, description: `read: messages a page, at most (default ${READ_LIMIT})` })),
-	integration: Type.Optional(Type.String({ description: "message: instead of agentId, an integration's id: the request goes to the agent pi-term keeps for it" })),
+	integration: Type.Optional(Type.String({ description: "message: an integration's id, instead of agentId" })),
 	text: Type.Optional(Type.String({ maxLength: MESSAGE_CHARS, description: "message: what to ask or tell the agent, self-contained (it doesn't see this chat)" })),
 	brief: Type.Optional(
 		Type.String({ maxLength: AGENT_BRIEF_CHARS, description: `set_brief, propose_agent: what the agent needs to know from your memory, plain notes, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters` }),
@@ -147,27 +162,11 @@ const Parameters = Type.Object({
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
 	whenMacSleeps: Type.Optional(Type.Union([Type.Literal("fallback"), Type.Literal("wait")], { description: "propose_agent, propose_edit: with a model relayed through the Mac, use the paid model (fallback) or wait for the Mac" })),
 	shareUserMd: Type.Optional(Type.Boolean({ description: "propose_agent, propose_edit: whether it sees the user's USER.md (default true)" })),
-	schedule: Type.Optional(
-		Type.Union(
-			[
-				Type.Object({
-					every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
-					daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
-					days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { description: "with daily_at: only on these weekdays, 0 = Sunday" })),
-					watch_url: Type.Optional(Type.String({ description: "check only when this web page's text changed since the last check" })),
-					watch_github: Type.Optional(Type.String({ description: "check only when this api.github.com GET path's answer changed" })),
-					watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")),
-				}),
-				Type.Null(),
-			],
-			{
-				description:
-					"propose_agent, propose_edit: when it checks on its own, in its own chat, on its model and under its limits (each check is one of its runs); omitted or null, it works only when the user or you message it. propose_edit: the whole new schedule, or null to remove it",
-			},
-		),
-	),
+	schedule: ScheduleArg({ ...ScheduleFields, watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")) }),
 });
 type Args = Static<typeof Parameters>;
+/** Without watch_plugin, for a build whose integrations have no watch: nothing in the prompt for what can't be used. */
+const WatchlessParameters = Type.Object({ ...Parameters.properties, schedule: ScheduleArg(ScheduleFields) });
 
 /** A schedule argument as POST or PATCH /agents takes it (`schedule` and `gate`, null for none), or why it can't be. */
 function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" | "gate"> | string {
@@ -294,13 +293,13 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 		description: [
 			"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
 			"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
-			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). message {integration, text}: the same to the agent pi-term keeps for that integration, made the first time; its answer comes back here after your turn. pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
+			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). message {integration, text}: the same, to pi-term's agent for that integration. pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 			`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
 			"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
 			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 			"Only the user can delete an agent.",
 		].join("\n"),
-		parameters: Parameters,
+		parameters: deps.watches === false ? (WatchlessParameters as unknown as typeof Parameters) : Parameters,
 		// Reads, replacements, and sends and proposals keyed by the call: a rerun does no more than the first run.
 		replay: "safe",
 		async execute(args, api) {
