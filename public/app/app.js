@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, threadPlugins, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -714,10 +714,9 @@ function renderTray() {
 	);
 }
 
-/* The + menu: photos, the camera, any file, then the typed text as a note, and compacting memory; in a thread, the
-   integrations it can turn on. A popover, so a tap outside, Escape or a pick closes it; the + button toggles it
-   (popovertarget). Its rows are found when used: the integrations' come and go with the chat shown. */
-const addItems = () => [...els.addMenu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
+/* The + menu: photos, the camera, any file, then the typed text as a note, and compacting memory. A popover, so a tap
+   outside, Escape or a pick closes it; the + button toggles it (popovertarget). */
+const addItems = [...els.addMenu.querySelectorAll('[role="menuitem"]')];
 const touch = matchMedia("(pointer: coarse)");
 const showCamera = () => (els.camera.hidden = !touch.matches);
 showCamera();
@@ -737,13 +736,13 @@ els.addMenu.addEventListener("toggle", (event) => {
 	const open = event.newState === "open";
 	els.add.setAttribute("aria-expanded", String(open));
 	els.add.setAttribute("aria-label", open ? "Close add menu" : "Add");
-	if (open) addItems().find((item) => !item.hidden)?.focus();
+	if (open) addItems.find((item) => !item.hidden)?.focus();
 });
 // Up and Down move between the items, wrapping at the ends.
 els.addMenu.addEventListener("keydown", (event) => {
 	if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 	event.preventDefault();
-	const shown = addItems().filter((item) => !item.hidden);
+	const shown = addItems.filter((item) => !item.hidden);
 	const step = event.key === "ArrowDown" ? 1 : -1;
 	shown[(shown.indexOf(document.activeElement) + step + shown.length) % shown.length]?.focus();
 });
@@ -758,47 +757,6 @@ function addItem(id, run) {
 addItem("add-photos", () => $("photos-input").click());
 addItem("add-camera", () => $("camera-input").click());
 addItem("add-files", () => $("files-input").click());
-
-/* Integrations in a thread (src/plugins/): a row each, checked while it is on there. A tap turns it on or off (PATCH
-   /conversations/<id>); the check follows the thread's agent as the server changes it, on every device showing it. */
-const addPlugins = $("add-plugins");
-const addPluginsRule = $("add-plugins-rule");
-const BOX_ICON = "M5 4.5h10a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5Z";
-const BOX_CHECKED_ICON = `${BOX_ICON}M7 10l2.2 2.2L13.5 8`;
-let addPluginsSignature = "";
-function renderAddPlugins() {
-	const plugins = threadPlugins(state);
-	const signature = JSON.stringify([state.focusId, plugins]);
-	if (signature === addPluginsSignature) return;
-	addPluginsSignature = signature;
-	addPluginsRule.hidden = plugins.length === 0;
-	const id = state.focusId;
-	addPlugins.replaceChildren(
-		...plugins.map((plugin) => {
-			const row = Object.assign(document.createElement("button"), { type: "button", className: "menu-row" });
-			row.setAttribute("role", "menuitemcheckbox");
-			row.setAttribute("aria-checked", String(plugin.on));
-			row.title = plugin.on ? `Turn ${plugin.label} off in this chat` : `Let this chat read ${plugin.label}`;
-			row.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="${plugin.on ? BOX_CHECKED_ICON : BOX_ICON}" /></svg><span></span>`;
-			row.querySelector("span").textContent = plugin.label;
-			row.addEventListener("click", () => {
-				els.addMenu.hidePopover();
-				void setThreadPlugin(id, plugin, !plugin.on);
-			});
-			return row;
-		}),
-	);
-}
-
-/** Turn an integration on or off in a thread; its row's check changes when the thread's agent does. */
-async function setThreadPlugin(id, plugin, on) {
-	try {
-		await api(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ plugins: { [plugin.id]: on } }) });
-		toast("info", on ? `${plugin.label} is on in this chat.` : `${plugin.label} is off in this chat.`);
-	} catch (error) {
-		toast("error", `Could not turn ${plugin.label} ${on ? "on" : "off"}: ${error.message ?? error}`);
-	}
-}
 
 /** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
 async function addFiles(chosen) {
@@ -1691,7 +1649,6 @@ function renderComposer() {
 	els.input.placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : state.focusId === MAIN_CONVERSATION ? "Message Main" : "Ask anything";
 	// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 	els.composer.classList.toggle("composer-temp", temporary);
-	renderAddPlugins();
 	renderSend();
 }
 
