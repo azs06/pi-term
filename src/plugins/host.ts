@@ -326,12 +326,13 @@ export class PluginHost {
 	}
 
 	/**
-	 * Why a scheduled check can't watch this, or undefined: the plugin is hosted and set up, the watch is one of its own,
-	 * and its parameters fit.
+	 * Why a scheduled check can't watch this, or undefined: the plugin is hosted, added and set up, the watch is one of its
+	 * own, and its parameters fit. One not added is as if there were none.
 	 */
 	watchProblem(gate: PluginGate): string | undefined {
-		const plugin = this.plugin(gate.plugin);
-		if (plugin === undefined) return `there is no integration ${JSON.stringify(gate.plugin)}${this.deps.plugins.length === 0 ? "" : ` (there are: ${this.ids().join(", ")})`}`;
+		const plugin = this.added(gate.plugin) ? this.plugin(gate.plugin) : undefined;
+		const added = this.addedIds();
+		if (plugin === undefined) return `there is no integration ${JSON.stringify(gate.plugin)}${added.length === 0 ? "" : ` (there are: ${added.join(", ")})`}`;
 		if (!this.ready(plugin.id)) return `${plugin.displayName} isn't set up: connect it in Settings → Integrations first`;
 		const watch = plugin.watches?.find((each) => each.name === gate.watch);
 		if (watch === undefined) {
@@ -368,6 +369,8 @@ export class PluginHost {
 	 * failure: the check found nothing new and looks again then. Throws when it can't be read.
 	 */
 	async readWatch(gate: PluginGate, cursor: string | undefined, chars: number): Promise<WatchReading> {
+		// Removed in Settings (or never added): nothing is read, and the check isn't a failure, so it isn't paused for it.
+		if (this.plugin(gate.plugin) !== undefined && !this.added(gate.plugin)) return { notAdded: true };
 		const problem = this.watchProblem(gate);
 		if (problem !== undefined) refuse(problem);
 		const { plugin, watch } = this.watchOf(gate)!;

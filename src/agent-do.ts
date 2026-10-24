@@ -1277,8 +1277,9 @@ export class AgentDO extends DurableObject<Env> {
 				declined: () => this.projects.declined(),
 				decline: (repo) => this.projects.decline(repo),
 			});
-			// Whether an integration here has a watch: without one, `schedule` and `agents` don't offer `watch_plugin`.
-			const watches = pluginList.some((plugin) => (plugin.watches ?? []).length > 0);
+			// Whether an integration the user has added has a watch: without one, `schedule` and `agents` don't offer
+			// `watch_plugin`. Asked each turn: adding or removing one shows at the next.
+			const watches = () => (this.plugins?.addedIds() ?? []).some((id) => (this.plugins!.plugin(id)!.watches ?? []).length > 0);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -4072,7 +4073,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * An integration added or removed in Settings. Removed, it leaves every agent that has it, as an edit of the user's
-	 * would take it away (`writeEdit`); one that fails is logged, and the rest still go.
+	 * would take it away (`writeEdit`), with the agent's schedule when that watches it; one that fails is logged, and the
+	 * rest still go. A scheduled job that watches it is skipped until it is added again (src/jobs/gate.ts `idle`).
 	 */
 	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
 		if (added) return;
@@ -4081,7 +4083,9 @@ export class AgentDO extends DurableObject<Env> {
 			await this.oneAgentWrite(async () => {
 				const current = this.agents.live(record.id);
 				if (current === undefined || !current.extensions.includes(plugin.id)) return;
-				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id) }));
+				const watch = this.jobs.ofAgent(current.id)?.gate;
+				const schedule = isPluginGate(watch) && watch.plugin === plugin.id ? { schedule: null } : {};
+				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id), ...schedule }));
 			}).catch((error: unknown) => console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`));
 		}
 	}

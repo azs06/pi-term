@@ -51,8 +51,11 @@ export type AgentsExtensionDeps = {
 	readonly propose: (input: AgentInput, brief: string, requestId: string) => AgentDraft;
 	/** Propose new settings: applied at once when they only narrow (the record), else a draft. */
 	readonly proposeEdit: (agent: AgentRecord, changes: AgentInput, requestId: string) => Promise<{ readonly applied: AgentRecord } | { readonly draft: AgentDraft }>;
-	/** Whether an integration this build has declares a watch; without one, a schedule's `watch_plugin` isn't offered. */
-	readonly watches?: boolean;
+	/**
+	 * Whether an integration the user has added declares a watch; without one, a schedule's `watch_plugin` isn't offered.
+	 * Read each turn, as the tool's parameters are.
+	 */
+	readonly watches?: () => boolean;
 };
 
 /** A page of `read`: about 8k tokens, and one message at most this long. */
@@ -258,7 +261,9 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 			"Only the user can delete an agent.",
 		].join("\n"),
-		parameters: deps.watches === false ? (WatchlessParameters as unknown as typeof Parameters) : Parameters,
+		get parameters() {
+			return deps.watches?.() === false ? (WatchlessParameters as unknown as typeof Parameters) : Parameters;
+		},
 		// Reads, replacements, and sends and proposals keyed by the call: a rerun does no more than the first run.
 		replay: "safe",
 		async execute(args, api) {
