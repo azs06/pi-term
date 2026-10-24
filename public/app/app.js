@@ -2848,9 +2848,11 @@ function renderIntegrations({ approvals, canStoreSecrets, plugins }) {
 	integrationsUi.note.hidden = notice === undefined;
 	integrationsUi.note.classList.toggle("connectors-ok", notice?.ok === true);
 	integrationsUi.note.textContent = notice?.text ?? "";
-	// A build with none switched on (src/plugins/registry.ts) says so, as Connectors' empty list does.
-	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)) : [tag("p", "connector-empty", "None in this build yet.")]));
-	const ready = plugins.filter((plugin) => plugin.ready).length;
+	// A build with none (src/plugins/registry.ts) has no Integrations page at all: its rows stay hidden.
+	for (const row of settingsUi.dialog.querySelectorAll('button[data-page="integrations"]')) row.hidden = plugins.length === 0;
+	if (plugins.length === 0 && settingsUi.dialog.dataset.page === "integrations") showSettingsPage("general");
+	integrationsUi.list.replaceChildren(...plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)));
+	const ready = plugins.filter((plugin) => plugin.added && plugin.ready).length;
 	settingsUi.integrations.textContent = ready > 0 ? String(ready) : "";
 }
 
@@ -2901,6 +2903,15 @@ function integrationCard(plugin, approvals, canStoreSecrets) {
 	const card = tag("div", "settings-card");
 	wrap.append(tag("h4", "settings-head", plugin.label), card);
 	const path = `/plugins/${encodeURIComponent(plugin.id)}`;
+	// Not added: what it does, and Add. Nothing of it reaches an agent until then.
+	if (!plugin.added) {
+		const row = tag("div", "setting");
+		const words = tag("span", "setting-text");
+		words.append(tag("span", "", plugin.summary), tag("small", "", "Not added"));
+		row.append(words, integrationButton("Add", () => api(`${path}/add`, { method: "POST" }), "primary"));
+		card.append(row);
+		return wrap;
+	}
 	const head = tag("div", "setting");
 	const text = tag("span", "setting-text");
 	text.append(tag("span", "", plugin.summary), tag("small", plugin.signInNeeded ? "connector-expired" : "", integrationState(plugin)));
@@ -2929,6 +2940,12 @@ function integrationCard(plugin, approvals, canStoreSecrets) {
 	else if (limit !== null || today > 0) banner(`Spent today: ${dollars(today)}${limit === null ? "" : ` of its ${dollars(limit)} daily stop`} (estimated; resets at midnight UTC).`, false);
 	for (const field of plugin.settings) card.append(integrationField(plugin, field, path, canStoreSecrets));
 	if (plugin.tools.length > 0) card.append(integrationTools(plugin, path, approvals));
+	// Remove: signed out and off every agent; its settings and keys stay, for adding it again.
+	const remove = tag("div", "setting integration-remove");
+	const removeWords = tag("span", "setting-text");
+	removeWords.append(tag("span", "", `Remove ${plugin.label}`), tag("small", "", "Signs out and takes it off every agent. Its settings stay for next time."));
+	remove.append(removeWords, integrationButton("Remove", () => api(`${path}/remove`, { method: "POST" }), "", true));
+	card.append(remove);
 	return wrap;
 }
 
