@@ -228,6 +228,9 @@ const SIGN_IN_CHANGED = (plugin: Plugin, name: string) =>
 /** What `status` runs as: a read tool, so its requests reach read endpoints only. */
 const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
 
+/** Whether the user has added a plugin (`PluginHost.added`): kept beside its other records, under its id. */
+const addedKey = (id: string) => `plugin:${id}:added`;
+
 /** A plugin's rate limit as last seen: the provider's own count, and this minute's requests. */
 type Limit = { remaining?: number; resetAt?: number; minute: number[] };
 
@@ -252,9 +255,28 @@ export class PluginHost {
 		return this.deps.plugins.map((plugin) => plugin.id);
 	}
 
-	/** The plugins as the app names them: id and display name. */
+	/**
+	 * Whether the user has added the plugin in Settings (`plugin:<id>:added`): none is, until then. Only an added one is
+	 * offered to agents, named to the model, or watched; one not added keeps its settings and keys for when it is again.
+	 */
+	added(id: string): boolean {
+		return this.plugin(id) !== undefined && this.deps.kv.get<boolean>(addedKey(id)) === true;
+	}
+
+	/** Add the plugin, or take it away (its settings and keys stay). */
+	setAdded(id: string, added: boolean): void {
+		if (added) this.deps.kv.put(addedKey(id), true);
+		else this.deps.kv.delete(addedKey(id));
+	}
+
+	/** The ids of the plugins the user has added (`added`). */
+	addedIds(): string[] {
+		return this.ids().filter((id) => this.added(id));
+	}
+
+	/** The plugins the user has added, as the app names them: id and display name. */
 	choices(): { readonly id: string; readonly label: string }[] {
-		return this.deps.plugins.map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
+		return this.deps.plugins.filter((plugin) => this.added(plugin.id)).map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
 	}
 
 	/** The plugin of this id, if hosted. */
@@ -422,12 +444,13 @@ export class PluginHost {
 	}
 
 	/**
-	 * Why a scheduled check can't watch this, or undefined: the plugin is hosted and set up, the watch is one of its own,
-	 * and its parameters fit.
+	 * Why a scheduled check can't watch this, or undefined: the plugin is hosted, added and set up, the watch is one of its
+	 * own, and its parameters fit. One not added is as if there were none.
 	 */
 	watchProblem(gate: PluginGate): string | undefined {
-		const plugin = this.plugin(gate.plugin);
-		if (plugin === undefined) return `there is no integration ${JSON.stringify(gate.plugin)}${this.deps.plugins.length === 0 ? "" : ` (there are: ${this.ids().join(", ")})`}`;
+		const plugin = this.added(gate.plugin) ? this.plugin(gate.plugin) : undefined;
+		const added = this.addedIds();
+		if (plugin === undefined) return `there is no integration ${JSON.stringify(gate.plugin)}${added.length === 0 ? "" : ` (there are: ${added.join(", ")})`}`;
 		if (!this.ready(plugin.id)) return `${plugin.displayName} isn't set up: connect it in Settings → Integrations first`;
 		const watch = plugin.watches?.find((each) => each.name === gate.watch);
 		if (watch === undefined) {
@@ -494,6 +517,8 @@ export class PluginHost {
 	 * failure: the check found nothing new and looks again then. Throws when it can't be read.
 	 */
 	async readWatch(gate: PluginGate, cursor: string | undefined, chars: number): Promise<WatchReading> {
+		// Removed in Settings (or never added): nothing is read, and the check isn't a failure, so it isn't paused for it.
+		if (this.plugin(gate.plugin) !== undefined && !this.added(gate.plugin)) return { notAdded: true };
 		const problem = this.watchProblem(gate);
 		if (problem !== undefined) refuse(problem);
 		const { plugin, watch } = this.watchOf(gate)!;
