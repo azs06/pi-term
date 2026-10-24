@@ -6,9 +6,9 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
-import { hn } from "../../src/plugins/hn/manifest.ts";
+import { PLUGINS } from "../../src/plugins/registry.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
-import { fakePlugin } from "./fake.ts";
+import { addPlugins, fakePlugin } from "./fake.ts";
 
 // No integration is on until the user adds it in Settings: with none added, what Main's model is given (its prompt's
 // sections and every tool's declaration) is exactly what a build with no integrations at all gives it.
@@ -17,8 +17,11 @@ const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 
 const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 
-/** What Main's model is sent for one turn, on a deployment hosting `plugins`: its tools' declarations and its prompt's sections. */
-async function mainSees(name: string, plugins: readonly Plugin[]): Promise<{ tools: unknown; sections: Record<string, string> }> {
+/**
+ * What Main's model is sent for one turn, on a deployment hosting `plugins`: its tools' declarations and its prompt's
+ * sections. `before`: what the user does in Settings first.
+ */
+async function mainSees(name: string, plugins: readonly Plugin[], before: (stub: DurableObjectStub) => Promise<void> = async () => {}): Promise<{ tools: unknown; sections: Record<string, string> }> {
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
@@ -33,6 +36,7 @@ async function mainSees(name: string, plugins: readonly Plugin[]): Promise<{ too
 		},
 	]);
 	const stub = agent(name);
+	await before(stub);
 	const submitted = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "hello" }) })).json()) as { submissionId: string };
 	await stub.fetch(`https://agent/wait?submission=${submitted.submissionId}`);
 	if (seen === undefined) throw new Error("Main's model was never asked");
@@ -42,11 +46,29 @@ async function mainSees(name: string, plugins: readonly Plugin[]): Promise<{ too
 describe("integrations not added", () => {
 	it("give Main's model the same prompt and tools, byte for byte, as a build with none", { timeout: 60_000 }, async () => {
 		const none = await mainSees("added-none-hosted", []);
-		const hosted = await mainSees("added-none-added", [hn, fakePlugin()]);
+		// This build's registry, and a test plugin with every kind of tool and a watch.
+		const hosted = await mainSees("added-none-added", [...PLUGINS, fakePlugin()]);
 		expect((none.tools as { name: string }[]).map((tool) => tool.name)).toEqual(expect.arrayContaining(["agents", "schedule"]));
 		expect(Object.keys(none.sections).length).toBeGreaterThan(5);
+		// A build with none says nothing of them in the tools that would take one (as before there were any).
+		for (const tool of none.tools as { name: string }[]) if (tool.name === "agents" || tool.name === "schedule") expect(JSON.stringify(tool)).not.toMatch(/integration|watch_plugin/i);
 		expect(JSON.stringify(hosted.tools)).toBe(JSON.stringify(none.tools));
 		expect(Object.keys(hosted.sections)).toEqual(Object.keys(none.sections));
 		for (const key of Object.keys(none.sections)) expect([key, hosted.sections[key]]).toEqual([key, none.sections[key]]);
+	});
+
+	it("name only the ones added once one is, and none again once it is removed", { timeout: 60_000 }, async () => {
+		const none = await mainSees("added-one-hosted", []);
+		const one = await mainSees("added-one-added", [...PLUGINS, fakePlugin({ kind: "none" })], (stub) => addPlugins(stub, "fake"));
+		expect(one.sections.agents).toContain("Fake (fake)");
+		expect(one.sections.agents).not.toMatch(/Hacker News|\bX \(x/);
+		const agents = (one.tools as { name: string; parameters: { properties: { extensions: { description: string } } } }[]).find((tool) => tool.name === "agents")!;
+		expect(agents.parameters.properties.extensions.description).toContain("or integration id");
+		const removed = await mainSees("added-one-removed", [...PLUGINS, fakePlugin({ kind: "none" })], async (stub) => {
+			await addPlugins(stub, "fake");
+			await stub.fetch("https://pi.example/plugins/fake/remove", { method: "POST" });
+		});
+		expect(JSON.stringify(removed.tools)).toBe(JSON.stringify(none.tools));
+		expect(removed.sections).toEqual(none.sections);
 	});
 });

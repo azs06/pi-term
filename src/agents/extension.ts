@@ -155,8 +155,23 @@ const Parameters = Type.Object({
 	schedule: ScheduleArg({ ...ScheduleFields, watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")) }),
 });
 type Args = Static<typeof Parameters>;
-/** Without watch_plugin, for a build whose integrations have no watch: nothing in the prompt for what can't be used. */
-const WatchlessParameters = Type.Object({ ...Parameters.properties, schedule: ScheduleArg(ScheduleFields) });
+/** `extensions` as a build with no integration added has it: nothing in the prompt for what can't be used. */
+const PlainExtensions = Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: its tools, by extension name (e.g. web, github, connectors, reminders); propose_edit: the whole new list" }));
+
+/**
+ * The parameters as offered: without watch_plugin while no integration the user added has a watch, and without
+ * integrations' words while none is added. Built once each, so a turn's are the same object as the last's.
+ */
+const offeredParameters = new Map<string, typeof Parameters>();
+function parametersFor(watches: boolean, integrations: boolean): typeof Parameters {
+	const key = `${watches}:${integrations}`;
+	let found = offeredParameters.get(key);
+	if (found === undefined) {
+		found = Type.Object({ ...Parameters.properties, ...(watches ? {} : { schedule: ScheduleArg(ScheduleFields) }), ...(integrations ? {} : { extensions: PlainExtensions }) }) as unknown as typeof Parameters;
+		offeredParameters.set(key, found);
+	}
+	return found;
+}
 
 /** A schedule argument as POST or PATCH /agents takes it (`schedule` and `gate`, null for none), or why it can't be. */
 function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" | "gate"> | string {
@@ -290,7 +305,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 			"Only the user can delete an agent.",
 		].join("\n"),
 		get parameters() {
-			return deps.watches?.() === false ? (WatchlessParameters as unknown as typeof Parameters) : Parameters;
+			return parametersFor(deps.watches?.() !== false, (deps.integrations?.() ?? []).length > 0);
 		},
 		// Reads, replacements, and sends and proposals keyed by the call: a rerun does no more than the first run.
 		replay: "safe",
