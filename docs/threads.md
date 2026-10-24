@@ -687,7 +687,7 @@ Mobile follows the ChatGPT/Claude app conventions: sheets for settings and the f
 - **New agent form.** The §17 fields, with "Brief from Main" as a toggle and limits behind a disclosure. It is the same component as Edit on a Main proposal card.
 - **Pause.** It stops ticks, refuses incoming messages and holds the agent's reminders' and tickers' runs. The user can still chat with it, and the composer says so. Resume restarts the schedule from the next slot, with no catch-up runs.
 - **Delete.** It asks "Delete <name>? Its chat, notes and schedule are deleted." Then it sets `deleted_at` on both rows, cancels its jobs, reminders, tickers and background helpers, cancels its approvals (`Approvals.cancel`) and grants, and queues the conversation for the purge (§7). Messages to it are refused from then on. Only the user can delete. Main can only propose it with a card.
-- **Behind a flag** until PR 10 (§18.14): Settings → Experimental → Dedicated agents. On by default from PR 10, and the switch stays to turn them off on a device.
+- **Behind a flag** until PR 10 (§18.14): Settings → Experimental → Dedicated agents. On by default from PR 10, with a switch to turn them off on a device. The switch was removed on 2026-10-24: agents show on every device, and a device that had stored `"off"` (`pi-term.flag.agents`) shows them too, as the key is no longer read.
 
 ### 18.9 What Main can do: the `agents` tool (root only)
 

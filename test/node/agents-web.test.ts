@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	AGENTS_FLAG_KEY,
 	agentChanges,
 	agentComposerHint,
 	agentErrorField,
@@ -11,12 +10,10 @@ import {
 	agentPreview,
 	agentRows,
 	agentRunsLine,
-	agentsFlag,
 	agentState,
 	agentStatusLine,
 	agentTodayLine,
 	avatarText,
-	chatRoute,
 	emptyState,
 	inSightOf,
 	markUnread,
@@ -29,8 +26,6 @@ import {
 	parseRoute,
 	reduce,
 	seenToSend,
-	THREADS_FLAG_KEY,
-	threadsFlag,
 	transcript,
 	shownUnread,
 	unreadOf,
@@ -54,45 +49,19 @@ const row = (id: number, at: number | undefined, extra: Record<string, unknown> 
 	...extra,
 });
 
-describe("the Dedicated agents flag", () => {
-	const storage = (items: Record<string, string>) => ({ getItem: (key: string) => items[key] ?? null });
-
-	it("is on unless turned off (PR 10), and apart from the threads flag", () => {
-		expect(agentsFlag(storage({}))).toBe(true);
-		expect(agentsFlag(undefined)).toBe(true);
-		// "on" from before it was the default stays on.
-		expect(agentsFlag(storage({ [AGENTS_FLAG_KEY]: "on" }))).toBe(true);
-		expect(agentsFlag(storage({ [AGENTS_FLAG_KEY]: "off" }))).toBe(false);
-		expect(agentsFlag(storage({ [THREADS_FLAG_KEY]: "off" }))).toBe(true);
-		expect(threadsFlag(storage({ [AGENTS_FLAG_KEY]: "on" }))).toBe(false);
-		// Storage that throws (a private window, blocked site data) is on, as the default.
-		expect(agentsFlag({ getItem: () => { throw new Error("blocked"); } })).toBe(true);
+describe("a chat's link, #c/<id>", () => {
+	it("is opened as it is (it may be an agent's chat), whatever the thread UI", () => {
+		expect(parseRoute("#c/12")).toEqual({ kind: "thread", id: 12 });
 	});
 
-	it("lets #c/<id> through only with agents or threads on, as before with both off", () => {
-		const route = parseRoute("#c/12");
-		expect(chatRoute(route, false)).toEqual({ kind: "main", fallback: true });
-		expect(chatRoute(route, false, false)).toEqual({ kind: "main", fallback: true });
-		expect(chatRoute(route, true, false)).toEqual({ kind: "thread", id: 12 });
-		expect(chatRoute(route, false, true)).toEqual({ kind: "thread", id: 12 });
-		expect(chatRoute(parseRoute("#files", { views: ["files"] }), false, true)).toEqual({ kind: "view", name: "files" });
-	});
-
-	it("sends a thread let through for an agent's link back to Main while the thread UI is off", () => {
-		expect(openedFallsBack({ kind: "thread" }, { threads: false, agents: true })).toBe(true);
-		expect(openedFallsBack({ kind: "agent" }, { threads: false, agents: true })).toBe(false);
-		expect(openedFallsBack({ kind: "thread" }, { threads: true, agents: true })).toBe(false);
-		// With agents off nothing changes: a thread the server shows (kept on another device) stays, as on main.
-		expect(openedFallsBack({ kind: "thread" }, { threads: false, agents: false })).toBe(false);
-		expect(openedFallsBack({ kind: "main" }, { threads: false, agents: true })).toBe(false);
-	});
-
-	it("never shows an agent's chat with the flag off (a push, or #c/<id> let through by the thread UI): Main instead", () => {
-		expect(openedFallsBack({ kind: "agent" }, { threads: true, agents: false })).toBe(true);
-		expect(openedFallsBack({ kind: "agent" }, { threads: false, agents: false })).toBe(true);
-		expect(openedFallsBack({ kind: "agent" }, { threads: true, agents: true })).toBe(false);
-		expect(openedFallsBack({ kind: "thread" }, { threads: true, agents: false })).toBe(false);
-		expect(openedFallsBack({ kind: "temp" }, { threads: false, agents: false })).toBe(false);
+	it("sends a thread it turns out to be back to Main while the thread UI is off, and never an agent's chat", () => {
+		expect(openedFallsBack({ kind: "thread" }, false)).toBe(true);
+		expect(openedFallsBack({ kind: "thread" }, true)).toBe(false);
+		for (const threads of [true, false]) {
+			expect(openedFallsBack({ kind: "agent" }, threads)).toBe(false);
+			expect(openedFallsBack({ kind: "main" }, threads)).toBe(false);
+			expect(openedFallsBack({ kind: "temp" }, threads)).toBe(false);
+		}
 	});
 });
 
@@ -286,76 +255,58 @@ describe("unread with the server's seen markers", () => {
 
 	it("counts a reply past the marker as unread when first met, and what another device showed as read", () => {
 		// Met for the first time with a marker behind its last reply: unread.
-		let marks = markUnread({}, [summary(5, 12, "assistant", 9)], undefined, { seen: true });
+		let marks = markUnread({}, [summary(5, 12, "assistant", 9)], undefined);
 		expect(unreadOf(marks[5], summary(5, 12))).toBe(1);
 		// Another device showed it: read here too.
-		marks = markUnread(marks, [summary(5, 12, "assistant", 12)], undefined, { seen: true });
+		marks = markUnread(marks, [summary(5, 12, "assistant", 12)], undefined);
 		expect(unreadOf(marks[5], summary(5, 12))).toBe(0);
 		// A new reply after that counts again.
-		marks = markUnread(marks, [summary(5, 15, "assistant", 12)], undefined, { seen: true });
+		marks = markUnread(marks, [summary(5, 15, "assistant", 12)], undefined);
 		expect(unreadOf(marks[5], summary(5, 15))).toBe(1);
 	});
 
 	it("counts an agent's reply as unread on a fresh device when no device has shown it", () => {
 		// No marker: nothing seen anywhere, so the reply is unread, not read in full.
-		let marks = markUnread({}, [summary(6, 12)], undefined, { seen: true });
+		let marks = markUnread({}, [summary(6, 12)], undefined);
 		expect(unreadOf(marks[6], summary(6, 12))).toBe(1);
 		// In sight, it's read.
-		marks = markUnread({}, [summary(6, 12)], 6, { seen: true });
+		marks = markUnread({}, [summary(6, 12)], 6);
 		expect(unreadOf(marks[6], summary(6, 12))).toBe(0);
 		// The user's own last message reads it.
-		marks = markUnread({}, [summary(6, 12, "user")], undefined, { seen: true });
+		marks = markUnread({}, [summary(6, 12, "user")], undefined);
 		expect(marks[6]).toEqual({ seen: 12, n: 0 });
 		// A thread without a marker (made before them) is still read in full when first met.
-		marks = markUnread({}, [{ ...summary(7, 12), kind: "thread" }], undefined, { seen: true });
+		marks = markUnread({}, [{ ...summary(7, 12), kind: "thread" }], undefined);
 		expect(unreadOf(marks[7], summary(7, 12))).toBe(0);
-	});
-
-	it("leaves the device's own count alone with the flag off, markers or not", () => {
-		const thread = (...args: Parameters<typeof summary>) => ({ ...summary(...args), kind: "thread" });
-		let marks = markUnread({}, [thread(1, 9)], undefined);
-		marks = markUnread(marks, [thread(1, 12, "assistant", 12)], undefined);
-		expect(unreadOf(marks[1], thread(1, 12))).toBe(1);
-		marks = markUnread({}, [thread(1, 12, "assistant", 3)], undefined, { seen: false });
-		expect(unreadOf(marks[1], thread(1, 12))).toBe(0);
-	});
-
-	it("tracks no agent row with the flag off, so turning it on counts from the server's marker", () => {
-		// Hidden, an agent's row met for the first time isn't read in full here, and a mark made before is dropped.
-		expect(markUnread({}, [summary(5, 12, "assistant", 9)], undefined)).toEqual({});
-		expect(markUnread({ 5: { seen: 12, n: 0 } }, [summary(5, 12, "assistant", 9)], undefined, { seen: false })).toEqual({});
-		// Turned on: the reply no device showed is unread.
-		const marks = markUnread({}, [summary(5, 12, "assistant", 9)], undefined, { seen: true });
-		expect(unreadOf(marks[5], summary(5, 12))).toBe(1);
 	});
 
 	it("lowers a mark kept past the last message, so the next reply counts", () => {
 		// A mark taken from a marker stored before the server checked them.
-		let marks = markUnread({ 5: { seen: Number.MAX_SAFE_INTEGER, n: 0 } }, [summary(5, 12, "assistant", 12)], undefined, { seen: true });
+		let marks = markUnread({ 5: { seen: Number.MAX_SAFE_INTEGER, n: 0 } }, [summary(5, 12, "assistant", 12)], undefined);
 		expect(marks[5]).toEqual({ seen: 12, n: 0 });
-		marks = markUnread(marks, [summary(5, 15, "assistant", 12)], undefined, { seen: true });
+		marks = markUnread(marks, [summary(5, 15, "assistant", 12)], undefined);
 		expect(unreadOf(marks[5], summary(5, 15))).toBe(1);
 	});
 
 	it("keeps the threads' counting with a marker behind: each new reply adds one", () => {
-		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined, { seen: true });
-		marks = markUnread(marks, [summary(3, 11, "assistant", 9)], undefined, { seen: true });
-		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined, { seen: true });
+		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined);
+		marks = markUnread(marks, [summary(3, 11, "assistant", 9)], undefined);
+		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined);
 		expect(unreadOf(marks[3], summary(3, 14))).toBe(2);
 	});
 
 	it("drops replies another device read from the count, keeping the one still unseen", () => {
 		// Replies 11 and 14 counted here; another device reads through 11: only 14 is unread.
-		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined, { seen: true });
-		marks = markUnread(marks, [summary(3, 11, "assistant", 9)], undefined, { seen: true });
-		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined, { seen: true });
-		marks = markUnread(marks, [summary(3, 14, "assistant", 11)], undefined, { seen: true });
+		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined);
+		marks = markUnread(marks, [summary(3, 11, "assistant", 9)], undefined);
+		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined);
+		marks = markUnread(marks, [summary(3, 14, "assistant", 11)], undefined);
 		expect(unreadOf(marks[3], summary(3, 14))).toBe(1);
 		// A later reply counts on from there.
-		marks = markUnread(marks, [summary(3, 16, "assistant", 11)], undefined, { seen: true });
+		marks = markUnread(marks, [summary(3, 16, "assistant", 11)], undefined);
 		expect(unreadOf(marks[3], summary(3, 16))).toBe(2);
 		// Read through all of them elsewhere: none.
-		marks = markUnread(marks, [summary(3, 16, "assistant", 16)], undefined, { seen: true });
+		marks = markUnread(marks, [summary(3, 16, "assistant", 16)], undefined);
 		expect(unreadOf(marks[3], summary(3, 16))).toBe(0);
 	});
 
@@ -530,13 +481,13 @@ describe("Mark as unread from another device", () => {
 		const { markUnread } = await load();
 		const read = { 7: { seen: 9, n: 0 } };
 		// Without a reset, a server marker below this device's is ignored: what was read here stays read.
-		expect(markUnread(read, [row()], undefined, { seen: true })[7]).toEqual({ seen: 9, n: 0 });
+		expect(markUnread(read, [row()], undefined)[7]).toEqual({ seen: 9, n: 0 });
 		const reset = { at: 100, seen: 8 };
-		const after = markUnread(read, [row({ unreadMark: reset })], undefined, { seen: true });
+		const after = markUnread(read, [row({ unreadMark: reset })], undefined);
 		expect(after[7]).toMatchObject({ seen: 8, n: 1, resetAt: 100 });
 		// The same reset again changes nothing; showing the chat reads it as before.
-		expect(markUnread(after, [row({ unreadMark: reset })], undefined, { seen: true })[7]).toEqual(after[7]);
-		expect(markUnread(after, [row({ unreadMark: reset })], 7, { seen: true })[7]).toEqual({ seen: 9, n: 0 });
+		expect(markUnread(after, [row({ unreadMark: reset })], undefined)[7]).toEqual(after[7]);
+		expect(markUnread(after, [row({ unreadMark: reset })], 7)[7]).toEqual({ seen: 9, n: 0 });
 	});
 });
 
