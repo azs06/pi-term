@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentAskView, emptyState, groupTools, linkTo, reportPieces, transcript } from "../../public/app/state.js";
+import { agentAskView, askNotSent, emptyState, groupTools, linkTo, reportPieces, transcript } from "../../public/app/state.js";
 
 // Main asking an agent, and the agent's answer, in Main's chat (ranked change 5 of the integrations review): the step
 // reads "Asked Scout: …", then "Scout is working…" while it does, and the answer is a card with the agent's tile, its
@@ -41,6 +41,22 @@ describe("Main's message to an agent", () => {
 		const renamed = transcript({ ...emptyState(), entries: [...asked, sent], summaries: [{ ...scoutRow(false), agent: { ...scoutRow(false).agent, name: "Finder" } }] });
 		expect(agentAskView(renamed[1]).line).toMatch(/^Asked Finder: /);
 		expect(agentAskView({ ...renamed[1], result: "Asked Scout: … It waits for the Mac to answer (up to 6 hours)." }).state).toBe("waiting for the Mac");
+		expect(agentAskView({ ...renamed[1], result: "Scout couldn't take it now (paused or over its limit); the request is in its chat for its next turn." }).state).toBe("waits for its next turn");
+	});
+
+	it("says it wasn't sent when it was refused, and not of one sent before results named the agent", () => {
+		const refused = transcript({ ...emptyState(), entries: [asked[0], ask(2, { action: "message", agentId: "a1scout", text: "Again?" }), { ...result(3, 2, "Scout is paused, so it takes no messages."), model: [{ ...result(3, 2, "Scout is paused, so it takes no messages.").model[0], isError: true }] }], summaries: [scoutRow(false)] });
+		// Named as the app names it, from the sidebar's rows.
+		expect(agentAskView(refused[1], new Map([["a1scout", "Scout"]]))).toEqual({ line: "Asked Scout: Again?", state: "not sent" });
+		expect(askNotSent(refused[1])).toBe(true);
+		// Already in Main's chat when this shipped: by id or by integration, a result with no details.
+		const byId = transcript({ ...emptyState(), entries: [asked[0], ask(2, { action: "message", agentId: "a1scout", text: "Any news?" }), result(3, 2, "Sent to Scout. It will answer in its own chat; read it with agents read.")], summaries: [scoutRow(false)] });
+		expect(byId[1]).toMatchObject({ agentId: "a1scout", name: "Scout", chat: 7 });
+		expect(agentAskView(byId[1])).toEqual({ line: "Asked Scout: Any news?", state: "" });
+		expect(askNotSent(byId[1])).toBe(false);
+		const byIntegration = transcript({ ...emptyState(), entries: [...asked, result(3, 2, "Asked Scout: Find posts … Its answer comes in here as its message after your turn")] });
+		expect(agentAskView(byIntegration[1]).state).toBe("");
+		expect(askNotSent(byIntegration[1])).toBe(false);
 	});
 });
 

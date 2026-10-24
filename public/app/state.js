@@ -358,8 +358,10 @@ export function transcript(state) {
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
-			// Main's message to an agent: the agent it went to (src/agents/extension.ts), none when it wasn't sent.
+			// Main's message to an agent: the agent it went to (src/agents/extension.ts), none when it wasn't sent. One sent
+			// by id before results named it is that id's.
 			if (item?.kind === "agent-ask" && typeof message.details?.agentId === "string") Object.assign(item, { agentId: message.details.agentId, name: String(message.details.agentName ?? "") });
+			else if (item?.kind === "agent-ask" && !message.isError && message.details === undefined && typeof item.args.agentId === "string") item.agentId = item.args.agentId;
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
@@ -458,6 +460,15 @@ export function reportPieces(text, hosts) {
 }
 
 /**
+ * Whether Main's message to an agent wasn't sent: refused, or for an integration not set up. Not just one with no agent
+ * named, which a result from before results named it has too.
+ * @param {{ status?: string, isError?: boolean, result?: string, agentId?: string }} item
+ */
+export function askNotSent(item) {
+	return item.status === "done" && (item.isError === true || (item.agentId === undefined && /nothing was sent/.test(item.result ?? "")));
+}
+
+/**
  * The step of Main's message to an agent: "Asked Scout: Find posts about…" with its state, "Scout is working…" while it
  * works on it, or the words it wasn't sent with. `who` before it is sent: the agent by its id, or the integration's.
  * @param {{ args?: any, status?: string, isError?: boolean, result?: string, agentId?: string, name?: string, answered?: boolean, working?: boolean }} item
@@ -473,10 +484,12 @@ export function agentAskView(item, names) {
 	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
 	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
 	if (item.status !== "done") return { line: `Asking ${who}: ${words}`, state: "" };
-	if (item.agentId === undefined) return { line: `Asked ${who}: ${words}`, state: "not sent" };
+	if (askNotSent(item)) return { line: `Asked ${who}: ${words}`, state: "not sent" };
 	if (item.working) return { line: `${who} is working…`, state: "" };
 	if (item.answered) return { line: `Asked ${who}: ${words}`, state: "answered" };
-	return { line: `Asked ${who}: ${words}`, state: /waits for the Mac/.test(item.result ?? "") ? "waiting for the Mac" : "" };
+	// Held for the Mac, or in its chat for its next turn while it is paused or over its limit (src/agent-do.ts sendMessage).
+	const result = item.result ?? "";
+	return { line: `Asked ${who}: ${words}`, state: /waits for the Mac/.test(result) ? "waiting for the Mac" : /couldn't take it now/.test(result) ? "waits for its next turn" : "" };
 }
 
 /**
