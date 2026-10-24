@@ -1775,6 +1775,20 @@ export function extensionLabel(name) {
 }
 
 /**
+ * Settings → Connectors' built-in group as GET /plugins left it (`integrations`, undefined until it answers; `failure`,
+ * why the last one failed): an integration's page's line while there is no list, "Loading…" or why it couldn't load;
+ * and whether the group's intro shows, only over integrations there are.
+ * @param {{ plugins: unknown[] } | undefined} integrations
+ * @param {string | undefined} failure
+ */
+export function integrationsView(integrations, failure) {
+	return {
+		wait: failure === undefined ? "Loading…" : `Could not load the built-in connectors: ${failure}`,
+		intro: failure === undefined && (integrations?.plugins.length ?? 0) > 0,
+	};
+}
+
+/**
  * The integration a link to its setup names, `#settings/connectors/<id>` exactly (as Main writes it, src/agents/extension.ts
  * `setupLink`), or `#settings/integrations/<id>` from before Integrations moved into Connectors; undefined for any
  * other link.

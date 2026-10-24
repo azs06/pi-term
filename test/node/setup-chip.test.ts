@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentAskView, learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
+import { agentAskView, integrationsView, learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
 
 // Main's link to an integration's setup (src/agents/extension.ts `setupLink`) is drawn as a "Set up X" chip that opens
 // Settings there: only that exact link, to an integration this build has. Main's ask by integration reads as such.
@@ -44,5 +44,20 @@ describe("a setup link", () => {
 		expect(agentAskView({ args: { action: "message", integration: "hn", text: "Rust posts this week" }, status: "running" }).line).toBe("Asking the Hacker News agent: Rust posts this week");
 		expect(agentAskView({ args: { action: "message", agentId: "a1b2c", text: "hi" }, status: "running" }, new Map([["a1b2c", "Scout"]])).line).toBe("Asking Scout: hi");
 		expect(toolSummary("agents", { action: "list" })).toBe("list");
+	});
+});
+
+describe("the built-in connectors before or without their list", () => {
+	it("opened at a setup link while GET /plugins fails, the page says why rather than loading for good", () => {
+		expect(integrationsView(undefined, undefined).wait).toBe("Loading…");
+		expect(integrationsView(undefined, "500 Internal Server Error").wait).toBe("Could not load the built-in connectors: 500 Internal Server Error");
+	});
+
+	it("says what to ask Main only over integrations there are", () => {
+		expect(integrationsView(undefined, undefined).intro).toBe(false);
+		expect(integrationsView(undefined, "offline").intro).toBe(false);
+		expect(integrationsView({ plugins: [] }, undefined).intro).toBe(false);
+		expect(integrationsView({ plugins: [{ id: "x" }] }, "offline").intro).toBe(false);
+		expect(integrationsView({ plugins: [{ id: "x" }] }, undefined).intro).toBe(true);
 	});
 });

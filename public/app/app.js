@@ -2952,9 +2952,9 @@ connectorsUi.form.addEventListener("submit", async (event) => {
  */
 
 // Imported here, next to its use, so this change stays apart from others to the import line above.
-import { dollars } from "./state.js";
+import { dollars, integrationsView } from "./state.js";
 
-const integrationsUi = { list: $("integrations-list"), note: $("integrations-note"), page: $("integration-page") };
+const integrationsUi = { list: $("integrations-list"), note: $("integrations-note"), intro: $("integrations-intro"), page: $("integration-page") };
 /** What GET /plugins said last, drawn again as pages change. */
 let integrations;
 /** The integration whose page is open, or opens next with Settings. */
@@ -2966,6 +2966,8 @@ let integrationShown;
 let integrationNotice;
 /** A failure that names no integration (a sign-in's state expired), shown over the list once. */
 let integrationsListNote;
+/** Why the last GET /plugins failed, until one answers. */
+let integrationsFailure;
 /** Which integrations' tool lists are open, kept across refreshes. */
 const integrationsOpen = new Set();
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
@@ -2977,9 +2979,14 @@ const STEP_TICK = '<svg class="icon" viewBox="0 0 20 20" width="14" height="14" 
 async function loadIntegrations() {
 	try {
 		integrations = await api("/plugins");
+		integrationsFailure = undefined;
 	} catch (error) {
+		integrationsFailure = error.message;
 		integrationsUi.note.hidden = false;
 		integrationsUi.note.textContent = `Could not load the built-in connectors: ${error.message}`;
+		integrationsUi.intro.hidden = !integrationsView(integrations, integrationsFailure).intro;
+		// An integration's page opened before any list came says why, rather than "Loading…" for good.
+		if (settingsUi.dialog.dataset.page === "integration") renderIntegrationPage();
 		return;
 	}
 	renderIntegrations();
@@ -2991,6 +2998,7 @@ function renderIntegrations() {
 	integrationsListNote = undefined;
 	integrationsUi.note.hidden = note === undefined;
 	integrationsUi.note.textContent = note ?? "";
+	integrationsUi.intro.hidden = !integrationsView(integrations, integrationsFailure).intro;
 	const { plugins } = integrations;
 	// A build with none switched on (src/plugins/registry.ts) says so, as an empty list of servers does.
 	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map(integrationRow) : [tag("li", "connector-empty", "None in this build yet.")]));
@@ -3042,7 +3050,8 @@ function openIntegration(id) {
 function renderIntegrationPage() {
 	const page = integrationsUi.page;
 	if (integrations === undefined) {
-		page.replaceChildren(tag("p", "sheet-note", "Loading…"));
+		const failed = integrationsFailure !== undefined;
+		page.replaceChildren(tag("p", failed ? "sheet-note connectors-warn" : "sheet-note", integrationsView(integrations, integrationsFailure).wait));
 		return;
 	}
 	const plugin = integrations.plugins.find((each) => each.id === integrationShown);
