@@ -11,7 +11,7 @@ import { API, fakePlugin } from "./fake.ts";
 
 // Settings → Integrations: connecting an API key, signing in with OAuth 2 and out again, tokens renewed one at a time
 // (a lost rotation asks for a sign-in), the grant's generation, the account `status` names (`{me}`), settings and
-// tools, and which plugins agents and threads are offered.
+// tools, and which plugins agents are offered.
 
 const KEY = "test plugins key";
 const BASE = ((env as { PUBLIC_URL?: string }).PUBLIC_URL ?? "https://pi.example").replace(/\/$/, "");
@@ -156,7 +156,7 @@ describe("Settings → Integrations, OAuth 2", () => {
 		// Not set up: not offered to a new agent.
 		const agents = await call(stub, "/agents");
 		expect(agents.body.offered).not.toContain("fake");
-		expect(agents.body.plugins).toEqual([{ id: "fake", label: "Fake", ready: false }]);
+		expect(agents.body.plugins).toEqual([{ id: "fake", label: "Fake" }]);
 
 		// No client id yet: nowhere to sign in.
 		expect((await call(stub, "/plugins/fake/connect", "POST")).body.error).toMatch(/no client id/);
@@ -281,12 +281,11 @@ describe("Settings → Integrations, OAuth 2", () => {
 });
 
 describe("Settings → Integrations, an API key", () => {
-	it("connects a key once its plugin takes it, offers it to threads then, and forgets it on sign-out", { timeout: 60_000 }, async () => {
+	it("connects a key once its plugin takes it, offers it to agents then, and forgets it on sign-out", { timeout: 60_000 }, async () => {
 		plugin = signingIn(KEYED);
 		const stub = agent("plugins-key");
-		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
-		// Not set up: a thread can't turn it on.
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { fake: true } })).body.error).toMatch(/isn't set up/);
+		// Not set up: not offered to an agent.
+		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
 		expect((await call(stub, "/plugins/fake/connect", "POST")).body.error).toMatch(/API key isn't set/);
 		const refused = await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "bad-key" } });
 		expect(refused).toMatchObject({ status: 502, body: { error: "Fake refused it: HTTP 401" } });
@@ -301,7 +300,7 @@ describe("Settings → Integrations, an API key", () => {
 		expect(await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "bad-key" } })).toMatchObject({ status: 409, body: { error: expect.stringMatching(/disconnect it first/) } });
 		expect((await call(stub, "/plugins/fake/settings", "PUT", { values: { apiKey: "bad-key" } })).status).toBe(409);
 		expect((await call(stub, "/plugins/fake/connect", "POST", null)).status).toBe(409);
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { fake: true } })).status).toBe(200);
+		expect((await call(stub, "/agents")).body.offered).toContain("fake");
 		expect((await run(stub, "fake_items", { ids: ["7"] })).isError).toBe(false);
 		expect(server.seen.at(-1)!.headers.get("x-api-key")).toBe("good-key");
 		// Checked again from Settings: the same account, the same generation.
@@ -312,8 +311,6 @@ describe("Settings → Integrations, an API key", () => {
 		expect(out.body.plugin).toMatchObject({ connected: false });
 		expect(out.body.plugin.settings.find((field: { key: string }) => field.key === "apiKey").set).toBe(false);
 		expect(await grant(stub)).toMatchObject({ generation: 2 });
-		// A thread that has it can still turn it off.
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { fake: false } })).status).toBe(200);
 	});
 });
 
