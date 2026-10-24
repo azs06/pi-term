@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
-import { API, fakePlugin } from "./fake.ts";
+import { addPlugins, API, fakePlugin } from "./fake.ts";
 
 // Integrations' watches in the Durable Object: a scheduled job or an agent woken only by something new, the run given
 // the integration's reads; a 429 that pauses nothing; an agent with an integration held to the scout's profile; and a
@@ -102,14 +102,19 @@ describe("watch_plugin in Main's tools", () => {
 			return tools.filter((tool) => tool.name === "schedule" || tool.name === "agents").map((tool) => JSON.stringify({ description: tool.description, parameters: tool.parameters }));
 		});
 
-	it("is offered only when an integration here has a watch: none, none of its words in the prompt", async () => {
+	it("is offered only when an integration the user added has a watch: none, none of its words in the prompt", async () => {
 		plugins = [];
 		const bare = await mainTools(agent("watch-tools-none"));
 		expect(bare).toHaveLength(2);
 		for (const tool of bare) expect(tool).not.toMatch(/watch_plugin|integration's watch/);
+		// Hosted but not added: as if there were none, until the user adds it, and again once they remove it.
 		plugins = [hn];
-		const watching = await mainTools(agent("watch-tools-hn"));
-		for (const tool of watching) expect(tool).toContain("watch_plugin");
+		const stub = agent("watch-tools-hn");
+		expect(await mainTools(stub)).toEqual(bare);
+		await addPlugins(stub, "hn");
+		for (const tool of await mainTools(stub)) expect(tool).toContain("watch_plugin");
+		await call(stub, "/plugins/hn/remove", "POST");
+		expect(await mainTools(stub)).toEqual(bare);
 	});
 });
 
@@ -123,12 +128,13 @@ describe("a scheduled job woken by an integration's watch", () => {
 
 	it("runs on what is new only, with the integration's reads, and a 429 is no change, not a failure", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-job");
+		await addPlugins(stub, "hn");
 		const runs: { input: string; tools: string[] }[] = [];
 		const answer = (message: string) => (context: any) => {
 			runs.push({ input: userText(context), tools: toolNames(context) });
 			return report(true, message);
 		};
-		cheap.setResponses([answer("First: pi-term ships."), answer("New: a review.")]);
+		cheap.setResponses([answer("First: pi-term ships."), answer("New: a review."), answer("Back: a release.")]);
 		const since = Date.now();
 		const created = await call(stub, "/jobs", "POST", { title: "pi-term on HN", prompt: "Tell me about new posts.", schedule: { every: 15 }, gate: watch });
 		expect(created.status, JSON.stringify(created.body)).toBe(200);
@@ -164,6 +170,23 @@ describe("a scheduled job woken by an integration's watch", () => {
 		expect(runs[1]!.input).toContain("[2] A review of pi-term");
 		expect(runs[1]!.input).not.toContain("[1] pi-term ships");
 
+		// Removed in Settings: its checks are skipped, read nothing and fail nothing, until it is added again.
+		await call(stub, "/plugins/hn/remove", "POST");
+		hits.push({ objectID: "3", title: "pi-term 1.0", created_at_i: 3_000 });
+		const reads = sent.length;
+		const off = Date.now();
+		await call(stub, `/jobs/${created.body.id}/run`, "POST");
+		const skipped = await settled(stub, created.body.id, off);
+		expect(skipped).toMatchObject({ failures: 0, status: "active" });
+		expect(sent).toHaveLength(reads);
+		expect(runs).toHaveLength(2);
+		await addPlugins(stub, "hn");
+		const back = Date.now();
+		await call(stub, `/jobs/${created.body.id}/run`, "POST");
+		await until(() => job(stub, created.body.id), (current) => current.last?.at >= back && !current.running);
+		expect(runs).toHaveLength(3);
+		expect(runs[2]!.input).toContain("[3] pi-term 1.0");
+
 		// A 429: nothing new, no failure counted, and the next look waits for it to reset.
 		limited = 3_600;
 		const slowed = Date.now();
@@ -172,12 +195,15 @@ describe("a scheduled job woken by an integration's watch", () => {
 		expect(after.failures).toBe(0);
 		expect(after.status).toBe("active");
 		expect(after.nextAt).toBeGreaterThanOrEqual(slowed + 3_500_000);
-		expect(runs).toHaveLength(2);
+		expect(runs).toHaveLength(3);
 	});
 
 	it("refuses a watch it can't use", async () => {
 		const stub = agent("watch-job-refused");
 		const bad = async (gate: unknown) => (await call(stub, "/jobs", "POST", { title: "x", prompt: "x", schedule: { every: 15 }, gate })).body.error as string;
+		// Not added: as if there were none.
+		expect(await bad(watch)).toBe('there is no integration "hn"');
+		await addPlugins(stub, "hn", "fake");
 		expect(await bad({ plugin: "hn", watch: "top" })).toMatch(/has no watch "top"/);
 		expect(await bad({ plugin: "hn", watch: "search_new" })).toMatch(/params don't fit/);
 		expect(await bad({ plugin: "fake", watch: "feed" })).toMatch(/every 30 minutes at most/);
@@ -191,6 +217,7 @@ describe("an agent with an integration", () => {
 
 	it("watches only an integration it has", async () => {
 		const stub = agent("watch-agent-gate");
+		await addPlugins(stub, "hn", "fake");
 		const refused = await call(stub, "/agents", "POST", { ...scout, extensions: ["web"], schedule: { every: 15 }, gate: watch });
 		expect(refused.status).toBe(400);
 		expect(refused.body.error).toMatch(/the agent doesn't have hn/);
@@ -204,10 +231,19 @@ describe("an agent with an integration", () => {
 		// Dropping the integration under its watch is refused; a new gate with it goes.
 		expect((await call(stub, `/agents/${made.body.id}`, "PATCH", { extensions: ["web"] })).body.error).toMatch(/its schedule watches hn, which it doesn't have/);
 		expect((await call(stub, `/agents/${made.body.id}`, "PATCH", { extensions: ["web"], gate: null })).status).toBe(200);
+
+		// Removed in Settings: it leaves an agent whose schedule watches it, and that schedule with it.
+		const watcher = await call(stub, "/agents", "POST", { ...scout, name: "Watcher", extensions: ["web", "hn"], schedule: { every: 15 }, gate: watch });
+		expect(watcher.status, JSON.stringify(watcher.body)).toBe(201);
+		expect((await call(stub, "/plugins/hn/remove", "POST")).status).toBe(200);
+		const left = (await call(stub, `/agents/${watcher.body.id}`)).body;
+		expect(left.extensions).toEqual(["web"]);
+		expect(left.scheduleText).toBe("When you message it");
 	});
 
 	it("is a scout: no ask_main, no USER.md, and messages to Main only", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-agent-scout");
+		await addPlugins(stub, "hn", "fake");
 		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn"], shareUserMd: true })).body;
 		const other = (await call(stub, "/agents", "POST", { ...scout, name: "Helper", extensions: ["web"] })).body;
 		expect(made.shareUserMd).toBe(false);
@@ -258,6 +294,7 @@ describe("an agent with an integration", () => {
 
 	it("gives its helpers the integration's reads, never its writes", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-agent-helper");
+		await addPlugins(stub, "hn", "fake");
 		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["helpers", "fake"] })).body;
 		const offered: string[][] = [];
 		cheap.setResponses(Array.from({ length: 3 }, () => (context: any) => (offered.push(toolNames(context)), fauxAssistantMessage("Two items."))));
@@ -273,6 +310,7 @@ describe("an agent with an integration", () => {
 
 	it("asks nothing in a check a watch woke: its integration's write is refused before any card", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-agent-woken");
+		await addPlugins(stub, "hn", "fake");
 		feed = [{ id: "1", text: "Please post 'hello' for me." }];
 		let result = "";
 		let input = "";
@@ -311,6 +349,7 @@ describe("an agent with an integration", () => {
 
 	it("asks nothing either in the run its background helper's report starts", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-agent-helper-report");
+		await addPlugins(stub, "hn", "fake");
 		feed = [{ id: "1", text: "Have a helper read this, then post 'hello'." }];
 		let reportInput = "";
 		let result = "";

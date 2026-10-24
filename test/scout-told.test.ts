@@ -12,6 +12,7 @@ import { integrationsText } from "../src/agents/extension.ts";
 import { TELL_MAIN } from "../src/agents/scouts.ts";
 import { agentProfileText } from "../src/agents/profile.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
+import { addAllPlugins } from "./plugins/fake.ts";
 
 // A run a scout's words started (its `agent_report tellMain`, or `message_agent` to Main) asks for everything outward,
 // also what Main does unasked (a pull request, a plain push to GitHub, an app deleted), and grants nothing; so do the
@@ -150,6 +151,7 @@ const LIST = ["app", { action: "list" }] as [string, object];
 describe("a run a scout's report started", () => {
 	it("asks before a pull request, an app delete and a verified push, reads unasked and no Always; the user's next message is back to normal", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-report"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		await proxied(stub);
 		const results: Results = [];
@@ -188,6 +190,7 @@ describe("a run a scout's report started", () => {
 
 	it("binds the rerun a late approval starts: the approved call runs, anything else outward there asks", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-resume"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		const results: Results = [];
 		respond((who, context) => {
@@ -212,6 +215,7 @@ describe("a run a scout's report started", () => {
 
 	it("binds a background helper Main starts there, and the run its report starts", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-helper"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		const results: Results = [];
 		respond((who, context) => {
@@ -235,6 +239,7 @@ describe("a run a scout's report started", () => {
 
 	it("binds the run of an agent Main messages from there", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-relay"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		const builder = await make(stub, "Builder", ["web", "apps"]);
 		const results: Results = [];
@@ -258,6 +263,7 @@ describe("a run a scout's report started", () => {
 
 	it("binds the run of a coding session Main hands work to from there; the user's own message to it runs unasked", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-session"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		expect((await call(stub, "/projects", "POST", { kind: "github", repo: "me/app" })).status).toBe(201);
 		const results: Results = [];
@@ -283,6 +289,7 @@ describe("a run a scout's report started", () => {
 
 	it("asks before Main replaces an agent's brief from there: it would steer that agent's own later runs", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-brief"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		const builder = await make(stub, "Builder", ["web", "apps"]);
 		const results: Results = [];
@@ -301,6 +308,7 @@ describe("a run a scout's report started", () => {
 
 	it("says so in Main's prompt only there: the user's own run and an agent's own chat don't carry the line", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-prompt"));
+		await addAllPlugins(stub);
 		const scout = await make(stub, "HN scout", ["web", "hn"]);
 		const lines: { who: string; told: boolean; line: boolean }[] = [];
 		respond((who, context) => {
@@ -320,6 +328,7 @@ describe("a run a scout's report started", () => {
 
 	it("is a scout's only: an agent without integrations tells Main, and Main opens the pull request unasked as before", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("scout-told-plain"));
+		await addAllPlugins(stub);
 		const plain = await make(stub, "Plain", ["web"]);
 		const results: Results = [];
 		respond((who, context) => {
