@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -598,7 +598,7 @@ function connect() {
 		const kept = keepAnswer(keeping, message);
 		if (kept !== undefined) return keepAnswered(kept, message);
 		// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
-		if (message.type === "error" && agentsOn) els.model.dataset.signature = "";
+		if (message.type === "error") els.model.dataset.signature = "";
 		if (message.type === "error" && message.requestId) {
 			outbox.delete(message.requestId);
 			// A refused reaction comes off the message again.
@@ -1536,7 +1536,7 @@ function renderTranscript() {
 		}
 	}
 	els.empty.hidden = items.length > 0 || state.busy;
-	const kind = state.focusId === MAIN_CONVERSATION ? "main" : state.focus.kind === "temp" ? "temp" : agentsOn && state.focus.kind === "agent" ? "agent" : "thread";
+	const kind = state.focusId === MAIN_CONVERSATION ? "main" : state.focus.kind === "temp" ? "temp" : state.focus.kind === "agent" ? "agent" : "thread";
 	// An agent's says its name, so it is drawn again for another agent's.
 	const emptyKey = kind === "agent" ? `agent:${state.focus.title}` : kind;
 	if (els.empty.dataset.kind !== emptyKey) {
@@ -1660,13 +1660,13 @@ const dismissedApprovals = new Set();
 
 function renderApprovals() {
 	const pending = (state.approvals ?? []).filter((a) => !dismissedApprovals.has(a.id));
-	// A card that parks (the agent stopped waiting) is drawn again, with its note; an agent proposal's, when the agents
-	// flag (which shows its Edit) changes; a cloud wake's, when the Mac comes or goes (its line says where tools run).
+	// A card that parks (the agent stopped waiting) is drawn again, with its note; a cloud wake's, when the Mac comes or
+	// goes (its line says where tools run).
 	const macOnline = macRunner(state) !== undefined;
-	const signature = `${agentsOn}|${macOnline}|${pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join()}`;
+	const signature = `${macOnline}|${pending.map((a) => `${a.id}:${a.parkedAt ?? ""}`).join()}`;
 	if (signature === approvalsSignature) return;
 	approvalsSignature = signature;
-	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked) || (card.agentsOn !== undefined && card.agentsOn !== agentsOn) || (card.macOnline !== undefined && card.macOnline !== macOnline)) approvalCards.delete(id);
+	for (const [id, card] of approvalCards) if (!pending.some((a) => a.id === id && Boolean(a.parkedAt) === card.parked) || (card.macOnline !== undefined && card.macOnline !== macOnline)) approvalCards.delete(id);
 	els.approvals.hidden = pending.length === 0;
 	els.approvals.replaceChildren(
 		...pending.map((approval) => {
@@ -1856,7 +1856,7 @@ function cloudWakeCard(approval) {
 /**
  * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
  * and Main's brief, or an edit of one as a diff. Approve and Reject answer it (`POST /agents/drafts/<code>`); Edit opens
- * the New agent form prefilled, whose Create is the approval (with the agents flag on: the form is that flag's).
+ * the New agent form prefilled, whose Create is the approval.
  */
 function agentProposalCard(approval) {
 	const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, ...(textContent === undefined ? {} : { textContent }) });
@@ -1895,11 +1895,9 @@ function agentProposalCard(approval) {
 		const brief = el("details", "agent-proposal-brief");
 		brief.append(el("summary", "", "Brief from Main (what it will know)"), el("p", "", shown.brief ?? ""));
 		parts.push(grid, brief);
-		// Approve still makes it; only the sidebar that shows agents is behind the flag.
-		if (!agentsOn) parts.push(el("p", "approval-muted agent-proposal-note", "Agents show in the sidebar with Settings → Experimental → Dedicated agents on."));
 	}
 	const approve = el("button", "primary", "Approve");
-	const change = !edit && agentsOn ? el("button", "ghost", "Edit") : undefined;
+	const change = !edit ? el("button", "ghost", "Edit") : undefined;
 	const reject = el("button", "ghost agent-proposal-reject", "Reject");
 	const buttons = [approve, ...(change ? [change] : []), reject];
 	for (const button of buttons) button.type = "button";
@@ -1943,7 +1941,6 @@ function agentProposalCard(approval) {
 	change?.addEventListener("click", () => openAgentSheet("proposal", undefined, approval));
 	card.append(...parts);
 	card.parked = false;
-	card.agentsOn = agentsOn;
 	if (approval.expiresAt) setTimeout(gone, cardWait(approval, Date.now()));
 	return card;
 }
@@ -4863,7 +4860,7 @@ function openChat(target) {
 	state.focusId = id;
 	const known = state.conversations.find((c) => c.id === id);
 	// An agent's chat is named as its row is until its `opened` says so (a new one may not be listed yet: its record is).
-	const agent = agentsOn ? agentByConversation(id) : undefined;
+	const agent = agentByConversation(id);
 	state.focus =
 		id === MAIN_CONVERSATION
 			? { kind: "main", title: "" }
@@ -4905,8 +4902,8 @@ function opened(message) {
 	// A coding session's chip names its project and branch; one started since the projects were listed lists them again.
 	renderProjectChip();
 	if (message.kind === "session" && !shownSession()) void findSession(id);
-	// A thread's link let through for an agent's (chatRoute) while the thread UI is off: the main chat instead.
-	if (openedFallsBack(message, { threads: threadsOn, agents: agentsOn })) {
+	// A thread's link (`#c/<id>`, opened as it may be an agent's) while the thread UI is off: the main chat instead.
+	if (openedFallsBack(message, threadsOn)) {
 		history.replaceState(null, "", location.pathname + location.search);
 		return openChat(MAIN_CONVERSATION);
 	}
@@ -5178,7 +5175,7 @@ function trackTemp(message) {
 function renderTemp() {
 	const on = state.focus.kind === "temp";
 	// None on an agent's chat: the server makes temporary chats with Main only so far (an agent's own is a later PR).
-	tempUi.toggle.hidden = agentsOn && state.focus.kind === "agent";
+	tempUi.toggle.hidden = state.focus.kind === "agent";
 	tempUi.toggle.setAttribute("aria-pressed", String(on));
 	tempUi.toggle.title = on ? "End the temporary chat" : "Temporary chat: not saved, not remembered";
 	tempUi.banner.hidden = !on;
@@ -5214,8 +5211,6 @@ const agentsUi = {
 const AGENTS_OPEN_KEY = "pi-term.agents";
 /** Whether this device shows the thread UI (Settings → Experimental → Multiple chats per agent). */
 let threadsOn = threadsFlag(safeStorage());
-/** Whether this device shows dedicated agents (Settings → Experimental → Dedicated agents, docs/threads.md §18.8). */
-let agentsOn = agentsFlag(safeStorage());
 /** The newest entry this page told the server it showed, by conversation (state.js seenToSend): one frame per new entry. */
 const seenSent = new Map();
 /**
@@ -5286,7 +5281,7 @@ agentsUi.flag.checked = threadsOn;
 agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked));
 
 /*
- * ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ----------
+ * ---------- Dedicated agents (docs/threads.md §18.8) ----------
  * Each agent is a row under Main, as a messenger lists its conversations: its tile, name, the last thing said and when,
  * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
  * Its chat has its tile, name and day in the bar, which open its menu (Pin, Mark as unread, Edit profile, Pause or
@@ -5299,7 +5294,6 @@ agentsUi.flag.addEventListener("change", () => setThreads(agentsUi.flag.checked)
 const agentUi = {
 	rows: $("agent-rows"),
 	add: $("new-agent"),
-	flag: $("flag-agents"),
 	barAvatar: $("bar-agent-avatar"),
 	barName: $("bar-agent-name"),
 	barStatus: $("bar-agent-status"),
@@ -5327,7 +5321,7 @@ const RESUME_ICON = "M7 5l8 5-8 5Z";
 
 /** The agent whose chat is shown, as its sidebar row has it (name, limits, day so far); none on any other chat. */
 function shownAgent() {
-	if (!agentsOn || state.focus.kind !== "agent") return undefined;
+	if (state.focus.kind !== "agent") return undefined;
 	const row = state.summaries.find((r) => r.id === state.focusId && r.agent);
 	return row ?? (state.focus.agentId ? { id: state.focusId, title: state.focus.title, agent: agentRecords.get(state.focus.agentId) } : undefined);
 }
@@ -5347,31 +5341,6 @@ function paintAvatar(tile, agent) {
 	else delete tile.dataset.color;
 }
 
-/**
- * Turn dedicated agents on or off for this device; off while an agent's chat is shown goes back to the main chat, as the
- * thread UI's switch does.
- */
-function setAgentsFlag(on) {
-	agentsOn = on;
-	try {
-		// On is the default: turning it off is what is kept.
-		if (on) localStorage.removeItem(AGENTS_FLAG_KEY);
-		else localStorage.setItem(AGENTS_FLAG_KEY, "off");
-	} catch {
-		// Private mode: for this page only.
-	}
-	agentUi.flag.checked = on;
-	agentRowsSignature = "";
-	if (!on && state.focus.kind === "agent") {
-		history.replaceState(null, "", location.pathname + location.search + (location.hash.startsWith("#c/") ? "" : location.hash));
-		openChat(MAIN_CONVERSATION);
-	}
-	if (on) void loadAgents();
-	render();
-}
-agentUi.flag.checked = agentsOn;
-agentUi.flag.addEventListener("change", () => setAgentsFlag(agentUi.flag.checked));
-
 /** The agents' records and what this deployment offers them (GET /agents). */
 async function loadAgents() {
 	const { agents = [], offered = [], connectors = [] } = await api("/agents");
@@ -5381,14 +5350,11 @@ async function loadAgents() {
 	for (const record of agents) agentRecords.set(record.id, record);
 	return agents;
 }
-if (agentsOn) void loadAgents().catch(() => {});
+void loadAgents().catch(() => {});
 
-/** The agents' rows under Main, New agent after them, and the bar on an agent's chat. Nothing of it with the flag off. */
+/** The agents' rows under Main, New agent after them, and the bar on an agent's chat. */
 function renderAgents(tab) {
-	agentUi.rows.hidden = !agentsOn;
-	agentUi.add.hidden = !agentsOn;
 	renderBarAgent(tab);
-	if (!agentsOn) return;
 	refreshBriefShown();
 	refreshRunsShown();
 	const shown = tab === "agent" ? state.focusId : undefined;
@@ -6464,16 +6430,16 @@ function trackUnread() {
 	// A "Mark as unread" made on any device: what this one last said it showed of that chat no longer holds, so showing
 	// it says so again (and the server ends the reset), even at the same entry.
 	forgetSentOnReset(state.summaries, resetsSeen, seenSent);
-	// With dedicated agents on, what is unread is the server's (docs/threads.md §18.8): this device says what it showed,
-	// and every device's showing counts.
-	if (agentsOn && connected) {
+	// What is unread is the server's (docs/threads.md §18.8): this device says what it showed, and every device's showing
+	// counts.
+	if (connected) {
 		const seen = seenToSend(state, inSight, seenSent);
 		if (seen) {
 			seenSent.set(seen.conversationId, seen.entryId);
 			socket.send(JSON.stringify(seen));
 		}
 	}
-	marks = markUnread(marks, state.summaries, inSight, { seen: agentsOn });
+	marks = markUnread(marks, state.summaries, inSight);
 	const json = JSON.stringify(marks);
 	if (json === marksSaved) return;
 	marksSaved = json;
@@ -6532,7 +6498,7 @@ function renderChats() {
 			? tab === "agent"
 				? "Temporary chat · PiTerm"
 				: "PiTerm"
-			: agentsOn && state.focus.kind === "agent"
+			: state.focus.kind === "agent"
 				? `${state.focus.title || "Agent"} · PiTerm`
 				: threadsOn && state.focusId !== MAIN_CONVERSATION
 					? `${chatName(state.focus)} · PiTerm`
@@ -6786,9 +6752,9 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 	const url = new URL(event.data.url, location.origin);
 	if (url.origin !== location.origin) return;
 	closeDrawer();
-	// A thread's notification opens the thread with the thread UI on, else the main chat. The temporary chat's (#temp)
-	// opens the one this page holds, or the main chat (route).
-	const target = chatRoute(parseRoute(url.hash), threadsOn, agentsOn);
+	// A thread's or an agent's notification opens its chat (a thread's goes on to the main chat with the thread UI off,
+	// openedFallsBack). The temporary chat's (#temp) opens the one this page holds, or the main chat (route).
+	const target = parseRoute(url.hash);
 	if (target.kind === "temp") {
 		if (location.hash === "#temp") route();
 		else location.hash = "#temp";
@@ -6825,8 +6791,9 @@ function goTo(hash) {
 function route() {
 	const { name, params } = readRoute();
 	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
-	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat, and the URL says so.
-	let chat = chatRoute(parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) }), threadsOn, agentsOn);
+	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat once its `opened` says it is a
+	// thread (openedFallsBack), and the URL says so.
+	let chat = parseRoute(location.hash, { views: Object.keys(views), pages: Object.keys(pages) });
 	if (chat.fallback) history.replaceState(null, "", location.pathname + location.search);
 	// #temp: the temporary chat this page holds. With none (a reload ended it, or a notification came after it ended),
 	// the main chat, and the URL says so.
