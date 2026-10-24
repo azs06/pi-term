@@ -1399,9 +1399,12 @@ export class AgentDO extends DurableObject<Env> {
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
-				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are left out.
+				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
+				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway).
 				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
-				const picked = chatSet.filter((each) => (chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
+				const picked = chatSet.filter((each) =>
+					chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
 				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
@@ -2072,13 +2075,13 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this
-	 * deployment installed; a plugin only once it is set up (signed in, or needing nothing). `keep`: names an agent has
-	 * already, which stay offered to it while signed out.
+	 * deployment installed; a plugin only once the user has added it and it is set up (signed in, or needing nothing).
+	 * `keep`: names an agent has already, which stay offered to it while signed out.
 	 */
 	private agentOffered(keep: readonly string[] = []): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
 		const plugins = this.plugins?.ids() ?? [];
-		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || keep.includes(name) || this.plugins!.ready(name)));
+		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || (this.plugins!.added(name) && (keep.includes(name) || this.plugins!.ready(name)))));
 	}
 
 	/**
@@ -4057,7 +4060,30 @@ export class AgentDO extends DurableObject<Env> {
 	/** What Settings → Integrations' routes need (src/plugins/routes.ts). */
 	private pluginRoutes(url: URL): PluginRoutesDeps {
 		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
-		return { host: this.plugins, grants: this.pluginGrants, kv: this.ctx.storage.kv, approvals: this.approvalsOn, base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "") };
+		return {
+			host: this.plugins,
+			grants: this.pluginGrants,
+			kv: this.ctx.storage.kv,
+			approvals: this.approvalsOn,
+			base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, ""),
+			addedChanged: (plugin, added) => this.integrationAdded(plugin, added),
+		};
+	}
+
+	/**
+	 * An integration added or removed in Settings. Removed, it leaves every agent that has it, as an edit of the user's
+	 * would take it away (`writeEdit`); one that fails is logged, and the rest still go.
+	 */
+	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
+		if (added) return;
+		for (const record of this.agents.list()) {
+			if (!record.extensions.includes(plugin.id)) continue;
+			await this.oneAgentWrite(async () => {
+				const current = this.agents.live(record.id);
+				if (current === undefined || !current.extensions.includes(plugin.id)) return;
+				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id) }));
+			}).catch((error: unknown) => console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`));
+		}
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */

@@ -114,3 +114,11 @@ export function fakePlugin(auth: AuthSpec = API_KEY_AUTH, more: Partial<Plugin> 
 		...more,
 	};
 }
+
+/** Add integrations as the user does in Settings (`POST /plugins/<id>/add`): none is on until then. */
+export async function addPlugins(stub: DurableObjectStub, ...ids: string[]): Promise<void> {
+	for (const id of ids) {
+		const response = await stub.fetch(`https://pi.example/plugins/${id}/add`, { method: "POST" });
+		if (!response.ok) throw new Error(`adding ${id}: HTTP ${response.status} ${await response.text()}`);
+	}
+}

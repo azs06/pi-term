@@ -10,6 +10,7 @@ import type { ServerToClient } from "../../src/clients.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, extensionLabel, reduce } from "../../public/app/state.js";
+import { addPlugins } from "./fake.ts";
 
 // Where Hacker News, given as the registry will have it (no test plugin; this build switches none on yet), is offered:
 // to an agent that names it; never to Main, threads, temporary chats or coding sessions, and a thread can't be given it.
@@ -62,6 +63,7 @@ const hnTools = (names: string[]) => names.filter((name) => name.startsWith("hn_
 describe("Hacker News, where it is offered", () => {
 	it("to an agent that names it, by its name in the form; not to Main, a new thread, a temporary chat or a coding session", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-offered");
+		await addPlugins(stub, "hn");
 		expect((await call(stub, "/agents")).body.offered).toContain("hn");
 		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
 		expect(made.status).toBe(201);
@@ -80,6 +82,7 @@ describe("Hacker News, where it is offered", () => {
 
 	it("is read through by the agent's model, framed as other people's words", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-read");
+		await addPlugins(stub, "hn");
 		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
 		let result = "";
 		faux.setResponses([
@@ -107,6 +110,7 @@ describe("Hacker News, where it is offered", () => {
 
 	it("is named in every snapshot a client gets, for an agent's chip", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-client");
+		await addPlugins(stub, "hn");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const response = await stub.fetch(`https://agent/client?c=${thread}`, { headers: { upgrade: "websocket" } });
 		const socket = response.webSocket!;
