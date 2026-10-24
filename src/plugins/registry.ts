@@ -1,0 +1,76 @@
+import { checkHost } from "../ticker/isolate.ts";
+import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
+
+/**
+ * The plugins this build has: adding one is its folder and a line here. None yet, so no chat sees any. Each is checked
+ * as the module loads (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual.
+ */
+const ALL: readonly Plugin[] = [];
+
+const ID = /^[a-z][a-z0-9]{1,15}$/;
+
+function refsOf(auth: AuthSpec): SecretRef[] {
+	switch (auth.kind) {
+		case "api-key":
+			return Object.values(auth.fields);
+		case "oauth1":
+			return [auth.consumerKey, auth.consumerSecret, auth.token, auth.tokenSecret];
+		case "oauth2":
+			return [auth.clientId, ...(auth.clientSecret === undefined ? [] : [auth.clientSecret])];
+		default:
+			return [];
+	}
+}
+
+/**
+ * Why a plugin can't be loaded, or undefined. `reserved`: names it must not take, the built-in extensions' (its id is
+ * its extension's name) and their tools'. A write endpoint mislabelled a read would run unasked, so a read that isn't a
+ * GET or HEAD, or whose operation is in the request's content (`shared`), needs the host's `readOnly` check of each
+ * request.
+ */
+export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: Iterable<string>; readonly tools?: Iterable<string> } = {}): string | undefined {
+	if (!ID.test(plugin.id)) return `id ${JSON.stringify(plugin.id)} must be 2-16 lowercase letters and digits, starting with a letter`;
+	if (new Set(reserved.extensions).has(plugin.id)) return `id ${plugin.id} is a built-in extension's name`;
+	const builtIn = new Set(reserved.tools);
+	const names = new Set<string>();
+	for (const tool of plugin.tools) {
+		if (!tool.name.startsWith(`${plugin.id}_`) || tool.name.length === plugin.id.length + 1) return `tool ${tool.name} must be named ${plugin.id}_<something>`;
+		if (names.has(tool.name)) return `tool ${tool.name} is declared twice`;
+		if (builtIn.has(tool.name)) return `tool ${tool.name} is a built-in tool's name`;
+		names.add(tool.name);
+		if (tool.effect !== "read" && tool.effect !== "write") return `tool ${tool.name} must say whether it reads or writes (effect)`;
+		if (tool.effect === "write" && tool.approval === undefined) return `write tool ${tool.name} needs its approval card (approval)`;
+		if (tool.writes !== undefined && !(Number.isInteger(tool.writes) && tool.writes >= 1)) return `tool ${tool.name}: writes must be a whole number of at least 1`;
+	}
+	for (const endpoint of plugin.endpoints) {
+		const where = `${endpoint.method} ${endpoint.host}${endpoint.path}`;
+		if (endpoint.effect !== "read" && endpoint.effect !== "write") return `endpoint ${where} must say whether it reads or writes (effect)`;
+		const parsed = URL.parse(`https://${endpoint.host}/`);
+		if (parsed === null || parsed.host !== endpoint.host || parsed.port !== "") return `endpoint ${where}: host must be a lowercase host name with no port`;
+		try {
+			checkHost(endpoint.host);
+		} catch {
+			return `endpoint ${where}: ${endpoint.host} is a local or private address`;
+		}
+		if (!endpoint.path.startsWith("/")) return `endpoint ${where}: path must start with /`;
+		const plainRead = (endpoint.method === "GET" || endpoint.method === "HEAD") && endpoint.shared !== true;
+		if (endpoint.effect === "read" && !plainRead && endpoint.readOnly === undefined) return `endpoint ${where} is declared a read, but its operation isn't fixed by a GET or HEAD and its path: declare it a write, or give readOnly`;
+	}
+	const prefix = `${plugin.id.toUpperCase()}_`;
+	for (const ref of refsOf(plugin.auth)) if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
+	return undefined;
+}
+
+/** The plugins of `list` that pass `checkPlugin`; a refused one is logged with why. */
+export function loadable(list: readonly Plugin[], reserved?: Parameters<typeof checkPlugin>[1]): Plugin[] {
+	const seen = new Set<string>();
+	return list.filter((plugin) => {
+		const why = seen.has(plugin.id) ? `id ${plugin.id} is taken by another plugin` : checkPlugin(plugin, reserved);
+		if (why !== undefined) console.error(`plugin ${plugin.id} not loaded: ${why}`);
+		seen.add(plugin.id);
+		return why === undefined;
+	});
+}
+
+/** This build's plugins that pass their own checks; the Durable Object checks them again against its built-in names. */
+export const PLUGINS: readonly Plugin[] = loadable(ALL);

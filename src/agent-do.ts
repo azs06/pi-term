@@ -33,7 +33,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor, runsInWords, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor, runsInWords, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { agentsExtension } from "./agents/extension.ts";
@@ -113,6 +113,9 @@ import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversa
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
+import { PluginHost } from "./plugins/host.ts";
+import { loadable, PLUGINS } from "./plugins/registry.ts";
+import type { Plugin } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
@@ -642,6 +645,10 @@ export type AgentDeps = {
 	tickerFetch?: typeof fetch;
 	/** The image models generate_image tries, in order (default: imageMakers(env)); tests supply fakes. */
 	images?: readonly ImageMaker[];
+	/** The integrations hosted (default: src/plugins/registry.ts, none yet); tests supply a fake one. */
+	plugins?: readonly Plugin[];
+	/** How integrations reach their APIs (through the host's checks); tests supply a fake web. */
+	pluginFetch?: typeof fetch;
 };
 
 /** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
@@ -812,6 +819,8 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
+	/** Integrations (src/plugins/): offered to dedicated agents by id, never to Main, threads, temporary chats or sessions. */
+	private plugins: PluginHost | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
 	private approvalsOn = false;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
@@ -934,7 +943,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env) } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -982,6 +991,7 @@ export class AgentDO extends DurableObject<Env> {
 				gone: (conversationId) => this.conversations.row(Number(conversationId))?.deletedAt !== undefined,
 				// An agent's chat and the helpers working for it use the agent's own grants (docs/threads.md §18.7).
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
+				plugin: (name) => this.plugins?.call(name),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
@@ -1291,24 +1301,45 @@ export class AgentDO extends DurableObject<Env> {
 			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
 			if (env.LOADER !== undefined) {
-				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool))?.what;
-				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward }));
+				// An integration's tool turned off carries `what` with its refusal, so a script is refused it too.
+				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what;
+				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			for (const extension of [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools]) registry.install(extension);
+			const builtIn = [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools];
+			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
+			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
+			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
+			this.plugins = new PluginHost({
+				kv: ctx.storage.kv,
+				plugins: loadable(pluginList, reserved),
+				fetch: pluginFetch ?? ((input, init) => fetch(input, init)),
+				own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS),
+				writes: approvals !== undefined,
+				chatOf,
+				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
+				// Worker secrets by name (the registry holds each to its plugin's prefix); sealed Settings fields come with Settings.
+				secret: async (_plugin, ref) => {
+					const value = "env" in ref ? (env as unknown as Record<string, unknown>)[ref.env] : undefined;
+					return typeof value === "string" ? value : undefined;
+				},
+			});
+			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
 			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
 			// gets the same list, and its reminders, tickers and background helpers refuse (they would outlive it).
 			// An agent (§18.1, §18.3) gets the ones it chose of this list (`AGENT_EXTENSIONS`, by name), in the same order.
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
-			// chat's (usage, approvals, reactions, standing instructions, skills).
-			const chatSet: readonly { readonly extension: Extension; readonly with?: string }[] = [
+			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, which only an
+			// agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has none).
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
 				{ extension: webTools },
 				...(connectors === undefined ? [] : [{ extension: connectors }]),
+				...this.plugins.extensions().map((extension) => ({ extension, plugin: true as const })),
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
@@ -1327,12 +1358,13 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
-			const offered = new Map(chatSet.filter((each) => each.with === undefined && (AGENT_EXTENSIONS as readonly string[]).includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
+			const known = agentExtensionNames(this.plugins.ids());
+			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
-				// None chosen is a thread's: all of them. An agent's names not offered here (a binding gone) are left out.
+				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are left out.
 				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
-				const picked = chatSet.filter((each) => chosen === undefined || (each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
+				const picked = chatSet.filter((each) => (chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
 				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
@@ -1985,10 +2017,10 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS this deployment installed. */
+	/** The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this deployment installed. */
 	private agentOffered(): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
-		return AGENT_EXTENSIONS.filter((name) => installed.has(name));
+		return agentExtensionNames(this.plugins?.ids() ?? []).filter((name) => installed.has(name));
 	}
 
 	/**
@@ -2336,6 +2368,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.agentOffer === undefined) throw new Error("not started yet");
 		return {
 			...this.agentOffer,
+			plugins: this.plugins?.ids() ?? [],
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
 			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
@@ -2500,7 +2533,9 @@ export class AgentDO extends DurableObject<Env> {
 		for (const record of this.agents.list()) {
 			try {
 				let current = record;
-				const unknown = current.extensions.filter((name) => !(AGENT_EXTENSIONS as readonly string[]).includes(name));
+				// A plugin's id is a known name too, so an agent keeps the integration it was given across restarts.
+				const known = agentExtensionNames(this.plugins?.ids() ?? []);
+				const unknown = current.extensions.filter((name) => !known.includes(name));
 				const modelGone = this.registry?.getModel(current.model.provider, current.model.modelId) === undefined;
 				for (const name of unknown) console.warn(`agent ${current.id}: dropped extension ${name}`);
 				if (modelGone) console.warn(`agent ${current.id}: model ${current.model.provider}/${current.model.modelId} is gone; paused on ${this.defaultModel.provider}/${this.defaultModel.modelId}`);
@@ -5367,6 +5402,12 @@ export class AgentDO extends DurableObject<Env> {
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
+		// Integrations' cached values past their expiry (Durable Object storage has none of its own).
+		try {
+			this.plugins?.sweep();
+		} catch (error) {
+			console.error(`plugins: ${String(error)}`);
+		}
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -5396,9 +5437,9 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** When the next scheduled job, reminder or ticker poll is due. */
+	/** When the next scheduled job, reminder or ticker poll is due, or the next sweep of integrations' caches. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue(), this.agentCaps.nextDue()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue(), this.agentCaps.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 

@@ -1,0 +1,144 @@
+import type { Static, TSchema } from "typebox";
+
+/**
+ * Integrations as plugins: a plugin is a typed module in this repo (src/plugins/<id>/) that says which requests it may
+ * make, which tools it offers, and which of them change something. Plugin code calls its API through `ToolCtx.http` and
+ * maps what comes back to `Item`s; everything else (credentials, enforcing the endpoints, framing, approvals, which
+ * chats get it, codemode, metering) is the host's (host.ts), so the rules hold whatever a plugin's code does.
+ */
+
+/** What a request or a tool does: reads, or changes something (a post, a reply), which always asks the user first. */
+export type Effect = "read" | "write";
+
+/** A Worker secret by name (it must start with the plugin's id in capitals and "_": `X_CLIENT_ID`), or a sealed Settings field. */
+export type SecretRef = { readonly env: string } | { readonly setting: string };
+
+/** Every outbound request a plugin may make. The host refuses anything not listed. */
+export type Endpoint = {
+	/** The host, exactly (no subdomains, no port): requests go to it over HTTPS on its default port only. */
+	readonly host: string;
+	readonly method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+	/**
+	 * The path, as a pattern: `*` is one segment (or the rest of a segment, ending the pattern: `/search*` matches
+	 * `/search` and `/search_by_date`), `**` any number of segments, `{me}` the signed-in account's own id only. Query
+	 * strings are not matched.
+	 */
+	readonly path: string;
+	readonly effect: Effect;
+	/**
+	 * One URL for many operations (GraphQL, JSON-RPC): which one runs is in the request's content, not its method and
+	 * path, so the same checks would pass a change. Such an endpoint is a read only with `readOnly`.
+	 */
+	readonly shared?: boolean;
+	/**
+	 * For a read endpoint that is shared, or isn't GET or HEAD: whether this request only reads. The host asks before
+	 * attaching credentials and refuses a request it doesn't pass; without it the registry refuses the plugin.
+	 */
+	readOnly?(url: URL, body: string | undefined): boolean;
+	/** Estimated USD for one request that brought `items` items: an estimate for the meter, never billing. */
+	cost?(res: { readonly items: number }): number;
+};
+
+/** How the host signs a plugin's requests. Plugins never run auth code: each kind is the host's. */
+export type AuthSpec =
+	| { readonly kind: "none" }
+	| { readonly kind: "api-key"; readonly fields: Readonly<Record<string, SecretRef>>; apply(headers: Headers, secrets: Readonly<Record<string, string>>): void }
+	| { readonly kind: "oauth1"; readonly consumerKey: SecretRef; readonly consumerSecret: SecretRef; readonly token: SecretRef; readonly tokenSecret: SecretRef }
+	| {
+			readonly kind: "oauth2";
+			readonly pkce: boolean;
+			readonly authorizeUrl: string;
+			readonly tokenUrl: string;
+			readonly revokeUrl?: string;
+			readonly clientId: SecretRef;
+			readonly clientSecret?: SecretRef;
+			readonly clientAuth: "basic" | "body";
+			/** Write scopes are asked for only once the user turns writes on. */
+			readonly scopes: { readonly read: readonly string[]; readonly write: readonly string[] };
+			/** Extra authorize parameters (Reddit's `duration: "permanent"`). */
+			readonly extraAuthorize?: Readonly<Record<string, string>>;
+			/** Refresh tokens are single-use (X's): the previous access token is kept until it expires. */
+			readonly rotatingRefresh: boolean;
+	  }
+	| { readonly kind: "custom"; readonly id: "github-app" | "atproto-dpop" };
+
+/** One thing a plugin read (a post, a comment, a story): the host renders and frames these. */
+export type Item = {
+	readonly id: string;
+	readonly url?: string;
+	readonly author?: string;
+	/** When it was written, ms since the epoch. */
+	readonly at?: number;
+	readonly title?: string;
+	readonly text: string;
+	readonly meta?: Readonly<Record<string, string | number>>;
+};
+
+/** What a plugin's code gets for one tool call: its only way out. */
+export interface ToolCtx {
+	/** fetch, enforced: declared endpoints only, of the tool's effect; credentials and the User-Agent added by the host. */
+	http(url: string, init?: RequestInit): Promise<Response>;
+	readonly settings: Readonly<Record<string, unknown>>;
+	/** Kept at most a day (`ttlMs`, default an hour), then dropped. */
+	readonly cache: { get<T>(key: string): T | undefined; put(key: string, value: unknown, ttlMs?: number): void };
+	readonly conversationId: string;
+	/** The dedicated agent the call works for, if any. */
+	readonly agentId?: string;
+}
+
+/** What a tool's code gives back: items or text (framed by the host as other people's words), or why it refused. */
+export type ToolOutput = { readonly items?: readonly Item[]; readonly text?: string; readonly refused?: string };
+
+export interface PluginTool<A extends TSchema = TSchema> {
+	/** Starts with "<plugin id>_". */
+	readonly name: string;
+	readonly description: string;
+	readonly parameters: A;
+	readonly effect: Effect;
+	/** Requests to write endpoints one approved call may make (default 1). */
+	readonly writes?: number;
+	/** A write's card: a short label, and a note; the host adds every argument in full. Required for a write. */
+	readonly approval?: {
+		what(args: Static<A>): string;
+		note?(args: Static<A>): string | undefined;
+		/** Whether a dedicated agent may be always allowed this tool (default false: every call asks). */
+		readonly grantable?: boolean;
+	};
+	/** Overrides the endpoints' estimate when the price depends on the arguments. */
+	cost?(args: Static<A>, res: { readonly items: number }): number;
+	execute(args: Static<A>, ctx: ToolCtx): Promise<ToolOutput>;
+}
+
+/** Types a tool: its arguments from `parameters`, as pi-durable's `defineTool` does. */
+export function pluginTool<A extends TSchema>(tool: PluginTool<A>): PluginTool {
+	return tool as unknown as PluginTool;
+}
+
+export interface Plugin {
+	/** `^[a-z][a-z0-9]{1,15}$`; also its extension's name, which agents pick it by. */
+	readonly id: string;
+	readonly displayName: string;
+	readonly summary: string;
+	readonly endpoints: readonly Endpoint[];
+	/** Hosts whose links may be shown on cards. */
+	readonly links: readonly string[];
+	userAgent?(settings: Readonly<Record<string, unknown>>): string;
+	readonly auth: AuthSpec;
+	readonly settings?: Readonly<Record<string, { readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list"; readonly label: string; readonly help?: string; readonly default?: unknown; readonly options?: readonly string[] }>>;
+	readonly tools: readonly PluginTool[];
+	/** Across its tools: requests a minute at most, and the provider's own count from its response headers. */
+	readonly limits?: { readonly perMinute?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
+}
+
+/** How a plugin tool may run, as the user set it: reads run unasked by default, writes always ask. Settings only tighten. */
+export type ToolSetting = "auto" | "ask" | "off";
+
+/** What approvals need of a plugin tool's call (src/approvals/approvals.ts). */
+export type PluginCall = {
+	readonly effect: Effect;
+	readonly setting: ToolSetting;
+	/** The card, built by the host: the label, then every argument in full. */
+	card(args: Record<string, unknown>): { readonly what: string; readonly detail: string };
+	/** What "Always allow for <agent>" would grant, for a tool that may be always allowed. */
+	readonly grant?: { readonly key: string; readonly label: string };
+};
