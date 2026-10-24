@@ -8,6 +8,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
+import type { Plugin } from "../../src/plugins/types.ts";
 import { API, fakePlugin } from "./fake.ts";
 
 // Integrations' watches in the Durable Object: a scheduled job or an agent woken only by something new, the run given
@@ -22,6 +23,7 @@ let hits: Hit[];
 let limited: number | undefined;
 let feed: { id: string; text: string }[];
 let sent: { url: string; method: string }[];
+let plugins: Plugin[];
 
 beforeEach(() => {
 	main.setResponses([]);
@@ -30,6 +32,7 @@ beforeEach(() => {
 	limited = undefined;
 	feed = [];
 	sent = [];
+	plugins = [hn, fakePlugin({ kind: "none" })];
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(main.provider);
@@ -38,7 +41,7 @@ beforeEach(() => {
 			models,
 			model: { provider: "faux", modelId: "chat" },
 			jobModel: { provider: "cheap", modelId: "small" },
-			plugins: [hn, fakePlugin({ kind: "none" })],
+			plugins,
 			pluginFetch: (async (input: string, init: RequestInit = {}) => {
 				const url = new URL(input);
 				sent.push({ url: url.href, method: init.method ?? "GET" });
@@ -90,6 +93,25 @@ const toolNames = (context: any) => {
 const report = (notify: boolean, message: string) => fauxAssistantMessage([fauxToolCall("job_report", { notify, message })], { stopReason: "toolUse" });
 
 const watch = { plugin: "hn", watch: "search_new", params: { query: "pi-term" } };
+
+describe("watch_plugin in Main's tools", () => {
+	/** What Main's `schedule` and `agents` tools say to the model, as JSON. */
+	const mainTools = (stub: DurableObjectStub) =>
+		inside(stub, async (instance) => {
+			const tools = (await (await instance.harness.conversation(instance.root.id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string; description: string; parameters: unknown }[];
+			return tools.filter((tool) => tool.name === "schedule" || tool.name === "agents").map((tool) => JSON.stringify({ description: tool.description, parameters: tool.parameters }));
+		});
+
+	it("is offered only when an integration here has a watch: none, none of its words in the prompt", async () => {
+		plugins = [];
+		const bare = await mainTools(agent("watch-tools-none"));
+		expect(bare).toHaveLength(2);
+		for (const tool of bare) expect(tool).not.toMatch(/watch_plugin|integration's watch/);
+		plugins = [hn];
+		const watching = await mainTools(agent("watch-tools-hn"));
+		for (const tool of watching) expect(tool).toContain("watch_plugin");
+	});
+});
 
 describe("a scheduled job woken by an integration's watch", () => {
 	const job = async (stub: DurableObjectStub, id: string) => ((await call(stub, "/jobs")).body.jobs as any[]).find((each) => each.id === id);
