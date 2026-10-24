@@ -32,6 +32,9 @@ const ScheduleParameters = Type.Object({
 	),
 });
 
+/** Without watch_plugin, for a build whose integrations have no watch: nothing in the prompt for what can't be used. */
+const WatchlessParameters = Type.Omit(ScheduleParameters, ["watch_plugin"]);
+
 const ReportParameters = Type.Object({
 	notify: Type.Boolean({ description: "true to put message in the user's chat; false when there is nothing new worth telling" }),
 	message: Type.String({ description: "For the user when notify is true (short, self-contained); otherwise a one-line reason", minLength: 1, maxLength: 2000 }),
@@ -65,11 +68,12 @@ function draftOf(args: ScheduleArgs): JobDraft | string {
 	return { id: args.id, title: args.title, prompt: args.prompt, schedule, gate, machine: args.machine };
 }
 
-export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], dailyCapUsd: number) {
+/** `watches`: whether an integration this build has declares a watch; without one, `watch_plugin` isn't offered. */
+export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], dailyCapUsd: number, watches = true) {
 	const schedule = defineTool({
 		name: "schedule",
-		description: `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query), a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal with its code. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`,
-		parameters: ScheduleParameters,
+		description: `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal with its code. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`,
+		parameters: watches ? ScheduleParameters : (WatchlessParameters as unknown as typeof ScheduleParameters),
 		async execute(args, api) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Scheduling is only available in the main chat.", true);
 			const all = jobs();
