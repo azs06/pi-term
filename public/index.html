@@ -303,7 +303,7 @@
 		<label class="visually-hidden" for="input">Message</label>
 		<textarea id="input" rows="1" placeholder="Message your agent" enterkeyhint="send"></textarea>
 		<div class="actions">
-			<button type="button" id="add" class="round add" popovertarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory, integrations">
+			<button type="button" id="add" class="round add" popovertarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory">
 				<svg class="icon icon-open" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
 				<svg class="icon icon-close" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg>
 			</button>
@@ -341,9 +341,6 @@
 		<button type="button" id="compact" class="menu-row" role="menuitem" title="Fold what the agent remembers into fewer, shorter lines now, so every message after sends less">
 			<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.5v5M7.5 5L10 7.5 12.5 5M10 17.5v-5M7.5 15l2.5-2.5 2.5 2.5M4 10h12" /></svg><span>Compact memory</span>
 		</button>
-		<!-- In a thread: the integrations it can turn on (app.js renderAddPlugins). -->
-		<hr id="add-plugins-rule" class="menu-rule" role="separator" hidden />
-		<div id="add-plugins" role="group" aria-label="Integrations in this chat"></div>
 	</div>
 
 	<dialog id="token-dialog" class="token">
@@ -572,7 +569,7 @@
 				<!-- Built into pi-term (src/plugins/): each a heading over its card, drawn from GET /plugins. -->
 				<section class="integrations" data-page="integrations" aria-labelledby="integrations-title">
 					<h3 id="integrations-title" class="settings-head">Integrations</h3>
-					<p class="sheet-note">Services built into pi-term. Dedicated agents can use the ones set up here, and a chat only once you turn one on in its + menu; Main never does. Reads run unasked unless you say otherwise; anything that posts asks you first, every time.</p>
+					<p class="sheet-note">Services built into pi-term. Only dedicated agents use them, the ones set up here, once given one in their Tools; Main, other chats and coding sessions never do. Reads run unasked unless you say otherwise; anything that posts asks you first, every time.</p>
 					<p id="integrations-note" class="sheet-note connectors-warn" hidden></p>
 					<div id="integrations-list" class="integrations-list"></div>
 				</section>
