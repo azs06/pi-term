@@ -1281,8 +1281,9 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			const sessionTools = codingSessionExtension({
 				projects: () => this.projects.list(),
+				// Main's task or message, from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body) => {
-					const started = await this.startSession(project, body);
+					const started = await this.startSession(project, body, await this.scoutTold(String(ROOT_CONVERSATION_ID)));
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
@@ -1290,7 +1291,7 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: (session, text, requestId) => this.sendToSession(session, text, requestId),
+				send: async (session, text, requestId) => this.sendToSession(session, text, requestId, await this.scoutTold(String(ROOT_CONVERSATION_ID))),
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
 				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
@@ -4770,9 +4771,10 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
-	 * has already resumes that session, with the task sent into it. Throws with what was wrong.
+	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `scoutTold`).
+	 * Throws with what was wrong.
 	 */
-	private async startSession(project: Project, body: Record<string, unknown>): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
 		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
@@ -4791,7 +4793,7 @@ export class AgentDO extends DurableObject<Env> {
 		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));
 		this.sessionWrites = made.catch(() => {});
 		const { session, resumed } = await made;
-		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`);
+		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`, told);
 		const row = this.conversations.live(session.conversationId);
 		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
 	}
@@ -4837,11 +4839,16 @@ export class AgentDO extends DurableObject<Env> {
 		return { session: made!, resumed: false };
 	}
 
-	/** Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its run. */
-	private async sendToSession(session: SessionRecord, content: string, requestId: string): Promise<void> {
+	/**
+	 * Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its
+	 * run. `told`: Main sent it from a run a scout's words started, so the session's run it starts asks for everything
+	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included.
+	 */
+	private async sendToSession(session: SessionRecord, content: string, requestId: string, told = false): Promise<void> {
 		const id = session.conversationId as unknown as ConversationId;
 		const conversation = await this.harness.conversation(id, context);
 		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 		await this.submitted(id);
 	}

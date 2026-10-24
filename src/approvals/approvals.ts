@@ -23,9 +23,10 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
  * A run a scout's words started (an agent with an integration, src/agents/agents.ts `isScout`: its `agent_report
- * tellMain` or `message_agent` to Main, and helpers, reports and late approvals that follow from that run) asks for
- * everything outward, also what Main does unasked (`scoutToldCall`): a plain push to GitHub, a pull request, an app
- * published or deleted, an email to the user, a connector set to run without approval. No grant applies there, and its
+ * tellMain` or `message_agent` to Main, and helpers, reports, coding sessions and late approvals that follow from that
+ * run) asks for everything outward, also what Main does unasked (`scoutToldCall`): a plain push to GitHub, a pull
+ * request, an app published or deleted, an email to the user, an agent's brief replaced, a connector set to run without
+ * approval. No grant applies there, and its
  * cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
  *
  * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
@@ -242,6 +243,23 @@ export function connectorDetail(args: unknown, destructive = false): string {
 	return `${destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : ""}${argumentsDetail(args)}`;
 }
 
+/** An email's card: the whole message, as for a comment (its HTML version and attachments too), since approving sends all of it. */
+function emailCard(args: Record<string, unknown>, owner: string | undefined): { what: string; detail: string } {
+	const to = addressList(args.to, owner);
+	const cc = addressList(args.cc, owner);
+	const attach = Array.isArray(args.attach) ? args.attach.map(String) : [];
+	const lines = [
+		`To: ${to.join(", ") || "?"}`,
+		...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []),
+		`Subject: ${String(args.subject ?? "")}`,
+		...(attach.length > 0 ? [`Attached: ${attach.join(", ")}`] : []),
+		// One to the user only gets no Reply-To (src/email/recipients.ts `onlyOwner`).
+		...(onlyOwner([...to, ...cc], owner) ? [] : [owner === undefined ? "Replies are lost (your address isn't known, so there's no Reply-To)." : `Replies go to you (${owner}).`]),
+	];
+	const html = typeof args.html === "string" && args.html !== "" ? `\n\nHTML version:\n\n${args.html}` : "";
+	return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}${html}` };
+}
+
 /**
  * Why a call needs the user's approval, or undefined when it doesn't; `refuse` when it may not run at all (an
  * integration's tool turned off). `skipsApproval` says which connector tools may run unasked; `destructive`, which
@@ -295,17 +313,7 @@ export function outwardCall(
 		// "me" with the user's address unknown: the tool refuses that call before sending anything (and says how to fix
 		// it), so there is nothing to approve, and a scheduled job gets that reason rather than a refused approval.
 		if ([...to, ...cc].includes(ME)) return undefined;
-		// The whole message, as for a comment: approving sends all of it.
-		const attach = Array.isArray(args.attach) ? args.attach.map(String) : [];
-		const lines = [
-			`To: ${to.join(", ") || "?"}`,
-			...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []),
-			`Subject: ${String(args.subject ?? "")}`,
-			...(attach.length > 0 ? [`Attached: ${attach.join(", ")}`] : []),
-			owner === undefined ? "Replies are lost (your address isn't known, so there's no Reply-To)." : `Replies go to you (${owner}).`,
-		];
-		const html = typeof args.html === "string" && args.html !== "" ? `\n\nHTML version:\n\n${args.html}` : "";
-		return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}${html}` };
+		return emailCard(args, owner);
 	}
 	// A file tool writing git's own settings or hooks changes what a later push does, as `git config` would.
 	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
@@ -340,8 +348,8 @@ export function outwardCall(
 /**
  * What else asks in a run a scout's words started (`ApprovalDeps.scoutTold`), beyond `outwardCall`: what Main otherwise
  * does unasked because the user asked for it or it only proposes (a pull request, an app published, made private or
- * deleted, an email to the user), and a connector tool its server doesn't mark read-only (`readOnly`), whatever
- * Settings says. Reads stay unasked.
+ * deleted, an email to the user, an agent's brief replaced), and a connector tool its server doesn't mark read-only
+ * (`readOnly`), whatever Settings says. Reads stay unasked.
  */
 export function scoutToldCall(
 	call: Pick<ToolCall, "name" | "arguments">,
@@ -361,11 +369,10 @@ export function scoutToldCall(
 		const files = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
 		return { what: "Publish an app", detail: `${name}: a new version replaces the current one (${files.length} files: ${files.join(", ")})` };
 	}
-	if (call.name === "send_email") {
-		const owner = ownerEmail();
-		const cc = addressList(args.cc, owner);
-		const lines = [`To: ${addressList(args.to, owner).join(", ") || "?"}`, ...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []), `Subject: ${String(args.subject ?? "")}`];
-		return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}` };
+	if (call.name === "send_email") return emailCard(args, ownerEmail());
+	// An agent's brief is in its prompt from then on, its own scheduled checks' too, which nothing here binds.
+	if (call.name === "agents" && args.action === "set_brief") {
+		return { what: "Replace an agent's brief", detail: `${String(args.agentId ?? "?")}:\n\n${String(args.brief ?? "")}` };
 	}
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
@@ -961,7 +968,7 @@ export class Approvals {
 				section(
 					"approvals",
 					() =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too. In a run started by a message from an agent with integrations, every outward action asks, these too.",
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too. In a run started by a message from an agent with integrations, every outward action asks, these too, and so does replacing an agent's brief.",
 				),
 			],
 			hooks: [
