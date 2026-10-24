@@ -139,6 +139,19 @@ describe("Hacker News's search_new watch", () => {
 		});
 	});
 
+	it("finds nothing of an integration removed while it was read", async () => {
+		await withKv("watch-removed-reading", async (kv) => {
+			const { fetcher } = algolia([{ objectID: "1", title: "one", created_at_i: 1_000 }]);
+			const host: PluginHost = hostOf(kv, (async (url: string) => {
+				// The user removes it while the answer is on its way.
+				host.setAdded("hn", false);
+				return await fetcher(url);
+			}) as unknown as typeof fetch);
+			expect(await host.readWatch(gate, undefined, 6_000)).toEqual({ notAdded: true });
+			expect(await readGate(gate, { fetch: fetcher, github: () => undefined, plugins: () => host }, "5|")).toMatchObject({ fresh: false, cursor: "5|", idle: true });
+		});
+	});
+
 	it("reads through read endpoints only, as a read tool does", async () => {
 		await withKv("watch-reads-only", async (kv) => {
 			const sneaky = { ...feedWatch, name: "sneaky", read: async (_params: unknown, _cursor: unknown, ctx: { http: typeof fetch }) => (await ctx.http(`${API}/v1/posts`, { method: "POST", body: "{}" }), { items: [] }) };

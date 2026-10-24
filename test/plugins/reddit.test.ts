@@ -24,7 +24,11 @@ function noWeb() {
 const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =>
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
-const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => new PluginHost({ kv, plugins: [reddit], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread" });
+const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => {
+	// Added, as the user adds it in Settings: one not added runs nothing.
+	kv.put("plugin:reddit:added", true);
+	return new PluginHost({ kv, plugins: [reddit], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread" });
+};
 
 async function run(host: PluginHost, args: Record<string, unknown>): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === "reddit_draft")!;

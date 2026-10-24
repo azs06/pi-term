@@ -4228,20 +4228,24 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * An integration added or removed in Settings. Removed, it leaves every agent that has it, as an edit of the user's
 	 * would take it away (`writeEdit`), with the agent's schedule when that watches it; one that fails is logged, and the
-	 * rest still go. A scheduled job that watches it is skipped until it is added again (src/jobs/gate.ts `idle`).
+	 * rest still go. All in one agent write, after any create under way (that one is listed by then) and before any next
+	 * (refused it, not added). A scheduled job that watches it is skipped until it is added again (src/jobs/gate.ts `idle`).
 	 */
 	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
 		if (added) return;
-		for (const record of this.agents.list()) {
-			if (!record.extensions.includes(plugin.id)) continue;
-			await this.oneAgentWrite(async () => {
+		// Its cards go, parked ones too, as a sign-out drops them: one with no sign-in (a read set to ask first) has none to end.
+		this.approvals?.dropPlugin(plugin.id);
+		await this.oneAgentWrite(async () => {
+			for (const record of this.agents.list()) {
 				const current = this.agents.live(record.id);
-				if (current === undefined || !current.extensions.includes(plugin.id)) return;
+				if (current === undefined || !current.extensions.includes(plugin.id)) continue;
 				const watch = this.jobs.ofAgent(current.id)?.gate;
 				const schedule = isPluginGate(watch) && watch.plugin === plugin.id ? { schedule: null } : {};
-				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id), ...schedule }));
-			}).catch((error: unknown) => console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`));
-		}
+				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id), ...schedule })).catch((error: unknown) =>
+					console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`),
+				);
+			}
+		});
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */
