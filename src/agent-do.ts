@@ -1336,6 +1336,8 @@ export class AgentDO extends DurableObject<Env> {
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
+					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
+					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id) })),
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
@@ -2395,8 +2397,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (made !== undefined) return made;
 		const color = input.color ?? nextAgentColor(this.agents.list().map((agent) => agent.color));
 		const full = { ...input, model: input.model ?? this.defaultModel, color };
-		checkAgent(full, this.agentChoices());
-		const draft = this.drafts.add({ kind: "create", input: full, brief }, requestId);
+		const checked = checkAgent(full, this.agentChoices());
+		// A scout never gets USER.md (`checkAgent` stores it so): its card says so too, whatever Main sent.
+		const draft = this.drafts.add({ kind: "create", input: checked.shareUserMd ? full : { ...full, shareUserMd: false }, brief }, requestId);
 		this.clients.broadcastApprovals(this.pendingWithProposals());
 		return draft;
 	}

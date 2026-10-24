@@ -1,0 +1,146 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { AssistantMessage, Message, SystemMessage } from "@earendil-works/pi-ai";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../../src/agent-do.ts";
+import { integrationsText } from "../../src/agents/extension.ts";
+import { mergeSystemMessages } from "../../src/memory/extension.ts";
+
+// Integrations live in dedicated agents only: Main, threads, temporary chats and coding sessions never have one. Main's
+// prompt names the ones set up (this build's registry: Hacker News needs no sign-in, X isn't signed in here), and Main
+// hands a request that needs one to an agent that has it, or proposes one with just the integration. Threads, temporary
+// chats and sessions can't reach agents at all.
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
+
+beforeEach(() => {
+	faux.setResponses([]);
+	cheap.setResponses([]);
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(cheap.provider);
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, pluginFetch: (async () => Response.json({})) as unknown as typeof fetch };
+	});
+});
+
+const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+
+async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
+	const response = await stub.fetch(`https://agent${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+async function ask(stub: DurableObjectStub, text: string) {
+	const submitted = await call(stub, "/submit", "POST", { text });
+	expect(submitted.status).toBe(200);
+	await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+	await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+}
+
+const toolsOffered = (stub: DurableObjectStub, conversation: number = ROOT_CONVERSATION_ID as unknown as number) =>
+	inside(stub, async (instance) => ((await (await instance.harness.conversation(conversation, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name));
+
+const newSession = (stub: DurableObjectStub) =>
+	inside(stub, async (instance) => (await instance.conversations.createSession((model: unknown, thinkingLevel?: string) => instance.agentFor({ model, thinkingLevel, session: true }), () => {})).id as number);
+
+const sectionsOf = (context: any) => (mergeSystemMessages((context.messages as Message[]).filter((m): m is SystemMessage => m.role === "system"))?.sections ?? {}) as Record<string, string>;
+const lastToolResult = (context: any) => JSON.stringify((context.messages as any[]).findLast((m) => m.role === "toolResult")?.content);
+
+/** Main calls `agents` with each of `calls`, one a turn; the tool results and Main's `agents` section are collected. */
+function mainCalls(calls: object[], results: string[], sections: string[] = []) {
+	const steps: (() => AssistantMessage)[] = calls.map((args) => () => fauxAssistantMessage([fauxToolCall("agents", args as never)], { stopReason: "toolUse" }));
+	const respond = (context: any) => {
+		sections.push(sectionsOf(context).agents ?? "");
+		if ((context.messages as any[]).at(-1)?.role === "toolResult") {
+			results.push(lastToolResult(context));
+			return fauxAssistantMessage("Done.");
+		}
+		return (steps.shift() ?? (() => fauxAssistantMessage("?")))();
+	};
+	faux.setResponses(Array.from({ length: calls.length * 2 + 2 }, () => respond));
+}
+
+const integrationTools = (names: string[]) => names.filter((name) => name.startsWith("hn_") || name.startsWith("x_"));
+
+describe("integrations, where they are", () => {
+	it("never in Main, a thread, a temporary chat or a coding session, none of which but Main can reach an agent", { timeout: 60_000 }, async () => {
+		const stub = agent("routing-placement");
+		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
+		const session = await newSession(stub);
+		const main = await toolsOffered(stub);
+		expect(integrationTools(main)).toEqual([]);
+		expect(main).toContain("agents");
+		for (const conversation of [thread, temp, session]) {
+			const offered = await toolsOffered(stub, conversation);
+			expect(offered).toContain("web_fetch");
+			expect(integrationTools(offered)).toEqual([]);
+			expect(offered).not.toContain("agents");
+			expect(offered).not.toContain("message_agent");
+		}
+		// No switch turns one on in a thread.
+		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { hn: true } })).status).toBe(200);
+		expect(integrationTools(await toolsOffered(stub, thread))).toEqual([]);
+	});
+});
+
+describe("Main and integrations", () => {
+	it("names in Main's prompt only the integrations set up, and nothing when none is", () => {
+		expect(integrationsText([])).toBeUndefined();
+		expect(integrationsText([{ id: "x", label: "X", ready: false }])).toBeUndefined();
+		const text = integrationsText([
+			{ id: "hn", label: "Hacker News", ready: true },
+			{ id: "x", label: "X", ready: false },
+		])!;
+		expect(text).toContain("Integrations set up: Hacker News (hn).");
+		expect(text).not.toContain("X (x)");
+		expect(text).toContain("can't also have coding-tools, browser, connectors, github, claude-code, files, artifacts, apps");
+		expect(text).toContain("agent_report tellMain");
+	});
+
+	it("tells Main which are set up, has it propose a scout with just the integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
+		const stub = agent("routing-propose");
+		const results: string[] = [];
+		const sections: string[] = [];
+		const brief = "Wants a morning read of HN on Rust and databases.";
+		mainCalls(
+			[
+				{ action: "propose_agent", name: "HN scout", avatar: "H", purpose: "Read Hacker News for me", extensions: ["hn", "web"], brief },
+				{ action: "propose_agent", name: "HN coder", purpose: "Read HN and try what it finds", extensions: ["hn", "coding-tools"], brief },
+				{ action: "propose_agent", name: "X scout", purpose: "Read my mentions", extensions: ["x"], brief },
+			],
+			results,
+			sections,
+		);
+		await ask(stub, "what's on Hacker News about Rust?");
+		// The integrations set up, and only those: X isn't signed in here.
+		expect(sections[0]).toContain("Integrations set up: Hacker News (hn).");
+		expect(sections[0]).not.toContain("X (x)");
+		expect(results[0]).toContain("Proposed the agent HN scout.");
+		const [card] = (await inside(stub, (instance) => instance.pendingWithProposals() as any[])).filter((each) => each.kind === "agent");
+		expect(card.agent).toMatchObject({ name: "HN scout", extensions: ["hn", "web"], shareUserMd: false, brief });
+
+		await ask(stub, "and one that can code");
+		expect(results[1]).toContain("hn reads what other people write and sends searches out, so an agent with it can't also have coding-tools");
+		expect(results[1]).toContain("give that work to another agent");
+		await ask(stub, "and my X mentions");
+		expect(results[2]).toContain("x isn't set up on this deployment");
+	});
+
+	it("lists which agent has which integration", { timeout: 60_000 }, async () => {
+		const stub = agent("routing-list");
+		const made = await call(stub, "/agents", "POST", { name: "HN scout", avatar: "H", purpose: "Read Hacker News for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
+		expect(made.status).toBe(201);
+		const results: string[] = [];
+		mainCalls([{ action: "list" }], results);
+		await ask(stub, "who reads HN?");
+		expect(results[0]).toContain("tools web; integrations hn (Hacker News);");
+	});
+});
