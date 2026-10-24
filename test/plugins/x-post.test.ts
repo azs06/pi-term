@@ -209,6 +209,58 @@ describe("x_post: checked before its card", () => {
 		});
 	});
 
+	it("refuses before any card when its own read reaches the spend stop, since the reply would be refused as it went", async () => {
+		await withKv("x-post-precheck-reaches-stop", async (kv) => {
+			const { fetcher, posted } = xApi();
+			const { host } = hostOf(kv, fetcher);
+			kv.put("plugin:x:spend:2026-10-23", 0.996);
+			const { refused, quote } = await host.call("x_post")!.precheck!(reply);
+			expect(refused).toContain("x_post can't run: X's daily spend stop ($1.00, estimated) is reached");
+			expect(refused).toContain(intent({ text: "thanks!", in_reply_to: "11" }));
+			expect(quote).toBeUndefined();
+			expect(host.spentToday(x)).toBeCloseTo(1.001);
+			expect(posted()).toEqual([]);
+		});
+	});
+
+	it("shows no card when the sign-in changed, or posting was turned off, while the post replied to was read", async () => {
+		await withKv("x-post-precheck-signed-out", async (kv) => {
+			let signIn: { generation: number; id: string; handle: string; writes: boolean } | undefined = { generation: 3, id: ME, handle: "@pi_owner", writes: true };
+			let during = () => {};
+			const { fetcher } = xApi();
+			const reading = (async (input: string, init?: RequestInit) => {
+				during();
+				return fetcher(input, init);
+			}) as unknown as typeof fetch;
+			kv.put("plugin:x:settings", { writes: true });
+			const host = new PluginHost({ kv, plugins: [x], fetch: reading, own: ["pi.example"], writes: true, chatOf: () => "agent", accessToken: async () => "x-token", ready: () => true, me: () => ME, signIn: () => signIn, now: () => Date.parse("2026-10-23T12:00:00Z") });
+			const announced: unknown[] = [];
+			const approvals = new Approvals({ kv, unattended: () => false, announce: (_pending, added) => void (added && announced.push(added)), plugin: (name) => host.call(name), parks: () => true });
+			const api = (taskId: number) => ({ conversationId: 5 as unknown as ConversationId, taskId });
+
+			// Signed out (its cards dropped then) while X was asked for the post: no card for the old sign-in.
+			during = () => {
+				signIn = undefined;
+				approvals.dropPlugin("x");
+			};
+			const out = await approvals.check({ name: "x_post", arguments: reply }, api(1), BACKGROUND_CONTEXT);
+			expect(out?.block).toMatch(/^Not asked: the integration was signed out or signed in again while this was checked/);
+			expect(approvals.find("1")).toBeUndefined();
+
+			// Signed in again as the same account: a new sign-in, so not the one it was checked under either.
+			signIn = { generation: 3, id: ME, handle: "@pi_owner", writes: true };
+			during = () => void (signIn = { generation: 4, id: ME, handle: "@pi_owner", writes: true });
+			expect((await approvals.check({ name: "x_post", arguments: { text: "again", reply_to: "13" } }, api(2), BACKGROUND_CONTEXT))?.block).toMatch(/^Not asked/);
+
+			// Posting turned off meanwhile: refused as it would have been before the read, with the link to post by hand.
+			during = () => kv.put("plugin:x:settings", { writes: false });
+			const off = await approvals.check({ name: "x_post", arguments: { text: "once more", reply_to: "12" } }, api(3), BACKGROUND_CONTEXT);
+			expect(off?.block).toContain("x_post can't run");
+			expect(off?.block).toContain("https://x.com/intent/post?");
+			expect(announced).toEqual([]);
+		});
+	});
+
 	it("quotes a long post's full text, unescaped and cut to its head and tail", async () => {
 		await withKv("x-post-precheck-long", async (kv) => {
 			const { host } = hostOf(kv, xApi().fetcher);

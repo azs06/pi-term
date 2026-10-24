@@ -513,7 +513,8 @@ function eraseLead(lead: CardLead, erase: (text: string) => string): CardLead {
 		...lead,
 		text: erase(lead.text),
 		short: erase(lead.short),
-		...(quote === undefined ? {} : { quote: { ...quote, author: erase(quote.author), text: erase(quote.text) } }),
+		// Its link names its author too (x.com/alice/status/…): one a forgotten word was in goes, rather than be left broken.
+		...(quote === undefined ? {} : { quote: { author: erase(quote.author), text: erase(quote.text), ...(quote.url === undefined || erase(quote.url) !== quote.url ? {} : { url: quote.url }) } }),
 		...(cost === undefined ? {} : { cost: erase(cost) }),
 		...(notes === undefined ? {} : { notes: notes.map(erase) }),
 		...(change === undefined ? {} : { change: erase(change) }),
@@ -977,8 +978,16 @@ export class Approvals {
 		const integration = outward.plugin === undefined ? undefined : this.deps.plugin?.(call.name);
 		if (integration?.precheck !== undefined && this.find(String(api.taskId)) === undefined && this.resumeOf(conversationId, { detail: outward.detail, digest, ...(runnerId ? { runnerId } : {}) }) === undefined) {
 			const args = (call.arguments ?? {}) as Record<string, unknown>;
-			const checked = await awaitWithContext(integration.precheck(args), context);
+			const checked = await awaitWithContext(integration.precheck(args, context.abortSignal), context);
 			if (checked.refused !== undefined) return { block: checked.refused };
+			// Signed out, or in again, while it was checked: its cards were dropped then, so none is shown now for the old
+			// sign-in (nor what it read). Nor once posting was turned off meanwhile.
+			const now = this.deps.plugin?.(call.name);
+			if (now?.binding !== outward.binding) {
+				return { block: `Not asked: the integration was signed out or signed in again while this was checked (${outward.what.toLowerCase()}), and an approval covers only the sign-in it is asked under. Tell the user; ask again only if they still want it.` };
+			}
+			const off = now?.effect === "write" ? now.refused?.(args) : undefined;
+			if (off !== undefined) return { block: off };
 			lead = integration.card(args, checked).lead;
 		}
 		const options = {

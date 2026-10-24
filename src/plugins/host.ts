@@ -447,6 +447,9 @@ export class PluginHost {
 		}
 		// The plugin's refusal may quote the API's answer: framed like any other.
 		if (typeof found?.refused === "string") return { refused: this.withHandoff(plugin, tool, args, framed(plugin, { text: found.refused })) };
+		// Its read may have reached the stop: then the write would be refused as it went, so it gets no card either.
+		const reached = this.stoppedUntil(plugin);
+		if (reached !== undefined) return { refused: this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${SPEND_STOPPED(plugin, reached)}.`) };
 		const quote = this.quoteOf(plugin, found?.quote);
 		const notes = Array.isArray(found?.notes) ? found.notes.filter((note): note is string => typeof note === "string") : [];
 		return { ...(quote === undefined ? {} : { quote }), ...(notes.length === 0 ? {} : { notes }) };

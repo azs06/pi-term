@@ -95,3 +95,15 @@ it("erases forgotten words from what a card leads with too: the post, and the po
 	expect(result.records["approval:waiting"]).toBeUndefined();
 	expect(result.records["approval:mine"].lead.text).toBe("(forgotten)");
 });
+
+it("drops a quoted post's link when a forgotten word is in it, rather than leave it broken", async () => {
+	const handle = (text: string) => text.split("alice").join("(forgotten)");
+	const lead = await withKv("plugin-forget-lead-link", (kv) => {
+		const quote = { author: "@alice", text: "hi", url: "https://x.com/alice/status/11" };
+		kv.put("approval:decided", { id: "decided", what: "Reply on X as @me", detail: "text: thanks!\nreply_to: 11", conversationId: "7", at: 1, plugin: "x", binding: "3:42", decision: "denied", decidedAt: 2, lead: { text: "thanks!", short: "reply to @alice", quote } });
+		forgetInPluginApprovals(kv, handle, () => false);
+		return kv.get<any>("approval:decided").lead;
+	});
+	expect(lead.short).toBe("reply to @(forgotten)");
+	expect(lead.quote).toEqual({ author: "@(forgotten)", text: "hi" });
+});
