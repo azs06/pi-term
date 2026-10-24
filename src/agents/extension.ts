@@ -130,8 +130,9 @@ const ScheduleArg = <Fields extends typeof ScheduleFields>(fields: Fields) =>
 	);
 
 const Limit = (description: string) => Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Null()], { description }));
-const Parameters = Type.Object({
-	action: Type.Union(
+/** The actions, with `message` by integration said only while one is added. */
+const ActionArg = (integrations: boolean) =>
+	Type.Union(
 		[
 			Type.Literal("list"),
 			Type.Literal("read"),
@@ -143,10 +144,11 @@ const Parameters = Type.Object({
 			Type.Literal("propose_edit"),
 		],
 		{
-			description:
-				"list: the agents and proposals waiting; read: an agent's chat; message: send it a request (by agentId, or by integration); pause / resume its own runs; set_brief: replace its brief from you; propose_agent: a new agent for the user to approve; propose_edit: new settings for one",
+			description: `list: the agents and proposals waiting; read: an agent's chat; message: send it a request${integrations ? " (by agentId, or by integration)" : ""}; pause / resume its own runs; set_brief: replace its brief from you; propose_agent: a new agent for the user to approve; propose_edit: new settings for one`,
 		},
-	),
+	);
+const Parameters = Type.Object({
+	action: ActionArg(true),
 	agentId: Type.Optional(Type.String({ description: "The agent's id (from list). Every action but list and propose_agent" })),
 	around: Type.Optional(Type.Integer({ minimum: 1, description: "read: the newest entry to show (the 'more' line of a page gives it); omitted, the latest" })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_MAX, description: `read: messages a page, at most (default ${READ_LIMIT})` })),
@@ -180,7 +182,9 @@ function parametersFor(watches: boolean, integrations: boolean): typeof Paramete
 	const key = `${watches}:${integrations}`;
 	let found = offeredParameters.get(key);
 	if (found === undefined) {
-		found = Type.Object({ ...Parameters.properties, ...(watches ? {} : { schedule: ScheduleArg(ScheduleFields) }), ...(integrations ? {} : { extensions: PlainExtensions }) }) as unknown as typeof Parameters;
+		const { integration, ...others } = Parameters.properties;
+		const properties = integrations ? { ...Parameters.properties } : { ...others, action: ActionArg(false), extensions: PlainExtensions };
+		found = Type.Object({ ...properties, ...(watches ? {} : { schedule: ScheduleArg(ScheduleFields) }) }) as unknown as typeof Parameters;
 		offeredParameters.set(key, found);
 	}
 	return found;
@@ -305,18 +309,26 @@ function lineOf(entry: EntryRecord, name: string, time: Intl.DateTimeFormat): st
 	return `#${entry.id} ${who}${Number.isFinite(at) && at > 0 ? `, ${time.format(at)}` : ""}:\n${cut}`;
 }
 
+/** The agents tool's description: `message {integration}` only while one is added (`agentsExtension`). */
+function agentsDescription(integrations: boolean): string {
+	return [
+		"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
+		"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
+		`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit).${integrations ? " message {integration, text}: the same, to pi-term's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
+		`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
+		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
+		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
+		"Only the user can delete an agent.",
+	].join("\n");
+}
+
 export function agentsExtension(deps: AgentsExtensionDeps) {
 	const agents = defineTool({
 		name: "agents",
-		description: [
-			"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
-			"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
-			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). message {integration, text}: the same, to pi-term's agent for that integration. pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
-			`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
-			"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
-			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
-			"Only the user can delete an agent.",
-		].join("\n"),
+		// Read each turn, as the parameters are: `message {integration}` only while one is added.
+		get description() {
+			return agentsDescription((deps.integrations?.() ?? []).length > 0);
+		},
 		get parameters() {
 			return parametersFor(deps.watches?.() !== false, (deps.integrations?.() ?? []).length > 0);
 		},

@@ -11,7 +11,7 @@ import { TELL_MAIN } from "../../src/agents/scouts.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
-import { addAllPlugins, API, fakePlugin } from "./fake.ts";
+import { addAllPlugins, addPlugins, API, fakePlugin } from "./fake.ts";
 
 // pi-term's own agents for integrations (src/agents/scouts.ts): Main asks by integration, and the host hands the request
 // to the agent it is assigned to, the shared Scout unless Settings gives it its own, making it the first time and again
@@ -96,6 +96,29 @@ const agents = async (stub: DurableObjectStub) => (await call(stub, "/agents")).
 const usedBy = async (stub: DurableObjectStub, id: string) => (await call(stub, "/plugins")).body.plugins.find((each: { id: string }) => each.id === id).usedBy;
 
 describe("asking by integration", () => {
+	it("refuses one the user hasn't added, making no agent, and the Scout follows what is added and removed", { timeout: 60_000 }, async () => {
+		const stub = agent("scouts-added");
+		await addPlugins(stub, "hn");
+		const seen = await ask(stub, [
+			{ action: "message", integration: "reddit", text: "Draft a reply to this post: …" },
+			{ action: "message", integration: "hn", text: "Top stories?" },
+		]);
+		// Only the added one is named; one not added is as if there were none, and nothing is made for it.
+		expect(seen.main[0]).toContain("Integrations: Hacker News (hn).");
+		expect(seen.main[0]).not.toContain("Reddit");
+		expect(seen.results[0]).toContain("There is no integration reddit: hn.");
+		const [scout, ...others] = await agents(stub);
+		expect(others).toEqual([]);
+		expect(scout).toMatchObject({ name: "Scout", extensions: ["web", "hn"] });
+		// Added: it joins the Scout. Removed: it leaves it, and the Scout stays held as one.
+		await addPlugins(stub, "reddit");
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "reddit"]);
+		expect((await call(stub, "/plugins/hn/remove", "POST")).status).toBe(200);
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "reddit"]);
+		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "reddit", "coding-tools"] })).status).toBe(400);
+		expect((await ask(stub, [{ action: "message", integration: "hn", text: "Top stories now?" }])).results[0]).toContain("There is no integration hn: reddit.");
+	});
+
 	it("makes the shared Scout the first time, with pi-term's brief and limits, and delivers Main's words in the same turn with the request for the answer back", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-first");
 		await addAllPlugins(stub);
