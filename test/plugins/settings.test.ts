@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { PluginGrants } from "../../src/plugins/grants.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
-import { API, fakePlugin } from "./fake.ts";
+import { addPlugins, API, fakePlugin } from "./fake.ts";
 
 // Settings → Integrations: connecting an API key, signing in with OAuth 2 and out again, tokens renewed one at a time
 // (a lost rotation asks for a sign-in), the grant's generation, the account `status` names (`{me}`), settings and
@@ -147,6 +147,7 @@ async function signIn(stub: DurableObjectStub, code = "code-1") {
 describe("Settings → Integrations, OAuth 2", () => {
 	it("signs in with PKCE and the read scopes, checks the account, offers it to agents, and signs out", { timeout: 60_000 }, async () => {
 		const stub = agent("plugins-oauth");
+		await addPlugins(stub, "fake");
 		const before = await view(stub);
 		expect(before).toMatchObject({ auth: "oauth2", supported: true, ready: false, connected: false, account: null });
 		expect(before.settings.map((field: { key: string }) => field.key)).toEqual(["clientId", "clientSecret", "writes", "max", "mode"]);
@@ -280,10 +281,48 @@ describe("Settings → Integrations, OAuth 2", () => {
 	});
 });
 
+describe("Settings → Integrations, adding and removing", () => {
+	it("adds none until the user does, and removing one signs it out and takes it off every agent, keeping its settings and keys", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-added");
+		expect(await view(stub)).toMatchObject({ added: false, connected: false });
+		expect((await call(stub, "/agents")).body).toMatchObject({ plugins: [] });
+		// Its app's keys and settings may be set before it is added; nothing is offered until it is.
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret", max: 20 } });
+		await signIn(stub);
+		expect(await view(stub)).toMatchObject({ added: false, connected: true, ready: true });
+		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
+
+		const added = await call(stub, "/plugins/fake/add", "POST");
+		expect(added.body.plugin).toMatchObject({ added: true, connected: true });
+		expect((await call(stub, "/agents")).body).toMatchObject({ plugins: [{ id: "fake", label: "Fake" }] });
+		expect((await call(stub, "/agents")).body.offered).toContain("fake");
+		const made = (await call(stub, "/agents", "POST", { name: "Reader", purpose: "Read Fake", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "fake"] })).body;
+		expect(made.extensions).toEqual(["web", "fake"]);
+
+		// Removed: signed out as Sign out does, off the agent, and offered to none.
+		const removed = await call(stub, "/plugins/fake/remove", "POST");
+		expect(removed.status).toBe(200);
+		expect(removed.body).toMatchObject({ revoked: true, plugin: { added: false, connected: false } });
+		expect(await grant(stub)).toMatchObject({ connected: false });
+		expect((await call(stub, `/agents/${made.id}`)).body.extensions).toEqual(["web"]);
+		const tools = await inside(stub, async (instance) => ((await (await instance.harness.conversation(made.conversationId, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name));
+		expect(tools.filter((name: string) => name.startsWith("fake_"))).toEqual([]);
+		expect((await call(stub, "/agents")).body).toMatchObject({ plugins: [] });
+		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
+		// Its settings and the app's keys stay, for adding it again.
+		const kept = await view(stub);
+		expect(kept.settings.find((field: { key: string }) => field.key === "clientSecret")).toMatchObject({ set: true });
+		expect(kept.settings.find((field: { key: string }) => field.key === "max")).toMatchObject({ value: 20 });
+		expect((await call(stub, "/plugins/fake/add", "POST")).body.plugin).toMatchObject({ added: true, connected: false });
+		expect((await call(stub, "/plugins/nope/add", "POST")).status).toBe(404);
+	});
+});
+
 describe("Settings → Integrations, an API key", () => {
 	it("connects a key once its plugin takes it, offers it to agents then, and forgets it on sign-out", { timeout: 60_000 }, async () => {
 		plugin = signingIn(KEYED);
 		const stub = agent("plugins-key");
+		await addPlugins(stub, "fake");
 		// Not set up: not offered to an agent.
 		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
 		expect((await call(stub, "/plugins/fake/connect", "POST")).body.error).toMatch(/API key isn't set/);
@@ -318,6 +357,7 @@ describe("Settings → Integrations, tools and the rest", () => {
 	it("sets how each tool may run, tighter only for a write, and lists a plugin that needs nothing as ready", { timeout: 60_000 }, async () => {
 		plugin = fakePlugin({ kind: "none" });
 		const stub = agent("plugins-tools");
+		await addPlugins(stub, "fake");
 		expect(await view(stub)).toMatchObject({ auth: "none", ready: true, settings: [], missing: [] });
 		expect((await call(stub, "/plugins/fake/tools/fake_post", "PUT", { setting: "auto" })).body.error).toMatch(/always asks/);
 		expect((await call(stub, "/plugins/fake/tools/fake_post", "PUT", { setting: "off" })).body.plugin.tools.find((tool: { name: string }) => tool.name === "fake_post").setting).toBe("off");
@@ -404,6 +444,7 @@ describe("a write held to its sign-in", () => {
 
 	it("names the account on its card and posts once approved; a sign-out drops a card still waiting, and nothing is sent", { timeout: 60_000 }, async () => {
 		const stub = agent("plugins-write-bound");
+		await addPlugins(stub, "fake");
 		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret", writes: true } });
 		await signIn(stub);
 		const made = (await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Post for me", model: { provider: "faux", modelId: "chat" }, extensions: ["fake"] })).body;

@@ -38,8 +38,12 @@ function algolia(hits: Hit[], state: { limited?: number } = {}) {
 const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =>
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
-const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch, plugins: readonly Plugin[] = [hn], more: Partial<ConstructorParameters<typeof PluginHost>[0]> = {}) =>
-	new PluginHost({ kv, plugins, fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread", ...more });
+/** A host of `plugins`, each added as the user adds it in Settings. */
+function hostOf(kv: SyncKvStorage, fetcher: typeof fetch, plugins: readonly Plugin[] = [hn], more: Partial<ConstructorParameters<typeof PluginHost>[0]> = {}) {
+	const host = new PluginHost({ kv, plugins, fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread", ...more });
+	for (const plugin of plugins) host.setAdded(plugin.id, true);
+	return host;
+}
 
 const gate = { plugin: "hn", watch: "search_new", params: { query: "pi-term" } };
 
@@ -53,7 +57,7 @@ describe("Hacker News's search_new watch", () => {
 			const { seen, fetcher } = algolia(hits);
 			const host = hostOf(kv, fetcher);
 			const first = await host.readWatch(gate, undefined, 6_000);
-			if ("limitedUntil" in first) throw new Error("limited");
+			if (!("ids" in first)) throw new Error("limited");
 			expect(first.ids).toEqual(["2", "1"]);
 			expect(first.excerpt).toMatch(/^<plugin_data source="hn">\n\[2\] two/);
 			expect(first.excerpt).toContain("information written by other people");
@@ -71,7 +75,7 @@ describe("Hacker News's search_new watch", () => {
 			// A new post, and one Algolia indexed late (older than the newest seen, never seen): both, once.
 			hits.push({ objectID: "4", title: "four", created_at_i: 2_500 }, { objectID: "3", title: "three", created_at_i: 1_900 });
 			const fresh = await host.readWatch(gate, "2000|2", 6_000);
-			if ("limitedUntil" in fresh) throw new Error("limited");
+			if (!("ids" in fresh)) throw new Error("limited");
 			expect(fresh.ids).toEqual(["4", "3"]);
 			expect(fresh.cursor).toBe("2500|4,2");
 			const again = await host.readWatch(gate, fresh.cursor, 6_000);
@@ -102,11 +106,11 @@ describe("Hacker News's search_new watch", () => {
 			const { seen, fetcher } = algolia(hits);
 			const host = hostOf(kv, fetcher);
 			const first = await host.readWatch(gate, undefined, 6_000);
-			if ("limitedUntil" in first) throw new Error("limited");
+			if (!("ids" in first)) throw new Error("limited");
 			// 40 new posts, an hour apart (past the late window): one page holds 30.
 			for (let n = 1; n <= 40; n++) hits.push({ objectID: String(n), title: `post ${n}`, created_at_i: 1_000 + n * 3_600 });
 			const burst = await host.readWatch(gate, first.cursor, 60_000);
-			if ("limitedUntil" in burst) throw new Error("limited");
+			if (!("ids" in burst)) throw new Error("limited");
 			expect([...burst.ids].sort((a, b) => Number(a) - Number(b))).toEqual(Array.from({ length: 40 }, (_, n) => String(n + 1)));
 			expect(seen.slice(1).map((url) => url.searchParams.get("page"))).toEqual([null, "1"]);
 			expect(burst.cursor).toBe(`${1_000 + 40 * 3_600}|40`);
