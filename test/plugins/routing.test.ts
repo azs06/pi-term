@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
-import { integrationsText } from "../../src/agents/extension.ts";
+import { agentsExtension, integrationsText } from "../../src/agents/extension.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 
 // Integrations live in dedicated agents only: Main, threads, temporary chats and coding sessions never have one. Main's
@@ -105,6 +105,20 @@ describe("Main and integrations", () => {
 		expect(text).not.toContain("\n");
 		// No more proposing an agent for one: pi-term keeps it.
 		expect(text).not.toContain("propose_agent");
+	});
+
+	it("has Main add at most a line to an integration's answer, which shows as a card, and relay any other agent's message as before", () => {
+		const section = (integrations: { id: string; label: string; ready: boolean }[]) =>
+			agentsExtension({ isRoot: () => true, integrations: () => integrations } as never).sections![0].render({ conversationId: 0 } as never, BACKGROUND_CONTEXT) as string;
+		// An agent's message that answers no integration request (its own report, say): Main tells the user what matters,
+		// which is also what a notification of its answer carries.
+		const plain = section([]);
+		expect(plain).toContain("Answer it with `agents message` only when it needs an answer, and tell the user what matters to them.");
+		expect(plain).not.toMatch(/don't repeat|card above your reply/);
+		// The answer to Main's own ask by integration: the card shows it all.
+		expect(section([{ id: "hn", label: "Hacker News", ready: true }])).toContain(
+			"its answer comes in here as its message after your turn, which the user sees in full as a card above your reply: don't repeat or summarize that answer",
+		);
 	});
 
 	it("tells Main which are set up, lets it propose an agent of its own with just an integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
