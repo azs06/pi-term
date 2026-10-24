@@ -37,8 +37,11 @@ export type GrantRecord = {
 /** The secret settings set, sealed together; `set` names them, so Settings can say which are set without opening them. */
 type StoredSecrets = { readonly set: readonly string[]; readonly sealed: Sealed };
 
-/** A sign-in the user started, kept sealed until their browser comes back. */
-export type PendingPluginSignIn = { readonly plugin: string; readonly verifier: string; readonly redirectUri: string; readonly generation: number; readonly writes: boolean };
+/**
+ * A sign-in the user started, kept sealed until their browser comes back. `client`: a hash of the app's keys it was
+ * started with, so one that comes back after they were changed isn't kept under the new ones.
+ */
+export type PendingPluginSignIn = { readonly plugin: string; readonly verifier: string; readonly redirectUri: string; readonly generation: number; readonly writes: boolean; readonly client?: string };
 
 /** How long a sign-in may take, from leaving the app to coming back. */
 export const PLUGIN_SIGN_IN_MS = 15 * 60_000;
@@ -139,6 +142,17 @@ export class PluginGrants {
 	}
 
 	/**
+	 * Set or clear secret settings its sign-in reads (an app's keys), only while it isn't connected, one turn at a time
+	 * with keeping a sign-in: one started with the keys before is refused when it comes back (`saveSignIn`).
+	 */
+	setSignInSecrets(plugin: Plugin, changes: Readonly<Record<string, string | null>>): Promise<void> {
+		return this.turns.take(plugin.id, async () => {
+			if (this.record(plugin).connected) fail(`sign out of ${plugin.displayName} first`);
+			await this.setSecrets(plugin, changes);
+		});
+	}
+
+	/**
 	 * A secret the plugin's auth names: a Worker secret, or a secret setting, or the Worker secret when it is set and
 	 * else the setting; undefined when it isn't set.
 	 */
@@ -198,7 +212,7 @@ export class PluginGrants {
 		const client = await this.client(plugin);
 		const state = randomToken();
 		const verifier = randomToken();
-		await this.pending.put(state, { plugin: plugin.id, verifier, redirectUri, generation: this.record(plugin).generation, writes } satisfies PendingPluginSignIn, this.now());
+		await this.pending.put(state, { plugin: plugin.id, verifier, redirectUri, generation: this.record(plugin).generation, writes, client: await clientHash(client) } satisfies PendingPluginSignIn, this.now());
 		const scope = [...auth.scopes.read, ...(writes ? auth.scopes.write : [])].join(" ");
 		const page = new URL(await authorizeUrl(auth.authorizeUrl, client.clientId, redirectUri, state, verifier, { ...(scope && { scope }), ...auth.extraAuthorize }));
 		if (!auth.pkce) {
@@ -227,6 +241,8 @@ export class PluginGrants {
 	saveSignIn(plugin: Plugin, pending: PendingPluginSignIn, tokens: Tokens, account: GrantRecord["account"] | undefined, problem?: GrantRecord["problem"]): Promise<GrantRecord> {
 		return this.turns.take(plugin.id, async () => {
 			if (this.record(plugin).generation !== pending.generation) throw new Error(`${plugin.displayName} was signed in or out meanwhile: start again`);
+			// Tokens are its app's: renewing and revoking them need the keys they were issued to.
+			if (pending.client !== undefined && pending.client !== (await clientHash(await this.client(plugin).catch(() => undefined)))) throw new Error(`${plugin.displayName}'s app keys were changed meanwhile: start again`);
 			const sealed = await this.vault.seal(`plugin:${plugin.id}`, tokens);
 			if (this.record(plugin).generation !== pending.generation) throw new Error(`${plugin.displayName} was signed in or out meanwhile: start again`);
 			this.deps.kv.put(`plugin:${plugin.id}:secret`, sealed);
@@ -308,6 +324,13 @@ export class PluginGrants {
 			return client === undefined ? false : await revokeTokens(plugin.auth.revokeUrl, client, tokens, this.deps.fetch).catch(() => false);
 		});
 	}
+}
+
+/** A hash of an app's keys (its client id and secret), to tell whether they changed; never the keys. */
+async function clientHash(client: OAuthClient | undefined): Promise<string> {
+	if (client === undefined) return "";
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([client.clientId, client.clientSecret ?? ""])));
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Where the user sets a secret its auth names: in Settings when it may be pasted there, else as a Worker secret. */

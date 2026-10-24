@@ -231,6 +231,40 @@ describe("Settings → Connectors (built in), OAuth 2", () => {
 		await signIn(stub);
 		expect(await owns()).toMatchObject({ value: false, chosen: false, answered: false });
 		expect((await view(stub)).account).toMatchObject({ id: "u-7" });
+		// Check finding yet another account signed in asks it again too; finding the same one keeps the answer.
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { owns: true } });
+		await call(stub, "/plugins/fake/check", "POST");
+		expect(await owns()).toMatchObject({ value: true, answered: true });
+		server.me = "u-9";
+		await call(stub, "/plugins/fake/check", "POST");
+		expect(await owns()).toMatchObject({ value: false, chosen: false, answered: false });
+		expect((await view(stub)).account).toMatchObject({ id: "u-9" });
+		// The same account through another app (other keys pasted): the answer was about the app before, so asked again.
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { owns: true } });
+		await call(stub, "/plugins/fake/sign-out", "POST");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
+		await signIn(stub);
+		expect(await owns()).toMatchObject({ value: true, answered: true });
+		await call(stub, "/plugins/fake/sign-out", "POST");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid-2" } });
+		await signIn(stub);
+		expect(await owns()).toMatchObject({ value: false, chosen: false, answered: false });
+	});
+
+	it("refuses a sign-in that comes back after the app's keys were changed, rather than keep it under the new ones", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-oauth-keys-changed");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
+		const before = (await grant(stub))?.generation ?? 0;
+		const started = await call(stub, "/plugins/fake/connect", "POST");
+		const state = new URL(started.body.signIn).searchParams.get("state");
+		expect((await call(stub, "/plugins/fake/settings", "PUT", { values: { clientSecret: "csecret-2" } })).status).toBe(200);
+		const back = new URL((await call(stub, `/plugins/fake/oauth/callback?state=${state}&code=code-1`)).location!);
+		expect(back.searchParams.get("plugin-error")).toMatch(/keys were changed meanwhile/);
+		expect(await view(stub)).toMatchObject({ connected: false });
+		expect((await grant(stub))?.generation ?? 0).toBe(before);
+		// Started again with the keys now, it is kept.
+		expect(new URL((await signIn(stub)).back.location!).searchParams.get("plugin-error")).toBeNull();
+		expect(await view(stub)).toMatchObject({ connected: true });
 	});
 
 	it("asks for the write scopes once writing is on, and says a sign-in is needed for them", { timeout: 60_000 }, async () => {

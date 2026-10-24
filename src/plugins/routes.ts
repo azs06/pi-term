@@ -89,10 +89,21 @@ function keysSet(plugin: Plugin, grants: PluginGrants, secretsSet: ReadonlySet<s
 }
 
 /**
- * The settings answered as questions (`ask`), each with the account signed in when it was answered: an answer is
- * about that account, so another one's sign-in asks again.
+ * The settings answered as questions (`ask`), each with whom it was answered for (`answerer`): an answer is about that
+ * account and that app, so another account's sign-in, or other keys, asks again.
  */
 const askedKey = (plugin: Plugin) => `plugin:${plugin.id}:asked`;
+
+/**
+ * Whom a question is answered for: the account signed in (if it is known), with the app it signs in with (a hash of its
+ * client id, never the id).
+ */
+async function answerer(plugin: Plugin, account: string | undefined, grants: PluginGrants): Promise<string> {
+	const clientId = plugin.auth.kind === "oauth2" ? await grants.secret(plugin, plugin.auth.clientId).catch(() => undefined) : undefined;
+	if (clientId === undefined) return `${account ?? ""}:`;
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(clientId)));
+	return `${account ?? ""}:${[...digest.subarray(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
 
 /** A setting's value as given, checked against its field; undefined (back to its default) for null. */
 function settingValue(key: string, field: SettingField, value: unknown): unknown {
@@ -147,13 +158,20 @@ function checkSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps):
 /** Save settings: the plain ones in the open, the secret ones sealed. */
 async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps): Promise<void> {
 	const { plain, secrets } = checkSettings(plugin, values, deps);
-	// Sealed first, then the plain ones written with no wait between.
-	await deps.grants.setSecrets(plugin, secrets);
-	savePlain(plugin, plain, deps);
+	const auth = authKeys(plugin);
+	const signIn = Object.fromEntries(Object.entries(secrets).filter(([key]) => auth.has(key)));
+	// Sealed first, then the plain ones written with no wait between. An app's keys move the grant on (grants.ts).
+	await deps.grants.setSecrets(plugin, Object.fromEntries(Object.entries(secrets).filter(([key]) => !auth.has(key))));
+	if (Object.keys(signIn).length > 0) await deps.grants.setSignInSecrets(plugin, signIn).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error), 409));
+	const asks = Object.keys(plain).some((name) => plugin.settings?.[name]?.ask !== undefined);
+	savePlain(plugin, plain, deps, asks ? await answerer(plugin, deps.grants.me(plugin), deps.grants) : undefined);
 }
 
-/** Keep plain settings (undefined: back to its default); one answered as a question, with the account it was answered for. */
-function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, deps: PluginRoutesDeps): void {
+/**
+ * Keep plain settings (undefined: back to its default); one answered as a question, with whom it was answered for
+ * (`answerer`).
+ */
+function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, deps: PluginRoutesDeps, by?: string): void {
 	if (Object.keys(plain).length === 0) return;
 	const key = `plugin:${plugin.id}:settings`;
 	const stored = { ...deps.kv.get<Record<string, unknown>>(key) };
@@ -163,7 +181,7 @@ function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, dep
 		else stored[name] = value;
 		if (plugin.settings?.[name]?.ask === undefined) continue;
 		if (value === undefined) delete asked[name];
-		else asked[name] = deps.grants.me(plugin) ?? "";
+		else asked[name] = by ?? "";
 	}
 	if (Object.keys(stored).length === 0) deps.kv.delete(key);
 	else deps.kv.put(key, stored);
@@ -172,12 +190,13 @@ function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, dep
 }
 
 /**
- * Signed in as `account`: an answer given for another account (or none) goes back to its default, to be asked again.
- * X's "did you make this app?" prices mentions lower only for the account that did.
+ * Signed in as `account`: an answer given for another account or app (or none) goes back to its default, to be asked
+ * again. X's "did you make this app?" prices mentions lower only for the account that made the app it signs in with.
  */
-function forgetOthersAnswers(plugin: Plugin, account: string | undefined, deps: PluginRoutesDeps): void {
+async function forgetOthersAnswers(plugin: Plugin, account: string | undefined, deps: PluginRoutesDeps): Promise<void> {
 	const asked = deps.kv.get<Record<string, string>>(askedKey(plugin)) ?? {};
-	const stale = Object.keys(asked).filter((name) => asked[name] === "" || asked[name] !== account);
+	const now = await answerer(plugin, account, deps.grants);
+	const stale = Object.keys(asked).filter((name) => account === undefined || asked[name] !== now);
 	if (stale.length > 0) savePlain(plugin, Object.fromEntries(stale.map((name) => [name, undefined])), deps);
 }
 
@@ -205,9 +224,9 @@ async function openStatus(plugin: Plugin, host: PluginHost): Promise<PluginStatu
 
 /**
  * What Settings shows of a plugin: never a credential, only whether each is set. `open`: what a plugin that needs no
- * sign-in said of its access just now (`openStatus`).
+ * sign-in said of its access just now (`openStatus`); `by`, whom a question would be answered for now (`answerer`).
  */
-export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: string) => string | undefined, open?: PluginStatus) {
+export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: string) => string | undefined, open?: PluginStatus, by?: string) {
 	const { host, grants } = deps;
 	const record = grants.record(plugin);
 	const settings = host.settingsOf(plugin);
@@ -258,8 +277,8 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 			...(field.type === "secret"
 				? { set: secretsSet.has(key) || fromEnv.has(key), ...(auth.has(key) && { signIn: true }), ...(fromEnv.has(key) && { fromEnv: true }) }
 				: { value: settings[key] ?? null, chosen: Object.hasOwn(stored, key) }),
-			// A question is answered for the account signed in now: another's sign-in asks it again.
-			...(field.ask !== undefined && { ask: field.ask, answered: record.connected && Object.hasOwn(asked, key) && asked[key] === (record.account?.id ?? "") }),
+			// A question is answered for the account signed in now and its app: another account's sign-in, or other keys, asks it again.
+			...(field.ask !== undefined && { ask: field.ask, answered: record.connected && Object.hasOwn(asked, key) && asked[key] === by }),
 		})),
 		tools: plugin.tools.map((tool) => ({
 			name: tool.name,
@@ -276,7 +295,7 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 export async function pluginsRoute(request: Request, url: URL, deps: PluginRoutesDeps, env: (name: string) => string | undefined): Promise<Response> {
 	const { host, grants } = deps;
 	const [, , rawId, part, rawTool, extra] = url.pathname.split("/");
-	const viewOf = async (plugin: Plugin) => pluginView(plugin, deps, env, await openStatus(plugin, host));
+	const viewOf = async (plugin: Plugin) => pluginView(plugin, deps, env, await openStatus(plugin, host), await answerer(plugin, grants.me(plugin), grants));
 	const list = async () => ({ approvals: deps.approvals, canStoreSecrets: grants.canSeal, publicUrl: deps.publicUrl ?? null, plugins: await Promise.all(host.ids().map((id) => viewOf(host.plugin(id)!))) });
 	try {
 		if (rawId === undefined || rawId === "") {
@@ -347,7 +366,9 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 			if (plugin.auth.kind === "none" || !grants.record(plugin).connected) fail(`${plugin.displayName} isn't connected`, 409);
 			const generation = grants.record(plugin).generation;
 			const status = await host.status(plugin);
-			grants.checked(plugin, generation, accountOf(status), problemOf(status));
+			const checked = grants.checked(plugin, generation, accountOf(status), problemOf(status));
+			// Another account found signed in: what was answered for the one before is asked again.
+			if (checked.generation !== generation && checked.connected) await forgetOthersAnswers(plugin, checked.account?.id, deps);
 			return await answer();
 		}
 		if (part === "sign-out" && rawTool === undefined && request.method === "POST") {
@@ -385,7 +406,7 @@ export async function pluginCallback(id: string, url: URL, deps: PluginRoutesDep
 		const status = await deps.host.status(plugin, { token: tokens.access });
 		if (!status.ok) throw new Error(`signed in, but ${plugin.displayName} refused the sign-in: ${status.reason ?? "no reason given"}`);
 		await deps.grants.saveSignIn(plugin, pending, tokens, accountOf(status), problemOf(status));
-		forgetOthersAnswers(plugin, status.me, deps);
+		await forgetOthersAnswers(plugin, status.me, deps);
 		return back({ plugin: id });
 	} catch (error) {
 		// The provider wouldn't take the app's keys: the Client Secret pasted, most likely.

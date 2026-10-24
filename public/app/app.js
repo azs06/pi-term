@@ -2982,7 +2982,8 @@ function integrationNoticeLine(plugin) {
 	const words = {
 		"signed-in": `Signed in to ${plugin.label}${as ? ` as ${as}` : ""}.`,
 		cancelled: `You cancelled the ${plugin.label} sign-in. Nothing was saved.`,
-		"invalid-client": `${plugin.label} didn't accept the Client Secret. Paste it again in step 3.`,
+		// Set as a Worker secret, there is nothing in step 3 to paste it into.
+		"invalid-client": `${plugin.label} didn't accept the Client Secret. ${plugin.setup?.keys === "env" ? "Check the Worker secret it is set as." : "Paste it again in step 3."}`,
 	};
 	const tone = notice.kind === "signed-in" ? "ok" : notice.kind === "cancelled" ? "plain" : "fault";
 	const line = tag("div", `integration-notice ${tone}`);
