@@ -114,3 +114,17 @@ export function fakePlugin(auth: AuthSpec = API_KEY_AUTH, more: Partial<Plugin> 
 		...more,
 	};
 }
+
+/** Add integrations as the user does in Settings (`POST /plugins/<id>/add`): none is on until then. */
+export async function addPlugins(stub: DurableObjectStub, ...ids: string[]): Promise<void> {
+	for (const id of ids) {
+		const response = await stub.fetch(`https://pi.example/plugins/${id}/add`, { method: "POST" });
+		if (!response.ok) throw new Error(`adding ${id}: HTTP ${response.status} ${await response.text()}`);
+	}
+}
+
+/** Add every integration Settings lists (GET /plugins), as the user would, one by one. */
+export async function addAllPlugins(stub: DurableObjectStub): Promise<void> {
+	const listed = (await (await stub.fetch("https://pi.example/plugins")).json()) as { plugins: { id: string }[] };
+	await addPlugins(stub, ...listed.plugins.map((plugin) => plugin.id));
+}

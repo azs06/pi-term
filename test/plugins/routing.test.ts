@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { integrationsText } from "../../src/agents/extension.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
+import { addAllPlugins } from "./fake.ts";
 
 // Integrations live in dedicated agents only: Main, threads, temporary chats and coding sessions never have one. Main's
 // prompt names the ones set up (this build's registry: Hacker News needs no sign-in, X isn't signed in here), and Main
@@ -72,6 +73,7 @@ const integrationTools = (names: string[]) => names.filter((name) => name.starts
 describe("integrations, where they are", () => {
 	it("never in Main, a thread, a temporary chat or a coding session, none of which but Main can reach an agent", { timeout: 60_000 }, async () => {
 		const stub = agent("routing-placement");
+		await addAllPlugins(stub);
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
 		const session = await newSession(stub);
@@ -109,6 +111,7 @@ describe("Main and integrations", () => {
 
 	it("tells Main which are set up, has it propose a scout with just the integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
 		const stub = agent("routing-propose");
+		await addAllPlugins(stub);
 		const results: string[] = [];
 		const sections: string[] = [];
 		const brief = "Wants a morning read of HN on Rust and databases.";
@@ -138,6 +141,7 @@ describe("Main and integrations", () => {
 
 	it("lists which agent has which integration", { timeout: 60_000 }, async () => {
 		const stub = agent("routing-list");
+		await addAllPlugins(stub);
 		const made = await call(stub, "/agents", "POST", { name: "HN scout", avatar: "H", purpose: "Read Hacker News for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
 		expect(made.status).toBe(201);
 		const results: string[] = [];

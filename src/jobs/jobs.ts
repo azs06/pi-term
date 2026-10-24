@@ -564,6 +564,11 @@ export class Jobs {
 					this.put({ ...job, lastCheckAt: this.now(), nextAt: Math.max(job.nextAt, reading.retryAt) });
 					return;
 				}
+				// A watch of an integration the user removed: skipped, as quietly, until it is added again.
+				if (reading.idle === true) {
+					this.put({ ...job, lastCheckAt: this.now() });
+					return;
+				}
 				// A watch that found nothing newer than its cursor: nothing to tell, unless it is its first look.
 				if (reading.hash === job.gateHash || (reading.fresh === false && job.gateHash !== undefined)) {
 					this.put({ ...job, lastCheckAt: this.now() });

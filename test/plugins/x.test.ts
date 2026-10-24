@@ -73,8 +73,12 @@ const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
 /** A host with X signed in as ME (its token kept elsewhere), at `clock.now`. */
-const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch, clock = { now: Date.parse("2026-10-23T12:00:00Z") }, more: Partial<PluginHostDeps> = {}) =>
-	new PluginHost({ kv, plugins: [x], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread", accessToken: async () => "x-token", ready: () => true, me: () => ME, now: () => clock.now, ...more });
+/** A host of X, added as the user adds it in Settings. */
+function hostOf(kv: SyncKvStorage, fetcher: typeof fetch, clock = { now: Date.parse("2026-10-23T12:00:00Z") }, more: Partial<PluginHostDeps> = {}) {
+	const host = new PluginHost({ kv, plugins: [x], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread", accessToken: async () => "x-token", ready: () => true, me: () => ME, now: () => clock.now, ...more });
+	host.setAdded("x", true);
+	return host;
+}
 
 async function run(host: PluginHost, name: string, args: Record<string, unknown>): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === name)!;
