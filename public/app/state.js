@@ -1661,7 +1661,7 @@ export function extensionLabel(name) {
 /**
  * Settings → Connectors' built-in group as GET /plugins left it (`integrations`, undefined until it answers; `failure`,
  * why the last one failed): an integration's page's line while there is no list, "Loading…" or why it couldn't load;
- * and whether the group's intro shows, only over integrations there are.
+ * whether the group's intro shows, only over integrations there are; and whether the group shows at all.
  * @param {{ plugins: unknown[] } | undefined} integrations
  * @param {string | undefined} failure
  */
@@ -1669,6 +1669,8 @@ export function integrationsView(integrations, failure) {
 	return {
 		wait: failure === undefined ? "Loading…" : `Could not load the built-in connectors: ${failure}`,
 		intro: failure === undefined && (integrations?.plugins.length ?? 0) > 0,
+		// The Built in group: shown once the list names one, or to say why it couldn't load; a build with none has none.
+		group: failure !== undefined || (integrations?.plugins.length ?? 0) > 0,
 	};
 }
 

@@ -1301,8 +1301,9 @@ export class AgentDO extends DurableObject<Env> {
 				declined: () => this.projects.declined(),
 				decline: (repo) => this.projects.decline(repo),
 			});
-			// Whether an integration here has a watch: without one, `schedule` and `agents` don't offer `watch_plugin`.
-			const watches = pluginList.some((plugin) => (plugin.watches ?? []).length > 0);
+			// Whether an integration the user has added has a watch: without one, `schedule` and `agents` don't offer
+			// `watch_plugin`. Asked each turn: adding or removing one shows at the next.
+			const watches = () => (this.plugins?.addedIds() ?? []).some((id) => (this.plugins!.plugin(id)!.watches ?? []).length > 0);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1451,10 +1452,13 @@ export class AgentDO extends DurableObject<Env> {
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
 				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
-				// left out, and a scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it
-				// was refused them still name some.
+				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
+				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
+				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
-				const picked = chatSet.filter((each) => (chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
+				const picked = chatSet.filter((each) =>
+					chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
 				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
@@ -2134,13 +2138,13 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this
-	 * deployment installed; a plugin only once it is set up (signed in, or needing nothing). `keep`: names an agent has
-	 * already, which stay offered to it while signed out.
+	 * deployment installed; a plugin only once the user has added it and it is set up (signed in, or needing nothing).
+	 * `keep`: names an agent has already, which stay offered to it while signed out.
 	 */
 	private agentOffered(keep: readonly string[] = []): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
 		const plugins = this.plugins?.ids() ?? [];
-		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || keep.includes(name) || this.plugins!.ready(name)));
+		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || (this.plugins!.added(name) && (keep.includes(name) || this.plugins!.ready(name)))));
 	}
 
 	/**
@@ -2477,12 +2481,12 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The integrations one of pi-term's scouts is to have. The shared Scout: each assigned to it that is set up, or that it
-	 * has already (signed out, it keeps it, and its tools refuse until a sign-in). An integration's own: that one, and any
-	 * others it was given.
+	 * The integrations one of pi-term's scouts is to have, of those the user added (one removed leaves it). The shared
+	 * Scout: each assigned to it that is set up, or that it has already (signed out, it keeps it, and its tools refuse
+	 * until a sign-in). An integration's own: that one, and any others it was given.
 	 */
 	private scoutPlugins(record: AgentRecord, plugin?: string): string[] {
-		const ids = this.plugins?.ids() ?? [];
+		const ids = this.plugins?.addedIds() ?? [];
 		if (plugin !== undefined) return ids.filter((id) => id === plugin || record.extensions.includes(id));
 		return ids.filter((id) => this.integrationUse(id) === "shared" && (record.extensions.includes(id) || this.plugins!.ready(id)));
 	}
@@ -2533,7 +2537,7 @@ export class AgentDO extends DurableObject<Env> {
 		const make = (async () => {
 			const synced = await this.syncScout(own);
 			if (synced !== undefined) return synced;
-			const plugins = own !== undefined ? [own] : (this.plugins?.ids() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
+			const plugins = own !== undefined ? [own] : (this.plugins?.addedIds() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
 			const label = this.plugins!.plugin(pluginId)!.displayName;
 			const input: AgentInput = {
 				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name)),
@@ -2563,8 +2567,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * told to link the user to its setup. A rerun of the call goes where the first run sent it.
 	 */
 	private async askIntegration(id: string, text: string, ref: string): Promise<string> {
-		const plugin = this.plugins?.plugin(id);
-		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.ids() ?? []).join(", ") || "none here"}.`);
+		// One the user hasn't added is as if there were none: nothing is sent, and no agent is made for it.
+		const plugin = this.plugins?.added(id) === true ? this.plugins.plugin(id) : undefined;
+		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.addedIds() ?? []).join(", ") || "none here"}.`);
 		const label = plugin.displayName;
 		// A rerun goes to the agent the first run sent it to (`sendMessage`), and makes none: one deleted since is refused.
 		const admitted = this.messages.admitted(`${MESSAGE_PREFIX}${ref}`)?.to;
@@ -4410,7 +4415,29 @@ export class AgentDO extends DurableObject<Env> {
 			base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, ""),
 			...(this.env.PUBLIC_URL && { publicUrl: this.env.PUBLIC_URL.replace(/\/$/, "") }),
 			usedBy: { get: (plugin) => this.integrationUser(plugin), set: (plugin, use) => this.setIntegrationUse(plugin, use) },
+			addedChanged: (plugin, added) => this.integrationAdded(plugin, added),
 		};
+	}
+
+	/**
+	 * An integration added or removed in Settings. Removed, it leaves every agent that has it, as an edit of the user's
+	 * would take it away (`writeEdit`), with the agent's schedule when that watches it; one that fails is logged, and the
+	 * rest still go. A scheduled job that watches it is skipped until it is added again (src/jobs/gate.ts `idle`).
+	 * Either way pi-term's scouts are brought in step after (`syncScouts`): one added and set up joins the Scout.
+	 */
+	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
+		if (added) return await this.syncScouts();
+		for (const record of this.agents.list()) {
+			if (!record.extensions.includes(plugin.id)) continue;
+			await this.oneAgentWrite(async () => {
+				const current = this.agents.live(record.id);
+				if (current === undefined || !current.extensions.includes(plugin.id)) return;
+				const watch = this.jobs.ofAgent(current.id)?.gate;
+				const schedule = isPluginGate(watch) && watch.plugin === plugin.id ? { schedule: null } : {};
+				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id), ...schedule }));
+			}).catch((error: unknown) => console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`));
+		}
+		await this.syncScouts();
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */

@@ -6245,3 +6245,23 @@ a.setup-chip {
 a.setup-chip:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
+
+/* A built-in connector not added: its row opens its page, and Add sits at its end, a button of its own. */
+.integrations-list > li.integration-unadded {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-right: 14px;
+}
+.integrations-list > li.integration-unadded > .integration-row {
+	flex: 1;
+	min-width: 0;
+}
+.integrations-list > li.integration-unadded > .integration-setup {
+	background: none;
+	cursor: pointer;
+}
+/* What a built-in connector not added would let an agent do: its tools, one plain line each. */
+.integration-can {
+	border-top: 1px solid var(--rule);
+}

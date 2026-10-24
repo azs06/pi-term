@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { SCOUT_REFUSES, scoutProblem } from "../../src/agents/agents.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
+import { addAllPlugins } from "./fake.ts";
 
 // What an agent with an integration can't have besides it: it is refused files and shell, Claude Code, shared files,
 // Artifacts, the browser, connectors, GitHub and hosted apps, and one saved with them before is held to that when it
@@ -54,6 +55,7 @@ describe("an agent with an integration", () => {
 
 	it("can't be made or changed to have them besides it, and can have the rest", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-refused");
+		await addAllPlugins(stub);
 		const refused = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "coding-tools"] });
 		expect(refused.status).toBe(400);
 		expect(refused.body.error).toContain("hn reads what other people write and sends searches out, so an agent with it can't also have coding-tools");
@@ -68,6 +70,7 @@ describe("an agent with an integration", () => {
 
 	it("can't be made from an agent whose chat has talked, nor given them back once its own has", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-crossing");
+		await addAllPlugins(stub);
 		const said = async (conversationId: number) => {
 			faux.setResponses([fauxAssistantMessage("noted")]);
 			const submitted = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "my notes are in ~/private" });
@@ -98,6 +101,7 @@ describe("an agent with an integration", () => {
 
 	it("is held so once its integration is dropped: an edit after can't give it back what a scout can't have", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-dropped");
+		await addAllPlugins(stub);
 		const reader = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] })).body;
 		faux.setResponses([fauxAssistantMessage("noted")]);
 		const submitted = await call(stub, `/submit?conversation=${reader.conversationId}`, "POST", { text: "what's new on HN?" });
@@ -123,6 +127,7 @@ describe("an agent with an integration", () => {
 
 	it("is held so after a build without its plugin drops the integration from it, and until the agent is deleted", { timeout: 60_000 }, async () => {
 		let stub = agent("scout-plugin-gone");
+		await addAllPlugins(stub);
 		const reader = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] })).body;
 		const other = (await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["web", "coding-tools"] })).body;
 		// As if saved before the mark was kept: the next start marks it, with the plugin still in the build.
@@ -162,6 +167,7 @@ describe("an agent with an integration", () => {
 
 	it("saved with them before this, starts without them", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-held");
+		await addAllPlugins(stub);
 		const spec = await inside(stub, (instance) => instance.agentSpec({ model, extensions: ["coding-tools", "web", "hn", "claude-code", "files", "apps", "helpers"] }));
 		const held = names(spec);
 		expect(held).toEqual(expect.arrayContaining(["web", "hn", "helpers"]));
@@ -173,6 +179,7 @@ describe("an agent with an integration", () => {
 
 	it("starts helpers with no machine, Artifacts or GitHub, even when one asks for the machine", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-helpers");
+		await addAllPlugins(stub);
 		const made = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] });
 		const coder = await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["web", "coding-tools", "helpers"] });
 		const helperOf = (parent: number) => inside(stub, (instance) => names(instance.background.deps.agentFor(true, parent)));
@@ -186,6 +193,7 @@ describe("an agent with an integration", () => {
 describe("a job an integration's watch wakes", () => {
 	it("can't ask for a machine, and runs with no machine, GitHub or hosted apps", { timeout: 60_000 }, async () => {
 		const stub = agent("scout-job");
+		await addAllPlugins(stub);
 		const gate = { plugin: "hn", watch: "search_new", params: { query: "pi-term" } };
 		const draft = { title: "HN", prompt: "tell me", schedule: { every: 30 }, gate };
 		const problem = (machine: string) => inside(stub, (instance) => instance.jobs.problem({ ...draft, machine }, () => undefined));
