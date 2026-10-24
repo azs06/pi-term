@@ -842,7 +842,7 @@ export class PluginHost {
 				execute: async (args, api, context): Promise<ToolExecutionResult> => {
 					const error = (text: string): ToolExecutionResult => ({ content: [{ type: "text", text }], isError: true });
 					// Removed since the chat was given it (a turn under way, a late approval): nothing of it runs.
-					if (!this.added(plugin.id)) return error(`${tool.name} can't run: ${plugin.displayName} isn't added: the user adds it in Settings → Integrations.`);
+					if (!this.added(plugin.id)) return error(`${tool.name} can't run: ${plugin.displayName} isn't added: the user adds it in Settings → Connectors.`);
 					const setting = this.setting(tool.name);
 					if (setting === "off") return error(`${tool.name} is turned off in Settings.`);
 					// Set to ask first, with nobody to ask (approvals off, as `writes` says): it would run unasked, so it doesn't.

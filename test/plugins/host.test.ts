@@ -247,7 +247,7 @@ describe("plugin tools", () => {
 			host.setAdded("fake", false);
 			const result = await held.execute({ ids: ["1"] } as never, { conversationId: 5 } as never, BACKGROUND_CONTEXT);
 			expect(result.isError).toBe(true);
-			expect(result.content).toEqual([{ type: "text", text: "fake_items can't run: Fake isn't added: the user adds it in Settings → Integrations." }]);
+			expect(result.content).toEqual([{ type: "text", text: "fake_items can't run: Fake isn't added: the user adds it in Settings → Connectors." }]);
 			expect(seen).toEqual([]);
 			host.setAdded("fake", true);
 			expect((await run(host, "fake_items", { ids: ["1"] })).isError).toBeFalsy();

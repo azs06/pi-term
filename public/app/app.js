@@ -2969,6 +2969,8 @@ function addButton(plugin, className = "") {
 		} finally {
 			button.disabled = false;
 		}
+		// The agent form asks again what it can offer, as after any change here (`integrationButton`).
+		agentOffered = undefined;
 		await loadIntegrations();
 	});
 	return button;
