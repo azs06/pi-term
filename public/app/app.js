@@ -1106,6 +1106,13 @@ function enhance(html) {
 		img.replaceWith(player);
 	}
 	for (const link of links) {
+		// Main's link to an integration's setup ([Set up X](#settings/connectors/x)): a chip that opens it in Settings.
+		const chip = setupChip(link.getAttribute("href"));
+		if (chip !== undefined) {
+			link.className = "setup-chip";
+			link.textContent = chip.label;
+			continue;
+		}
 		const name = appName(link.getAttribute("href"));
 		if (name !== undefined && name !== "p") {
 			const box = document.createElement("span");
@@ -1125,6 +1132,9 @@ function enhance(html) {
 	}
 	return template.innerHTML;
 }
+
+// Imported here, next to its use, so this change stays apart from others to the import line above.
+import { setupChip, setupTarget } from "./state.js";
 
 /** "video" or "audio" for a media file's path or link, by its extension. */
 function mediaKind(path) {
@@ -2832,6 +2842,8 @@ const integrationsUi = { list: $("integrations-list"), note: $("integrations-not
 let integrationNotice;
 /** Which integrations' tool lists are open, kept across refreshes. */
 const integrationsOpen = new Set();
+/** The integration a setup chip opened Settings at: its card is scrolled to once the list has loaded. */
+let integrationFocus;
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
 const TOOL_SETTING_WORDS = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
 const ENCRYPTION_NOTE = "Signing in and keys need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY.";
@@ -2855,6 +2867,9 @@ function renderIntegrations({ approvals, canStoreSecrets, plugins }) {
 	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)) : [tag("p", "connector-empty", "None in this build yet.")]));
 	const ready = plugins.filter((plugin) => plugin.ready).length;
 	settingsUi.integrations.textContent = ready > 0 ? String(ready) : "";
+	const focus = integrationFocus === undefined ? undefined : integrationsUi.list.querySelector(`[data-plugin="${CSS.escape(integrationFocus)}"]`);
+	integrationFocus = undefined;
+	focus?.scrollIntoView({ block: "start" });
 }
 
 /** A button on an integration's card; a failure shows in the page's note, then the list reloads. */
@@ -2901,6 +2916,7 @@ function integrationState(plugin) {
 function integrationCard(plugin, approvals, canStoreSecrets) {
 	const wrap = tag("section", "integration");
 	wrap.setAttribute("aria-label", plugin.label);
+	wrap.dataset.plugin = plugin.id;
 	const card = tag("div", "settings-card");
 	wrap.append(tag("h4", "settings-head", plugin.label), card);
 	const path = `/plugins/${encodeURIComponent(plugin.id)}`;
@@ -2930,9 +2946,46 @@ function integrationCard(plugin, approvals, canStoreSecrets) {
 	const { today = 0, limit = null } = plugin.spend ?? {};
 	if (limit !== null && today >= limit) banner(`Its daily spend stop is reached (${dollars(today)} of ${dollars(limit)} today, estimated): nothing more is sent to ${plugin.label} until midnight UTC.`);
 	else if (limit !== null || today > 0) banner(`Spent today: ${dollars(today)}${limit === null ? "" : ` of its ${dollars(limit)} daily stop`} (estimated; resets at midnight UTC).`, false);
+	if (plugin.usedBy) card.append(integrationUsedBy(plugin, path));
 	for (const field of plugin.settings) card.append(integrationField(plugin, field, path, canStoreSecrets));
 	if (plugin.tools.length > 0) card.append(integrationTools(plugin, path, approvals));
 	return wrap;
+}
+
+/**
+ * Who Main's requests for it go to (src/agents/scouts.ts): the shared Scout, or an agent of its own, which pi-term makes
+ * the first time Main asks.
+ */
+function integrationUsedBy(plugin, path) {
+	const { use, agent } = plugin.usedBy;
+	const row = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	const named = agent?.name ?? (use === "own" ? `${plugin.label} scout` : "Scout");
+	text.append(tag("span", "", "Used by"), tag("small", "", agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`));
+	const choices = tag("div", "segmented");
+	choices.setAttribute("role", "group");
+	choices.setAttribute("aria-label", `Who uses ${plugin.label}`);
+	for (const [value, label] of [
+		["shared", "Scout (shared)"],
+		["own", "Its own agent"],
+	]) {
+		const button = tag("button", "", label);
+		button.type = "button";
+		button.setAttribute("aria-pressed", String(use === value));
+		button.addEventListener("click", async () => {
+			if (use === value) return;
+			for (const each of choices.querySelectorAll("button")) each.disabled = true;
+			try {
+				await api(`${path}/use`, { method: "PUT", body: JSON.stringify({ use: value }) });
+			} catch (error) {
+				integrationNotice = { text: error.message };
+			}
+			await loadIntegrations();
+		});
+		choices.append(button);
+	}
+	row.append(text, choices);
+	return row;
 }
 
 /** A setting's row: its name, then a control by its type. A secret is never shown, only whether it is set. */
@@ -6414,6 +6467,12 @@ function agentBriefSection(sheet, el) {
 	const head = agentBriefHead(record);
 	const section = el("section", "agent-summary-purpose agent-memory");
 	const top = el("div", "agent-memory-head");
+	// One of pi-term's scouts (src/agents/scouts.ts): pi-term's brief, from its integrations, which Main doesn't write.
+	if (record.fixedBrief) {
+		top.append(el("h3", "agent-section", "Brief from pi-term"));
+		section.append(top, ...agentMarkdown(record.fixedBrief, sheet.briefOpen, () => (sheet.briefOpen = !sheet.briefOpen), el));
+		return section;
+	}
 	const refresh = el("button", "link-button", head.asked ? "Asked Main…" : record.brief ? "Ask Main to refresh" : "Ask Main for one");
 	refresh.type = "button";
 	refresh.disabled = sheet.busy || head.asked;
@@ -7040,6 +7099,18 @@ function goTo(hash) {
 
 /** Shows what the URL names, closing any page it no longer names. */
 function route() {
+	// A setup chip's link (#settings/connectors/<id>): Settings, on that integration's card. Integrations has its own page
+	// for now, so that is where it opens.
+	const setup = setupTarget(location.hash);
+	if (setup !== undefined) {
+		history.replaceState(null, "", "#settings");
+		pagePushed = true;
+		integrationFocus = setup;
+		if (settingsUi.dialog.open) {
+			showSettingsPage("integrations");
+			void loadIntegrations();
+		} else settingsStart = "integrations";
+	}
 	const { name, params } = readRoute();
 	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
 	// With the thread UI off (Settings → Experimental), a thread's link shows the main chat, and the URL says so.

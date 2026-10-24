@@ -1,4 +1,5 @@
 import { type GrantRecord, MAX_SECRET_CHARS, PluginGrants } from "./grants.ts";
+import type { IntegrationUse } from "../agents/scouts.ts";
 import type { PluginHost } from "./host.ts";
 import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from "./types.ts";
 
@@ -6,7 +7,8 @@ import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from 
  * Settings → Integrations, for the app only (the agent has no way to change any of it): `GET /plugins` lists the
  * plugins with their sign-in, settings and tools; `PUT /plugins/<id>/settings {values}` sets settings (a secret one is
  * sealed and never shown again; null clears one); `PUT /plugins/<id>/tools/<tool> {setting}` sets how a tool may run,
- * only tighter than its default; `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
+ * only tighter than its default; `PUT /plugins/<id>/use {use: "shared" | "own"}` sets which agent Main's requests for it
+ * go to (src/agents/scouts.ts); `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
  * the page to sign in at (`{signIn}`); `POST /plugins/<id>/check` asks the plugin again whether its access works;
  * `POST /plugins/<id>/sign-out` forgets its credentials. The browser comes back from signing in at
  * `GET /plugins/<id>/oauth/callback` (`pluginCallback`), which the Worker lets through without the app's token: the
@@ -21,6 +23,14 @@ export type PluginRoutesDeps = {
 	readonly approvals: boolean;
 	/** This deployment's public URL (or the origin the app was opened at), with no trailing slash. */
 	readonly base: string;
+	/**
+	 * Who uses an integration (src/agents/scouts.ts): the shared Scout or its own agent, with pi-term's agent for it if
+	 * there is one now; and setting it (an `AgentInputError` says why not).
+	 */
+	readonly usedBy?: {
+		get(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null };
+		set(plugin: string, use: IntegrationUse): Promise<void>;
+	};
 };
 
 /** The callback's path, matched before the app's token is asked for (src/index.ts). */
@@ -167,6 +177,7 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		auth: plugin.auth.kind,
 		supported,
 		ready: host.ready(plugin.id),
+		usedBy: deps.usedBy?.get(plugin.id) ?? null,
 		connected: record.connected,
 		signInNeeded: record.connected && record.signInNeeded === true,
 		account: record.connected ? (record.account ?? null) : null,
@@ -211,6 +222,16 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 		const answer = async (more: Record<string, unknown> = {}) => Response.json({ plugin: await viewOf(plugin), ...more });
 		if (part === "settings" && rawTool === undefined && request.method === "PUT") {
 			await saveSettings(plugin, body.values, deps);
+			return await answer();
+		}
+		if (part === "use" && rawTool === undefined && request.method === "PUT") {
+			if (deps.usedBy === undefined) fail("not found", 404);
+			const use = body.use === "shared" || body.use === "own" ? body.use : fail('use must be "shared" or "own"');
+			try {
+				await deps.usedBy!.set(plugin.id, use);
+			} catch (error) {
+				fail(error instanceof Error ? error.message : String(error), 409);
+			}
 			return await answer();
 		}
 		if (part === "tools" && rawTool !== undefined && extra === undefined && request.method === "PUT") {

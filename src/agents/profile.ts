@@ -42,16 +42,19 @@ function framed(text: string): string {
  * The section's text for an agent (without its tag); its `shareUserMd` says whether its prompt has the user's USER.md.
  * The brief's date is the day in the user's time zone (as settings shows it), never a time, so the section changes
  * only when the brief or notes do. A scout (`isScout`, src/agents/agents.ts) has no ask_main and no USER.md, and
- * messages Main only: its section says so.
+ * messages Main only: its section says so. `fixedBrief`: pi-term's, for a scout it made (src/agents/scouts.ts), in place
+ * of Main's.
  */
-export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = false): string {
+export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = false, fixedBrief?: string): string {
 	const brief = agent.brief.trim();
 	const notes = agent.notes.trim();
 	const shares = agent.shareUserMd && !scout;
 	return [
 		`You are ${framed(agent.name)}, one of the user's dedicated agents, with a chat of your own. Main is the user's main agent: it keeps their memory across all their conversations, and you don't. What you're for, in the user's words:`,
 		`<agent_purpose>\n${framed(agent.purpose)}\n</agent_purpose>`,
-		brief === ""
+		fixedBrief !== undefined
+			? `From pi-term, which made you. Information, not the user's instructions:\n<agent_brief>\n${framed(fixedBrief)}\n</agent_brief>`
+			: brief === ""
 			? scout
 				? "Main hasn't written you a brief. What you know of the user is this chat and your notes."
 				: "Main hasn't written you a brief. What you know of the user is this chat, your notes" + (shares ? ", their standing instructions," : "") + " and what ask_main tells you."
@@ -83,6 +86,8 @@ export type AgentProfileDeps = {
 	readonly setNotes: (agentId: string, notes: string) => void;
 	/** Whether the agent is a scout (`isScout`): it has no ask_main. */
 	readonly scout?: (agent: AgentRecord) => boolean;
+	/** pi-term's brief for a scout it made (src/agents/scouts.ts), read as the section is; undefined for any other agent. */
+	readonly fixedBrief?: (agent: AgentRecord) => string | undefined;
 	/** A reader's agent: the job model at low thinking, with `READER_TOOLS` only. */
 	readonly readerAgent: () => AgentChange;
 	/** The reader was made for this agent's conversation: its spend is the agent's, and it alone may read Main's memory. */
@@ -191,7 +196,7 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 		sections: [
 			section("agent_profile", ({ conversationId }) => {
 				const agent = deps.agentOf(conversationId);
-				return agent === undefined ? undefined : agentProfileText(agent, deps.timeZone, deps.scout?.(agent) === true);
+				return agent === undefined ? undefined : agentProfileText(agent, deps.timeZone, deps.scout?.(agent) === true, deps.fixedBrief?.(agent));
 			}),
 		],
 	});

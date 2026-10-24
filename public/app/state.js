@@ -716,6 +716,11 @@ export function toolSummary(name, args, names) {
 		const to = args.to.trim().toLowerCase() === "main" ? "Main" : (names?.get(args.to.trim()) ?? args.to);
 		return typeof args.text === "string" ? `to ${to}: ${args.text}` : `to ${to}`;
 	}
+	// Main's message to an agent: by its id, or by an integration, for the agent pi-term keeps for it.
+	if (name === "agents" && args.action === "message" && typeof args.text === "string") {
+		if (typeof args.integration === "string") return `for ${extensionLabel(args.integration)}: ${args.text}`;
+		if (typeof args.agentId === "string") return `to ${names?.get(args.agentId) ?? args.agentId}: ${args.text}`;
+	}
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
 	if (name === "date" && Number.isInteger(args.id)) return `message ${args.id}`;
 	if (name === "ask_main" && typeof args.question === "string") return args.question;
@@ -1683,6 +1688,25 @@ export function learnPluginLabels(plugins) {
 
 export function extensionLabel(name) {
 	return EXTENSION_LABELS[name] ?? pluginLabels.get(name) ?? name;
+}
+
+/**
+ * The integration a link to its setup names, `#settings/connectors/<id>` exactly (as Main writes it, src/agents/extension.ts
+ * `setupLink`), or undefined for any other link.
+ * @param {unknown} href
+ */
+export function setupTarget(href) {
+	return /^#settings\/connectors\/([a-z][a-z0-9]{0,15})$/.exec(String(href ?? ""))?.[1];
+}
+
+/**
+ * A link to an integration's setup this build has, drawn as a chip: its id and "Set up <name>". Undefined for any other
+ * link, one to an integration the snapshot didn't list included.
+ * @param {unknown} href
+ */
+export function setupChip(href) {
+	const id = setupTarget(href);
+	return id !== undefined && pluginLabels.has(id) ? { id, label: `Set up ${pluginLabels.get(id)}` } : undefined;
 }
 
 /** A `{provider, modelId}` as the picker names it ("Claude Sonnet 5.5"), else its id (modelLabel). */

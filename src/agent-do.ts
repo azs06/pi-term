@@ -36,9 +36,10 @@ import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
-import { agentsExtension } from "./agents/extension.ts";
+import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
+import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
@@ -813,6 +814,8 @@ export class AgentDO extends DurableObject<Env> {
 	private defaultModel: ModelRef = DEFAULT_MODEL;
 	/** Agents being made for a requestId now, so one sent again (another socket, a retried POST) waits for it. */
 	private readonly makingAgents = new Map<string, Promise<AgentRecord>>();
+	/** pi-term's scouts being made now, by their KV key (`scoutFor`), so two requests at once make one. */
+	private readonly makingScouts = new Map<string, Promise<AgentRecord>>();
 	/** Approvals of Main's drafts being carried out now, by code, so the same Approve sent again waits for it. */
 	private readonly approvingDrafts = new Map<string, Promise<AgentRecord>>();
 	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
@@ -1247,6 +1250,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				setNotes: (agentId, notes) => void this.agents.setNotes(agentId, notes),
 				scout: (agent) => this.agentScout(agent),
+				fixedBrief: (agent) => this.fixedBrief(agent),
 				readerAgent,
 				markReader: (reader, parent, context) => this.agentCaps.attribute(reader, parent, context, { reader: true }),
 				stopFor: (reader) => this.agentCaps.helperStop(reader),
@@ -1349,6 +1353,7 @@ export class AgentDO extends DurableObject<Env> {
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
 					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id) })),
+					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
@@ -1372,8 +1377,12 @@ export class AgentDO extends DurableObject<Env> {
 				keyMaterial: connectorsKey ?? env.CONNECTORS_KEY,
 				fetch: pluginFetch ?? ((input, init) => fetch(input, init)),
 				env: (name) => workerSecret(env, name),
-				// An approval covers one sign-in: a new one (or none) drops that plugin's cards, parked ones too.
-				changed: (plugin) => this.approvals?.dropPlugin(plugin.id),
+				// An approval covers one sign-in: a new one (or none) drops that plugin's cards, parked ones too. One signed in
+				// joins the scout it is assigned to (src/agents/scouts.ts).
+				changed: (plugin) => {
+					this.approvals?.dropPlugin(plugin.id);
+					void this.syncScouts();
+				},
 			});
 			this.pluginGrants = grants;
 			this.plugins = new PluginHost({
@@ -2107,6 +2116,7 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(id);
 				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				const body = (await request.json().catch(() => ({}))) as { requestId?: unknown };
+				if (this.hostScoutOf(record.id) !== undefined) return fail(new AgentInputError(`${record.name}'s brief is pi-term's: it follows the integrations it has`), 409);
 				await this.requestBrief(record, typeof body.requestId === "string" ? body.requestId : undefined);
 				return Response.json(this.withToday(this.agents.live(id)!), { status: 202 });
 			}
@@ -2140,11 +2150,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * Main was last asked for its brief, while that request is newer than the brief and under `BRIEF_ASK_MS` old
 	 * (settings shows Main is on it, and offers to ask again once Main has let it lapse).
 	 */
-	private withToday(record: AgentRecord): AgentRecord & AgentRuns & { readonly today: Today; readonly briefAskedAt?: number } {
+	private withToday(record: AgentRecord): AgentRecord & AgentRuns & { readonly today: Today; readonly briefAskedAt?: number; readonly fixedBrief?: string } {
 		const current = this.agentCaps.current(record);
 		const asked = this.ctx.storage.kv.get<number>(briefAskedKey(record.id));
 		const pending = asked !== undefined && asked > (record.briefAt ?? 0) && Date.now() - asked < BRIEF_ASK_MS;
-		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}) };
+		// One of pi-term's scouts shows pi-term's brief, which settings can't ask Main to refresh.
+		const fixed = this.fixedBrief(current);
+		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }) };
 	}
 
 	/**
@@ -2374,6 +2386,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Main's `set_brief`: stored, dated, and the request it answers done. */
 	private setBrief(agentId: string, brief: string): void {
+		// One of pi-term's scouts has pi-term's brief: Main writes none for it (src/agents/scouts.ts).
+		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is pi-term's, from the integrations it has: put what it needs for a request in your message instead.`);
 		this.agents.setBrief(agentId, brief);
 		this.ctx.storage.kv.delete(briefAskedKey(agentId));
 		this.clients.broadcastSummaries();
@@ -2389,8 +2403,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * Neither goes through `confirmProposals`, so no code or "approve" in it is taken as the user's. `ref` is the sending
 	 * tool call's (`<conversation>:<call>`), and the requestId `agent-msg:<ref>`: a rerun submits nothing new, and goes
 	 * to the receiver the first run admitted it for (by id, from its record), never to whoever has that name now.
+	 * `asked`: Main asked one of pi-term's scouts by integration (`askIntegration`), whose answer comes back as a message.
 	 */
-	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string): Promise<string> {
+	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string, asked?: { readonly text: string }): Promise<string> {
 		const requestId = `${MESSAGE_PREFIX}${ref}`;
 		const admittedTo = this.messages.admitted(requestId)?.to;
 		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
@@ -2421,10 +2436,168 @@ export class AgentDO extends DurableObject<Env> {
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
 		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
+		if (asked !== undefined) {
+			const said = asked.text.length > 80 ? `${asked.text.slice(0, 79)}…` : asked.text;
+			const back = "Its answer comes in here as its message after your turn: end your turn now, saying in a line that you asked it, and don't answer for it.";
+			if (delivered === "held") return `Asked ${current.name}: ${said} It waits for the Mac to answer (up to 6 hours). ${back}`;
+			if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the request is in its chat for its next turn.`;
+			return `Asked ${current.name}: ${said} ${back}`;
+		}
 		const where = from.id === "main" ? "It will answer in its own chat; read it with agents read." : "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/** Who an integration's requests go to (src/agents/scouts.ts): the shared Scout, unless Settings gives it its own agent. */
+	private integrationUse(plugin: string): IntegrationUse {
+		return this.ctx.storage.kv.get(integrationUseKey(plugin)) === "own" ? "own" : "shared";
+	}
+
+	/** pi-term's scout, while the user still has it: the shared one, or with `plugin`, that integration's own. */
+	private hostScout(plugin?: string): AgentRecord | undefined {
+		const id = this.ctx.storage.kv.get<string>(scoutKey(plugin));
+		return id === undefined ? undefined : this.agents.live(id);
+	}
+
+	/** Which of pi-term's scouts an agent is: "shared", the integration's id for one's own, or undefined for any other. */
+	private hostScoutOf(agentId: string): string | undefined {
+		const kv = this.ctx.storage.kv;
+		if (kv.get(scoutKey()) === agentId) return "shared";
+		return this.plugins?.ids().find((id) => kv.get(scoutKey(id)) === agentId);
+	}
+
+	/** pi-term's brief for one of its scouts, from the integrations it has now (`scoutBrief`); undefined for any other agent. */
+	private fixedBrief(record: AgentRecord): string | undefined {
+		if (this.hostScoutOf(record.id) === undefined) return undefined;
+		return scoutBrief(
+			record.extensions.flatMap((name) => {
+				const plugin = this.plugins?.plugin(name);
+				return plugin === undefined ? [] : [{ label: plugin.displayName, summary: plugin.summary }];
+			}),
+		);
+	}
+
+	/**
+	 * The integrations one of pi-term's scouts is to have. The shared Scout: each assigned to it that is set up, or that it
+	 * has already (signed out, it keeps it, and its tools refuse until a sign-in). An integration's own: that one, and any
+	 * others it was given.
+	 */
+	private scoutPlugins(record: AgentRecord, plugin?: string): string[] {
+		const ids = this.plugins?.ids() ?? [];
+		if (plugin !== undefined) return ids.filter((id) => id === plugin || record.extensions.includes(id));
+		return ids.filter((id) => this.integrationUse(id) === "shared" && (record.extensions.includes(id) || this.plugins!.ready(id)));
+	}
+
+	/**
+	 * One of pi-term's scouts brought in step with what is assigned to it (`scoutPlugins`): an integration set up joins,
+	 * one moved to its own agent leaves, and the rest it has stays. An edit as the user's is (`writeEdit`), after the
+	 * others: it stays held as a scout, which an integration added or taken away doesn't change, so neither the history
+	 * rule nor the hold refuses it. An own one is kept so only while its integration is assigned to it. Undefined when
+	 * it isn't there.
+	 */
+	private syncScout(plugin?: string): Promise<AgentRecord | undefined> {
+		return this.oneAgentWrite(async () => {
+			const record = this.hostScout(plugin);
+			if (record === undefined || (plugin !== undefined && this.integrationUse(plugin) !== "own")) return record;
+			const ids = this.plugins?.ids() ?? [];
+			const wanted = this.scoutPlugins(record, plugin);
+			if (record.extensions.filter((name) => ids.includes(name)).join("\n") === wanted.join("\n")) return record;
+			const extensions = [...record.extensions.filter((name) => !ids.includes(name)), ...wanted];
+			return await this.writeEdit(record.id, this.narrowedTools(record, { extensions }));
+		});
+	}
+
+	/** Every one of pi-term's scouts brought in step (`syncScout`), after a sign-in or sign-out: a failure is only logged. */
+	private async syncScouts(): Promise<void> {
+		for (const plugin of [undefined, ...(this.plugins?.ids() ?? [])]) {
+			await this.syncScout(plugin).catch((error: unknown) => console.warn(`scout ${plugin ?? "shared"} not kept in step: ${String(error)}`));
+		}
+	}
+
+	/**
+	 * pi-term's agent for an integration, as Settings assigns it (src/agents/scouts.ts): brought in step and returned, or
+	 * made now, the first time Main asks or after the user deleted it (never at deploy). The shared Scout is made with
+	 * every integration set up and assigned to it, an own one ("X scout") with its one; each with the web, the
+	 * deployment's model, the default limits, no USER.md, and no brief from Main (pi-term's is read live, `fixedBrief`).
+	 * A name the user has taken gets a number. One made at a time for each.
+	 */
+	private async scoutFor(pluginId: string): Promise<AgentRecord> {
+		const own = this.integrationUse(pluginId) === "own" ? pluginId : undefined;
+		const key = scoutKey(own);
+		const making = this.makingScouts.get(key);
+		if (making !== undefined) return await making;
+		const make = (async () => {
+			const synced = await this.syncScout(own);
+			if (synced !== undefined) return synced;
+			const plugins = own !== undefined ? [own] : (this.plugins?.ids() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
+			const label = this.plugins!.plugin(pluginId)!.displayName;
+			const input: AgentInput = {
+				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name)),
+				avatar: own === undefined ? SCOUT_AVATAR : scoutAvatar(label),
+				color: nextAgentColor(this.agents.list().map((agent) => agent.color)),
+				purpose: scoutPurpose(plugins.map((id) => this.plugins!.plugin(id)!.displayName)),
+				model: this.defaultModel,
+				extensions: [...(this.agentOffered().includes("web") ? ["web"] : []), ...plugins],
+				dailyUsd: AGENT_DEFAULT_DAILY_USD,
+				runsPerDay: AGENT_DEFAULT_RUNS,
+				shareUserMd: false,
+			};
+			return await this.createAgent(input, undefined, { createdBy: "main", stored: (record) => this.ctx.storage.kv.put(key, record.id) });
+		})();
+		this.makingScouts.set(key, make);
+		try {
+			return await make;
+		} finally {
+			this.makingScouts.delete(key);
+		}
+	}
+
+	/**
+	 * Main's `agents message {integration, text}`: to pi-term's agent for it (`scoutFor`), with pi-term's request for the
+	 * answer back (`TELL_MAIN`) after Main's words, delivered in Main's turn as any message from Main is (`sendMessage`).
+	 * The answer comes later, as the agent's message to Main. One not set up sends nothing and makes nothing: Main is
+	 * told to link the user to its setup. A rerun of the call goes where the first run sent it.
+	 */
+	private async askIntegration(id: string, text: string, ref: string): Promise<string> {
+		const plugin = this.plugins?.plugin(id);
+		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.ids() ?? []).join(", ") || "none here"}.`);
+		const label = plugin.displayName;
+		if (!this.plugins!.ready(id) && this.messages.admitted(`${MESSAGE_PREFIX}${ref}`) === undefined) {
+			return `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}`;
+		}
+		const agent = await this.scoutFor(id);
+		return await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, `${text}\n\n${TELL_MAIN}`, ref, { text });
+	}
+
+	/** An integration as Settings shows who uses it: its assignment, and pi-term's agent for it if there is one now. */
+	private integrationUser(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null } {
+		const use = this.integrationUse(plugin);
+		const agent = this.hostScout(use === "own" ? plugin : undefined);
+		return { use, agent: agent === undefined ? null : { id: agent.id, name: agent.name } };
+	}
+
+	/**
+	 * Settings' "Used by": an integration to the shared Scout or to its own agent. pi-term's scouts follow at once: moved
+	 * to its own, it leaves the Scout (which stays held as a scout); moved back, it joins the Scout. Its own agent is made
+	 * when Main first asks, as the Scout is, and one made before is left as it is. Refused (the Scout's schedule watches
+	 * it), the assignment stays as it was.
+	 */
+	private async setIntegrationUse(plugin: string, use: IntegrationUse): Promise<void> {
+		const before = this.integrationUse(plugin);
+		if (before === use) return;
+		const kv = this.ctx.storage.kv;
+		const assign = (to: IntegrationUse) => (to === "own" ? kv.put(integrationUseKey(plugin), "own") : kv.delete(integrationUseKey(plugin)));
+		assign(use);
+		try {
+			await this.syncScout();
+			await this.syncScout(plugin);
+		} catch (error) {
+			assign(before);
+			const scout = this.hostScout();
+			throw error instanceof AgentInputError && scout !== undefined ? new AgentInputError(`${scout.name}: ${error.message}`) : error;
+		}
+		this.clients.broadcastSummaries();
 	}
 
 	/**
@@ -2649,7 +2822,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * A requestId sent again within a day gets the agent the first one made, not another. The form is the user's
 	 * approval: nothing more is asked.
 	 */
-	private async createAgent(input: AgentInput, requestId?: string, from: { readonly createdBy: "user" | "main"; readonly brief?: string } = { createdBy: "user" }): Promise<AgentRecord> {
+	private async createAgent(input: AgentInput, requestId?: string, from: { readonly createdBy: "user" | "main"; readonly brief?: string; readonly stored?: (record: AgentRecord) => void } = { createdBy: "user" }): Promise<AgentRecord> {
 		if (requestId !== undefined) {
 			const made = this.agents.madeFor(requestId);
 			if (made !== undefined) {
@@ -2677,6 +2850,8 @@ export class AgentDO extends DurableObject<Env> {
 				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
 				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
+				// pi-term's scout, kept as it is made: a restart never leaves one that isn't known as pi-term's.
+				from.stored?.(record);
 			});
 			this.conversations.changed();
 			if (due !== undefined) await this.alarmBy(due);
@@ -4208,7 +4383,14 @@ export class AgentDO extends DurableObject<Env> {
 	/** What Settings → Integrations' routes need (src/plugins/routes.ts). */
 	private pluginRoutes(url: URL): PluginRoutesDeps {
 		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
-		return { host: this.plugins, grants: this.pluginGrants, kv: this.ctx.storage.kv, approvals: this.approvalsOn, base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "") };
+		return {
+			host: this.plugins,
+			grants: this.pluginGrants,
+			kv: this.ctx.storage.kv,
+			approvals: this.approvalsOn,
+			base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, ""),
+			usedBy: { get: (plugin) => this.integrationUser(plugin), set: (plugin, use) => this.setIntegrationUse(plugin, use) },
+		};
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */

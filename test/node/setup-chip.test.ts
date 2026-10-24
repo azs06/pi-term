@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain JS module shared with the browser
+import { learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
+
+// Main's link to an integration's setup (src/agents/extension.ts `setupLink`) is drawn as a "Set up X" chip that opens
+// Settings there: only that exact link, to an integration this build has. Main's ask by integration reads as such.
+
+describe("a setup link", () => {
+	learnPluginLabels([
+		{ id: "x", label: "X" },
+		{ id: "hn", label: "Hacker News" },
+	]);
+
+	it("becomes a chip with the integration's name, for #settings/connectors/<id> exactly", () => {
+		expect(setupChip("#settings/connectors/x")).toEqual({ id: "x", label: "Set up X" });
+		expect(setupChip("#settings/connectors/hn")).toEqual({ id: "hn", label: "Set up Hacker News" });
+	});
+
+	it("stays a link for anything else: another page, a trailing part, another site, an id this build hasn't", () => {
+		for (const href of [
+			"#settings/connectors/x/",
+			"#settings/connectors/x?y=1",
+			"#settings/connectors/X",
+			"#settings/connectors/",
+			"#settings/integrations/x",
+			"/#settings/connectors/x",
+			"https://example.com/#settings/connectors/x",
+			" #settings/connectors/x",
+			"#settings/connectors/nope",
+			undefined,
+		]) {
+			expect(setupChip(href)).toBeUndefined();
+		}
+		// The route still opens Settings for an id it doesn't know: the page shows what there is.
+		expect(setupTarget("#settings/connectors/nope")).toBe("nope");
+		expect(setupTarget("#settings")).toBeUndefined();
+	});
+
+	it("reads Main's message to an agent by integration, or by agent", () => {
+		expect(toolSummary("agents", { action: "message", integration: "hn", text: "Rust posts this week" })).toBe("for Hacker News: Rust posts this week");
+		expect(toolSummary("agents", { action: "message", agentId: "a1b2c", text: "hi" }, new Map([["a1b2c", "Scout"]]))).toBe("to Scout: hi");
+		expect(toolSummary("agents", { action: "list" })).toBe("list");
+	});
+});

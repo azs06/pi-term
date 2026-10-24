@@ -11,9 +11,9 @@ import { integrationsText } from "../../src/agents/extension.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 
 // Integrations live in dedicated agents only: Main, threads, temporary chats and coding sessions never have one. Main's
-// prompt names the ones set up (this build's registry: Hacker News and Reddit need no sign-in, X isn't signed in here),
-// and Main hands a request that needs one to an agent that has it, or proposes one with just the integration. Threads,
-// temporary chats and sessions can't reach agents at all.
+// prompt names each with whether it is set up (this build's registry: Hacker News and Reddit need no sign-in, X isn't
+// signed in here), and Main asks for one by name (test/plugins/scouts.test.ts); it can still propose an agent of its own
+// with one, for the user's card. Threads, temporary chats and sessions can't reach agents at all.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
@@ -92,20 +92,20 @@ describe("integrations, where they are", () => {
 });
 
 describe("Main and integrations", () => {
-	it("names in Main's prompt only the integrations set up, and nothing when none is", () => {
+	it("names every integration in Main's prompt with whether it is set up, and how to link to a setup; nothing when there are none", () => {
 		expect(integrationsText([])).toBeUndefined();
-		expect(integrationsText([{ id: "x", label: "X", ready: false }])).toBeUndefined();
 		const text = integrationsText([
 			{ id: "hn", label: "Hacker News", ready: true },
 			{ id: "x", label: "X", ready: false },
 		])!;
-		expect(text).toContain("Integrations set up: Hacker News (hn).");
-		expect(text).not.toContain("X (x)");
-		expect(text).toContain("can't also have coding-tools, browser, connectors, github, claude-code, files, artifacts, apps");
-		expect(text).toContain("agent_report tellMain");
+		expect(text).toContain("Integrations: Hacker News (hn), X (x, not set up).");
+		expect(text).toContain("`agents message {integration, text}`");
+		expect(text).toContain("needs a one-time setup by the user first: say so, with its link as [Set up <label>](#settings/connectors/<id>).");
+		// No more proposing an agent for one: pi-term keeps it.
+		expect(text).not.toContain("propose_agent");
 	});
 
-	it("tells Main which are set up, has it propose a scout with just the integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
+	it("tells Main which are set up, lets it propose an agent of its own with just an integration, and refuses one mixed with what a scout can't have, saying why", { timeout: 60_000 }, async () => {
 		const stub = agent("routing-propose");
 		const results: string[] = [];
 		const sections: string[] = [];
@@ -120,9 +120,8 @@ describe("Main and integrations", () => {
 			sections,
 		);
 		await ask(stub, "what's on Hacker News about Rust?");
-		// The integrations set up, and only those: X isn't signed in here.
-		expect(sections[0]).toContain("Integrations set up: Hacker News (hn), Reddit (reddit).");
-		expect(sections[0]).not.toContain("X (x)");
+		// Each, with whether it is set up: X isn't signed in here.
+		expect(sections[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
 		expect(results[0]).toContain("Proposed the agent HN scout.");
 		const [card] = (await inside(stub, (instance) => instance.pendingWithProposals() as any[])).filter((each) => each.kind === "agent");
 		expect(card.agent).toMatchObject({ name: "HN scout", extensions: ["hn", "web"], shareUserMd: false, brief });

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { type Approval, approvalTiming, Approvals, scoutToldCall } from "../src/approvals/approvals.ts";
 import { integrationsText } from "../src/agents/extension.ts";
+import { TELL_MAIN } from "../src/agents/scouts.ts";
 import { agentProfileText } from "../src/agents/profile.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 
@@ -377,6 +378,8 @@ describe("relaying an agent's answer", () => {
 			expect(text).toContain("answer Main here, unless it asks for your answer back: then send it with agent_report tellMain.");
 			expect(text).not.toMatch(/answer Main here[;.]/);
 		}
-		expect(integrationsText([{ id: "hn", label: "Hacker News", ready: true }])).toContain("ask it in your message to send it to you with agent_report tellMain");
+		// Main asks by integration, and pi-term adds the request for the answer back (test/plugins/scouts.test.ts).
+		expect(integrationsText([{ id: "hn", label: "Hacker News", ready: true }])).toContain("its answer comes in here as its message after your turn");
+		expect(TELL_MAIN).toContain("agent_report tellMain");
 	});
 });

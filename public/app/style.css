@@ -4471,6 +4471,10 @@ label.setting {
 .integration > .settings-head {
 	margin-top: 0;
 }
+/* A setup chip scrolls to an integration's card: clear of the sticky Settings header. */
+.integration {
+	scroll-margin-top: 72px;
+}
 .integration .setting-text small {
 	white-space: pre-line;
 	overflow-wrap: anywhere;
@@ -5934,4 +5938,49 @@ body:not([data-tab="agent"]) .agent-next {
 	.agent-grant button {
 		min-height: 44px;
 	}
+}
+
+/* An integration's "Used by": two choices side by side, the one in use filled. */
+.segmented {
+	display: inline-flex;
+	flex: none;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+}
+.segmented > button {
+	font: var(--type-control);
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	border-radius: 6px;
+	padding: 4px 10px;
+	min-height: 0;
+	white-space: nowrap;
+}
+.segmented > button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+@media (max-width: 480px) {
+	.integration .setting:has(> .segmented) {
+		flex-wrap: wrap;
+	}
+}
+
+/* Main's link to an integration's setup, drawn as a chip that opens it in Settings. */
+a.setup-chip {
+	display: inline-flex;
+	align-items: center;
+	font: var(--type-control);
+	color: var(--text);
+	text-decoration: none;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	padding: 3px 12px;
+	margin: 2px 0;
+}
+a.setup-chip:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }

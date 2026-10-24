@@ -4,7 +4,7 @@ import { type Static, Type } from "typebox";
 import { entryText } from "../conversations/conversations.ts";
 import { WatchPlugin } from "../jobs/gate.ts";
 import { MIN_GATED_MINUTES, MIN_UNGATED_MINUTES } from "../jobs/schedule.ts";
-import { AGENT_BRIEF_CHARS, AGENT_EXTENSIONS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord, SCOUT_REFUSES } from "./agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord } from "./agents.ts";
 import { AGENT_NOTICE_KIND, type AgentNoticeData, type Today } from "./caps.ts";
 import { BACKGROUND_REPORT_PREFIX } from "../helpers/background.ts";
 import { type AgentDraft, decidedText } from "./drafts.ts";
@@ -25,16 +25,20 @@ import { AGENT_MESSAGE_CHARS, messageHeader, parseMessage } from "./messages.ts"
  *
  * A call that sends or proposes is keyed by its tool call, so a rerun after a restart finds what the first run did.
  *
- * Main never has an integration (src/plugins/) itself: its prompt names the ones set up, and it hands a request that
- * needs one to an agent that has it, or proposes such an agent (a scout, src/agents/agents.ts `SCOUT_REFUSES`).
+ * Main never has an integration (src/plugins/) itself: its prompt names each with whether it is set up, and it asks for
+ * one by name (`message {integration, text}`), which the host hands to the agent that integration is assigned to,
+ * making it the first time (src/agents/scouts.ts). Main writes no brief for those agents and proposes none.
  */
 
 export type AgentsExtensionDeps = {
 	readonly isRoot: (conversationId: ConversationId) => boolean;
 	/** A live agent by id (Main is "main", which has no record). */
 	readonly live: (agentId: string) => AgentRecord | undefined;
-	/** Every live agent, oldest first, with its pause as it stands now, its day so far, and when it runs, in words. */
-	readonly list: () => readonly (AgentRecord & { readonly today: Today; readonly scheduleText: string })[];
+	/**
+	 * Every live agent, oldest first, with its pause as it stands now, its day so far, and when it runs, in words;
+	 * `fixedBrief`, pi-term's brief for a scout it made (src/agents/scouts.ts).
+	 */
+	readonly list: () => readonly ListedAgent[];
 	/** The drafts waiting for the user's card. */
 	readonly drafts: () => readonly AgentDraft[];
 	/** An agent's chat, newest first, from `maxEntryId` down. */
@@ -56,25 +60,33 @@ export type AgentsExtensionDeps = {
 	readonly proposeEdit: (agent: AgentRecord, changes: AgentInput, requestId: string) => Promise<{ readonly applied: AgentRecord } | { readonly draft: AgentDraft }>;
 	/** The integrations this build has, by id and name, and whether each is set up now (signed in, or needing nothing). */
 	readonly integrations?: () => readonly Integration[];
+	/**
+	 * Main's words for an integration: to the agent it is assigned to (src/agents/scouts.ts), made now if it isn't there,
+	 * with the host's request for the answer back added, as `message` sends them. What became of them, for Main.
+	 */
+	readonly ask?: (integration: string, text: string, ref: string) => Promise<string>;
 };
+
+/** An agent as `list` shows it. */
+export type ListedAgent = AgentRecord & { readonly today: Today; readonly scheduleText: string; readonly fixedBrief?: string };
 
 /** An integration as Main's prompt and `list` name it. */
 export type Integration = { readonly id: string; readonly label: string; readonly ready: boolean };
 
-/** What an agent with an integration can't also have, of what an agent picks (the rest come with those). */
-const SCOUT_REFUSED: readonly string[] = AGENT_EXTENSIONS.filter((name) => SCOUT_REFUSES.includes(name));
+/** Where Settings shows an integration, to set it up: Main writes it as a Markdown link, which the app draws as a chip. */
+export const setupLink = (integration: Pick<Integration, "id" | "label">) => `[Set up ${integration.label}](#settings/connectors/${integration.id})`;
 
 /**
- * Main's lines on the integrations set up (none set up, none): it can't use them, and hands a request that needs one to
- * an agent that has it, or proposes one. What the agent finds comes back only if asked for: it answers in its own chat.
+ * Main's lines on the integrations (none installed, none): each with whether it is set up. Main can't use them: it asks
+ * for one by name, and the answer comes back after its turn as the agent's message. One not set up needs the user
+ * first, and Main links to where they do it.
  */
 export function integrationsText(integrations: readonly Integration[]): string | undefined {
-	const ready = integrations.filter((each) => each.ready);
-	if (ready.length === 0) return undefined;
+	if (integrations.length === 0) return undefined;
 	return [
-		`Integrations set up: ${ready.map((each) => `${each.label} (${each.id})`).join(", ")}. You can't use them; dedicated agents can (\`agents list\` names an agent's).`,
-		`When a request needs one, \`agents message\` an agent that has it; if none does, \`agents propose_agent\` one with just the integration, and web if useful (it can't also have ${SCOUT_REFUSED.join(", ")}), and a brief without anything private it doesn't need.`,
-		"It answers in its own chat after your turn, not in the tool's result: to relay its answer, ask it in your message to send it to you with agent_report tellMain (it comes in here as its message); otherwise tell the user where to find it, or read it later with `agents read`.",
+		`Integrations: ${integrations.map((each) => `${each.label} (${each.id}${each.ready ? "" : ", not set up"})`).join(", ")}. You can't use them; pi-term's agents for them can.`,
+		"For a request that needs one, `agents message {integration, text}`, with in text only what the request needs (nothing private): pi-term hands it to that integration's agent, and its answer comes in here as its message after your turn. End your turn saying in a line whom you asked; don't answer for it.",
+		`One not set up needs a one-time setup by the user first: say so, with its link as ${setupLink({ id: "<id>", label: "<label>" })}.`,
 	].join("\n");
 }
 
@@ -114,12 +126,13 @@ const Parameters = Type.Object({
 		],
 		{
 			description:
-				"list: the agents and proposals waiting; read: an agent's chat; message: send it a request; pause / resume its own runs; set_brief: replace its brief from you; propose_agent: a new agent for the user to approve; propose_edit: new settings for one",
+				"list: the agents and proposals waiting; read: an agent's chat; message: send it a request (by agentId, or by integration); pause / resume its own runs; set_brief: replace its brief from you; propose_agent: a new agent for the user to approve; propose_edit: new settings for one",
 		},
 	),
 	agentId: Type.Optional(Type.String({ description: "The agent's id (from list). Every action but list and propose_agent" })),
 	around: Type.Optional(Type.Integer({ minimum: 1, description: "read: the newest entry to show (the 'more' line of a page gives it); omitted, the latest" })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_MAX, description: `read: messages a page, at most (default ${READ_LIMIT})` })),
+	integration: Type.Optional(Type.String({ description: "message: instead of agentId, an integration's id: the request goes to the agent pi-term keeps for it" })),
 	text: Type.Optional(Type.String({ maxLength: MESSAGE_CHARS, description: "message: what to ask or tell the agent, self-contained (it doesn't see this chat)" })),
 	brief: Type.Optional(
 		Type.String({ maxLength: AGENT_BRIEF_CHARS, description: `set_brief, propose_agent: what the agent needs to know from your memory, plain notes, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters` }),
@@ -192,7 +205,7 @@ function inputOf(args: Args): AgentInput {
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 /** One agent as `list` shows it; its integrations (`integrations`, by id) apart from its other tools. */
-function agentLine(agent: AgentRecord & { readonly today: Today; readonly scheduleText: string }, integrations: readonly Integration[] = []): string {
+function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []): string {
 	const state = agent.status === "paused" ? `paused (${agent.pausedReason === "main" ? "by you" : agent.pausedReason === "cap" ? "today's limit" : agent.pausedReason === "failures" ? "its runs failed" : "by the user"})` : "active";
 	const spend = agent.dailyUsd === null ? `${money(agent.today.usd)} today, no limit` : `${money(agent.today.usd)} of ${money(agent.dailyUsd)} today`;
 	const runs = agent.runsPerDay === null ? `${agent.today.runs} runs` : `${agent.today.runs} of ${agent.runsPerDay} runs`;
@@ -205,7 +218,7 @@ function agentLine(agent: AgentRecord & { readonly today: Today; readonly schedu
 	});
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
-		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.brief.trim() === "" ? "no brief from you" : "has your brief"}`,
+		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "pi-term's agent for its integrations, with pi-term's brief" : agent.brief.trim() === "" ? "no brief from you" : "has your brief"}`,
 	].join("\n");
 }
 
@@ -281,7 +294,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 		description: [
 			"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
 			"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
-			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
+			`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). message {integration, text}: the same to the agent pi-term keeps for that integration, made the first time; its answer comes back here after your turn. pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 			`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
 			"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
 			"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
@@ -316,6 +329,14 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					return out(
 						`Proposed the agent ${args.name}. Nothing is made yet: the user approves, edits or rejects it on the card the app shows (for a day). Tell them in a sentence or two what it would do and why it fits an agent; don't repeat the card's details. ${scheduled.schedule ? "Once approved, it checks on its own on the schedule the card shows, and answers in its own chat." : "It has no schedule: it works when they or you message it, so don't say it will check or run on its own."} Outside the app (Telegram, say), tell them to open the app to answer it.`,
 					);
+				}
+				// By integration: the host finds the agent it is assigned to, or makes it (src/agents/scouts.ts).
+				if (args.action === "message" && args.integration !== undefined) {
+					if (args.agentId !== undefined) return out("message takes agentId or integration, not both.", true);
+					const text = (args.text ?? "").trim();
+					if (text === "") return out("message needs text.", true);
+					if (deps.ask === undefined) return out("There are no integrations here.", true);
+					return out(await deps.ask(args.integration, text, requestId));
 				}
 				if (args.agentId === undefined) return out(`${args.action} needs agentId (see list).`, true);
 				if (args.agentId === "main") return out("Main is you: that is this chat.", true);
