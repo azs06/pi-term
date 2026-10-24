@@ -407,7 +407,7 @@ describe("relaying an agent's answer", () => {
 			expect(text).not.toMatch(/answer Main here[;.]/);
 		}
 		// Main asks by integration, and pi-term adds the request for the answer back (test/plugins/scouts.test.ts).
-		expect(integrationsText([{ id: "hn", label: "Hacker News", ready: true }])).toContain("its answer comes in here as its message after your turn");
+		expect(integrationsText([{ id: "hn", label: "Hacker News", ready: true, scout: true }])).toContain("its answer comes in here as its message after your turn");
 		expect(TELL_MAIN).toContain("agent_report tellMain");
 	});
 });

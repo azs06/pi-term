@@ -1352,7 +1352,7 @@ export class AgentDO extends DurableObject<Env> {
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
-					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id) })),
+					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id), ...(this.integrationUse(plugin.id) === "main" ? {} : { scout: true as const }) })),
 					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
 					watches,
 				}),
@@ -1509,6 +1509,14 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			// Made after the harness: until then, pi-durable's default.
 			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
+			// Main's extensions, the harness's default selection (only the main chat goes by it): `mainChat`, with the
+			// integrations Main holds (`mainPlugins`) after where the web is, as an agent's come. With none, `mainChat` itself.
+			const mainExtensions = () => {
+				const plugins = this.mainPlugins();
+				if (plugins.length === 0) return mainChat;
+				const at = mainChat.indexOf(connectors ?? webTools) + 1;
+				return [...mainChat.slice(0, at), ...plugins, ...mainChat.slice(at)];
+			};
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
 			// the usage hook and the transcript: an agent's is recorded here, so its daily limit counts it (§18.11).
 			const harnessModels = new Proxy(models, {
@@ -1532,7 +1540,8 @@ export class AgentDO extends DurableObject<Env> {
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
 						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
 						// hand, keeping what fits their model's window (read at each compaction).
-						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, extensions: mainChat },
+						// Main's list is read each turn: the integrations it holds join it while they are added and used by Main.
+						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, get extensions() { return mainExtensions(); } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -2239,8 +2248,12 @@ export class AgentDO extends DurableObject<Env> {
 		return agentId !== undefined && this.agentScout(this.agents.live(agentId));
 	}
 
-	/** The integrations' extensions of the agent a chat works for (its own, or its helper's): a helper of it reads through them. */
+	/**
+	 * The integrations' extensions of the agent a chat works for (its own, or its helper's), or Main's own for the main
+	 * chat's: a helper of it reads through them.
+	 */
 	private agentPlugins(parent: ConversationId | undefined): Extension[] {
+		if (parent !== undefined && parent === this.root?.id) return this.mainPlugins();
 		const agentId = parent === undefined ? undefined : this.agentCaps?.agentFor(parent);
 		const extensions = agentId === undefined ? [] : (this.agents.live(agentId)?.extensions ?? []);
 		return (this.plugins?.extensions() ?? []).filter((extension) => extensions.includes(extension.name));
@@ -2491,9 +2504,17 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** Who an integration's requests go to (src/agents/scouts.ts): the shared Scout, unless Settings gives it its own agent. */
+	/** Who uses an integration (src/agents/scouts.ts): Main, unless Settings gives it to the shared Scout or its own agent. */
 	private integrationUse(plugin: string): IntegrationUse {
-		return this.ctx.storage.kv.get(integrationUseKey(plugin)) === "own" ? "own" : "shared";
+		const use = this.ctx.storage.kv.get(integrationUseKey(plugin));
+		return use === "own" || use === "shared" ? use : "main";
+	}
+
+	/** The integrations Main holds itself: added, and used by Main (`integrationUse`). Their extensions, in the registry's order. */
+	private mainPlugins(): Extension[] {
+		const plugins = this.plugins;
+		if (plugins === undefined) return [];
+		return plugins.extensions().filter((extension) => plugins.added(extension.name) && this.integrationUse(extension.name) === "main");
 	}
 
 	/** pi-term's scout, while the user still has it: the shared one, or with `plugin`, that integration's own. */
@@ -2613,6 +2634,8 @@ export class AgentDO extends DurableObject<Env> {
 		const label = plugin.displayName;
 		// A rerun goes to the agent the first run sent it to (`sendMessage`), and makes none: one deleted since is refused.
 		const admitted = this.messages.admitted(`${MESSAGE_PREFIX}${ref}`)?.to;
+		// Main's own: nothing is sent, and no scout is made for it.
+		if (admitted === undefined && this.integrationUse(id) === "main") throw new AgentInputError(`${label} is yours to use directly: call its tools.`);
 		if (admitted === undefined && !this.plugins!.ready(id)) {
 			return { text: `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}` };
 		}
@@ -2639,21 +2662,22 @@ export class AgentDO extends DurableObject<Env> {
 	/** An integration as Settings shows who uses it: its assignment, and pi-term's agent for it if there is one now. */
 	private integrationUser(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null } {
 		const use = this.integrationUse(plugin);
-		const agent = this.hostScout(use === "own" ? plugin : undefined);
+		const agent = use === "main" ? undefined : this.hostScout(use === "own" ? plugin : undefined);
 		return { use, agent: agent === undefined ? null : { id: agent.id, name: agent.name } };
 	}
 
 	/**
-	 * Settings' "Used by": an integration to the shared Scout or to its own agent. pi-term's scouts follow at once: moved
-	 * to its own, it leaves the Scout (which stays held as a scout); moved back, it joins the Scout. Its own agent is made
-	 * when Main first asks, as the Scout is, and one made before is left as it is. Refused (the Scout's schedule watches
-	 * it), the assignment stays as it was.
+	 * Settings' "Used by": an integration to Main, to the shared Scout or to its own agent. pi-term's scouts follow at
+	 * once: moved to Main or its own, it leaves the Scout (which stays held as a scout); moved back, it joins the Scout.
+	 * Main's tool list follows at its next turn (`mainExtensions`). Its own agent is made when Main first asks, as the
+	 * Scout is, and one made before is left as it is. Refused (the Scout's schedule watches it), the assignment stays as
+	 * it was.
 	 */
 	private async setIntegrationUse(plugin: string, use: IntegrationUse): Promise<void> {
 		const before = this.integrationUse(plugin);
 		if (before === use) return;
 		const kv = this.ctx.storage.kv;
-		const assign = (to: IntegrationUse) => (to === "own" ? kv.put(integrationUseKey(plugin), "own") : kv.delete(integrationUseKey(plugin)));
+		const assign = (to: IntegrationUse) => (to === "main" ? kv.delete(integrationUseKey(plugin)) : kv.put(integrationUseKey(plugin), to));
 		assign(use);
 		try {
 			await this.syncScout();

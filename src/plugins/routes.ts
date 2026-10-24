@@ -9,8 +9,8 @@ import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from 
  * `GET /plugins` lists the plugins with their sign-in, settings and tools, and for one that signs in with the user's own
  * app what its setup checklist needs (where the sign-in comes back to, whether its keys are set and where from); `PUT /plugins/<id>/settings {values}` sets settings (a secret one is
  * sealed and never shown again; null clears one); `PUT /plugins/<id>/tools/<tool> {setting}` sets how a tool may run,
- * only tighter than its default; `PUT /plugins/<id>/use {use: "shared" | "own"}` sets which agent Main's requests for it
- * go to (src/agents/scouts.ts); `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
+ * only tighter than its default; `PUT /plugins/<id>/use {use: "main" | "shared" | "own"}` sets who uses it: Main
+ * itself, or the scout Main's requests for it go to (src/agents/scouts.ts); `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
  * the page to sign in at (`{signIn}`); `POST /plugins/<id>/check` asks the plugin again whether its access works;
  * `POST /plugins/<id>/sign-out` forgets its credentials. `POST /plugins/<id>/add` adds it, and `POST /plugins/<id>/remove`
  * takes it away again: signed out, off every agent, its settings and keys kept for adding it again (none is added until
@@ -34,8 +34,8 @@ export type PluginRoutesDeps = {
 	 */
 	readonly publicUrl?: string;
 	/**
-	 * Who uses an integration (src/agents/scouts.ts): the shared Scout or its own agent, with pi-term's agent for it if
-	 * there is one now; and setting it (an `AgentInputError` says why not).
+	 * Who uses an integration (src/agents/scouts.ts): Main, the shared Scout or its own agent, with pi-term's agent for it
+	 * if there is one now (none for Main); and setting it (an `AgentInputError` says why not).
 	 */
 	readonly usedBy?: {
 		get(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null };
@@ -316,7 +316,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 		}
 		if (part === "use" && rawTool === undefined && request.method === "PUT") {
 			if (deps.usedBy === undefined) fail("not found", 404);
-			const use = body.use === "shared" || body.use === "own" ? body.use : fail('use must be "shared" or "own"');
+			const use = body.use === "main" || body.use === "shared" || body.use === "own" ? body.use : fail('use must be "main", "shared" or "own"');
 			try {
 				await deps.usedBy!.set(plugin.id, use);
 			} catch (error) {

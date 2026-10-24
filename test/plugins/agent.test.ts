@@ -10,7 +10,7 @@ import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { type Approval, Approvals, grantFor, outwardCall } from "../../src/approvals/approvals.ts";
 import { codemodeExtension, scriptText, UNTRUSTED_NOTE } from "../../src/codemode/extension.ts";
 import type { PluginCall } from "../../src/plugins/types.ts";
-import { addPlugins, API, fakePlugin } from "./fake.ts";
+import { addPlugins, API, fakePlugin, useBy } from "./fake.ts";
 
 // Integrations in the Durable Object: offered to an agent that names one, and to no other chat; their writes ask, with
 // a card the host builds; a read set to ask first asks, and a tool turned off is refused.
@@ -57,12 +57,14 @@ const toolsOffered = (stub: DurableObjectStub, conversation: number = ROOT_CONVE
 const scout = { name: "Scout", avatar: "🔭", purpose: "Watch Fake for me", model: { provider: "faux", modelId: "chat" } };
 
 describe("where integrations are offered", () => {
-	it("to an agent that names one, after the built-in extensions, and kept across a restart; never to Main, threads or temporary chats", { timeout: 60_000 }, async () => {
+	it("to an agent that names one, after the built-in extensions, and kept across a restart; to Main only while it is Main's, never to threads or temporary chats", { timeout: 60_000 }, async () => {
 		let stub = agent("plugins-offered");
 		// Not added in Settings: not offered, and an agent can't be given it.
 		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
 		expect((await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "fake"] })).status).toBe(400);
 		await addPlugins(stub, "fake");
+		// Given to a scout, so Main doesn't hold it either (test/plugins/routing.test.ts has Main's own).
+		await useBy(stub, "shared", "fake");
 		const listed = await call(stub, "/agents");
 		expect(listed.body.offered.at(-1)).toBe("fake");
 		const made = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "fake"], tools: ["web_search", "fake_items"] });

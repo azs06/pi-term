@@ -59,7 +59,7 @@ const REPORT = "Two to read: https://news.ycombinator.com/item?id=121003 (25 poi
 describe("a scout's answer to Main", () => {
 	it("comes with the host's card data beside it: answers Main, its hosts, and chips for what it cites, in the order it cites them", { timeout: 60_000 }, async () => {
 		const stub = agent("report-card");
-		await addAllPlugins(stub);
+		await addAllPlugins(stub, "shared");
 		const results: string[] = [];
 		let mainTurns = 0;
 		let scoutTurns = 0;

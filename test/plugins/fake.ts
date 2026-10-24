@@ -123,8 +123,21 @@ export async function addPlugins(stub: DurableObjectStub, ...ids: string[]): Pro
 	}
 }
 
-/** Add every integration Settings lists (GET /plugins), as the user would, one by one. */
-export async function addAllPlugins(stub: DurableObjectStub): Promise<void> {
+/**
+ * Give integrations to the shared Scout (Settings' Used by, `PUT /plugins/<id>/use`), or with `use` to Main or each to
+ * its own agent. Main uses an added one itself until then.
+ */
+export async function useBy(stub: DurableObjectStub, use: "main" | "shared" | "own", ...ids: string[]): Promise<void> {
+	for (const id of ids) {
+		const response = await stub.fetch(`https://pi.example/plugins/${id}/use`, { method: "PUT", body: JSON.stringify({ use }) });
+		if (!response.ok) throw new Error(`${id} to ${use}: HTTP ${response.status} ${await response.text()}`);
+	}
+}
+
+/** Add every integration Settings lists (GET /plugins), as the user would, one by one; with `use`, given to it too (`useBy`). */
+export async function addAllPlugins(stub: DurableObjectStub, use?: "shared" | "own"): Promise<void> {
 	const listed = (await (await stub.fetch("https://pi.example/plugins")).json()) as { plugins: { id: string }[] };
-	await addPlugins(stub, ...listed.plugins.map((plugin) => plugin.id));
+	const ids = listed.plugins.map((plugin) => plugin.id);
+	await addPlugins(stub, ...ids);
+	if (use !== undefined) await useBy(stub, use, ...ids);
 }

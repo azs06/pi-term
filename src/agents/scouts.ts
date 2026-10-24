@@ -1,20 +1,21 @@
 /**
- * pi-term's own agents for integrations (src/plugins/). Main never has an integration: it asks for one by name
- * (`agents message {integration, text}`, src/agents/extension.ts), and the host hands the request to the agent that
- * integration is assigned to. By default that is the shared Scout, one agent with every integration set up and the web;
- * in Settings an integration can have its own agent instead ("X scout"). The host makes each the first time Main asks,
- * never at deploy, and makes it again when the user has deleted it. Which agents are pi-term's is kept by id (KV), so an
- * agent the user made with the same integration is never where Main's requests go.
+ * Who uses an integration (src/plugins/), as Settings' "Used by" says. By default Main: it holds the integration's tools
+ * itself, and a run that reads one is marked untrusted to its end (src/approvals/approvals.ts `untrustedCall`). The
+ * others go to a scout: Main asks for one by name (`agents message {integration, text}`, src/agents/extension.ts), and
+ * the host hands the request to the shared Scout, one agent with every integration set to it and the web, or to the
+ * integration's own agent ("X scout"). The host makes each the first time Main asks, never at deploy, and makes it again
+ * when the user has deleted it. Which agents are pi-term's is kept by id (KV), so an agent the user made with the same
+ * integration is never where Main's requests go.
  *
  * Each is a scout like any other (src/agents/agents.ts `SCOUT_REFUSES`): no USER.md, no ask_main, messages to Main only,
  * held so for good. Its brief is pi-term's, built from its integrations' manifests as its prompt is read, so Main never
  * writes one for it; its name, tile, limits and the rest are the user's to change.
  */
 
-/** Who an integration's requests go to: the shared Scout, or an agent of its own. */
-export type IntegrationUse = "shared" | "own";
+/** Who uses an integration: Main itself, the shared Scout, or an agent of its own. */
+export type IntegrationUse = "main" | "shared" | "own";
 
-/** An integration's assignment (KV): "own", or none for the shared Scout. */
+/** An integration's assignment (KV): "shared" or "own", or none for Main. */
 export const integrationUseKey = (plugin: string) => `integration-use:${plugin}`;
 
 /** pi-term's agent (KV, its id): the shared Scout's without a plugin, an integration's own with one. */
@@ -51,8 +52,9 @@ export type ScoutIntegration = { readonly label: string; readonly summary: strin
  */
 export function scoutBrief(integrations: readonly ScoutIntegration[]): string {
 	return [
-		"pi-term made you to look things up for Main. Your integrations:",
-		...(integrations.length === 0 ? ["- none now: the user moved them to other agents. Say so if Main asks you for one."] : integrations.map((each) => `- ${each.label}: ${each.summary}.`)),
+		...(integrations.length === 0
+			? ["pi-term made you to look things up for Main. You have no integrations now: the user gave them to Main or to other agents, so say so if Main asks you for one."]
+			: ["pi-term made you to look things up for Main. Your integrations:", ...integrations.map((each) => `- ${each.label}: ${each.summary}.`)]),
 		"You have the web too.",
 		"Main asks you in a message. You don't see the user's notes, files, USER.md or Main's memory: work from what the message says, and send out in a search only what the request needs.",
 		"When you have the answer, send it to Main with agent_report tellMain: short, plain, with the links it rests on. It reaches the user through Main.",

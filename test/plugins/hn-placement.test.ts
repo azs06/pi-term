@@ -12,7 +12,8 @@ import { emptyState, extensionLabel, reduce } from "../../public/app/state.js";
 import { addPlugins } from "./fake.ts";
 
 // Where Hacker News, this build's own integration (the default registry, no test plugin), is offered: to an agent that
-// names it; never to Main, threads, temporary chats or coding sessions, and a thread can't be given it.
+// names it, and to Main while Settings leaves it to Main; never to threads, temporary chats or coding sessions, and a
+// thread can't be given it.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
@@ -59,7 +60,7 @@ const newSession = (stub: DurableObjectStub) =>
 const hnTools = (names: string[]) => names.filter((name) => name.startsWith("hn_"));
 
 describe("Hacker News, where it is offered", () => {
-	it("to an agent that names it, by its name in the form; not to Main, a new thread, a temporary chat or a coding session", { timeout: 60_000 }, async () => {
+	it("to an agent that names it, by its name in the form, and to Main; not to a new thread, a temporary chat or a coding session", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-offered");
 		await addPlugins(stub, "hn");
 		expect((await call(stub, "/agents")).body.offered).toContain("hn");
@@ -70,7 +71,8 @@ describe("Hacker News, where it is offered", () => {
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
 		const session = await newSession(stub);
-		for (const conversation of [undefined, thread, temp, session]) {
+		expect(hnTools(await toolsOffered(stub))).toEqual(["hn_top", "hn_item", "hn_search"]);
+		for (const conversation of [thread, temp, session]) {
 			const offered = await toolsOffered(stub, conversation);
 			expect(offered).toContain("web_fetch");
 			expect(hnTools(offered)).toEqual([]);

@@ -25,9 +25,10 @@ import { AGENT_MESSAGE_CHARS, messageHeader, parseMessage } from "./messages.ts"
  *
  * A call that sends or proposes is keyed by its tool call, so a rerun after a restart finds what the first run did.
  *
- * Main never has an integration (src/plugins/) itself: its prompt names each with whether it is set up, and it asks for
- * one by name (`message {integration, text}`), which the host hands to the agent that integration is assigned to,
- * making it the first time (src/agents/scouts.ts). Main writes no brief for those agents and proposes none.
+ * Main holds the integrations (src/plugins/) the user set to Main, and its prompt names each added one with whether it
+ * is set up. One set to a scout it asks for by name (`message {integration, text}`), which the host hands to the agent
+ * that integration is assigned to, making it the first time (src/agents/scouts.ts). Main writes no brief for those
+ * agents and proposes none.
  */
 
 export type AgentsExtensionDeps = {
@@ -76,21 +77,34 @@ export type AgentsExtensionDeps = {
 /** An agent as `list` shows it. */
 export type ListedAgent = AgentRecord & { readonly today: Today; readonly scheduleText: string; readonly fixedBrief?: string };
 
-/** An integration as Main's prompt and `list` name it. */
-export type Integration = { readonly id: string; readonly label: string; readonly ready: boolean };
+/** An integration as Main's prompt and `list` name it; `scout`, when it goes to a scout rather than Main (src/agents/scouts.ts). */
+export type Integration = { readonly id: string; readonly label: string; readonly ready: boolean; readonly scout?: true };
 
 /** Where Settings shows an integration, to set it up: Main writes it as a Markdown link, which the app draws as a chip. */
 export const setupLink = (integration: Pick<Integration, "id" | "label">) => `[Set up ${integration.label}](#settings/connectors/${integration.id})`;
 
 /**
- * Main's lines on the integrations (none installed, none): each with whether it is set up. Main can't use them: it asks
- * for one by name, and the answer comes back after its turn as the agent's message. One not set up needs the user
- * first, and Main links to where they do it.
+ * Main's lines on the integrations the user added (none added, none): each with whether it is set up. Main uses its
+ * own through their tools, which their sections describe (src/plugins/host.ts). One set to a scout it asks by name, and
+ * the answer comes back after its turn as the agent's message. One not set up needs the user first, and Main links to
+ * where they do it.
  */
 export function integrationsText(integrations: readonly Integration[]): string | undefined {
 	if (integrations.length === 0) return undefined;
+	const scouted = integrations.filter((each) => each.scout === true);
+	const named = (list: readonly Integration[]) => list.map((each) => each.label).join(", ").replace(/, ([^,]*)$/, " and $1");
+	const ask =
+		"for a request that needs one, `agents message {integration, text}` (nothing private in text) and end your turn saying whom you asked: its answer comes in here as its message after your turn, which the user sees in full as a card above your reply: don't repeat or summarize that answer; add at most a line, your judgement or a next step.";
+	const one = scouted.length === 1;
+	const toScout = `${one ? "goes to a scout" : "go to scouts"}, so you don't hold ${one ? "its" : "their"} tools: ${ask}`;
+	const how =
+		scouted.length === 0
+			? ` Use ${integrations.length === 1 ? "it through its" : "them through their"} tools.`
+			: scouted.length === integrations.length
+				? ` ${one ? "It" : "They"} ${toScout}`
+				: ` ${named(scouted)} ${toScout} Use ${integrations.length - scouted.length === 1 ? "the other through its" : "the others through their"} tools.`;
 	// One line: it is in every turn of Main's.
-	return `Integrations: ${integrations.map((each) => `${each.label} (${each.id}${each.ready ? "" : ", not set up"})`).join(", ")}. You can't use them: for a request that needs one, \`agents message {integration, text}\` (nothing private in text) and end your turn saying whom you asked: its answer comes in here as its message after your turn, which the user sees in full as a card above your reply: don't repeat or summarize that answer; add at most a line, your judgement or a next step. For one not set up, say it needs the user's one-time setup, with its link as ${setupLink({ id: "<id>", label: "<label>" })}.`;
+	return `Integrations: ${integrations.map((each) => `${each.label} (${each.id}${each.ready ? "" : ", not set up"})`).join(", ")}.${how} For one not set up, say it needs the user's one-time setup, with its link as ${setupLink({ id: "<id>", label: "<label>" })}.`;
 }
 
 /** A page of `read`: about 8k tokens, and one message at most this long. */
@@ -133,7 +147,7 @@ const ScheduleArg = <Fields extends typeof ScheduleFields>(fields: Fields) =>
 	);
 
 const Limit = (description: string) => Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Null()], { description }));
-/** The actions, with `message` by integration said only while one is added. */
+/** The actions, with `message` by integration said only while one added goes to a scout. */
 const ActionArg = (integrations: boolean) =>
 	Type.Union(
 		[
@@ -177,16 +191,17 @@ type Args = Static<typeof Parameters>;
 const PlainExtensions = Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: its tools, by extension name (e.g. web, github, connectors, reminders); propose_edit: the whole new list" }));
 
 /**
- * The parameters as offered: without watch_plugin while no integration the user added has a watch, and without
- * integrations' words while none is added. Built once each, so a turn's are the same object as the last's.
+ * The parameters as offered: without watch_plugin while no integration the user added has a watch, without
+ * integrations' words while none is added, and without `message {integration}` while none added goes to a scout
+ * (`scouted`). Built once each, so a turn's are the same object as the last's.
  */
 const offeredParameters = new Map<string, typeof Parameters>();
-function parametersFor(watches: boolean, integrations: boolean): typeof Parameters {
-	const key = `${watches}:${integrations}`;
+function parametersFor(watches: boolean, integrations: boolean, scouted: boolean): typeof Parameters {
+	const key = `${watches}:${integrations}:${scouted}`;
 	let found = offeredParameters.get(key);
 	if (found === undefined) {
 		const { integration, ...others } = Parameters.properties;
-		const properties = integrations ? { ...Parameters.properties } : { ...others, action: ActionArg(false), extensions: PlainExtensions };
+		const properties = scouted ? { ...Parameters.properties } : integrations ? { ...others, action: ActionArg(false) } : { ...others, action: ActionArg(false), extensions: PlainExtensions };
 		found = Type.Object({ ...properties, ...(watches ? {} : { schedule: ScheduleArg(ScheduleFields) }) }) as unknown as typeof Parameters;
 		offeredParameters.set(key, found);
 	}
@@ -312,7 +327,7 @@ function lineOf(entry: EntryRecord, name: string, time: Intl.DateTimeFormat): st
 	return `#${entry.id} ${who}${Number.isFinite(at) && at > 0 ? `, ${time.format(at)}` : ""}:\n${cut}`;
 }
 
-/** The agents tool's description: `message {integration}` only while one is added (`agentsExtension`). */
+/** The agents tool's description: `message {integration}` only while one added goes to a scout (`agentsExtension`). */
 function agentsDescription(integrations: boolean): string {
 	return [
 		"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
@@ -328,12 +343,13 @@ function agentsDescription(integrations: boolean): string {
 export function agentsExtension(deps: AgentsExtensionDeps) {
 	const agents = defineTool({
 		name: "agents",
-		// Read each turn, as the parameters are: `message {integration}` only while one is added.
+		// Read each turn, as the parameters are: `message {integration}` only while one added goes to a scout.
 		get description() {
-			return agentsDescription((deps.integrations?.() ?? []).length > 0);
+			return agentsDescription((deps.integrations?.() ?? []).some((each) => each.scout === true));
 		},
 		get parameters() {
-			return parametersFor(deps.watches?.() !== false, (deps.integrations?.() ?? []).length > 0);
+			const integrations = deps.integrations?.() ?? [];
+			return parametersFor(deps.watches?.() !== false, integrations.length > 0, integrations.some((each) => each.scout === true));
 		},
 		// Reads, replacements, and sends and proposals keyed by the call: a rerun does no more than the first run.
 		replay: "safe",
