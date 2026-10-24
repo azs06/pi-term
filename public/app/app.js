@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked, marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentTextFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalLead, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, learnPluginLabels, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1703,6 +1703,8 @@ function approvalCard(approval) {
 	const schedule = approval.kind === "schedule";
 	// A dedicated agent's (docs/threads.md §18.7): "<agent> wants to …", its tile, and Allow once / Always allow for it / Deny.
 	const view = approvalView(approval, state.summaries);
+	// An integration's post: the post first, what it answers, its cost, then the call in full folded (state.js approvalLead).
+	const lead = approvalLead(approval);
 	const title = el("p", "approval-what", view ? "" : ci ? `Allow pushes to ${ci.repo}?` : approval.what);
 	if (view) {
 		const tile = el("span", "agent-avatar agent-tile approval-tile");
@@ -1713,7 +1715,9 @@ function approvalCard(approval) {
 	}
 	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
 	// The opened card wraps it, so a long one (a post or command on one line) is cut here: the detail below has all of it.
-	if (!ci && !schedule && approval.detail) {
+	// Its post's start while folded; opened, the post itself follows, whole.
+	if (lead) title.append(el("span", "approval-peek approval-peek-post", `: ${lead.peek}`));
+	else if (!ci && !schedule && approval.detail) {
 		const line = peek(approval.detail).replace(/:$/, "");
 		title.append(" ", el("span", "approval-peek", line.length > 200 ? `${line.slice(0, 200)}…` : line));
 	}
@@ -1740,6 +1744,23 @@ function approvalCard(approval) {
 			: approval.detail;
 		details.append(el("summary", "", "Workflows and versions"), el("pre", "approval-detail", inventory));
 		body.push(details);
+	} else if (lead) {
+		// All of it as text: the quote is other people's words, and its link one the server checked is to the integration.
+		body.push(el("p", "approval-lead", lead.text));
+		if (lead.quote) {
+			const quote = el("div", "approval-quote");
+			const head = el("p", "approval-quote-head", lead.quote.label);
+			if (lead.quote.url) head.append(" ", Object.assign(el("a", "", "↗"), { href: lead.quote.url, target: "_blank", rel: "noopener noreferrer", title: "Open it" }));
+			quote.append(head, el("blockquote", "", lead.quote.text));
+			body.push(quote);
+		}
+		if (lead.cost) body.push(el("p", lead.cost.warn ? "approval-note approval-warn" : "approval-note approval-muted", lead.cost.text));
+		for (const note of lead.notes) body.push(el("p", "approval-note approval-muted", note));
+		// What approving sends, every argument as the server built it.
+		const exact = document.createElement("details");
+		exact.className = "approval-exact";
+		exact.append(el("summary", "", "Exact request"), el("pre", "approval-detail", approval.detail));
+		body.push(exact);
 	} else if (approval.detail) body.push(el("pre", "approval-detail", approval.detail));
 	// Approving a parked request means something else, so that stays in view.
 	const parked = approval.parkedAt ? el("p", "approval-note approval-muted", "The agent stopped waiting. Approving picks the task up again.") : undefined;
@@ -1765,8 +1786,11 @@ function approvalCard(approval) {
 	const offered = view?.buttons.find((button) => button.action === "always");
 	const always = push || offered ? el("button", "ghost", offered?.label ?? "Always") : undefined;
 	if (always) always.title = offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)";
-	// An agent's in the mockups' order: Allow once, Always allow for it, Deny. Main's as they were.
-	const buttons = view ? [approve, ...(always ? [always] : []), deny] : [deny, ...(always ? [always] : []), approve];
+	// Change it: denied, and the chat that asked gets "Change the reply to @alice: " to finish.
+	const change = lead?.change ? el("button", "ghost", label("change", "Change it")) : undefined;
+	if (change) change.title = view?.buttons.find((button) => button.action === "change")?.title ?? "Deny this, and say what to change";
+	// An agent's in the mockups' order: Allow once, Always allow for it, Change it, Deny. Main's as they were.
+	const buttons = view ? [approve, ...(always ? [always] : []), ...(change ? [change] : []), deny] : [deny, ...(change ? [change] : []), ...(always ? [always] : []), approve];
 	for (const button of buttons) button.type = "button";
 	const actions = el("div", "approval-actions");
 	actions.append(...buttons);
@@ -1808,10 +1832,15 @@ function approvalCard(approval) {
 		else if (forGood && view) {
 			if (agentSheet?.id === view.agent.id) void reloadAgentGrants(agentSheet).catch(() => {});
 		} else if (forGood) void loadGrants();
+		return response?.ok === true;
 	};
 	deny.addEventListener("click", decide(false));
 	approve.addEventListener("click", decide(true));
 	always?.addEventListener("click", decide(true, true));
+	// Only once the denial is in: a card answered elsewhere meanwhile leaves the composer alone.
+	change?.addEventListener("click", async () => {
+		if (await decide(false)()) composeIn(lead.change.conversationId, lead.change.text);
+	});
 	const row = el("div", "approval-row");
 	row.append(...(more ? [more] : []), title, actions);
 	card.append(row, ...(parked ? [parked] : []), ...(body.length ? [folded] : []));
@@ -1820,6 +1849,32 @@ function approvalCard(approval) {
 	// server refuses a late answer and the card turns into this notice then).
 	if (approval.expiresAt) setTimeout(gone, Math.max(0, approval.expiresAt - approval.at));
 	return card;
+}
+
+/**
+ * Put `text` in chat `id`'s composer and go there, the cursor after it: Change it on an approval card ("Change the
+ * reply to @alice: "), for the user to finish. What was typed there already is kept, before it.
+ */
+function composeIn(id, text) {
+	const typed = (state.focusId === id ? els.input.value : (drafts.get(id)?.text ?? "")).trim();
+	const value = typed ? `${typed}\n\n${text}` : text;
+	let done = false;
+	const ready = () => {
+		if (done || state.focusId !== id) return;
+		done = true;
+		window.removeEventListener("hashchange", ready);
+		els.input.value = value;
+		autosize();
+		renderSend();
+		els.input.focus();
+		els.input.setSelectionRange(value.length, value.length);
+	};
+	if (state.focusId === id) return ready();
+	drafts.set(id, { photos: [], attachments: [], ...drafts.get(id), text: value });
+	// route() opens it now, or on the hashchange the URL's move fires (its listener came first, so the chat is shown).
+	window.addEventListener("hashchange", ready, { once: true });
+	goToChat(id);
+	ready();
 }
 
 /**

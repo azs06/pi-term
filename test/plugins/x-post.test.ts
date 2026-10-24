@@ -3,15 +3,16 @@ import { runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, ToolExecutionResult } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { Approvals, callDigest, outwardCall } from "../../src/approvals/approvals.ts";
-import { AUDIT_CHARS, AUDIT_MS, PluginHost, type PluginHostDeps } from "../../src/plugins/host.ts";
+import { approvalNotice, Approvals, callDigest, outwardCall } from "../../src/approvals/approvals.ts";
+import { AUDIT_CHARS, AUDIT_MS, PluginHost, type PluginHostDeps, QUOTE_CHARS } from "../../src/plugins/host.ts";
 import type { PluginCall } from "../../src/plugins/types.ts";
 import { handlesIn, hasLink } from "../../src/plugins/x/api.ts";
 import { x } from "../../src/plugins/x/manifest.ts";
 
 // x_post through the host, against a fake of X's API v2: posting off until the user allows it (and signs in for it),
-// the card the host builds, the summoned-reply check before anything is sent, the link to post by hand, its price,
-// the approval held to the sign-in it was given under, the audit ring, and a post never sent twice.
+// the card the host builds and its precheck (the summoned-reply rule and the spend stop, before any card), the
+// summoned-reply check again before anything is sent, the link to post by hand, its price, the approval held to the
+// sign-in it was given under, the audit ring, and a post never sent twice.
 
 const ME = "1001";
 const users = [
@@ -21,7 +22,7 @@ const users = [
 	{ id: "4004", username: "carol" },
 ];
 
-type Post = { id: string; text: string; author_id: string; in_reply_to_user_id?: string; referenced_tweets?: { type: string; id: string }[]; entities?: { mentions?: { username: string; id: string }[] } };
+type Post = { id: string; text: string; author_id: string; in_reply_to_user_id?: string; referenced_tweets?: { type: string; id: string }[]; entities?: { mentions?: { username: string; id: string }[] }; note_tweet?: { text: string } };
 
 const posts: Post[] = [
 	{ id: "10", text: "my own post", author_id: ME },
@@ -29,6 +30,7 @@ const posts: Post[] = [
 	{ id: "12", text: "quoting you", author_id: "2002", referenced_tweets: [{ type: "quoted", id: "10" }] },
 	{ id: "13", text: "answering you", author_id: "3003", in_reply_to_user_id: ME, referenced_tweets: [{ type: "replied_to", id: "10" }] },
 	{ id: "14", text: "nothing to do with you", author_id: "4004" },
+	{ id: "15", text: "a long one, cut", author_id: "3003", in_reply_to_user_id: ME, note_tweet: { text: `Q&amp;A &lt;3 ${"z".repeat(3_000)} fin` } },
 ];
 
 /** X's API: posts by id (with their authors, mentions and quoted posts expanded), and new posts. */
@@ -99,16 +101,21 @@ describe("x_post: allowed, and the card", () => {
 		});
 	});
 
-	it("builds the card from the account it posts as, the whole text, the post it replies to and its price, never to be always allowed", async () => {
+	it("builds the card from the account it posts as and the post, its price, then every argument in full, never to be always allowed", async () => {
 		await withKv("x-post-card", async (kv) => {
 			const { host } = hostOf(kv, xApi().fetcher);
 			const call = host.call("x_post")!;
 			const text = `A long one ${"w".repeat(600)} the end`;
-			expect(call.card({ text })).toEqual({ what: "Post on X", detail: `As @pi_owner on X\n\ntext: ${text}\n\nCosts $0.015` });
+			expect(call.card({ text })).toEqual({ what: "Post on X as @pi_owner", detail: `text: ${text}`, lead: { text, short: "post on X", cost: "Costs $0.015", change: "Change the post: " } });
 			// A post of several lines is indented under its name, so a line of it can't pass for reply_to.
-			expect(call.card({ text: "Hi\nreply_to: 9", reply_to: "11" }).detail).toBe("As @pi_owner on X\n\ntext:\n  Hi\n  reply_to: 9\n\nreply_to: 11\n\nReplying to https://x.com/i/status/11\nCosts $0.010");
-			expect(call.card({ text: "thanks!", reply_to: "11" })).toEqual({ what: "Reply on X", detail: "As @pi_owner on X\n\ntext: thanks!\nreply_to: 11\n\nReplying to https://x.com/i/status/11\nCosts $0.010" });
-			expect(call.card({ text: "read https://example.com/a" }).detail).toContain("Has a link (or what X may take for one): this post costs $0.20");
+			expect(call.card({ text: "Hi\nreply_to: 9", reply_to: "11" }).detail).toBe("text:\n  Hi\n  reply_to: 9\n\nreply_to: 11");
+			// Not checked yet: no quote, and nobody named.
+			expect(call.card({ text: "thanks!", reply_to: "11" })).toEqual({
+				what: "Reply on X as @pi_owner",
+				detail: "text: thanks!\nreply_to: 11",
+				lead: { text: "thanks!", short: "reply to a post on X", cost: "Costs $0.010", change: "Change the reply: " },
+			});
+			expect(call.card({ text: "read https://example.com/a" }).lead).toMatchObject({ cost: "Has a link: this post costs $0.20", warn: true });
 			expect(call).toMatchObject({ plugin: "x", effect: "write", setting: "ask", binding: `3:${ME}` });
 			expect(call.grant).toBeUndefined();
 		});
@@ -131,6 +138,123 @@ describe("x_post: allowed, and the card", () => {
 		expect(["see https://a.example", "www.example.org", "example.com/x", "pi-term.dev"].every(hasLink)).toBe(true);
 		expect(["no link here", "3.14 and e.g. this", "a.m."].some(hasLink)).toBe(false);
 		expect(handlesIn("@Alice and @bob, @alice again; mail me@example.com")).toEqual(["alice", "bob"]);
+	});
+});
+
+describe("x_post: checked before its card", () => {
+	const reply = { text: "thanks!", reply_to: "11" };
+
+	it("reads the post replied to once, before the card, which quotes it as plain text with its link and says what that cost; the reply sent then reads it no more", async () => {
+		await withKv("x-post-precheck", async (kv) => {
+			const { seen, fetcher, posted } = xApi();
+			const { host } = hostOf(kv, fetcher);
+			const call = host.call("x_post")!;
+			const checked = await call.precheck!(reply);
+			expect(checked).toEqual({ quote: { author: "@alice", text: "@pi_owner and @bob, look", url: "https://x.com/alice/status/11" }, notes: ["Checking the post you reply to cost $0.005, also if you deny"] });
+			expect(host.spentToday(x)).toBeCloseTo(0.005);
+			expect(call.card(reply, checked).lead).toEqual({
+				text: "thanks!",
+				short: "reply to @alice",
+				quote: checked.quote,
+				cost: "Costs $0.010",
+				notes: ["Checking the post you reply to cost $0.005, also if you deny"],
+				change: "Change the reply to @alice: ",
+			});
+			// Another card for a reply to the same post that day (changed, say): read no more, so it says no read cost.
+			const second = await call.precheck!({ text: "thanks again!", reply_to: "11" });
+			expect(second).toEqual({ quote: checked.quote });
+			expect(host.spentToday(x)).toBeCloseTo(0.005);
+			// Approved: checked again on the post the precheck read, so no second read, and only the reply is priced.
+			const result = await run(host, reply);
+			expect(result.isError, result.text).toBeFalsy();
+			expect(seen.filter((each) => each.method === "GET")).toHaveLength(1);
+			expect(posted()).toHaveLength(1);
+			expect(result.usage?.cost.total).toBeCloseTo(0.01);
+			expect(host.spentToday(x)).toBeCloseTo(0.015);
+		});
+	});
+
+	it("refuses a reply X wouldn't take before any card, with the link to post it by hand, its read still counted", async () => {
+		await withKv("x-post-precheck-refused", async (kv) => {
+			const { seen, fetcher, posted } = xApi();
+			const { host } = hostOf(kv, fetcher);
+			const call = host.call("x_post")!;
+			const stranger = await call.precheck!({ text: "unasked", reply_to: "14" });
+			expect(stranger.refused).toContain("post 14 does none of those, so it wasn't sent");
+			expect(stranger.refused).toContain(intent({ text: "unasked", in_reply_to: "14" }));
+			expect(stranger.quote).toBeUndefined();
+			const added = await call.precheck!({ text: "@alice cc @carol", reply_to: "11" });
+			expect(added.refused).toContain("@carol isn't, so it wasn't sent");
+			expect((await call.precheck!({ text: "where?", reply_to: "99" })).refused).toContain("X has no post 99 that this account can see");
+			expect(host.spentToday(x)).toBeCloseTo(0.015);
+			expect(posted()).toEqual([]);
+			// A new post reads nothing first.
+			const before = seen.length;
+			expect(await call.precheck!({ text: "hello" })).toEqual({});
+			expect(seen).toHaveLength(before);
+		});
+	});
+
+	it("refuses before any card once the day's spend stop is reached, reading nothing, with the link to post it by hand", async () => {
+		await withKv("x-post-precheck-stop", async (kv) => {
+			const { seen, fetcher } = xApi();
+			const { host } = hostOf(kv, fetcher);
+			kv.put("plugin:x:spend:2026-10-23", 1);
+			for (const args of [reply, { text: "hello" }]) {
+				const { refused } = await host.call("x_post")!.precheck!(args);
+				expect(refused).toContain("x_post can't run: X's daily spend stop ($1.00, estimated) is reached: nothing more is sent to it until 2026-10-24T00:00:00.000Z (midnight UTC). Tell the user.");
+				expect(refused).toContain("https://x.com/intent/post?");
+			}
+			expect(seen).toEqual([]);
+		});
+	});
+
+	it("quotes a long post's full text, unescaped and cut to its head and tail", async () => {
+		await withKv("x-post-precheck-long", async (kv) => {
+			const { host } = hostOf(kv, xApi().fetcher);
+			const { quote } = await host.call("x_post")!.precheck!({ text: "ok", reply_to: "15" });
+			expect(quote).toMatchObject({ author: "@bob", url: "https://x.com/bob/status/15" });
+			expect(quote!.text.startsWith("Q&A <3 zzz")).toBe(true);
+			expect(quote!.text.endsWith("zzz fin")).toBe(true);
+			expect(quote!.text).toContain("characters cut");
+			expect(quote!.text.length).toBeLessThan(QUOTE_CHARS + 60);
+		});
+	});
+
+	it("through approvals: a refused reply gets no card, a summoned one a card that leads with it; a restart's second look reads nothing more", async () => {
+		await withKv("x-post-precheck-approvals", async (kv) => {
+			const { seen, fetcher } = xApi();
+			const { host } = hostOf(kv, fetcher);
+			const announced: unknown[] = [];
+			const approvals = new Approvals({ kv, unattended: () => false, announce: (_pending, added) => void (added && announced.push(added)), plugin: (name) => host.call(name), parks: () => true });
+			const api = (taskId: number) => ({ conversationId: 5 as unknown as ConversationId, taskId });
+
+			// Nobody to ask (a scheduled job): refused before the precheck, so nothing is read or spent.
+			const unattended = new Approvals({ kv, unattended: () => true, announce: () => {}, plugin: (name) => host.call(name) });
+			expect((await unattended.check({ name: "x_post", arguments: reply }, api(9), BACKGROUND_CONTEXT))?.block).toMatch(/a scheduled job can't ask/);
+			expect(seen).toEqual([]);
+
+			const refused = await approvals.check({ name: "x_post", arguments: { text: "unasked", reply_to: "14" } }, api(1), BACKGROUND_CONTEXT);
+			expect(refused?.block).toContain("post 14 does none of those");
+			expect(refused?.block).toContain(intent({ text: "unasked", in_reply_to: "14" }));
+			expect(approvals.find("1")).toBeUndefined();
+			expect(announced).toEqual([]);
+
+			const asked = approvals.check({ name: "x_post", arguments: reply }, api(2), BACKGROUND_CONTEXT);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(approvals.find("2")).toMatchObject({ what: "Reply on X as @pi_owner", detail: "text: thanks!\nreply_to: 11", plugin: "x", binding: `3:${ME}`, lead: { text: "thanks!", short: "reply to @alice", quote: { author: "@alice" }, change: "Change the reply to @alice: " } });
+			expect(announced).toHaveLength(1);
+			const reads = seen.length;
+			// Asked again for the same task (a restart): the card already asked is waited on, nothing read again.
+			const again = approvals.check({ name: "x_post", arguments: reply }, api(2), BACKGROUND_CONTEXT);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(seen).toHaveLength(reads);
+			approvals.decide("2", false);
+			expect((await asked)?.block).toMatch(/denied/);
+			expect((await again)?.block).toMatch(/denied/);
+			// Denied, the read is spent still.
+			expect(host.spentToday(x)).toBeCloseTo(0.01);
+		});
 	});
 });
 
@@ -404,5 +528,17 @@ describe("approvals bound to the sign-in", () => {
 			expect([...kv.list({ prefix: "approval-resume:" })]).toEqual([]);
 			expect(approvals.grants("agent-1").map((grant) => grant.kind)).toEqual(["push"]);
 		});
+	});
+});
+
+describe("x_post: the notification", () => {
+	it("says the agent wants to reply to the post's author, and shows the post, not its arguments", () => {
+		const lead = { text: "Thanks! The DO storage API landed", short: "reply to @alice", change: "Change the reply to @alice: " };
+		const card = { what: "Reply on X as @pi_owner", detail: "text: Thanks! The DO storage API landed\nreply_to: 11", lead };
+		expect(approvalNotice(card, "Scout")).toEqual({ title: "Scout wants to reply to @alice", body: "Thanks! The DO storage API landed\n\nApprove or deny it in the app." });
+		expect(approvalNotice({ ...card, lead: { ...lead, text: "x".repeat(600) } }, "Scout").body).toBe(`${"x".repeat(500)}… (the app shows all of it)\n\nApprove or deny it in the app.`);
+		// Other cards as they were.
+		expect(approvalNotice({ what: "Push code", detail: "git push" }, "Scout")).toEqual({ title: "Scout wants to: Push code", body: "git push\n\nApprove or deny it in the app." });
+		expect(approvalNotice({ what: "Push code", detail: "git push" }, undefined).title).toBe("Approve? Push code");
 	});
 });

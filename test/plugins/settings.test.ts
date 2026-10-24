@@ -513,7 +513,7 @@ describe("a write held to its sign-in", () => {
 
 		const first = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "post it" });
 		const [card] = await pending(stub, 1);
-		expect(card).toMatchObject({ what: "Post to Fake", detail: "As @me on Fake\n\ntext: first", plugin: "fake", binding: "1:u-42" });
+		expect(card).toMatchObject({ what: "Post to Fake as @me", detail: "text: first", plugin: "fake", binding: "1:u-42" });
 		await call(stub, `/approvals/${card!.id}`, "POST", { approve: true });
 		await call(stub, `/wait?submission=${first.body.submissionId}`);
 		// Approved under this sign-in, and sent under it: the tool found its approval by its task.

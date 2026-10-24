@@ -78,3 +78,20 @@ it("finds forgotten words of several lines as a card shows them, indented under 
 	});
 	expect(changed).toEqual({ changed: 1, detail: "As @me on X\n\ntext:\n  Update: (forgotten) (more soon)\n\nreply_to: 11" });
 });
+
+it("erases forgotten words from what a card leads with too: the post, and the post it quotes (only there, other people's words)", async () => {
+	const result = await withKv("plugin-forget-lead", (kv) => {
+		const lead = { text: "thanks!", short: "reply to @alice", quote: { author: "@alice", text: `psst: ${SECRET}`, url: "https://x.com/alice/status/11" }, cost: "Costs $0.010", change: "Change the reply to @alice: " };
+		const card = { what: "Reply on X as @me", detail: "text: thanks!\nreply_to: 11", conversationId: "7", at: 1, plugin: "x", binding: "3:42", lead };
+		kv.put("approval:decided", { ...card, id: "decided", decision: "denied", decidedAt: 2 });
+		kv.put("approval:waiting", { ...card, id: "waiting" });
+		kv.put("approval:mine", { ...card, id: "mine", lead: { ...lead, text: SECRET, quote: undefined }, decision: "approved", decidedAt: 2 });
+		const changed = forgetInPluginApprovals(kv, erase, () => false);
+		return { changed, records: Object.fromEntries([...kv.list({ prefix: "approval" })]) as Record<string, any> };
+	});
+	expect(result.changed).toBe(3);
+	expect(result.records["approval:decided"].lead).toMatchObject({ text: "thanks!", quote: { author: "@alice", text: "psst: (forgotten)", url: "https://x.com/alice/status/11" } });
+	// Still answerable: gone, as a card whose arguments show the words would.
+	expect(result.records["approval:waiting"]).toBeUndefined();
+	expect(result.records["approval:mine"].lead.text).toBe("(forgotten)");
+});

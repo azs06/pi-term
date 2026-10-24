@@ -1741,6 +1741,9 @@ button.project-add:hover {
 	font: var(--type-text);
 	color: var(--muted);
 }
+.approval-open .approval-peek-post {
+	display: none;
+}
 .approval-body {
 	display: grid;
 	gap: 6px;
@@ -1781,6 +1784,52 @@ button.project-add:hover {
 .approval-ci .approval-detail {
 	margin-top: 6px;
 	max-height: 12em;
+}
+/* An integration's post (state.js approvalLead): the post as it will read, what it answers quoted under a rule, its
+   cost (amber when a link makes it dear), then the exact request folded. */
+.approval-lead {
+	font: var(--type-text);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 12em;
+	overflow-y: auto;
+}
+.approval-quote {
+	display: grid;
+	gap: 2px;
+	padding-left: 10px;
+	border-left: 2px solid var(--rule);
+}
+.approval-quote-head {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+}
+.approval-quote-head a {
+	color: var(--live);
+	text-decoration: none;
+}
+.approval-quote blockquote {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 7.5em;
+	overflow-y: auto;
+}
+.approval-warn {
+	font: var(--type-hint);
+	color: var(--waiting);
+}
+.approval-exact summary {
+	font: var(--type-hint);
+	color: var(--muted);
+	cursor: pointer;
+}
+.approval-exact .approval-detail {
+	margin-top: 6px;
 }
 .approval-actions {
 	display: flex;

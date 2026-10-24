@@ -8,7 +8,7 @@ import { capText } from "../memory/log.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { readCapped } from "../web/extension.ts";
 import { TokenTurns } from "./broker.ts";
-import type { Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus, PluginTool, SecretRef, ToolCtx, ToolOutput, ToolSetting, Watch } from "./types.ts";
+import type { CardLead, Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus, PluginTool, Precheck, Quote, SecretRef, ToolCtx, ToolOutput, ToolSetting, Watch } from "./types.ts";
 
 /**
  * The plugin host: each plugin (types.ts) becomes an ordinary extension named by its id, whose tools run the plugin's
@@ -20,8 +20,9 @@ import type { Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus,
  * limit used up refuses at once, never waits, as does a daily spend stop reached. What the tool returns is framed as
  * other people's words. Approvals
  * (src/approvals/approvals.ts) ask before every write, with a card the host builds from every argument in full and the
- * account it acts as; the write is held to that sign-in up to the moment it is sent, and each one sent is kept in an
- * audit ring for two days, which also keeps the same change from going out twice.
+ * account it acts as, after its precheck (the daily spend stop, and the provider's own rules, so a write it would
+ * refuse never gets a card); the write is held to that sign-in up to the moment it is sent, and each one sent is kept
+ * in an audit ring for two days, which also keeps the same change from going out twice.
  * A plugin's watches are read here too, for scheduled checks (src/jobs/gate.ts), through the same read-only fetch.
  */
 
@@ -75,6 +76,9 @@ const spendKey = (id: string, day: string) => `plugin:${id}:spend:${day}`;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 /** When the UTC day `at` falls on ends. */
 const nextUtcDay = (at: number) => Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), new Date(at).getUTCDate() + 1);
+/** Characters of other people's words a write's card quotes (head and tail), and of each line of its own. */
+export const QUOTE_CHARS = 1_000;
+const LINE_CHARS = 300;
 /** Dollars as Settings and refusals say them: cents, or a tenth of one below a cent. */
 export const usd = (amount: number) => `$${amount > 0 && amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2)}`;
 
@@ -247,6 +251,10 @@ export const WATCH_WOKEN = (name: string) =>
 const SIGN_IN_CHANGED = (plugin: Plugin, name: string) =>
 	`${name} wasn't sent: ${plugin.displayName} was signed out, or signed in again, since the user approved it, and an approval covers only the sign-in it was given under. Tell the user; ask again only if they still want it.`;
 
+/** Why nothing more goes to a plugin today: its daily spend stop, reached, lifts at `until`. */
+const SPEND_STOPPED = (plugin: Plugin, until: number) =>
+	`${plugin.displayName}'s daily spend stop (${usd(plugin.limits!.dailyUsd!)}, estimated) is reached: nothing more is sent to it until ${new Date(until).toISOString()} (midnight UTC). Tell the user`;
+
 /** What `status` runs as: a read tool, so its requests reach read endpoints only. */
 const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
 
@@ -360,12 +368,15 @@ export class PluginHost {
 			plugin: plugin.id,
 			effect: tool.effect,
 			setting: this.setting(name),
-			card: (args) => {
-				// The label is one line: a line break in it (say, from an argument) can't start a line of the card's own.
-				const what = oneLine((write ? safely(() => tool.approval?.what(args as never)) : undefined) || plain);
+			card: (args, checked) => {
+				// The label is one line: a line break in it (say, from an argument) can't start a line of the card's own. The
+				// account it acts as ends it ("Reply on X as @me"), one line too: what the provider said its name is can't
+				// pass for a word of the card's own.
+				const label = oneLine((write ? safely(() => tool.approval?.what(args as never)) : undefined) || plain);
+				const what = as === undefined ? label : `${label} as ${oneLine(as)}`;
 				const note = write ? safely(() => tool.approval?.note?.(args as never)) : undefined;
-				// The account heading the card is one line too: what the provider said its name is can't pass for an argument.
-				return { what, detail: `${as === undefined ? "" : `As ${oneLine(as)} on ${plugin.displayName}\n\n`}${argsInFull(args)}${note ? `\n\n${note}` : ""}` };
+				const lead = write ? this.leadOf(tool, args, checked) : undefined;
+				return { what, detail: `${argsInFull(args)}${note ? `\n\n${note}` : ""}`, ...(lead === undefined ? {} : { lead }) };
 			},
 			...(write && tool.approval?.grantable === true ? { grant: { key: `plugin:${plugin.id}:${tool.name}`, label: plain } } : {}),
 			...(binding === undefined ? {} : { binding }),
@@ -375,9 +386,77 @@ export class PluginHost {
 							const why = this.writesOff(plugin) ?? (this.ready(plugin.id) ? undefined : `${plugin.displayName} isn't connected: the user sets it up in Settings → Connectors`);
 							return why === undefined ? undefined : this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${why}.`);
 						},
+						precheck: (args: Record<string, unknown>, signal?: AbortSignal) => this.precheck(plugin, tool, args, signal),
 					}
 				: {}),
 		};
+	}
+
+	/**
+	 * What a write's card leads with, when its tool says (`approval.lead`), with what its precheck quoted and noted: the
+	 * words as given, the rest one line each. Undefined when the tool gives none, or its code throws.
+	 */
+	private leadOf(tool: PluginTool, args: Record<string, unknown>, checked: Precheck | undefined): CardLead | undefined {
+		const made = tool.approval?.lead === undefined ? undefined : safely(() => tool.approval!.lead!(args as never, checked?.quote));
+		if (made === undefined || typeof made.text !== "string" || typeof made.short !== "string") return undefined;
+		const line = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? oneLine(value).slice(0, LINE_CHARS) : undefined);
+		const cost = line(made.cost);
+		// What Change it puts in the composer keeps its trailing space, so the user types straight after it.
+		const change = line(made.change);
+		const notes = (checked?.notes ?? []).flatMap((note) => line(note) ?? []);
+		return {
+			text: made.text,
+			short: line(made.short) ?? "",
+			...(checked?.quote === undefined ? {} : { quote: checked.quote }),
+			...(cost === undefined ? {} : { cost }),
+			...(made.warn === true ? { warn: true } : {}),
+			...(notes.length === 0 ? {} : { notes }),
+			...(change === undefined ? {} : { change }),
+		};
+	}
+
+	/**
+	 * A write's checks before its card is shown (`PluginCall.precheck`): the daily spend stop, reached, refuses it at
+	 * once; then the tool's own `precheck` runs through read endpoints only, its spend counted as a call's is (so also if
+	 * the user denies the card), under the plugin's turn. A refusal, its own or the host's (a limit, the stop reached
+	 * meanwhile), comes with the tool's handoff link, and no card is shown. What it quotes is other people's words: one
+	 * line for the author, the text cut to QUOTE_CHARS, the link only when it is to one of the plugin's `links`.
+	 */
+	private async precheck(plugin: Plugin, tool: PluginTool, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<Precheck> {
+		const stopped = this.stoppedUntil(plugin);
+		if (stopped !== undefined) return { refused: this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${SPEND_STOPPED(plugin, stopped)}.`) };
+		if (tool.precheck === undefined) return {};
+		const state: CallState = { writes: 0, hits: new Set(), signal };
+		// A read, so its requests reach read endpoints only.
+		const checker = { name: tool.name, effect: "read" as const };
+		const me = this.deps.me?.(plugin);
+		const ctx: ToolCtx = { http: (url, init) => this.request(plugin, checker, state, url, init), settings: this.settingsOf(plugin), cache: this.cache(plugin), conversationId: "", ...(me === undefined ? {} : { me }) };
+		let found: Precheck;
+		try {
+			found = await this.paidTurn(plugin, async () => {
+				try {
+					return await tool.precheck!(args as never, ctx);
+				} finally {
+					this.charge(plugin, this.costOf(plugin, tool, args, 0, state.hits));
+				}
+			});
+		} catch (thrown) {
+			// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
+			const why = thrown instanceof PluginRefused ? `${tool.name} can't run: ${thrown.message}` : `${tool.name} can't run:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`;
+			return { refused: this.withHandoff(plugin, tool, args, why) };
+		}
+		// The plugin's refusal may quote the API's answer: framed like any other.
+		if (typeof found?.refused === "string") return { refused: this.withHandoff(plugin, tool, args, framed(plugin, { text: found.refused })) };
+		const quote = this.quoteOf(plugin, found?.quote);
+		const notes = Array.isArray(found?.notes) ? found.notes.filter((note): note is string => typeof note === "string") : [];
+		return { ...(quote === undefined ? {} : { quote }), ...(notes.length === 0 ? {} : { notes }) };
+	}
+
+	/** A precheck's quote as a card may show it: its author one line, its text cut to QUOTE_CHARS, its link only to the plugin's `links`. */
+	private quoteOf(plugin: Plugin, quote: Quote | undefined): Quote | undefined {
+		if (typeof quote?.text !== "string" || typeof quote.author !== "string" || quote.author.trim() === "") return undefined;
+		const url = this.linkable(plugin, quote.url);
+		return { author: oneLine(quote.author).slice(0, 64), text: capText(quote.text, QUOTE_CHARS), ...(url === undefined ? {} : { url }) };
 	}
 
 	/**
@@ -729,7 +808,7 @@ export class PluginHost {
 		headers.set("user-agent", safely(() => plugin.userAgent?.(this.settingsOf(plugin))) || "pi-term");
 		// Fail closed: once today's estimate reaches the stop, nothing more goes out but a check of the sign-in the user asked for.
 		const stopped = tool === STATUS_TOOL ? undefined : this.stoppedUntil(plugin);
-		if (stopped !== undefined) refuse(`${plugin.displayName}'s daily spend stop (${usd(plugin.limits!.dailyUsd!)}, estimated) is reached: nothing more is sent to it until ${new Date(stopped).toISOString()} (midnight UTC). Tell the user`);
+		if (stopped !== undefined) refuse(SPEND_STOPPED(plugin, stopped));
 		// Counted before anything is awaited, so requests sent together can't all pass one budget; given back if the
 		// credentials are missing, since then nothing is sent.
 		const minute = this.spend(plugin);
@@ -799,7 +878,8 @@ export class PluginHost {
 	private costOf(plugin: Plugin, tool: PluginTool | undefined, args: unknown, items: number, hits: ReadonlySet<Endpoint>, writes = 0): number {
 		if (hits.size === 0) return 0;
 		const settings = this.settingsOf(plugin);
-		const estimate = tool?.cost !== undefined ? safely(() => tool.cost!(args as never, { items, writes })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items, settings })) ?? 0), 0);
+		const reads = [...hits].filter((endpoint) => endpoint.effect === "read").length;
+		const estimate = tool?.cost !== undefined ? safely(() => tool.cost!(args as never, { items, writes, reads })) : [...hits].reduce((sum, endpoint) => sum + (safely(() => endpoint.cost?.({ items, settings })) ?? 0), 0);
 		return estimate !== undefined && Number.isFinite(estimate) && estimate > 0 ? estimate : 0;
 	}
 

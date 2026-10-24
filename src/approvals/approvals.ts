@@ -4,7 +4,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
-import type { PluginCall } from "../plugins/types.ts";
+import type { CardLead, PluginCall } from "../plugins/types.ts";
 import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
@@ -154,6 +154,11 @@ export type Approval = {
 	 */
 	readonly plugin?: string;
 	readonly binding?: string;
+	/**
+	 * Server-owned, on an integration's write whose tool gives one: what the card leads with (the post, what it answers,
+	 * its cost), built by its host after the precheck; `detail` is still every argument in full, the card's Exact request.
+	 */
+	readonly lead?: CardLead;
 	/** Server-owned: the dedicated agent that asked (its chat, or a helper working for it); none for Main's. */
 	readonly agentId?: string;
 	/** Server-owned: what "Always allow for <agent>" would grant; only on an agent's card, and only for a call it may be given for. */
@@ -275,7 +280,7 @@ export function outwardCall(
 	destructive: (server: string, tool: string) => boolean = () => false,
 	/** An integration's tool of this name (src/plugins/host.ts), if one. */
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
-): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string } | undefined {
+): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -470,9 +475,10 @@ export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string)
 		if (approval?.plugin === undefined || thread(approval.conversationId)) continue;
 		const what = erase(approval.what);
 		const detail = erase(approval.detail);
-		if (what === approval.what && detail === approval.detail) continue;
+		const lead = approval.lead === undefined ? undefined : eraseLead(approval.lead, erase);
+		if (what === approval.what && detail === approval.detail && JSON.stringify(lead) === JSON.stringify(approval.lead)) continue;
 		if (approval.decision === undefined) kv.delete(key);
-		else kv.put(key, { ...approval, what, detail } satisfies Approval);
+		else kv.put(key, { ...approval, what, detail, ...(lead === undefined ? {} : { lead }) } satisfies Approval);
 		changed++;
 	}
 	for (const [key, resume] of kv.list<Resume>({ prefix: RESUME_PREFIX })) {
@@ -483,6 +489,35 @@ export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string)
 		changed++;
 	}
 	return changed;
+}
+
+/**
+ * An approval's notification: what is asked, by which agent when one asked (§18.7), then the start of what it is
+ * about, which the app shows whole. A card that leads with the words going out (an integration's post) says what the
+ * agent wants in its own words ("Scout wants to reply to @alice") and shows those words, not its arguments. A wake is a
+ * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
+ */
+export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" | "lead">, agentName: string | undefined): { readonly title: string; readonly body: string } {
+	const wake = added.kind === "cloud-wake";
+	// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
+	const told = added.lead?.text ?? added.detail;
+	const shown = told.length > 500 ? `${told.slice(0, 500)}… (the app shows all of it)` : told;
+	const title = wake ? `☁ ${added.what}` : agentName === undefined ? `Approve? ${added.what}` : added.lead !== undefined ? `${agentName} wants to ${added.lead.short}` : `${agentName} wants to: ${added.what}`;
+	return { title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}` };
+}
+
+/** A card's lead with `erase` applied to every word of it: the post, what it quotes (other people's words), its lines. */
+function eraseLead(lead: CardLead, erase: (text: string) => string): CardLead {
+	const { quote, notes, cost, change } = lead;
+	return {
+		...lead,
+		text: erase(lead.text),
+		short: erase(lead.short),
+		...(quote === undefined ? {} : { quote: { ...quote, author: erase(quote.author), text: erase(quote.text) } }),
+		...(cost === undefined ? {} : { cost: erase(cost) }),
+		...(notes === undefined ? {} : { notes: notes.map(erase) }),
+		...(change === undefined ? {} : { change: erase(change) }),
+	};
 }
 
 /** What a call is, for matching it to a late approval. */
@@ -776,6 +811,14 @@ export class Approvals {
 	 * machine both times, from another folder (the agent may have moved the work somewhere that survives a stop).
 	 */
 	private resumed(conversationId: string, call: Asked): Resume | undefined {
+		const found = this.resumeOf(conversationId, call);
+		if (found === undefined) return undefined;
+		this.deps.kv.delete(found[0]);
+		return found[1];
+	}
+
+	/** The late approval `resumed` would take for this call, and its key, left in place. */
+	private resumeOf(conversationId: string, call: Asked): [string, Resume] | undefined {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
 			if (resume.until <= this.now() || resume.runnerId !== call.runnerId) continue;
 			const same = resume.digest !== undefined && resume.digest === call.digest;
@@ -786,8 +829,7 @@ export class Approvals {
 				resume.pushTo === call.pushTo &&
 				plainPushTarget(resume.detail) === plainPushTarget(call.detail);
 			if (!same && !samePush) continue;
-			this.deps.kv.delete(key);
-			return resume;
+			return [key, resume];
 		}
 		return undefined;
 	}
@@ -799,14 +841,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly scoutTold?: true } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly scoutTold?: true; readonly lead?: CardLead } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, scoutTold } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, scoutTold, lead } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -828,6 +870,7 @@ export class Approvals {
 				...(wake ? { wake } : {}),
 				...bound,
 				...(scoutTold ? { scoutTold } : {}),
+				...(lead ? { lead } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -925,18 +968,31 @@ export class Approvals {
 				block: `This can't be asked for (${outward.what.toLowerCase()}): the user would have to approve ${outward.detail.length.toLocaleString("en-US")} characters, more than the ${MAX_DETAIL_CHARS.toLocaleString("en-US")} an approval shows, so it didn't run. Shorten it or send it in parts, each asked on its own.`,
 			};
 		}
+		// An integration's write covers the sign-in it is asked under, and only that (a rerun after a late approval too).
+		const digest = await callDigest(call, outward.binding);
+		let lead = outward.lead;
+		// An integration's write is checked before its card is shown (its daily spend stop, the provider's own rules): one it
+		// would refuse gets no card, and the agent is told why, with the link to do it by hand. Once per call: not again
+		// for a card already asked (a restart) nor a late approval's rerun.
+		const integration = outward.plugin === undefined ? undefined : this.deps.plugin?.(call.name);
+		if (integration?.precheck !== undefined && this.find(String(api.taskId)) === undefined && this.resumeOf(conversationId, { detail: outward.detail, digest, ...(runnerId ? { runnerId } : {}) }) === undefined) {
+			const args = (call.arguments ?? {}) as Record<string, unknown>;
+			const checked = await awaitWithContext(integration.precheck(args), context);
+			if (checked.refused !== undefined) return { block: checked.refused };
+			lead = integration.card(args, checked).lead;
+		}
 		const options = {
 			// A plain push's kind offers "Always", which a scout's run doesn't.
 			...(outward.kind && !told ? { kind: outward.kind } : {}),
 			...(runnerId ? { runnerId } : {}),
 			...(pushTo ? { pushTo } : {}),
-			// An integration's write covers the sign-in it is asked under, and only that (a rerun after a late approval too).
-			digest: await callDigest(call, outward.binding),
+			digest,
 			...(outward.plugin ? { plugin: outward.plugin } : {}),
 			...(outward.binding ? { binding: outward.binding } : {}),
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
 			...(told ? { scoutTold: true as const } : {}),
+			...(lead ? { lead } : {}),
 		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, options);
 		// Signed out, or in again, while the card waited: what was approved was another sign-in's.

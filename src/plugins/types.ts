@@ -119,18 +119,31 @@ export interface PluginTool<A extends TSchema = TSchema> {
 	readonly effect: Effect;
 	/** Requests to write endpoints one approved call may make (default 1). */
 	readonly writes?: number;
-	/** A write's card: a short label, and a note; the host adds every argument in full. Required for a write. */
+	/**
+	 * A write's card: a short label, and a note; the host adds the account it acts as and every argument in full (the
+	 * card's Exact request). Required for a write. `lead`: what the card leads with instead, given what `precheck`
+	 * quoted (the host adds the quote and the precheck's notes).
+	 */
 	readonly approval?: {
 		what(args: Static<A>): string;
 		note?(args: Static<A>): string | undefined;
+		lead?(args: Static<A>, quote: Quote | undefined): Omit<CardLead, "quote" | "notes">;
 		/** Whether a dedicated agent may be always allowed this tool (default false: every call asks). */
 		readonly grantable?: boolean;
 	};
 	/**
-	 * Overrides the endpoints' estimate when the price depends on the arguments: `items`, the items it gave back;
-	 * `writes`, the changes that went out (none when it refused before sending one).
+	 * For a write: what is looked up before its card is shown, through read endpoints only, once per call (its spend
+	 * counted, also if the user then denies it). `refused`: why the provider would refuse it, so no card is shown and the
+	 * tool's handoff link is given instead; else what the card quotes of what it answers, and notes for under its cost.
+	 * What it read may be kept in `ctx.cache` for `execute` to check again without a second read.
 	 */
-	cost?(args: Static<A>, res: { readonly items: number; readonly writes: number }): number;
+	precheck?(args: Static<A>, ctx: ToolCtx): Promise<Precheck>;
+	/**
+	 * Overrides the endpoints' estimate when the price depends on the arguments: `items`, the items it gave back;
+	 * `writes`, the changes that went out (none when it refused before sending one); `reads`, the read endpoints it
+	 * reached (a precheck's request, or a call's that found nothing kept).
+	 */
+	cost?(args: Static<A>, res: { readonly items: number; readonly writes: number; readonly reads: number }): number;
 	/**
 	 * A link to do it by hand on the provider's own site. A write's (its compose page) is given when it can't be done here:
 	 * posting off, the sign-in without the write scope, or the plugin's own refusal. A read's (the thread a draft answers)
@@ -139,6 +152,28 @@ export interface PluginTool<A extends TSchema = TSchema> {
 	handoff?(args: Static<A>): string | undefined;
 	execute(args: Static<A>, ctx: ToolCtx): Promise<ToolOutput>;
 }
+
+/** Other people's words a write answers, for its card: who wrote them ("@alice"), the words as plain text, and a link. */
+export type Quote = { readonly author: string; readonly text: string; readonly url?: string };
+
+/** What a write's `precheck` found: why it can't go out, or what its card quotes and notes. */
+export type Precheck = { readonly refused?: string; readonly quote?: Quote; readonly notes?: readonly string[] };
+
+/**
+ * What a write's card leads with, before its Exact request (every argument in full): the words that go out, whole;
+ * what they answer, quoted; what it costs (`warn` when far more than usual, a post with a link); notes under that; and
+ * what Change it puts in the composer of the chat that asked, once it has denied the card. `short` is what a
+ * notification says the agent wants to do ("reply to @alice").
+ */
+export type CardLead = {
+	readonly text: string;
+	readonly short: string;
+	readonly quote?: Quote;
+	readonly cost?: string;
+	readonly warn?: boolean;
+	readonly notes?: readonly string[];
+	readonly change?: string;
+};
 
 /** Types a tool: its arguments from `parameters`, as pi-durable's `defineTool` does. */
 export function pluginTool<A extends TSchema>(tool: PluginTool<A>): PluginTool {
@@ -222,8 +257,11 @@ export type PluginCall = {
 	readonly plugin: string;
 	readonly effect: Effect;
 	readonly setting: ToolSetting;
-	/** The card, built by the host: the label and the account it acts as, then every argument in full. */
-	card(args: Record<string, unknown>): { readonly what: string; readonly detail: string };
+	/**
+	 * The card, built by the host: the label and the account it acts as, then every argument in full; for a write whose
+	 * tool gives one, what it leads with, with what `precheck` found.
+	 */
+	card(args: Record<string, unknown>, checked?: Precheck): { readonly what: string; readonly detail: string; readonly lead?: CardLead };
 	/** What "Always allow for <agent>" would grant, for a tool that may be always allowed. */
 	readonly grant?: { readonly key: string; readonly label: string };
 	/**
@@ -233,6 +271,11 @@ export type PluginCall = {
 	readonly binding?: string;
 	/** Why this write can't run at all now (posting off, not signed in to write), with its handoff link: no card is shown. */
 	refused?(args: Record<string, unknown>): string | undefined;
+	/**
+	 * For a write, just before its card would be shown: the daily spend stop, then the tool's own `precheck`. `refused`
+	 * (with its handoff link): no card is shown. Else what `card` is given.
+	 */
+	precheck?(args: Record<string, unknown>, signal?: AbortSignal): Promise<Precheck>;
 };
 
 /**

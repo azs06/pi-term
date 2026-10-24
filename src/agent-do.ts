@@ -92,7 +92,7 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -1045,16 +1045,11 @@ export class AgentDO extends DurableObject<Env> {
 							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work will be gone by the time they approve: tell them that, and that it would have to be redone. ",
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(this.pendingWithProposals(pending));
-					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
-					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
 					if (added === undefined) return;
 					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
 					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
-					// A wake is a question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
-					const wake = added.kind === "cloud-wake";
-					const title = wake ? `☁ ${added.what}` : agent === undefined ? `Approve? ${added.what}` : `${agent.name} wants to: ${added.what}`;
 					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
-					void this.notify({ title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}`, tag: `approval-${added.id}`, url });
+					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url });
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();

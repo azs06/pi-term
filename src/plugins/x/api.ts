@@ -69,7 +69,7 @@ export const hasLink = (text: string) => /\bhttps?:\/\/|\bwww\.|\b[a-z0-9][a-z0-
 export const handlesIn = (text: string) => [...new Set([...text.matchAll(/(?<![A-Za-z0-9_@])[@＠]([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_@])/g)].map((match) => match[1]!.toLowerCase()))];
 
 /** X escapes these three in a post's text. */
-const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+export const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** `value` within [min, max], whole; `fallback` when it isn't a number. */
 export function clamp(value: unknown, min: number, max: number, fallback: number): number {

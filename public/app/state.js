@@ -2178,12 +2178,13 @@ export function agentErrorText(message) {
 /**
  * What a dedicated agent's approval card says (docs/threads.md §18.7, Main.dc.html and Phone.dc.html): the agent by
  * name (as it is called now, from the summaries) and what it wants to do, and its buttons: Allow once, "Always allow
- * for <name>" when the server offers a grant for this call (`approval.grant`), and Deny. A repository review (`ci`)
- * has no "always": allowing it already lasts until the workflows change. Undefined for Main's cards, which stay as they
+ * for <name>" when the server offers a grant for this call (`approval.grant`), Change it when the card leads with words
+ * the user may want changed (`approval.lead.change`, an integration's post), and Deny. A repository review (`ci`) has
+ * no "always": allowing it already lasts until the workflows change. Undefined for Main's cards, which stay as they
  * were.
  * @param {any} approval a card from the `approvals` frame
  * @param {Summary[]} [summaries]
- * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "deny", label: string, title?: string }[] } | undefined}
+ * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
@@ -2196,8 +2197,34 @@ export function approvalView(approval, summaries = []) {
 	const wants = approval.ci ? `push to ${approval.ci.repo}` : lower;
 	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Allow once" }];
 	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
+	if (approvalLead(approval)?.change) buttons.push({ action: "change", label: "Change it", title: `Deny this, and say what to change in ${agent.name}'s chat` });
 	buttons.push({ action: "deny", label: "Deny" });
 	return { agent, wants, buttons };
+}
+
+/**
+ * What an integration's write card leads with (src/plugins/types.ts `CardLead`), as the card shows it, all plain text:
+ * the words going out (their first line, quoted and cut, after the question while the card is folded), then what they
+ * answer ("Replying to @alice:", their words, a link to them), the cost (`warn`: a post with a link, in amber), notes
+ * (what checking cost), and what Change it puts in the composer of which chat (the agent's, or the one that asked).
+ * Undefined for a card without one.
+ * @param {any} approval a card from the `approvals` frame
+ * @returns {{ text: string, peek: string, quote?: { label: string, text: string, url?: string }, cost?: { text: string, warn: boolean }, notes: string[], change?: { text: string, conversationId: number } } | undefined}
+ */
+export function approvalLead(approval) {
+	const lead = approval?.lead;
+	if (typeof lead?.text !== "string" || lead.text.trim() === "") return undefined;
+	const first = (lead.text.split("\n").find((line) => line.trim()) ?? "").trim();
+	const quote = lead.quote && typeof lead.quote.text === "string" ? lead.quote : undefined;
+	const conversationId = approval.agent?.conversationId ?? Number(approval.conversationId);
+	return {
+		text: lead.text,
+		peek: `“${first.length > 200 ? `${first.slice(0, 200)}…` : first}”`,
+		...(quote ? { quote: { label: `Replying to ${quote.author}:`, text: quote.text, ...(/^https:\/\//.test(quote.url ?? "") ? { url: quote.url } : {}) } } : {}),
+		...(typeof lead.cost === "string" && lead.cost ? { cost: { text: lead.cost, warn: lead.warn === true } } : {}),
+		notes: Array.isArray(lead.notes) ? lead.notes.filter((note) => typeof note === "string" && note) : [],
+		...(typeof lead.change === "string" && lead.change.trim() && Number.isFinite(conversationId) ? { change: { text: lead.change, conversationId } } : {}),
+	};
 }
 
 /**

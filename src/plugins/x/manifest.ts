@@ -1,6 +1,6 @@
 import { Type } from "typebox";
-import { type Item, type Plugin, pluginTool, pluginWatch, type ToolCtx, type ToolOutput } from "../types.ts";
-import { API, byId, clamp, getJson, handlesIn, hasLink, ID, itemsOf, LINK_POST_USD, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, POST_USD, postUrl, REPLY_USD, rateHeaders, type XPage, type XPost, XError, type XUser } from "./api.ts";
+import { type Item, type Plugin, type Precheck, pluginTool, pluginWatch, type ToolCtx, type ToolOutput } from "../types.ts";
+import { API, byId, clamp, getJson, handlesIn, hasLink, ID, itemsOf, LINK_POST_USD, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, POST_USD, postUrl, REPLY_USD, rateHeaders, unescape, type XPage, type XPost, XError, type XUser } from "./api.ts";
 
 /**
  * X, as the user's own account: their mentions, a post with the replies under it, and search; and, once the user allows
@@ -21,8 +21,8 @@ export const WATCH_PAGES = 3;
 /** X's search covers the last seven days, and a query is at most this long. */
 const QUERY_CHARS = 512;
 
-/** A refusal for what X answered, else the tool's output. */
-async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
+/** A refusal for what X answered, else the tool's output (or a precheck's). */
+async function answered<T extends ToolOutput | Precheck>(work: () => Promise<T>): Promise<T | { readonly refused: string }> {
 	try {
 		return await work();
 	} catch (error) {
@@ -142,6 +142,35 @@ function unsummoned(parent: XPost, page: XPage, me: string, text: string): strin
 	return undefined;
 }
 
+/** How long the post a reply answers is kept once read: as long as its card may wait (a day, parked), so it is read once. */
+const REPLY_TO_MS = 24 * 3_600_000;
+
+/**
+ * The post a reply answers, with what decides whether X takes the reply (its author, whom it mentions, what it quotes
+ * or answers, expanded in the same request) and its text in full for the card. Read by the reply's precheck, before
+ * its card, and kept, so the reply's own check once approved (or another reply to it that day) needs no second read.
+ * `read`: whether it was read now (and billed), not kept.
+ */
+async function replyTarget(id: string, owner: string, ctx: ToolCtx): Promise<{ readonly page: XPage; readonly read: boolean }> {
+	const key = `reply-to:${owner}:${id}`;
+	const kept = ctx.cache.get<XPage>(key);
+	if (kept !== undefined) return { page: kept, read: false };
+	const fields = { ids: id, "tweet.fields": "author_id,conversation_id,in_reply_to_user_id,referenced_tweets,entities,note_tweet", expansions: "author_id,in_reply_to_user_id,entities.mentions.username,referenced_tweets.id.author_id", "user.fields": "username" };
+	const found = await getJson<XPage>(ctx, `${API}/tweets?${new URLSearchParams(fields)}`);
+	if (found.data?.some((each) => each.id === id) === true) ctx.cache.put(key, found, REPLY_TO_MS);
+	return { page: found, read: true };
+}
+
+/** The post a reply answers, and why X wouldn't take the reply (none when it would). */
+async function replyCheck(args: { readonly text: string; readonly reply_to: string }, ctx: ToolCtx): Promise<{ readonly parent?: XPost; readonly page: XPage; readonly read: boolean; readonly why?: string }> {
+	const owner = me(ctx);
+	const { page, read } = await replyTarget(args.reply_to, owner, ctx);
+	const parent = page.data?.find((each) => each.id === args.reply_to);
+	if (parent === undefined) return { page, read, why: `X has no post ${args.reply_to} that this account can see, so nothing was sent` };
+	const why = unsummoned(parent, page, owner, args.text);
+	return { parent, page, read, ...(why === undefined ? {} : { why }) };
+}
+
 const post = pluginTool({
 	name: "x_post",
 	description: `Post on X as the user, or reply to a post (reply_to): each one waits for the user's approval of its text first. X lets an app reply only to the user's own posts and to posts that mention, quote or reply to them, and @mention only people already in that conversation; otherwise nothing is sent, and the user gets a link to post it by hand. About $${POST_USD} a post and $${REPLY_USD} a reply, but $${LINK_POST_USD} with a link in it.`,
@@ -154,28 +183,46 @@ const post = pluginTool({
 	writes: 1,
 	approval: {
 		what: (args) => (args.reply_to === undefined ? "Post on X" : "Reply on X"),
-		note: (args) =>
-			[
-				args.reply_to === undefined ? undefined : `Replying to ${postUrl(args.reply_to)}`,
-				hasLink(args.text) ? `Has a link (or what X may take for one): this post costs $${LINK_POST_USD.toFixed(2)}` : `Costs $${postUsd(args).toFixed(3)}`,
-			]
-				.filter(Boolean)
-				.join("\n"),
+		// The post first; the host adds the post it answers, as the precheck read it, and what that read cost.
+		lead: (args, quote) => {
+			const to = quote?.author.startsWith("@") === true ? quote.author : undefined;
+			const link = hasLink(args.text);
+			return {
+				text: args.text,
+				short: args.reply_to === undefined ? "post on X" : `reply to ${to ?? "a post on X"}`,
+				// A bare domain counts too: X may make a link of it, so the estimate errs high.
+				cost: link ? `Has a link: this post costs $${LINK_POST_USD.toFixed(2)}` : `Costs $${postUsd(args).toFixed(3)}`,
+				...(link ? { warn: true } : {}),
+				change: args.reply_to === undefined ? "Change the post: " : `Change the reply${to === undefined ? "" : ` to ${to}`}: `,
+			};
+		},
 		// Every post asks: none may be always allowed.
 		grantable: false,
 	},
-	// The post replied to is read first ($0.005); the post itself only once it went out.
-	cost: (args, { writes }) => (args.reply_to === undefined ? 0 : POST_READ_USD) + (writes > 0 ? postUsd(args) : 0),
+	// Before the card: a reply X wouldn't take gets none (the user gets the link to post it by hand instead), and the
+	// card quotes the post it answers. That read is $0.005, also if the user then denies the card.
+	precheck: (args, ctx) =>
+		answered(async () => {
+			if (args.reply_to === undefined) return {};
+			const { parent, page, read, why } = await replyCheck({ text: args.text, reply_to: args.reply_to }, ctx);
+			if (why !== undefined || parent === undefined) return { refused: why ?? "X didn't say which post this replies to" };
+			const username = page.includes?.users?.find((user) => user.id === parent.author_id)?.username;
+			const author = username !== undefined && /^[A-Za-z0-9_]{1,15}$/.test(username) ? username : undefined;
+			return {
+				quote: { author: author === undefined ? "this post" : `@${author}`, text: unescape(parent.note_tweet?.text ?? parent.text ?? ""), url: postUrl(parent.id, author) },
+				// Only when it was read now: one kept from an earlier card that day cost nothing more.
+				...(read ? { notes: [`Checking the post you reply to cost $${POST_READ_USD}, also if you deny`] } : {}),
+			};
+		}),
+	// The post replied to when it is read here ($0.005), not when the precheck had read it (kept); the post itself only
+	// once it went out.
+	cost: (args, { writes, reads }) => (args.reply_to !== undefined && reads > 0 ? POST_READ_USD : 0) + (writes > 0 ? postUsd(args) : 0),
 	handoff: intentUrl,
 	execute: (args, ctx) =>
 		answered(async () => {
-			const owner = me(ctx);
 			if (args.reply_to !== undefined) {
-				const fields = { ids: args.reply_to, "tweet.fields": "author_id,conversation_id,in_reply_to_user_id,referenced_tweets,entities", expansions: "author_id,in_reply_to_user_id,entities.mentions.username,referenced_tweets.id.author_id", "user.fields": "username" };
-				const found = await getJson<XPage>(ctx, `${API}/tweets?${new URLSearchParams(fields)}`);
-				const parent = found.data?.find((each) => each.id === args.reply_to);
-				if (parent === undefined) return { refused: `X has no post ${args.reply_to} that this account can see, so nothing was sent` };
-				const why = unsummoned(parent, found, owner, args.text);
+				// Checked again as it goes: on the post the precheck read, or read now when that isn't kept.
+				const { why } = await replyCheck({ text: args.text, reply_to: args.reply_to }, ctx);
 				if (why !== undefined) return { refused: why };
 			}
 			const response = await ctx.http(`${API}/tweets`, {
