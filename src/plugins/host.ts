@@ -389,6 +389,8 @@ export class PluginHost {
 			const why = (error instanceof Error ? error.message : String(error)).slice(0, 300);
 			throw error instanceof PluginRefused ? error : new Error(`${plugin.displayName} (${watch.name}): ${why}`);
 		}
+		// Removed while it was read: what it found starts nothing.
+		if (!this.added(plugin.id)) return { notAdded: true };
 		const items = (Array.isArray(read?.items) ? read.items : []).filter((item) => typeof item?.id === "string" && item.id !== "");
 		const next = typeof read?.cursor === "string" && read.cursor !== "" ? read.cursor.slice(0, 1024) : cursor;
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
