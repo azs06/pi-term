@@ -101,11 +101,8 @@ export type ModelChoice = {
 	readonly signIn?: SignIn;
 };
 
-/**
- * An integration as the app names it: a thread's + menu turns it on there, and the agent form's chip says its name.
- * `ready`: set up (signed in, or needing nothing), so it can be turned on; one that isn't can still be turned off.
- */
-export type PluginChoice = { readonly id: string; readonly label: string; readonly ready: boolean };
+/** An integration as the app names it: an agent's chip for it says its name. */
+export type PluginChoice = { readonly id: string; readonly label: string };
 
 export type ServerToClient =
 	| {
@@ -115,7 +112,7 @@ export type ServerToClient =
 			readonly truncated: number;
 			readonly runners: readonly RunnerStatus[];
 			readonly choices: readonly ModelChoice[];
-			/** The integrations a thread can turn on (src/plugins/), by id and name; whether this one has each is in its agent's extensions. */
+			/** The integrations this build has (src/plugins/), by id and name, for the chips of an agent that has one. */
 			readonly plugins: readonly PluginChoice[];
 	  }
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }

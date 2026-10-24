@@ -9,12 +9,11 @@ import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { SCOUT_REFUSES, scoutProblem } from "../../src/agents/agents.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
 
-// What an integration's chat can't have besides it: an agent with one is refused files and shell, Claude Code, shared
-// files, Artifacts, the browser, connectors, GitHub and hosted apps, and one saved with them before is held to that when
-// it starts; one whose chat has talked can't be made one; one saved with an integration is held so for good, with it
-// dropped or its plugin gone from the build; a thread with one on (a new one only) is held so (and has no USER.md) from
-// then on; the helpers either starts get none of them; and a job an integration's watch wakes gets no machine, GitHub or
-// hosted apps.
+// What an agent with an integration can't have besides it: it is refused files and shell, Claude Code, shared files,
+// Artifacts, the browser, connectors, GitHub and hosted apps, and one saved with them before is held to that when it
+// starts; one whose chat has talked can't be made one; one saved with an integration is held so for good, with it
+// dropped or its plugin gone from the build; the helpers it starts get none of them; and a job an integration's watch
+// wakes gets no machine, GitHub or hosted apps.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const model = { provider: "faux", modelId: "chat" };
@@ -181,30 +180,6 @@ describe("an agent with an integration", () => {
 		expect(scouts).toEqual(expect.arrayContaining(["web", "hn"]));
 		for (const each of SCOUT_REFUSES) expect(scouts).not.toContain(each);
 		expect(await helperOf(coder.body.conversationId)).toEqual(expect.arrayContaining(["coding-tools", "machine"]));
-	});
-});
-
-describe("a thread with an integration on", () => {
-	it("has no USER.md, nor its helpers, and starts helpers with no machine, still once it is off", { timeout: 60_000 }, async () => {
-		const stub = agent("scout-thread");
-		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
-		const shares = (id: number) => inside(stub, (instance) => instance.sharesUserMd(id));
-		const helper = (id: number) => inside(stub, (instance) => names(instance.background.deps.agentFor(true, id)));
-		expect(await shares(thread)).toBe(true);
-		expect(await helper(thread)).toContain("coding-tools");
-
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { hn: true } })).status).toBe(200);
-		expect(await shares(thread)).toBe(false);
-		const held = await helper(thread);
-		for (const each of SCOUT_REFUSES) expect(held).not.toContain(each);
-		// A helper it starts is held so too: no USER.md in its prompt.
-		await inside(stub, (instance) => instance.attributeHelper(9_999, thread));
-		expect(await shares(9_999)).toBe(false);
-
-		// Off, it stays held: what the integration read is in its history, and the machine would be in reach of it.
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { hn: false } })).status).toBe(200);
-		expect(await shares(thread)).toBe(false);
-		for (const each of SCOUT_REFUSES) expect(await helper(thread)).not.toContain(each);
 	});
 });
 
