@@ -138,10 +138,19 @@ export class PluginGrants {
 		else this.deps.kv.put(key, { set: Object.keys(values).sort(), sealed: await this.vault.seal(`plugin:${plugin.id}:settings`, values) } satisfies StoredSecrets);
 	}
 
-	/** A secret the plugin's auth names: a Worker secret, or a secret setting; undefined when it isn't set. */
+	/**
+	 * A secret the plugin's auth names: a Worker secret, or a secret setting, or the Worker secret when it is set and
+	 * else the setting; undefined when it isn't set.
+	 */
 	async secret(plugin: Plugin, ref: SecretRef): Promise<string | undefined> {
-		if ("env" in ref) return this.deps.env(ref.env) || undefined;
+		const fromEnv = "env" in ref ? this.deps.env(ref.env) || undefined : undefined;
+		if (fromEnv !== undefined || !("setting" in ref)) return fromEnv;
 		return (await this.secretSettings(plugin))[ref.setting] || undefined;
+	}
+
+	/** Whether a secret the plugin's auth names is set as a Worker secret (which wins over its setting). */
+	fromEnv(ref: SecretRef): boolean {
+		return "env" in ref && Boolean(this.deps.env(ref.env));
 	}
 
 	/**
@@ -176,9 +185,9 @@ export class PluginGrants {
 
 	private async client(plugin: Plugin): Promise<OAuthClient> {
 		const auth = this.oauth(plugin);
-		const clientId = (await this.secret(plugin, auth.clientId)) ?? fail(`${plugin.displayName} has no client id: ${"env" in auth.clientId ? `set the ${auth.clientId.env} secret` : "fill it in under its settings"}`);
+		const clientId = (await this.secret(plugin, auth.clientId)) ?? fail(`${plugin.displayName} has no client id: ${whereSet(plugin, auth.clientId)}`);
 		const clientSecret = auth.clientSecret === undefined ? undefined : await this.secret(plugin, auth.clientSecret);
-		if (auth.clientSecret !== undefined && clientSecret === undefined) fail(`${plugin.displayName} has no client secret: ${"env" in auth.clientSecret ? `set the ${auth.clientSecret.env} secret` : "fill it in under its settings"}`);
+		if (auth.clientSecret !== undefined && clientSecret === undefined) fail(`${plugin.displayName} has no client secret: ${whereSet(plugin, auth.clientSecret)}`);
 		return { clientId, ...(clientSecret && { clientSecret }), basicAuth: auth.clientAuth === "basic" };
 	}
 
@@ -299,6 +308,11 @@ export class PluginGrants {
 			return client === undefined ? false : await revokeTokens(plugin.auth.revokeUrl, client, tokens, this.deps.fetch).catch(() => false);
 		});
 	}
+}
+
+/** Where the user sets a secret its auth names: in Settings when it may be pasted there, else as a Worker secret. */
+function whereSet(plugin: Plugin, ref: SecretRef): string {
+	return "setting" in ref ? `paste it under Settings → Connectors → ${plugin.displayName}` : `set the ${ref.env} secret`;
 }
 
 function fail(why: string, kind: new (message: string) => Error = Error): never {

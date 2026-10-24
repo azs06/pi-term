@@ -4401,7 +4401,7 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** What Settings → Integrations' routes need (src/plugins/routes.ts). */
+	/** What the routes of Settings → Connectors' built-in integrations need (src/plugins/routes.ts). */
 	private pluginRoutes(url: URL): PluginRoutesDeps {
 		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
 		return {
@@ -4410,6 +4410,7 @@ export class AgentDO extends DurableObject<Env> {
 			kv: this.ctx.storage.kv,
 			approvals: this.approvalsOn,
 			base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, ""),
+			...(this.env.PUBLIC_URL && { publicUrl: this.env.PUBLIC_URL.replace(/\/$/, "") }),
 			usedBy: { get: (plugin) => this.integrationUser(plugin), set: (plugin, use) => this.setIntegrationUse(plugin, use) },
 		};
 	}

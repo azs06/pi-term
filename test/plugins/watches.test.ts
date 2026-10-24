@@ -163,7 +163,7 @@ describe("a watch as a gate", () => {
 			expect(problem(gate, { schedule: { every: 15 }, agent: ["web", "hn"] })).toBeUndefined();
 			expect(problem(gate, { agent: ["web"] })).toMatch(/the agent doesn't have hn/);
 			// The fake's feed needs its API key connected, and is read every 30 minutes at most.
-			expect(problem({ plugin: "fake", watch: "feed" })).toMatch(/Fake isn't set up: connect it in Settings → Integrations first/);
+			expect(problem({ plugin: "fake", watch: "feed" })).toMatch(/Fake isn't set up: connect it in Settings → Connectors first/);
 			connected = true;
 			expect(problem({ plugin: "fake", watch: "feed" }, { schedule: { every: 20 } })).toMatch(/fake feed may be checked every 30 minutes at most/);
 			expect(problem({ plugin: "fake", watch: "feed" }, { schedule: { daily: "09:00" } })).toBeUndefined();

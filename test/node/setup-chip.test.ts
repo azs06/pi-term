@@ -34,6 +34,9 @@ describe("a setup link", () => {
 		// The route still opens Settings for an id it doesn't know: the page shows what there is.
 		expect(setupTarget("#settings/connectors/nope")).toBe("nope");
 		expect(setupTarget("#settings")).toBeUndefined();
+		// The link from before Integrations moved into Connectors still opens its page.
+		expect(setupTarget("#settings/integrations/x")).toBe("x");
+		expect(setupTarget("#settings/integrations/x/")).toBeUndefined();
 	});
 
 	it("reads Main's message to an agent by integration, or by agent", () => {

@@ -80,7 +80,7 @@ describe("x_post: allowed, and the card", () => {
 			const off = hostOf(kv, fetcher, { allow: false }).host;
 			const args = { text: "hello & bye", reply_to: "11" };
 			const refused = off.call("x_post")!.refused!(args);
-			expect(refused).toContain('x_post can\'t run: the user hasn\'t allowed it ("Allow posting (each post still asks)" is off under Settings → Integrations → X).');
+			expect(refused).toContain('x_post can\'t run: the user hasn\'t allowed it ("Allow posting. Each post still asks you." is off under Settings → Connectors → X).');
 			expect(refused).toContain(intent({ text: "hello & bye", in_reply_to: "11" }));
 			// Approvals refuse it with that, no card.
 			expect(outwardCall({ name: "x_post", arguments: args }, undefined, undefined, undefined, undefined, (name) => off.call(name))).toMatchObject({ refuse: refused });
@@ -287,7 +287,7 @@ describe("x_post: allowed up to the moment it is sent", () => {
 				const { host } = hostOf(kv, turning, { approvedAs: () => `3:${ME}` });
 				const result = await run(host, { text: "reply", reply_to: "10" });
 				expect(result.isError).toBe(true);
-				expect(result.text).toMatch(/x_post failed: x_post wasn't sent: (the user hasn't allowed it|it was turned off in Settings → Integrations → X)/);
+				expect(result.text).toMatch(/x_post failed: x_post wasn't sent: (the user hasn't allowed it|it was turned off in Settings → Connectors → X)/);
 				expect(posted()).toEqual([]);
 			});
 		}

@@ -372,7 +372,7 @@ export class PluginHost {
 			...(write
 				? {
 						refused: (args: Record<string, unknown>) => {
-							const why = this.writesOff(plugin) ?? (this.ready(plugin.id) ? undefined : `${plugin.displayName} isn't connected: the user sets it up in Settings → Integrations`);
+							const why = this.writesOff(plugin) ?? (this.ready(plugin.id) ? undefined : `${plugin.displayName} isn't connected: the user sets it up in Settings → Connectors`);
 							return why === undefined ? undefined : this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${why}.`);
 						},
 					}
@@ -388,11 +388,11 @@ export class PluginHost {
 	private writesOff(plugin: Plugin): string | undefined {
 		const field = plugin.settings?.writes;
 		if (field !== undefined) {
-			if (this.settingsOf(plugin).writes !== true) return `the user hasn't allowed it ("${field.label}" is off under Settings → Integrations → ${plugin.displayName})`;
-			if (plugin.auth.kind === "oauth2" && this.ready(plugin.id) && this.deps.signIn?.(plugin)?.writes !== true) return `${plugin.displayName} was signed in before writing was allowed, so this sign-in can't: the user signs in again under Settings → Integrations → ${plugin.displayName}`;
+			if (this.settingsOf(plugin).writes !== true) return `the user hasn't allowed it ("${field.label}" is off under Settings → Connectors → ${plugin.displayName})`;
+			if (plugin.auth.kind === "oauth2" && this.ready(plugin.id) && this.deps.signIn?.(plugin)?.writes !== true) return `${plugin.displayName} was signed in before writing was allowed, so this sign-in can't: the user signs in again under Settings → Connectors → ${plugin.displayName}`;
 		}
 		const live = plugin.auth.kind === "none" ? undefined : this.deps.signIn?.(plugin);
-		if (live !== undefined && live.id === undefined) return `${plugin.displayName} hasn't said which account is signed in, so no card could name it: the user presses Check under Settings → Integrations → ${plugin.displayName}`;
+		if (live !== undefined && live.id === undefined) return `${plugin.displayName} hasn't said which account is signed in, so no card could name it: the user presses Check under Settings → Connectors → ${plugin.displayName}`;
 		return undefined;
 	}
 
@@ -450,7 +450,7 @@ export class PluginHost {
 	watchProblem(gate: PluginGate): string | undefined {
 		const plugin = this.plugin(gate.plugin);
 		if (plugin === undefined) return `there is no integration ${JSON.stringify(gate.plugin)}${this.deps.plugins.length === 0 ? "" : ` (there are: ${this.ids().join(", ")})`}`;
-		if (!this.ready(plugin.id)) return `${plugin.displayName} isn't set up: connect it in Settings → Integrations first`;
+		if (!this.ready(plugin.id)) return `${plugin.displayName} isn't set up: connect it in Settings → Connectors first`;
 		const watch = plugin.watches?.find((each) => each.name === gate.watch);
 		if (watch === undefined) {
 			const names = (plugin.watches ?? []).map((each) => `${each.name} (${each.description})`);
@@ -641,7 +641,7 @@ export class PluginHost {
 	private async authorize(plugin: Plugin, headers: Headers, probe: CallState["probe"]): Promise<{ added: string[]; token?: string }> {
 		const auth = plugin.auth;
 		if (auth.kind === "none") return { added: [] };
-		if (probe === undefined && !this.ready(plugin.id)) refuse(`${plugin.displayName} isn't connected: the user sets it up in Settings → Integrations`);
+		if (probe === undefined && !this.ready(plugin.id)) refuse(`${plugin.displayName} isn't connected: the user sets it up in Settings → Connectors`);
 		if (auth.kind === "api-key") {
 			const secrets: Record<string, string> = {};
 			for (const [name, ref] of Object.entries(auth.fields)) secrets[name] = ("setting" in ref ? probe?.secrets?.[ref.setting] : undefined) ?? (await this.deps.secret?.(plugin, ref)) ?? refuse(`${plugin.displayName} isn't set up: its ${name} is missing`);
@@ -651,7 +651,7 @@ export class PluginHost {
 			return { added: [...added.keys()] };
 		}
 		if (auth.kind === "oauth2") {
-			const token = probe?.token ?? (await this.deps.accessToken?.(plugin)) ?? refuse(`${plugin.displayName} isn't signed in, or its sign-in ran out: the user signs in from Settings → Integrations`);
+			const token = probe?.token ?? (await this.deps.accessToken?.(plugin)) ?? refuse(`${plugin.displayName} isn't signed in, or its sign-in ran out: the user signs in from Settings → Connectors`);
 			headers.set("authorization", `Bearer ${token}`);
 			return { added: ["authorization"], token };
 		}
@@ -784,7 +784,7 @@ export class PluginHost {
 	private mayWrite(plugin: Plugin, name: string, state: CallState, method: string, path: string, hash: string): string | undefined {
 		if (state.bound !== undefined && this.binding(plugin) !== state.bound) refuse(SIGN_IN_CHANGED(plugin, name));
 		// Turned off while it read or waited for a token: what was approved may no longer be done.
-		const off = this.writesOff(plugin) ?? (this.setting(name) === "off" ? `it was turned off in Settings → Integrations → ${plugin.displayName}` : undefined);
+		const off = this.writesOff(plugin) ?? (this.setting(name) === "off" ? `it was turned off in Settings → Connectors → ${plugin.displayName}` : undefined);
 		if (off !== undefined) refuse(`${name} wasn't sent: ${off}`);
 		const account = state.bound === undefined ? undefined : this.deps.signIn?.(plugin)?.id;
 		const earlier = this.audit(plugin).find(({ entry }) => entry.hash === hash && entry.account === account && mayHaveGone(entry.status));
@@ -833,7 +833,7 @@ export class PluginHost {
 						// sign-in drops those grants), from here until each change is sent.
 						if (plugin.auth.kind !== "none" && this.deps.signIn !== undefined) {
 							const live = this.binding(plugin);
-							if (live === undefined) return error(`${tool.name} can't run: ${plugin.displayName} isn't connected: the user sets it up in Settings → Integrations.`);
+							if (live === undefined) return error(`${tool.name} can't run: ${plugin.displayName} isn't connected: the user sets it up in Settings → Connectors.`);
 							const approved = this.deps.approvedAs === undefined ? live : (this.deps.approvedAs(String(api.taskId)) ?? (tool.approval?.grantable === true ? live : undefined));
 							if (approved !== live) return error(SIGN_IN_CHANGED(plugin, tool.name));
 							bound = live;

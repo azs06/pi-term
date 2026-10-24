@@ -7,7 +7,7 @@ import { readGate } from "../../src/jobs/gate.ts";
 import { PluginGrants } from "../../src/plugins/grants.ts";
 import { PluginHost, type PluginHostDeps, pathMatches } from "../../src/plugins/host.ts";
 import { checkPlugin, PLUGINS } from "../../src/plugins/registry.ts";
-import { pluginView } from "../../src/plugins/routes.ts";
+import { pluginsRoute, pluginView } from "../../src/plugins/routes.ts";
 import { rateHeaders } from "../../src/plugins/x/api.ts";
 import { x } from "../../src/plugins/x/manifest.ts";
 
@@ -396,8 +396,70 @@ describe("the daily spend stop", () => {
 			expect(pluginView(x, deps, () => undefined).spend).toEqual({ today: 0, limit: 1 });
 			await run(host, "x_search", { query: "pi-term" });
 			expect(pluginView(x, deps, () => undefined).spend.today).toBeCloseTo(0.005);
-			// Until its client's secrets are set, Settings says which.
-			expect(pluginView(x, deps, () => undefined).missing).toEqual(["X_CLIENT_ID", "X_CLIENT_SECRET"]);
+			// Its keys may be pasted in Settings, so no Worker secret is missing: the checklist says they aren't set.
+			expect(pluginView(x, deps, () => undefined).missing).toEqual([]);
+			expect(pluginView(x, deps, () => undefined).setup).toMatchObject({ keys: null, callback: "https://pi.example/plugins/x/oauth/callback", website: "https://pi.example" });
+		});
+	});
+});
+
+describe("X's keys", () => {
+	const SECRETS = { X_CLIENT_ID: "env-id", X_CLIENT_SECRET: "env-secret" };
+	const routes = (kv: SyncKvStorage, secrets: Record<string, string>) => {
+		const { fetcher } = xApi();
+		const env = (name: string) => secrets[name];
+		const grants = new PluginGrants({ kv, keyMaterial: "k", fetch: fetcher, env });
+		const host = hostOf(kv, fetcher, undefined, { ready: () => grants.ready(x), me: () => grants.me(x) });
+		const deps = { host, grants, kv, approvals: true, base: "https://pi.example", publicUrl: "https://pi.example" };
+		const call = async (path: string, method = "GET", body?: unknown) => {
+			const url = new URL(`https://pi.example${path}`);
+			const response = await pluginsRoute(new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), url, deps, env);
+			return { status: response.status, text: await response.text() };
+		};
+		return { grants, call };
+	};
+	const field = (text: string, key: string) => (JSON.parse(text) as { plugin: { settings: { key: string }[] } }).plugin.settings.find((each) => each.key === key);
+
+	it("are pasted in Settings and sealed, used to sign in, never shown again, and locked while signed in", async () => {
+		await withKv("x-keys-pasted", async (kv) => {
+			const { grants, call } = routes(kv, {});
+			const listed = JSON.parse((await call("/plugins")).text) as { publicUrl: string; plugins: { id: string; setup: unknown }[] };
+			expect(listed.publicUrl).toBe("https://pi.example");
+			expect(listed.plugins.find((each) => each.id === "x")!.setup).toEqual({
+				callback: "https://pi.example/plugins/x/oauth/callback",
+				website: "https://pi.example",
+				keys: null,
+				console: x.setup!.console,
+				create: x.setup!.create,
+				signIn: x.setup!.signIn,
+				spendLimit: x.setup!.spendLimit,
+			});
+			const saved = await call("/plugins/x/settings", "PUT", { values: { clientId: "pasted-id", clientSecret: "pasted-secret" } });
+			expect(saved.status).toBe(200);
+			expect(saved.text).not.toContain("pasted-");
+			expect(field(saved.text, "clientSecret")).toEqual({ key: "clientSecret", type: "secret", label: "Client Secret", set: true, signIn: true });
+			expect(JSON.parse(saved.text).plugin.setup.keys).toBe("set");
+			expect(JSON.stringify([...kv.list({ prefix: "plugin:" })])).not.toContain("pasted-");
+			const started = await call("/plugins/x/connect", "POST");
+			expect(new URL(JSON.parse(started.text).signIn).searchParams.get("client_id")).toBe("pasted-id");
+			// Signed in, they stay as they are.
+			kv.put("plugin:x:grant", { generation: 1, connected: true, account: { id: ME, handle: "@pi_owner" } });
+			expect((await call("/plugins/x/settings", "PUT", { values: { clientSecret: "other" } })).status).toBe(409);
+			expect(await grants.secret(x, { env: "X_CLIENT_SECRET", setting: "clientSecret" })).toBe("pasted-secret");
+		});
+	});
+
+	it("are the Worker's secrets first, when they are set", async () => {
+		await withKv("x-keys-env", async (kv) => {
+			const { call } = routes(kv, SECRETS);
+			await call("/plugins/x/settings", "PUT", { values: { clientId: "pasted-id", clientSecret: "pasted-secret" } });
+			const listed = await call("/plugins");
+			expect(listed.text).not.toContain("env-");
+			const view = (JSON.parse(listed.text) as { plugins: { id: string; setup: { keys: string } }[] }).plugins.find((each) => each.id === "x")!;
+			expect(view.setup.keys).toBe("env");
+			expect(field(JSON.stringify({ plugin: view }), "clientId")).toMatchObject({ set: true, fromEnv: true });
+			const started = await call("/plugins/x/connect", "POST");
+			expect(new URL(JSON.parse(started.text).signIn).searchParams.get("client_id")).toBe("env-id");
 		});
 	});
 });

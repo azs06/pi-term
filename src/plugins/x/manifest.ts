@@ -33,7 +33,7 @@ async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
 
 /** The signed-in account's id: mentions are read under it (the host lets them be read under no other), and replies checked against it. */
 function me(ctx: ToolCtx): string {
-	if (ctx.me === undefined || !ID.test(ctx.me)) throw new XError("X doesn't know which account is signed in yet: the user presses Check under Settings → Integrations → X");
+	if (ctx.me === undefined || !ID.test(ctx.me)) throw new XError("X doesn't know which account is signed in yet: the user presses Check under Settings → Connectors → X");
 	return ctx.me;
 }
 
@@ -261,6 +261,7 @@ export const x: Plugin = {
 	id: "x",
 	displayName: "X",
 	summary: "your mentions, posts and the replies under them, search, and posts you approve",
+	tagline: "Read your mentions and search posts. Posts only when you approve each one.",
 	links: ["x.com", "twitter.com"],
 	endpoints: [
 		{ host: "api.x.com", method: "GET", path: "/2/users/me", effect: "read" },
@@ -277,9 +278,9 @@ export const x: Plugin = {
 		authorizeUrl: "https://x.com/i/oauth2/authorize",
 		tokenUrl: "https://api.x.com/2/oauth2/token",
 		revokeUrl: "https://api.x.com/2/oauth2/revoke",
-		// A confidential client (a Web App in X's console): its id and secret are Worker secrets.
-		clientId: { env: "X_CLIENT_ID" },
-		clientSecret: { env: "X_CLIENT_SECRET" },
+		// A confidential client (a Web App in X's console): its id and secret, pasted in Settings, or Worker secrets, which win.
+		clientId: { env: "X_CLIENT_ID", setting: "clientId" },
+		clientSecret: { env: "X_CLIENT_SECRET", setting: "clientSecret" },
 		clientAuth: "basic",
 		// tweet.write only once posting is allowed (the writes setting), with the sign-in after that.
 		scopes: { read: ["tweet.read", "users.read", "offline.access"], write: ["tweet.write"] },
@@ -287,14 +288,30 @@ export const x: Plugin = {
 		rotatingRefresh: true,
 	},
 	settings: {
+		// The X app's keys (its OAuth 2.0 Client ID and Client Secret), sealed; unchanged while signed in.
+		clientId: { type: "secret", label: "Client ID" },
+		clientSecret: { type: "secret", label: "Client Secret" },
 		// Off until the user allows it: x_post is refused before any card, and the sign-in asks to read only.
-		writes: { type: "boolean", label: "Allow posting (each post still asks)", help: "Signing in again then asks X for permission to post", default: false },
+		writes: { type: "boolean", label: "Allow posting. Each post still asks you.", help: "Signing in again then asks X for permission to post", default: false },
 		searchMax: { type: "number", label: "Most posts a search reads", help: `${SEARCH_MIN}-${X_MAX}; about $${POST_READ_USD} each`, default: SEARCH_DEFAULT },
 		// X prices your own mentions at $0.001 only when the account signed in owns the developer app.
-		ownsApp: { type: "boolean", label: "The account I sign in with made this X app", help: `X then charges $${OWNED_READ_USD} a mention, not $${POST_READ_USD}; the spend stop counts $${POST_READ_USD} until this is on`, default: false },
+		// Asked once the user signs in, of that account.
+		ownsApp: {
+			type: "boolean",
+			label: "The account I sign in with made this X app",
+			help: `X then charges $${OWNED_READ_USD} a mention instead of $${POST_READ_USD}`,
+			ask: "Did you create this X app with {handle}?",
+			default: false,
+		},
 	},
 	// The spend stop is pi-term's estimate: set a spending limit in X's developer console too.
 	limits: { dailyUsd: 1, fromHeaders: rateHeaders },
+	setup: {
+		console: "https://console.x.com",
+		create: "X lets only apps you own read your account. Create a project and an app in X's developer console, and add some credits.",
+		signIn: "Under User authentication settings choose Read and write and Web App, then paste:",
+		spendLimit: "https://console.x.com",
+	},
 	tools: [mentions, lookup, search, post],
 	watches: [newMentions],
 	async status(ctx) {

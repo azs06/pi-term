@@ -2386,8 +2386,9 @@ const settingsUi = {
 	back: $("settings-back"),
 	agent: $("settings-agent"),
 	tokenRow: $("settings-token-row"),
+	title: $("settings-title"),
+	body: document.querySelector("#settings .settings-body"),
 	connectors: $("settings-connectors-count"),
-	integrations: $("settings-integrations-count"),
 	theme: $("theme"),
 	style: $("style"),
 	token: $("setting-token"),
@@ -2395,7 +2396,7 @@ const settingsUi = {
 };
 /** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
 const settingsWide = matchMedia("(min-width: 720px)");
-/** The page Settings opens on next: General, unless a sign-in sends it back to Connectors or Integrations. */
+/** The page Settings opens on next: General, unless a sign-in or a setup link sends it to Connectors or an integration's page. */
 let settingsStart = "general";
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 const STYLE_COLORS = {
@@ -2446,13 +2447,20 @@ function readTheme() {
 	}
 }
 
-/** Shows one page of Settings (style.css hides the others). */
+/**
+ * Shows one page of Settings (style.css hides the others). An integration's page is one of Connectors': Connectors
+ * stays picked in the list, and the bar names the integration.
+ */
 function showSettingsPage(page) {
 	settingsUi.dialog.dataset.page = page;
+	const listed = page === "integration" ? "connectors" : page;
 	for (const button of settingsUi.nav.querySelectorAll("button")) {
-		if (button.dataset.page === page) button.setAttribute("aria-current", "page");
+		if (button.dataset.page === listed) button.setAttribute("aria-current", "page");
 		else button.removeAttribute("aria-current");
 	}
+	settingsUi.title.textContent = "Settings";
+	if (page === "integration") renderIntegrationPage();
+	else integrationNotice = undefined;
 }
 
 function openSettings() {
@@ -2481,7 +2489,14 @@ for (const list of [settingsUi.nav, settingsUi.agent]) {
 		if (button) showSettingsPage(button.dataset.page);
 	});
 }
-settingsUi.back.addEventListener("click", () => showSettingsPage("general"));
+settingsUi.back.addEventListener("click", () => showSettingsPage(settingsUi.dialog.dataset.page === "integration" ? "connectors" : "general"));
+// Back from the terminal or a provider's console: what was set up meanwhile ticks its step.
+document.addEventListener("visibilitychange", () => {
+	if (document.visibilityState !== "visible" || !settingsUi.dialog.open) return;
+	const page = settingsUi.dialog.dataset.page;
+	if (page === "connectors") void loadConnectors();
+	if (page === "connectors" || page === "integration") void loadIntegrations();
+});
 // The token is a page only on a phone; widened, it is back on General.
 settingsWide.addEventListener("change", () => settingsWide.matches && settingsUi.dialog.dataset.page === "token" && showSettingsPage("general"));
 settingsUi.close.addEventListener("click", () => settingsUi.dialog.close());
@@ -2765,9 +2780,18 @@ function signInReturn() {
 	const params = new URLSearchParams(location.search);
 	if (params.has("plugin") || params.has("plugin-error")) {
 		const error = params.get("plugin-error");
+		const id = params.get("plugin");
+		const result = params.get("plugin-result");
 		history.replaceState(null, "", location.pathname);
-		integrationNotice = error ? { text: error } : { text: "Signed in.", ok: true };
-		settingsStart = "integrations";
+		// On the integration's own page, in its words: cancelled and a Client Secret refused each have theirs.
+		if (id) {
+			integrationShown = id;
+			integrationNotice = { plugin: id, kind: result === "cancelled" || result === "invalid-client" ? result : error ? "fault" : "signed-in", text: error ?? "" };
+			settingsStart = "integration";
+		} else {
+			integrationsListNote = error ?? undefined;
+			settingsStart = "connectors";
+		}
 		goTo("#settings");
 		return;
 	}
@@ -2832,47 +2856,143 @@ connectorsUi.form.addEventListener("submit", async (event) => {
 	}
 });
 
-/* ---------- Settings → Integrations: services built into pi-term (src/plugins/), each drawn from GET /plugins ---------- */
+/*
+ * ---------- Settings → Connectors, built in: services built into pi-term (src/plugins/), a row each drawn from
+ * GET /plugins, and a page of its own: the setup checklist until it is signed in, then who uses it and how ----------
+ */
 
 // Imported here, next to its use, so this change stays apart from others to the import line above.
 import { dollars } from "./state.js";
 
-const integrationsUi = { list: $("integrations-list"), note: $("integrations-note") };
-/** What a finished sign-in left to say, shown once the list has loaded. */
+const integrationsUi = { list: $("integrations-list"), note: $("integrations-note"), page: $("integration-page") };
+/** What GET /plugins said last, drawn again as pages change. */
+let integrations;
+/** The integration whose page is open, or opens next with Settings. */
+let integrationShown;
+/**
+ * What happened last on an integration's page, shown there until another page opens: `{plugin, kind, text}`, kind
+ * "signed-in", "cancelled", "invalid-client" or "fault".
+ */
 let integrationNotice;
+/** A failure that names no integration (a sign-in's state expired), shown over the list once. */
+let integrationsListNote;
 /** Which integrations' tool lists are open, kept across refreshes. */
 const integrationsOpen = new Set();
-/** The integration a setup chip opened Settings at: its card is scrolled to once the list has loaded. */
-let integrationFocus;
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
 const TOOL_SETTING_WORDS = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
-const ENCRYPTION_NOTE = "Signing in and keys need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY.";
+const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
+const ROW_CHEVRON = '<svg class="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>';
+const STEP_TICK = '<svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5L15.5 6" /></svg>';
 
 async function loadIntegrations() {
 	try {
-		renderIntegrations(await api("/plugins"));
+		integrations = await api("/plugins");
 	} catch (error) {
 		integrationsUi.note.hidden = false;
-		integrationsUi.note.textContent = `Could not load integrations: ${error.message}`;
+		integrationsUi.note.textContent = `Could not load the built-in connectors: ${error.message}`;
+		return;
+	}
+	renderIntegrations();
+}
+
+function renderIntegrations() {
+	if (integrations === undefined) return;
+	const note = integrationsListNote;
+	integrationsListNote = undefined;
+	integrationsUi.note.hidden = note === undefined;
+	integrationsUi.note.textContent = note ?? "";
+	const { plugins } = integrations;
+	// A build with none switched on (src/plugins/registry.ts) says so, as an empty list of servers does.
+	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map(integrationRow) : [tag("li", "connector-empty", "None in this build yet.")]));
+	if (settingsUi.dialog.dataset.page === "integration") renderIntegrationPage();
+}
+
+/** Its tile: the name's first letter on a square, as Claude's and ChatGPT's connector lists show an app's icon. */
+function integrationTile(plugin) {
+	const tile = tag("span", "integration-tile", plugin.label.slice(0, 1));
+	tile.dataset.plugin = plugin.id;
+	tile.setAttribute("aria-hidden", "true");
+	return tile;
+}
+
+/** Where it stands, at the row's far end: ready, a button to set it up, or the account it is signed in as. */
+function integrationStatus(plugin) {
+	if (plugin.draftOnly) return tag("span", "setting-value", "Drafts only");
+	if (plugin.auth === "none") return tag("span", "setting-value", "Ready");
+	if (!plugin.supported) return tag("span", "setting-value", "Not available");
+	if (plugin.signInNeeded) return tag("span", "setting-value integration-fault", "Sign in again");
+	if (plugin.connected) return tag("span", "setting-value", plugin.account?.handle ?? "Connected");
+	return tag("span", "integration-setup", "Set up");
+}
+
+function integrationRow(plugin) {
+	const li = tag("li");
+	const row = tag("button", "setting setting-link integration-row");
+	row.type = "button";
+	row.dataset.plugin = plugin.id;
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", plugin.label), tag("small", "", plugin.tagline ?? plugin.summary));
+	row.append(integrationTile(plugin), text, integrationStatus(plugin));
+	row.insertAdjacentHTML("beforeend", ROW_CHEVRON);
+	row.addEventListener("click", () => openIntegration(plugin.id));
+	li.append(row);
+	return li;
+}
+
+/** Open an integration's page, over Connectors (Back returns there). */
+function openIntegration(id) {
+	if (integrationNotice?.plugin !== id) integrationNotice = undefined;
+	integrationShown = id;
+	showSettingsPage("integration");
+	settingsUi.body.scrollTop = 0;
+	void loadIntegrations();
+}
+
+/** The page of the integration shown, drawn from the last list; text typed and not yet saved stays. */
+function renderIntegrationPage() {
+	const page = integrationsUi.page;
+	if (integrations === undefined) {
+		page.replaceChildren(tag("p", "sheet-note", "Loading…"));
+		return;
+	}
+	const plugin = integrations.plugins.find((each) => each.id === integrationShown);
+	if (plugin === undefined) {
+		showSettingsPage("connectors");
+		return;
+	}
+	settingsUi.title.textContent = plugin.label;
+	const typed = [...page.querySelectorAll("input[data-key]")].filter((input) => input.value !== "").map((input) => [input.dataset.key, input.value]);
+	// The bar names it; under it, its tile and what it does.
+	const head = tag("div", "integration-head");
+	head.append(integrationTile(plugin), tag("p", "", plugin.tagline ?? plugin.summary));
+	const notice = integrationNoticeLine(plugin);
+	const signsIn = plugin.auth === "oauth2" && plugin.supported;
+	page.replaceChildren(head, ...(notice ? [notice] : []), ...(signsIn && !plugin.connected ? [setupChecklist(plugin)] : integrationSettings(plugin)));
+	for (const [key, value] of typed) {
+		const input = page.querySelector(`input[data-key="${CSS.escape(key)}"]`);
+		if (input) input.value = value;
 	}
 }
 
-function renderIntegrations({ approvals, canStoreSecrets, plugins }) {
-	const notice = integrationNotice;
-	integrationNotice = undefined;
-	integrationsUi.note.hidden = notice === undefined;
-	integrationsUi.note.classList.toggle("connectors-ok", notice?.ok === true);
-	integrationsUi.note.textContent = notice?.text ?? "";
-	// A build with none switched on (src/plugins/registry.ts) says so, as Connectors' empty list does.
-	integrationsUi.list.replaceChildren(...(plugins.length > 0 ? plugins.map((plugin) => integrationCard(plugin, approvals, canStoreSecrets)) : [tag("p", "connector-empty", "None in this build yet.")]));
-	const ready = plugins.filter((plugin) => plugin.ready).length;
-	settingsUi.integrations.textContent = ready > 0 ? String(ready) : "";
-	const focus = integrationFocus === undefined ? undefined : integrationsUi.list.querySelector(`[data-plugin="${CSS.escape(integrationFocus)}"]`);
-	integrationFocus = undefined;
-	focus?.scrollIntoView({ block: "start" });
+/** What its last sign-in or tap came to, in a line: red only for a fault, plain for a sign-in cancelled. */
+function integrationNoticeLine(plugin) {
+	const notice = integrationNotice?.plugin === plugin.id ? integrationNotice : undefined;
+	if (notice === undefined) return undefined;
+	const as = plugin.account?.handle ?? plugin.account?.id;
+	const words = {
+		"signed-in": `Signed in to ${plugin.label}${as ? ` as ${as}` : ""}.`,
+		cancelled: `You cancelled the ${plugin.label} sign-in. Nothing was saved.`,
+		"invalid-client": `${plugin.label} didn't accept the Client Secret. Paste it again in step 3.`,
+	};
+	const tone = notice.kind === "signed-in" ? "ok" : notice.kind === "cancelled" ? "plain" : "fault";
+	const line = tag("div", `integration-notice ${tone}`);
+	line.setAttribute("role", tone === "fault" ? "alert" : "status");
+	line.append(tag("span", "", words[notice.kind] ?? notice.text));
+	if (notice.kind === "cancelled" && canSignIn(plugin)) line.append(signInButton(plugin, "Sign in again"));
+	return line;
 }
 
-/** A button on an integration's card; a failure shows in the page's note, then the list reloads. */
+/** A button on an integration's page or row; a failure shows on its page, then the list reloads. */
 function integrationButton(label, run, className = "", confirm = false) {
 	const button = tag("button", className, label);
 	button.type = "button";
@@ -2894,7 +3014,7 @@ function integrationButton(label, run, className = "", confirm = false) {
 			// false: leaving for a sign-in page, so no reload.
 			if ((await run()) === false) return;
 		} catch (error) {
-			integrationNotice = { text: error.message };
+			integrationNotice = { plugin: integrationShown, kind: "fault", text: error.message };
 		} finally {
 			button.disabled = false;
 		}
@@ -2903,53 +3023,241 @@ function integrationButton(label, run, className = "", confirm = false) {
 	return button;
 }
 
-/** Where its sign-in stands, in a line. */
+const pluginPath = (plugin) => `/plugins/${encodeURIComponent(plugin.id)}`;
+
+/** Whether it can be signed in to now: the encryption key and its keys are set. */
+const canSignIn = (plugin) => integrations.canStoreSecrets && plugin.missing.length === 0 && (plugin.setup === null || plugin.setup.keys !== null);
+
+/** Off to the provider's sign-in page; it comes back to /plugins/<id>/oauth/callback, then to this page. */
+function signInButton(plugin, label, className = "primary") {
+	return integrationButton(label, () => signIn(api(`${pluginPath(plugin)}/connect`, { method: "POST" })), className);
+}
+
+/** A value to paste somewhere else: its name, the value whole, and Copy. */
+function copyRow(label, value) {
+	const row = tag("div", "copy-row");
+	const text = tag("span", "copy-text");
+	text.append(tag("small", "", label), tag("code", "", value));
+	const button = tag("button", "", "Copy");
+	button.type = "button";
+	button.setAttribute("aria-label", `Copy ${label}`);
+	button.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(value);
+			button.textContent = "Copied";
+		} catch {
+			getSelection()?.selectAllChildren(text.lastChild);
+			button.textContent = "Select and copy";
+		}
+		setTimeout(() => (button.textContent = "Copy"), 2000);
+	});
+	row.append(text, button);
+	return row;
+}
+
+/** A link out of the app, to the provider's own page. */
+function outLink(label, href) {
+	return Object.assign(tag("a", "integration-out", `${label} ↗`), { href, target: "_blank", rel: "noopener noreferrer" });
+}
+
+/**
+ * Setting up one that signs in with the user's own app, until it is signed in: numbered steps, each ticked from what
+ * the server says now (the encryption key, its keys); the page reloads when the user comes back from the terminal or
+ * the provider's console.
+ */
+function setupChecklist(plugin) {
+	const { canStoreSecrets, publicUrl } = integrations;
+	const setup = plugin.setup ?? {};
+	const keysSet = setup.keys != null;
+	const list = tag("ol", "setup-steps");
+	const step = (number, title, done, ...body) => {
+		const li = tag("li", `setup-step${done ? " done" : ""}`);
+		const mark = tag("span", "setup-mark");
+		if (done) mark.innerHTML = STEP_TICK;
+		else mark.textContent = String(number);
+		mark.setAttribute("aria-label", done ? "Done" : `Step ${number}`);
+		const content = tag("div", "setup-body");
+		content.append(tag("h4", "", title), ...body.filter(Boolean));
+		li.append(mark, content);
+		list.append(li);
+	};
+	if (!canStoreSecrets) {
+		const again = integrationButton("Check again", () => undefined);
+		step(0, "Encryption key", false, tag("p", "", "pi-term encrypts sign-ins with a key only your Worker has. Run this once in your pi-term folder:"), copyRow("Command", ENCRYPTION_COMMAND), again);
+	}
+	const an = /^([aeio]|[fhlmnrsx]\b)/i.test(plugin.label) ? "an" : "a";
+	step(1, `Create ${an} ${plugin.label} app`, keysSet, setup.create && tag("p", "", setup.create), setup.console && outLink(`Open ${plugin.label} developer console`, setup.console));
+	const origin = location.origin;
+	const where =
+		publicUrl && publicUrl !== origin
+			? (() => {
+					const line = tag("p", "integration-warn", `You opened pi-term at ${origin}, but ${plugin.label} will send you back to ${publicUrl}. Open pi-term there before you sign in. `);
+					line.append(Object.assign(tag("a", "", "Open there"), { href: `${publicUrl}/#settings/connectors/${plugin.id}` }));
+					return line;
+				})()
+			: publicUrl
+				? undefined
+				: tag("p", "integration-hint", `Always sign in to ${plugin.label} from this same address.`);
+	step(2, "Turn on sign-in for the app", false, setup.signIn && tag("p", "", setup.signIn), setup.callback && copyRow("Callback URI", setup.callback), setup.website && copyRow("Website URL", setup.website), where);
+	step(3, "Paste its keys", keysSet, setup.keys === "env" ? tag("p", "", "Set as Worker secrets.") : keysForm(plugin, canStoreSecrets));
+	const writes = plugin.settings.find((field) => field.key === "writes" && field.type === "boolean");
+	const posting = writes && tag("label", "setup-check");
+	if (posting) {
+		const box = Object.assign(tag("input"), { type: "checkbox", checked: writes.value === true });
+		box.addEventListener("change", () => saveSetting(plugin, "writes", box.checked, box));
+		posting.append(box, tag("span", "", "Let pi-term post for me (every post asks you first)"));
+	}
+	const go = signInButton(plugin, `Sign in with ${plugin.label}`);
+	go.disabled = !canSignIn(plugin);
+	step(4, "Sign in", false, posting, go, tag("p", "integration-hint", `You'll go to ${plugin.label} and come back here.`));
+	return list;
+}
+
+/** Its app's keys to paste (those not set as Worker secrets): sealed once saved, and never shown again. */
+function keysForm(plugin, canStoreSecrets) {
+	const form = tag("form", "setup-keys");
+	form.noValidate = true;
+	const fields = plugin.settings.filter((field) => field.type === "secret" && field.signIn && !field.fromEnv);
+	for (const field of fields) {
+		const label = tag("label");
+		const name = tag("span", "", field.label);
+		if (field.set) name.append(tag("small", "", "Saved"));
+		const input = Object.assign(tag("input"), { type: "password", autocomplete: "off", spellcheck: false, placeholder: field.set ? "Saved" : "", disabled: !canStoreSecrets });
+		input.dataset.key = field.key;
+		label.append(name, input);
+		form.append(label);
+	}
+	const save = Object.assign(tag("button", "", "Save"), { type: "submit", disabled: !canStoreSecrets });
+	form.append(save);
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const values = Object.fromEntries([...form.querySelectorAll("input[data-key]")].filter((input) => input.value.trim()).map((input) => [input.dataset.key, input.value.trim()]));
+		if (Object.keys(values).length === 0) return;
+		save.disabled = true;
+		try {
+			await api(`${pluginPath(plugin)}/settings`, { method: "PUT", body: JSON.stringify({ values }) });
+			for (const input of form.querySelectorAll("input[data-key]")) input.value = "";
+		} catch (error) {
+			integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
+		}
+		await loadIntegrations();
+	});
+	return form;
+}
+
+/** Save one setting, then draw the page again; a refusal shows on the page. */
+async function saveSetting(plugin, key, value, input) {
+	if (input) input.disabled = true;
+	try {
+		await api(`${pluginPath(plugin)}/settings`, { method: "PUT", body: JSON.stringify({ values: { [key]: value } }) });
+	} catch (error) {
+		integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
+	}
+	await loadIntegrations();
+}
+
+/** How it stands, in a line: signed in as whom and what it may do, or what it needs. */
 function integrationState(plugin) {
-	if (plugin.auth === "none") return "Public: no sign-in needed";
-	if (!plugin.supported) return "Not available here yet";
+	if (plugin.draftOnly) return `Drafts only: pi-term doesn't read or post on ${plugin.label}.`;
+	if (plugin.auth === "none") return "Ready. No sign-in needed.";
+	if (!plugin.supported) return `Its sign-in (${plugin.auth}) isn't supported yet.`;
 	const as = plugin.account?.handle ?? plugin.account?.id;
-	if (plugin.signInNeeded) return "Sign-in ran out: sign in again";
-	if (plugin.connected) return `${plugin.auth === "oauth2" ? "Signed in" : "Connected"}${as ? ` as ${as}` : ""}`;
+	const can = plugin.settings.some((field) => field.key === "writes") ? ` · can read${plugin.writes ? " and post" : ""}` : "";
+	if (plugin.connected) return `${plugin.auth === "oauth2" ? "Signed in" : "Connected"}${as ? ` as ${as}` : ""}${can}`;
 	return plugin.auth === "oauth2" ? "Not signed in" : "Not connected";
 }
 
-function integrationCard(plugin, approvals, canStoreSecrets) {
-	const wrap = tag("section", "integration");
-	wrap.setAttribute("aria-label", plugin.label);
-	wrap.dataset.plugin = plugin.id;
-	const card = tag("div", "settings-card");
-	wrap.append(tag("h4", "settings-head", plugin.label), card);
-	const path = `/plugins/${encodeURIComponent(plugin.id)}`;
+/**
+ * Once it is set up (or needs nothing): how it stands, the questions its sign-in asks, who uses it, its settings, its
+ * tools, what it cost today, then signing out, last.
+ */
+function integrationSettings(plugin) {
+	const path = pluginPath(plugin);
+	const parts = [];
+	const state = tag("div", "settings-card");
 	const head = tag("div", "setting");
 	const text = tag("span", "setting-text");
-	text.append(tag("span", "", plugin.summary), tag("small", plugin.signInNeeded ? "connector-expired" : "", integrationState(plugin)));
+	text.append(tag("span", "", integrationState(plugin)));
 	head.append(text);
-	const signsIn = plugin.supported && plugin.auth !== "none";
-	if (signsIn && canStoreSecrets && plugin.missing.length === 0) {
-		if (plugin.auth === "oauth2" && (!plugin.connected || plugin.signInNeeded || plugin.writesNeedSignIn)) head.append(integrationButton("Sign in", () => signIn(api(`${path}/connect`, { method: "POST" })), "primary"));
-		if (plugin.auth === "api-key" && !plugin.connected) head.append(integrationButton("Connect", () => api(`${path}/connect`, { method: "POST" }), "primary"));
+	state.append(head);
+	const line = (words, tone, ...actions) => {
+		const row = tag("div", `setting integration-line ${tone}`);
+		row.append(tag("span", "setting-text", words), ...actions);
+		state.append(row);
+	};
+	if (plugin.signInNeeded) line(`${plugin.label}'s sign-in ran out.`, "fault", signInButton(plugin, "Sign in again"));
+	else if (plugin.writesNeedSignIn) line("Posting is allowed, but this sign-in can't post yet.", "warn", signInButton(plugin, "Sign in again"));
+	if (plugin.auth === "api-key" && plugin.supported && !plugin.connected) {
+		if (!integrations.canStoreSecrets) line(`Keys need an encryption key first. Run this once: ${ENCRYPTION_COMMAND}`, "warn");
+		else if (plugin.missing.length > 0) line(`Set ${plugin.missing.join(" and ")} first: npx wrangler secret put ${plugin.missing[0]}`, "warn");
+		else head.append(integrationButton("Connect", () => api(`${path}/connect`, { method: "POST" }), "primary"));
 	}
-	if (signsIn && plugin.connected) {
-		head.append(integrationButton("Check", () => api(`${path}/check`, { method: "POST" })));
-		head.append(integrationButton(plugin.auth === "oauth2" ? "Sign out" : "Disconnect", () => api(`${path}/sign-out`, { method: "POST" }), "", true));
+	// One that needs no sign-in says this of itself; what a provider said of a sign-in is its answer.
+	if (!plugin.draftOnly && plugin.problem?.reason) line(plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`, plugin.auth === "none" ? "plain" : "fault");
+	if (!plugin.draftOnly && plugin.problem?.sunset) line(`${plugin.label} ends this access: ${plugin.problem.sunset}.`, "plain");
+	parts.push(state);
+	const as = plugin.account?.handle ?? plugin.account?.id ?? "this account";
+	for (const field of plugin.settings.filter((each) => each.ask && plugin.connected && !each.answered)) parts.push(integrationQuestion(plugin, field, as));
+	if (plugin.usedBy) {
+		const used = tag("div", "settings-card integration");
+		used.append(integrationUsedBy(plugin, path));
+		parts.push(used);
 	}
-	card.append(head);
-	const banner = (words, warn = true) => card.append(tag("p", `integration-banner${warn ? " connectors-warn" : ""}`, words));
-	if (!plugin.supported) banner(`Its sign-in (${plugin.auth}) isn't supported yet.`);
-	else if (signsIn && !canStoreSecrets) banner(ENCRYPTION_NOTE);
-	if (plugin.missing.length > 0) banner(`Set ${plugin.missing.join(" and ")} first: npx wrangler secret put ${plugin.missing[0]}`);
-	// One that needs no sign-in says this of itself, not as the provider's answer to a sign-in.
-	if (plugin.problem?.reason) banner(plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`);
-	if (plugin.problem?.sunset) banner(`${plugin.label} ends this access: ${plugin.problem.sunset}.`, false);
-	if (plugin.writesNeedSignIn) banner("Posting is allowed, but this sign-in can't post yet: sign in again to allow it.", false);
+	const fields = plugin.settings.filter((field) => !(field.type === "secret" && field.signIn) && !(field.ask && !field.answered));
+	if (fields.length > 0) {
+		const card = tag("div", "settings-card integration");
+		for (const field of fields) card.append(integrationField(plugin, field, path, integrations.canStoreSecrets));
+		parts.push(card);
+	}
+	if (plugin.tools.length > 0) {
+		const card = tag("div", "settings-card integration");
+		card.append(integrationTools(plugin, path, integrations.approvals));
+		parts.push(card);
+	}
 	// What it cost today, as pi-term estimates it (the provider's bill is the real count), against its daily stop.
 	const { today = 0, limit = null } = plugin.spend ?? {};
-	if (limit !== null && today >= limit) banner(`Its daily spend stop is reached (${dollars(today)} of ${dollars(limit)} today, estimated): nothing more is sent to ${plugin.label} until midnight UTC.`);
-	else if (limit !== null || today > 0) banner(`Spent today: ${dollars(today)}${limit === null ? "" : ` of its ${dollars(limit)} daily stop`} (estimated; resets at midnight UTC).`, false);
-	if (plugin.usedBy) card.append(integrationUsedBy(plugin, path));
-	for (const field of plugin.settings) card.append(integrationField(plugin, field, path, canStoreSecrets));
-	if (plugin.tools.length > 0) card.append(integrationTools(plugin, path, approvals));
-	return wrap;
+	if (limit !== null || today > 0) {
+		const card = tag("div", "settings-card");
+		const row = tag("div", "setting");
+		const words = tag("span", "setting-text");
+		const reached = limit !== null && today >= limit;
+		words.append(tag("span", "", `Spending today: ${dollars(today)}${limit === null ? "" : ` of ${dollars(limit)}`}`));
+		const help = tag("small", reached ? "connector-expired" : "", reached ? `The daily stop is reached: nothing more goes to ${plugin.label} until midnight UTC. ` : "Estimated; resets at midnight UTC. ");
+		if (plugin.setup?.spendLimit) help.append(outLink(`Set a hard limit in ${plugin.label}'s console`, plugin.setup.spendLimit));
+		words.append(help);
+		row.append(words);
+		card.append(row);
+		parts.push(card);
+	}
+	if (plugin.supported && plugin.auth !== "none" && plugin.connected) {
+		const card = tag("div", "settings-card");
+		const row = tag("div", "setting integration-actions");
+		row.append(integrationButton("Check", () => api(`${path}/check`, { method: "POST" })), integrationButton(plugin.auth === "oauth2" ? "Sign out" : "Disconnect", () => api(`${path}/sign-out`, { method: "POST" }), "danger", true));
+		card.append(row);
+		parts.push(card);
+	}
+	return parts;
+}
+
+/** A setting asked once, of the account signed in ("Did you create this X app with @handle?"): Yes or No. */
+function integrationQuestion(plugin, field, as) {
+	const card = tag("div", "settings-card");
+	const row = tag("div", "setting");
+	const text = tag("span", "setting-text");
+	text.append(tag("span", "", field.ask.replace("{handle}", as)), ...(field.help ? [tag("small", "", field.help)] : []));
+	const choices = tag("div", "integration-actions");
+	for (const [label, value] of [
+		["Yes", true],
+		["No", false],
+	]) {
+		const button = tag("button", "", label);
+		button.type = "button";
+		button.addEventListener("click", () => saveSetting(plugin, field.key, value, button));
+		choices.append(button);
+	}
+	row.append(text, choices);
+	card.append(row);
+	return card;
 }
 
 /**
@@ -2978,7 +3286,7 @@ function integrationUsedBy(plugin, path) {
 			try {
 				await api(`${path}/use`, { method: "PUT", body: JSON.stringify({ use: value }) });
 			} catch (error) {
-				integrationNotice = { text: error.message };
+				integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
 			}
 			await loadIntegrations();
 		});
@@ -2999,7 +3307,7 @@ function integrationField(plugin, field, path, canStoreSecrets) {
 		try {
 			await api(`${path}/settings`, { method: "PUT", body: JSON.stringify({ values: { [field.key]: value } }) });
 		} catch (error) {
-			integrationNotice = { text: error.message };
+			integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
 		}
 		await loadIntegrations();
 	};
@@ -3054,7 +3362,7 @@ function integrationTools(plugin, path, approvals) {
 			try {
 				await api(`${path}/tools/${encodeURIComponent(tool.name)}`, { method: "PUT", body: JSON.stringify({ setting: select.value }) });
 			} catch (error) {
-				integrationNotice = { text: error.message };
+				integrationNotice = { plugin: plugin.id, kind: "fault", text: error.message };
 			}
 			await loadIntegrations();
 		});
@@ -7099,18 +7407,18 @@ function goTo(hash) {
 
 /** Shows what the URL names, closing any page it no longer names. `event`: the hashchange or popstate that called it. */
 function route(event) {
-	// A setup chip's link (#settings/connectors/<id>): Settings, on that integration's card. Integrations has its own page
-	// for now, so that is where it opens. A tap on the chip pushed the entry, which closing goes back from; a page opened
-	// at the link has nothing to go back to in the app.
+	// A setup chip's link (#settings/connectors/<id>, or the older #settings/integrations/<id>): Settings, on that
+	// integration's page. A tap on the chip pushed the entry, which closing goes back from; a page opened at the link has
+	// nothing to go back to in the app.
 	const setup = setupTarget(location.hash);
 	if (setup !== undefined) {
 		history.replaceState(null, "", "#settings");
 		pagePushed = event?.type === "hashchange";
-		integrationFocus = setup;
-		if (settingsUi.dialog.open) {
-			showSettingsPage("integrations");
-			void loadIntegrations();
-		} else settingsStart = "integrations";
+		if (settingsUi.dialog.open) openIntegration(setup);
+		else {
+			integrationShown = setup;
+			settingsStart = "integration";
+		}
 	}
 	const { name, params } = readRoute();
 	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.

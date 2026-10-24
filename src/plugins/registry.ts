@@ -81,6 +81,14 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 	for (const [key, field] of Object.entries(plugin.settings ?? {})) {
 		if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(key)) return `setting ${JSON.stringify(key)} must be 1-32 letters and digits, starting with a letter`;
 		if (field.type === "enum" && !(field.options !== undefined && field.options.length > 0)) return `setting ${key} is an enum with no options`;
+		if (field.ask !== undefined && field.type !== "boolean") return `setting ${key} asks a question, so it must be a boolean`;
+	}
+	// Settings links to these from the checklist: never anything but the provider's own pages over HTTPS.
+	for (const [what, link] of [
+		["console", plugin.setup?.console],
+		["spendLimit", plugin.setup?.spendLimit],
+	] as const) {
+		if (link !== undefined && URL.parse(link)?.protocol !== "https:") return `setup.${what} must be an https link`;
 	}
 	if (plugin.settings?.writes !== undefined && plugin.settings.writes.type !== "boolean") return "setting writes must be a boolean (whether signing in asks to write)";
 	// The sign-in's own URLs carry the code, verifier and refresh token: HTTPS on the default port, like any credential.

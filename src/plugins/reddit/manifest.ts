@@ -75,6 +75,7 @@ export const reddit: Plugin = {
 	id: "reddit",
 	displayName: "Reddit",
 	summary: "draft replies to posts you paste, to post on Reddit by hand",
+	tagline: "Drafts replies to Reddit posts you paste. You post them yourself.",
 	links: [...HOSTS],
 	// None: there is no API access to make one with.
 	endpoints: [],

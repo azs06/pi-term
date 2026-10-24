@@ -137,6 +137,7 @@ export const hn: Plugin = {
 	id: "hn",
 	displayName: "Hacker News",
 	summary: "top stories, items with their comments, and search",
+	tagline: "Front page, stories and comments, and search.",
 	links: ["news.ycombinator.com"],
 	endpoints: [
 		{ host: "hacker-news.firebaseio.com", method: "GET", path: "/v0/**", effect: "read" },

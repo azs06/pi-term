@@ -10,8 +10,11 @@ import type { Static, TSchema } from "typebox";
 /** What a request or a tool does: reads, or changes something (a post, a reply), which always asks the user first. */
 export type Effect = "read" | "write";
 
-/** A Worker secret by name (it must start with the plugin's id in capitals and "_": `X_CLIENT_ID`), or a sealed Settings field. */
-export type SecretRef = { readonly env: string } | { readonly setting: string };
+/**
+ * A Worker secret by name (it must start with the plugin's id in capitals and "_": `X_CLIENT_ID`), or a sealed Settings
+ * field, or both: the Worker secret when it is set, else the field (an app's keys pasted in Settings).
+ */
+export type SecretRef = { readonly env: string } | { readonly setting: string } | { readonly env: string; readonly setting: string };
 
 /** Every outbound request a plugin may make. The host refuses anything not listed. */
 export type Endpoint = {
@@ -43,7 +46,18 @@ export type Endpoint = {
 };
 
 /** One field of a plugin's settings: `options` are an enum's choices; a list is of strings. */
-export type SettingField = { readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list"; readonly label: string; readonly help?: string; readonly default?: unknown; readonly options?: readonly string[] };
+export type SettingField = {
+	readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list";
+	readonly label: string;
+	readonly help?: string;
+	readonly default?: unknown;
+	readonly options?: readonly string[];
+	/**
+	 * For a boolean the user answers once, right after signing in, rather than a switch: the question, where `{handle}`
+	 * is the account signed in ("Did you create this X app with {handle}?"). Settings asks it until it is answered.
+	 */
+	readonly ask?: string;
+};
 
 /** How the host signs a plugin's requests. Plugins never run auth code: each kind is the host's. */
 export type AuthSpec =
@@ -156,14 +170,17 @@ export interface Plugin {
 	/** `^[a-z][a-z0-9]{0,15}$` (X's is `x`); also its extension's name, which agents pick it by. */
 	readonly id: string;
 	readonly displayName: string;
+	/** What it gives, for the model: Main's and its agent's prompts. */
 	readonly summary: string;
+	/** What it gives, for people: its row in Settings, one sentence. */
+	readonly tagline?: string;
 	readonly endpoints: readonly Endpoint[];
 	/** Hosts whose links may be shown on cards. */
 	readonly links: readonly string[];
 	userAgent?(settings: Readonly<Record<string, unknown>>): string;
 	readonly auth: AuthSpec;
 	/**
-	 * What the user sets in Settings → Integrations, by key: a `secret` is sealed and never shown again (an auth field's
+	 * What the user sets in Settings → Connectors, by key: a `secret` is sealed and never shown again (an auth field's
 	 * `{setting}` names one); a boolean `writes`, when declared, says whether its writes may run at all (while it is off
 	 * they are refused before any card) and whether signing in asks for the write scopes too.
 	 */
@@ -177,6 +194,12 @@ export interface Plugin {
 	 * every request is refused until the next day. A safety cut-off on an estimate, not accounting.
 	 */
 	readonly limits?: { readonly perMinute?: number; readonly dailyUsd?: number; fromHeaders?(headers: Headers): { readonly remaining: number; readonly resetAt: number } | undefined };
+	/**
+	 * For one that signs in with the user's own app (OAuth 2): Settings' checklist for making it. `console`, the
+	 * provider's developer console (HTTPS); `create`, what to make there; `signIn`, how to turn on sign-in for it, before
+	 * the callback and website to paste; `spendLimit`, where to set a hard spending limit, linked under its spend.
+	 */
+	readonly setup?: { readonly console: string; readonly create: string; readonly signIn: string; readonly spendLimit?: string };
 	/**
 	 * Whether its credentials work, asked through a read-only `ctx` once the user signs in or connects (and again from
 	 * Settings): `me` is the signed-in account's own id, which `{me}` in an endpoint's path then matches, and `handle`

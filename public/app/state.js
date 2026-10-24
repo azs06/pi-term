@@ -1692,11 +1692,12 @@ export function extensionLabel(name) {
 
 /**
  * The integration a link to its setup names, `#settings/connectors/<id>` exactly (as Main writes it, src/agents/extension.ts
- * `setupLink`), or undefined for any other link.
+ * `setupLink`), or `#settings/integrations/<id>` from before Integrations moved into Connectors; undefined for any
+ * other link.
  * @param {unknown} href
  */
 export function setupTarget(href) {
-	return /^#settings\/connectors\/([a-z][a-z0-9]{0,15})$/.exec(String(href ?? ""))?.[1];
+	return /^#settings\/(?:connectors|integrations)\/([a-z][a-z0-9]{0,15})$/.exec(String(href ?? ""))?.[1];
 }
 
 /**
@@ -1705,7 +1706,8 @@ export function setupTarget(href) {
  * @param {unknown} href
  */
 export function setupChip(href) {
-	const id = setupTarget(href);
+	// Main writes only Connectors' form: an older link opens the page but stays a plain link.
+	const id = String(href ?? "").startsWith("#settings/connectors/") ? setupTarget(href) : undefined;
 	return id !== undefined && pluginLabels.has(id) ? { id, label: `Set up ${pluginLabels.get(id)}` } : undefined;
 }
 

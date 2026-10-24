@@ -9,7 +9,7 @@ import { PluginGrants } from "../../src/plugins/grants.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
 import { API, fakePlugin } from "./fake.ts";
 
-// Settings → Integrations: connecting an API key, signing in with OAuth 2 and out again, tokens renewed one at a time
+// Settings → Connectors (built in): connecting an API key, signing in with OAuth 2 and out again, tokens renewed one at a time
 // (a lost rotation asks for a sign-in), the grant's generation, the account `status` names (`{me}`), settings and
 // tools, and which plugins agents are offered.
 
@@ -43,6 +43,7 @@ function signingIn(auth: AuthSpec): Plugin {
 			writes: { type: "boolean", label: "Allow posting (each post still asks)", default: false },
 			max: { type: "number", label: "Most items", default: 10 },
 			mode: { type: "enum", label: "Mode", options: ["new", "top"], default: "new" },
+			owns: { type: "boolean", label: "Made the app", ask: "Did you make the app with {handle}?", default: false },
 		},
 		status: async (ctx) => {
 			const response = await ctx.http(`${API}/v1/me`);
@@ -63,12 +64,15 @@ const server = {
 	issued: 0,
 	/** The token endpoint fails (not a refusal) while set. */
 	down: false,
+	/** The account `/v1/me` names. */
+	me: "u-42",
 	reset() {
 		this.seen = [];
 		this.accepted = new Set();
 		this.refresh = "";
 		this.issued = 0;
 		this.down = false;
+		this.me = "u-42";
 	},
 	issue() {
 		const access = `access-${++this.issued}`;
@@ -83,6 +87,8 @@ const server = {
 		server.seen.push({ url: url.href, method: init.method ?? "GET", headers, ...(body === undefined ? {} : { body }) });
 		if (url.href === "https://auth.fake.example/token") {
 			if (server.down) return new Response("busy", { status: 503 });
+			// The client's secret, as X checks it: a wrong one is the client refused.
+			if (headers.get("authorization") === `Basic ${btoa("cid:wrong")}`) return Response.json({ error: "unauthorized_client", error_description: "Missing valid authorization header" }, { status: 401 });
 			const form = new URLSearchParams(body);
 			if (form.get("grant_type") === "authorization_code" && form.get("code") === "code-1") return server.issue();
 			if (form.get("grant_type") === "refresh_token" && form.get("refresh_token") === server.refresh) return server.issue();
@@ -91,7 +97,7 @@ const server = {
 		if (url.href === "https://auth.fake.example/revoke") return new Response(null, { status: 200 });
 		const signedIn = server.accepted.has(headers.get("authorization")?.replace(/^Bearer /, "") ?? "") || headers.get("x-api-key") === "good-key";
 		if (!signedIn) return Response.json({ error: "unauthorized" }, { status: 401 });
-		if (url.pathname === "/v1/me") return Response.json({ id: "u-42", handle: "@me" });
+		if (url.pathname === "/v1/me") return Response.json({ id: server.me, handle: server.me === "u-42" ? "@me" : "@other" });
 		return Response.json({ id: url.pathname, text: "for you" });
 	}) as unknown as typeof fetch,
 };
@@ -144,12 +150,12 @@ async function signIn(stub: DurableObjectStub, code = "code-1") {
 	return { page: new URL(started.body.signIn), back: await call(stub, `/plugins/fake/oauth/callback?state=${state}&code=${code}`), state };
 }
 
-describe("Settings → Integrations, OAuth 2", () => {
+describe("Settings → Connectors (built in), OAuth 2", () => {
 	it("signs in with PKCE and the read scopes, checks the account, offers it to agents, and signs out", { timeout: 60_000 }, async () => {
 		const stub = agent("plugins-oauth");
 		const before = await view(stub);
 		expect(before).toMatchObject({ auth: "oauth2", supported: true, ready: false, connected: false, account: null });
-		expect(before.settings.map((field: { key: string }) => field.key)).toEqual(["clientId", "clientSecret", "writes", "max", "mode"]);
+		expect(before.settings.map((field: { key: string }) => field.key)).toEqual(["clientId", "clientSecret", "writes", "max", "mode", "owns"]);
 		expect(before.settings.find((field: { key: string }) => field.key === "clientId")).toMatchObject({ type: "secret", set: false, signIn: true });
 		expect(before.settings.find((field: { key: string }) => field.key === "max")).toMatchObject({ value: 10 });
 		expect(before.tools.find((tool: { name: string }) => tool.name === "fake_post")).toMatchObject({ effect: "write", setting: "ask", choices: ["ask", "off"] });
@@ -205,6 +211,28 @@ describe("Settings → Integrations, OAuth 2", () => {
 		expect((await run(stub, "fake_items", { ids: ["1"] })).text).toMatch(/isn't connected/);
 	});
 
+	it("asks a setting's question once signed in, of that account: another account's sign-in asks it again", { timeout: 60_000 }, async () => {
+		const stub = agent("plugins-oauth-ask");
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
+		const owns = async () => (await view(stub)).settings.find((field: { key: string }) => field.key === "owns");
+		expect(await owns()).toMatchObject({ value: false, chosen: false, ask: "Did you make the app with {handle}?", answered: false });
+		await signIn(stub);
+		expect(await owns()).toMatchObject({ answered: false });
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { owns: true } });
+		expect(await owns()).toMatchObject({ value: true, chosen: true, answered: true });
+		// The same account again: still answered.
+		await call(stub, "/plugins/fake/sign-out", "POST");
+		expect(await owns()).toMatchObject({ value: true, answered: false });
+		await signIn(stub);
+		expect(await owns()).toMatchObject({ value: true, answered: true });
+		// Another account: back to its default, and asked again.
+		await call(stub, "/plugins/fake/sign-out", "POST");
+		server.me = "u-7";
+		await signIn(stub);
+		expect(await owns()).toMatchObject({ value: false, chosen: false, answered: false });
+		expect((await view(stub)).account).toMatchObject({ id: "u-7" });
+	});
+
 	it("asks for the write scopes once writing is on, and says a sign-in is needed for them", { timeout: 60_000 }, async () => {
 		const stub = agent("plugins-oauth-writes");
 		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientId: "cid", clientSecret: "csecret" } });
@@ -255,10 +283,20 @@ describe("Settings → Integrations, OAuth 2", () => {
 		const started = await call(stub, "/plugins/fake/connect", "POST");
 		const state = new URL(started.body.signIn).searchParams.get("state");
 		const denied = new URL((await call(stub, `/plugins/fake/oauth/callback?state=${state}&error=access_denied`)).location!);
-		expect(Object.fromEntries(denied.searchParams)).toEqual({ plugin: "fake", "plugin-error": "Sign-in was not completed (access_denied)." });
+		// Cancelled on the provider's page: said so, as no fault.
+		expect(Object.fromEntries(denied.searchParams)).toEqual({ plugin: "fake", "plugin-result": "cancelled", "plugin-error": "Sign-in was not completed (access_denied)." });
+		const pending = new URL((await call(stub, "/plugins/fake/connect", "POST")).body.signIn).searchParams.get("state");
+		const failed = new URL((await call(stub, `/plugins/fake/oauth/callback?state=${pending}&error=server_error`)).location!);
+		expect(failed.searchParams.get("plugin-result")).toBeNull();
 		// A code the provider won't swap.
 		const again = await signIn(stub, "code-wrong");
 		expect(new URL(again.back.location!).searchParams.get("plugin-error")).toMatch(/invalid_grant/);
+		expect(new URL(again.back.location!).searchParams.get("plugin-result")).toBeNull();
+		// A Client Secret the provider won't take: said as such, to paste it again.
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientSecret: "wrong" } });
+		const refusedClient = new URL((await signIn(stub)).back.location!);
+		expect(Object.fromEntries(refusedClient.searchParams)).toMatchObject({ "plugin-result": "invalid-client" });
+		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientSecret: "csecret" } });
 		expect(await view(stub)).toMatchObject({ connected: false });
 		expect((await grant(stub))?.generation ?? 0).toBe(0);
 		// A state from another plugin's path is refused.
@@ -280,7 +318,7 @@ describe("Settings → Integrations, OAuth 2", () => {
 	});
 });
 
-describe("Settings → Integrations, an API key", () => {
+describe("Settings → Connectors (built in), an API key", () => {
 	it("connects a key once its plugin takes it, offers it to agents then, and forgets it on sign-out", { timeout: 60_000 }, async () => {
 		plugin = signingIn(KEYED);
 		const stub = agent("plugins-key");
@@ -314,7 +352,7 @@ describe("Settings → Integrations, an API key", () => {
 	});
 });
 
-describe("Settings → Integrations, tools and the rest", () => {
+describe("Settings → Connectors (built in), tools and the rest", () => {
 	it("sets how each tool may run, tighter only for a write, and lists a plugin that needs nothing as ready", { timeout: 60_000 }, async () => {
 		plugin = fakePlugin({ kind: "none" });
 		const stub = agent("plugins-tools");

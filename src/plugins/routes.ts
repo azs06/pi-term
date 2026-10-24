@@ -1,18 +1,21 @@
+import { GrantRefused } from "./broker.ts";
 import { type GrantRecord, MAX_SECRET_CHARS, PluginGrants } from "./grants.ts";
 import type { IntegrationUse } from "../agents/scouts.ts";
 import type { PluginHost } from "./host.ts";
 import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from "./types.ts";
 
 /**
- * Settings → Integrations, for the app only (the agent has no way to change any of it): `GET /plugins` lists the
- * plugins with their sign-in, settings and tools; `PUT /plugins/<id>/settings {values}` sets settings (a secret one is
+ * Settings → Connectors' built-in integrations, for the app only (the agent has no way to change any of it):
+ * `GET /plugins` lists the plugins with their sign-in, settings and tools, and for one that signs in with the user's own
+ * app what its setup checklist needs (where the sign-in comes back to, whether its keys are set and where from); `PUT /plugins/<id>/settings {values}` sets settings (a secret one is
  * sealed and never shown again; null clears one); `PUT /plugins/<id>/tools/<tool> {setting}` sets how a tool may run,
  * only tighter than its default; `PUT /plugins/<id>/use {use: "shared" | "own"}` sets which agent Main's requests for it
  * go to (src/agents/scouts.ts); `POST /plugins/<id>/connect {values?}` checks an API key and connects it, or answers
  * the page to sign in at (`{signIn}`); `POST /plugins/<id>/check` asks the plugin again whether its access works;
  * `POST /plugins/<id>/sign-out` forgets its credentials. The browser comes back from signing in at
  * `GET /plugins/<id>/oauth/callback` (`pluginCallback`), which the Worker lets through without the app's token: the
- * one-time state is its credential.
+ * one-time state is its credential. An app's keys may be pasted as secret settings (`{env, setting}` refs): a Worker
+ * secret set wins, and neither is ever sent back.
  */
 
 export type PluginRoutesDeps = {
@@ -23,6 +26,11 @@ export type PluginRoutesDeps = {
 	readonly approvals: boolean;
 	/** This deployment's public URL (or the origin the app was opened at), with no trailing slash. */
 	readonly base: string;
+	/**
+	 * The PUBLIC_URL secret, when it is set, with no trailing slash: a sign-in comes back there wherever the app was
+	 * opened, so Settings says to open it there first.
+	 */
+	readonly publicUrl?: string;
 	/**
 	 * Who uses an integration (src/agents/scouts.ts): the shared Scout or its own agent, with pi-term's agent for it if
 	 * there is one now; and setting it (an `AgentInputError` says why not).
@@ -59,12 +67,32 @@ function authKeys(plugin: Plugin): Set<string> {
 	return new Set(refs.flatMap((ref) => ("setting" in ref ? [ref.setting] : [])));
 }
 
-/** Worker secrets its sign-in names that aren't set: Settings says to set them. */
-function missingSecrets(plugin: Plugin, env: (name: string) => string | undefined): string[] {
+/** What its sign-in reads: its client's id and secret, or its API key. */
+function authRefs(plugin: Plugin): SecretRef[] {
 	const auth = plugin.auth;
-	const refs = auth.kind === "api-key" ? Object.values(auth.fields) : auth.kind === "oauth2" ? [auth.clientId, ...(auth.clientSecret === undefined ? [] : [auth.clientSecret])] : [];
-	return refs.flatMap((ref) => ("env" in ref && !env(ref.env) ? [ref.env] : []));
+	return auth.kind === "api-key" ? Object.values(auth.fields) : auth.kind === "oauth2" ? [auth.clientId, ...(auth.clientSecret === undefined ? [] : [auth.clientSecret])] : [];
 }
+
+/** Worker secrets its sign-in names, with no setting to paste instead, that aren't set: Settings says to set them. */
+function missingSecrets(plugin: Plugin, env: (name: string) => string | undefined): string[] {
+	return authRefs(plugin).flatMap((ref) => ("env" in ref && !("setting" in ref) && !env(ref.env) ? [ref.env] : []));
+}
+
+/**
+ * Where its sign-in's keys are set: all as Worker secrets ("env"), all set one way or the other ("set"), or not all
+ * (null). Never what they are.
+ */
+function keysSet(plugin: Plugin, grants: PluginGrants, secretsSet: ReadonlySet<string>): "env" | "set" | null {
+	const refs = authRefs(plugin);
+	if (refs.every((ref) => grants.fromEnv(ref))) return "env";
+	return refs.every((ref) => grants.fromEnv(ref) || ("setting" in ref && secretsSet.has(ref.setting))) ? "set" : null;
+}
+
+/**
+ * The settings answered as questions (`ask`), each with the account signed in when it was answered: an answer is
+ * about that account, so another one's sign-in asks again.
+ */
+const askedKey = (plugin: Plugin) => `plugin:${plugin.id}:asked`;
 
 /** A setting's value as given, checked against its field; undefined (back to its default) for null. */
 function settingValue(key: string, field: SettingField, value: unknown): unknown {
@@ -124,17 +152,33 @@ async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesD
 	savePlain(plugin, plain, deps);
 }
 
-/** Keep plain settings (undefined: back to its default). */
+/** Keep plain settings (undefined: back to its default); one answered as a question, with the account it was answered for. */
 function savePlain(plugin: Plugin, plain: Readonly<Record<string, unknown>>, deps: PluginRoutesDeps): void {
 	if (Object.keys(plain).length === 0) return;
 	const key = `plugin:${plugin.id}:settings`;
 	const stored = { ...deps.kv.get<Record<string, unknown>>(key) };
+	const asked = { ...deps.kv.get<Record<string, string>>(askedKey(plugin)) };
 	for (const [name, value] of Object.entries(plain)) {
 		if (value === undefined) delete stored[name];
 		else stored[name] = value;
+		if (plugin.settings?.[name]?.ask === undefined) continue;
+		if (value === undefined) delete asked[name];
+		else asked[name] = deps.grants.me(plugin) ?? "";
 	}
 	if (Object.keys(stored).length === 0) deps.kv.delete(key);
 	else deps.kv.put(key, stored);
+	if (Object.keys(asked).length === 0) deps.kv.delete(askedKey(plugin));
+	else deps.kv.put(askedKey(plugin), asked);
+}
+
+/**
+ * Signed in as `account`: an answer given for another account (or none) goes back to its default, to be asked again.
+ * X's "did you make this app?" prices mentions lower only for the account that did.
+ */
+function forgetOthersAnswers(plugin: Plugin, account: string | undefined, deps: PluginRoutesDeps): void {
+	const asked = deps.kv.get<Record<string, string>>(askedKey(plugin)) ?? {};
+	const stale = Object.keys(asked).filter((name) => asked[name] === "" || asked[name] !== account);
+	if (stale.length > 0) savePlain(plugin, Object.fromEntries(stale.map((name) => [name, undefined])), deps);
 }
 
 /** Whether signing in asks for the write scopes too: when the plugin has a `writes` setting, and it is on. */
@@ -167,13 +211,19 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 	const { host, grants } = deps;
 	const record = grants.record(plugin);
 	const settings = host.settingsOf(plugin);
+	const stored = deps.kv.get<Record<string, unknown>>(`plugin:${plugin.id}:settings`) ?? {};
+	const asked = deps.kv.get<Record<string, string>>(askedKey(plugin)) ?? {};
 	const secretsSet = new Set(grants.secretsSet(plugin));
 	const auth = authKeys(plugin);
 	const supported = PluginGrants.supported(plugin.auth);
+	const fromEnv = new Set(authRefs(plugin).flatMap((ref) => ("setting" in ref && grants.fromEnv(ref) ? [ref.setting] : [])));
 	return {
 		id: plugin.id,
 		label: plugin.displayName,
 		summary: plugin.summary,
+		tagline: plugin.tagline ?? null,
+		// Declares no request to make: it only drafts, for the user to post by hand.
+		draftOnly: plugin.endpoints.length === 0,
 		auth: plugin.auth.kind,
 		supported,
 		ready: host.ready(plugin.id),
@@ -181,10 +231,22 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		connected: record.connected,
 		signInNeeded: record.connected && record.signInNeeded === true,
 		account: record.connected ? (record.account ?? null) : null,
+		// Whether this sign-in asked for the write scopes too ("can read and post").
+		writes: record.connected && record.writes === true,
 		problem: record.connected ? (record.problem ?? null) : open === undefined ? null : (problemOf(open) ?? null),
 		// Writing turned on since signing in without it: the write scopes come with the next sign-in.
 		writesNeedSignIn: plugin.auth.kind === "oauth2" && record.connected && wantsWrites(plugin, host) && record.writes !== true,
 		missing: supported ? missingSecrets(plugin, env) : [],
+		// The checklist for making the app it signs in with: where the sign-in comes back to, and whether its keys are set.
+		setup:
+			plugin.auth.kind === "oauth2"
+				? {
+						callback: `${deps.base}/plugins/${plugin.id}/oauth/callback`,
+						website: deps.base,
+						keys: keysSet(plugin, grants, secretsSet),
+						...(plugin.setup && { console: plugin.setup.console, create: plugin.setup.create, signIn: plugin.setup.signIn, ...(plugin.setup.spendLimit && { spendLimit: plugin.setup.spendLimit }) }),
+					}
+				: null,
 		// Today's estimated spend (UTC), against its daily stop when it has one: an estimate, not the provider's bill.
 		spend: { today: host.spentToday(plugin), limit: plugin.limits?.dailyUsd ?? null },
 		settings: Object.entries(plugin.settings ?? {}).map(([key, field]) => ({
@@ -193,7 +255,11 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 			label: field.label,
 			...(field.help !== undefined && { help: field.help }),
 			...(field.options !== undefined && { options: field.options }),
-			...(field.type === "secret" ? { set: secretsSet.has(key), ...(auth.has(key) && { signIn: true }) } : { value: settings[key] ?? null }),
+			...(field.type === "secret"
+				? { set: secretsSet.has(key) || fromEnv.has(key), ...(auth.has(key) && { signIn: true }), ...(fromEnv.has(key) && { fromEnv: true }) }
+				: { value: settings[key] ?? null, chosen: Object.hasOwn(stored, key) }),
+			// A question is answered for the account signed in now: another's sign-in asks it again.
+			...(field.ask !== undefined && { ask: field.ask, answered: record.connected && Object.hasOwn(asked, key) && asked[key] === (record.account?.id ?? "") }),
 		})),
 		tools: plugin.tools.map((tool) => ({
 			name: tool.name,
@@ -211,7 +277,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 	const { host, grants } = deps;
 	const [, , rawId, part, rawTool, extra] = url.pathname.split("/");
 	const viewOf = async (plugin: Plugin) => pluginView(plugin, deps, env, await openStatus(plugin, host));
-	const list = async () => ({ approvals: deps.approvals, canStoreSecrets: grants.canSeal, plugins: await Promise.all(host.ids().map((id) => viewOf(host.plugin(id)!))) });
+	const list = async () => ({ approvals: deps.approvals, canStoreSecrets: grants.canSeal, publicUrl: deps.publicUrl ?? null, plugins: await Promise.all(host.ids().map((id) => viewOf(host.plugin(id)!))) });
 	try {
 		if (rawId === undefined || rawId === "") {
 			if (request.method !== "GET") fail("not found", 404);
@@ -309,6 +375,8 @@ export async function pluginCallback(id: string, url: URL, deps: PluginRoutesDep
 	const plugin = deps.host.plugin(id);
 	if (pending === undefined || plugin === undefined || pending.plugin !== id) return back({ "plugin-error": "That sign-in has expired or was already used. Start it again in Settings." });
 	const refused = url.searchParams.get("error");
+	// Cancelled on the provider's page: said plainly, not as a fault.
+	if (refused === "access_denied") return back({ plugin: id, "plugin-result": "cancelled", "plugin-error": "Sign-in was not completed (access_denied)." });
 	if (refused !== null) return back({ plugin: id, "plugin-error": `Sign-in was not completed (${(url.searchParams.get("error_description") ?? refused).slice(0, 200)}).` });
 	const code = url.searchParams.get("code");
 	if (!code) return back({ plugin: id, "plugin-error": `${plugin.displayName} sent no sign-in code.` });
@@ -317,8 +385,11 @@ export async function pluginCallback(id: string, url: URL, deps: PluginRoutesDep
 		const status = await deps.host.status(plugin, { token: tokens.access });
 		if (!status.ok) throw new Error(`signed in, but ${plugin.displayName} refused the sign-in: ${status.reason ?? "no reason given"}`);
 		await deps.grants.saveSignIn(plugin, pending, tokens, accountOf(status), problemOf(status));
+		forgetOthersAnswers(plugin, status.me, deps);
 		return back({ plugin: id });
 	} catch (error) {
-		return back({ plugin: id, "plugin-error": (error instanceof Error ? error.message : String(error)).slice(0, 300) });
+		// The provider wouldn't take the app's keys: the Client Secret pasted, most likely.
+		const client = error instanceof GrantRefused && (error.code === "invalid_client" || error.code === "unauthorized_client");
+		return back({ plugin: id, ...(client && { "plugin-result": "invalid-client" }), "plugin-error": (error instanceof Error ? error.message : String(error)).slice(0, 300) });
 	}
 }
