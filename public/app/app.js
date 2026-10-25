@@ -3407,7 +3407,7 @@ function removeCard(plugin) {
 	const card = tag("div", "settings-card");
 	const row = tag("div", "setting");
 	const text = tag("span", "setting-text");
-	text.append(tag("span", "", `Remove ${plugin.label}`), tag("small", "", plugin.auth === "none" ? "Takes it off every agent. Its settings stay for next time." : "Signs out and takes it off every agent. Its keys and settings stay for next time."));
+	text.append(tag("span", "", `Remove ${plugin.label}`), tag("small", "", plugin.auth === "none" ? "Takes it off Main and every agent. Its settings stay for next time." : "Signs out and takes it off Main and every agent. Its keys and settings stay for next time."));
 	row.append(text, removeButton(plugin));
 	card.append(row);
 	return card;
