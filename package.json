@@ -36,6 +36,11 @@
     "vitest": "^4.1.11",
     "wrangler": "^4.147.0"
   },
+  "overrides": {
+    "@pierre/trees": {
+      "@pierre/theming": "1.0.1"
+    }
+  },
   "allowScripts": {
     "workerd@1.20260815.1": true,
     "workerd@1.20261001.1": true,
