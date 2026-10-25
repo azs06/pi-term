@@ -1,0 +1,454 @@
+/*
+ * The approval strip's cards (app.js approvalCard, cloudWakeCard, agentProposalCard). Each holds its own fold, its
+ * answer in flight, and whether it is gone (answered elsewhere, or past its deadline): then it says so and offers
+ * Dismiss instead of buttons that would do nothing.
+ */
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { agentEditRows, agentProposalRows, approvalLead, approvalView, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { toast } from "../../lib/toast.ts";
+import { patch } from "../../store/app.ts";
+import { send } from "../../store/connection.ts";
+import { current } from "../../store/conversation.ts";
+import { useConv } from "../../store/hooks.ts";
+import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
+import type { Approval } from "../../store/types.ts";
+import { Avatar, IconButton } from "../common/Icon.tsx";
+import { composeIn } from "./compose.ts";
+import { DETAILS, peek } from "./text.ts";
+
+/** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
+type Ci = { repo: string; links?: { label: string; url: string }[]; versions?: string[]; active?: string[] };
+/** What Main's and an agent's cards carry beyond the strip's own fields. */
+type Fields = { at?: number; what?: string; detail?: string; code?: string; ci?: Ci; conversationTitle?: string };
+
+type Props = { approval: Approval; onDismiss: () => void };
+
+const GONE = "No longer waiting for an answer.";
+
+function DismissButton({ onDismiss }: { onDismiss: () => void }) {
+	return (
+		<button type="button" className="ghost" onClick={onDismiss}>
+			Dismiss
+		</button>
+	);
+}
+
+/** POST /approvals/<id>: the answer, or undefined when it never got one. */
+function answer(id: string, body: { approve: boolean; always?: boolean }): Promise<Response | undefined> {
+	return fetch(`/approvals/${encodeURIComponent(id)}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) }).catch(() => undefined);
+}
+
+/** Main's card, or a dedicated agent's: the question and its buttons on one line; the chevron shows what it is about. */
+export function ApprovalCard({ approval, onDismiss }: Props) {
+	const a = approval as Approval & Fields;
+	const summaries = useConv((c) => c.summaries);
+	const [open, setOpen] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [gone, setGone] = useState(false);
+	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
+	// server refuses a late answer and the card turns into this notice then).
+	useEffect(() => {
+		if (!a.expiresAt) return;
+		const timer = setTimeout(() => setGone(true), Math.max(0, a.expiresAt - (a.at as number)));
+		return () => clearTimeout(timer);
+	}, []);
+
+	const ci = a.ci;
+	const schedule = a.kind === "schedule";
+	// A dedicated agent's (docs/threads.md §18.7): "<agent> wants to …", its tile, and Allow once / Always allow for it / Deny.
+	const view = approvalView(a, summaries);
+	// An integration's post: the post first, what it answers, its cost, then the call in full folded (state.js approvalLead).
+	const lead = approvalLead(a);
+
+	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
+	const body: ReactNode[] = [];
+	if (ci) {
+		// Each link opens the workflow files at a commit that has them, the version the approval covers.
+		const links = ci.links ?? [{ label: "default branch", url: `https://github.com/${ci.repo}/tree/HEAD/.github/workflows` }];
+		const inventory = ci.versions ? [`Active: ${(ci.active ?? []).join(", ")}`, `Workflow files on branches and tags:`, ...ci.versions.map((line) => `- ${line}`)].join("\n") : a.detail;
+		body.push(
+			<p key="risk" className="approval-note">
+				CI can run agent-written code with repository tokens or secrets, and the agent pushes any branch that isn't protected. Allow only if CI does not run on the agent's branches and PRs, or uses a read-only token and no secrets.
+			</p>,
+			<p key="lasts" className="approval-note approval-muted">
+				This lasts until the workflow files change, then you are asked again. Repository settings and secrets are not checked: revoke if those change. Deny hides this request for a day.
+			</p>,
+			<p key="links" className="approval-links">
+				{"Review workflows: "}
+				{links.map(({ label, url }, i) => (
+					<Fragment key={i}>
+						{i > 0 && " · "}
+						<a href={url} target="_blank" rel="noopener noreferrer">
+							{label}
+						</a>
+					</Fragment>
+				))}
+			</p>,
+			<details key="versions">
+				<summary>Workflows and versions</summary>
+				<pre className="approval-detail">{inventory}</pre>
+			</details>,
+		);
+	} else if (lead) {
+		// All of it as text: the quote is other people's words, and its link one the server checked is to the integration.
+		body.push(
+			<p key="lead" className="approval-lead">
+				{lead.text}
+			</p>,
+		);
+		if (lead.quote)
+			body.push(
+				<div key="quote" className="approval-quote">
+					<p className="approval-quote-head">
+						{lead.quote.label}
+						{lead.quote.url && (
+							<>
+								{" "}
+								<a href={lead.quote.url} target="_blank" rel="noopener noreferrer" title="Open it">
+									↗
+								</a>
+							</>
+						)}
+					</p>
+					<blockquote>{lead.quote.text}</blockquote>
+				</div>,
+			);
+		if (lead.cost)
+			body.push(
+				<p key="cost" className={lead.cost.warn ? "approval-note approval-warn" : "approval-note approval-muted"}>
+					{lead.cost.text}
+				</p>,
+			);
+		lead.notes.forEach((note, i) =>
+			body.push(
+				<p key={`note${i}`} className="approval-note approval-muted">
+					{note}
+				</p>,
+			),
+		);
+		// What approving sends, every argument as the server built it.
+		body.push(
+			<details key="exact" className="approval-exact">
+				<summary>Exact request</summary>
+				<pre className="approval-detail">{a.detail}</pre>
+			</details>,
+		);
+	} else if (a.detail)
+		body.push(
+			<pre key="detail" className="approval-detail">
+				{a.detail}
+			</pre>,
+		);
+	const more = body.length > 0;
+	const fold = () => setOpen(!open);
+
+	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
+	const push = !view && !ci && a.kind === "push";
+	const label = (action: string, fallback: string) => view?.buttons.find((button) => button.action === action)?.label ?? fallback;
+	const offered = view?.buttons.find((button) => button.action === "always");
+
+	const decide = async (yes: boolean, forGood = false): Promise<boolean> => {
+		setBusy(true);
+		if (schedule) {
+			// Approve says what the user would type, so the agent hears it too; Deny just drops the proposal.
+			// To the main chat, whose tools proposed it, whichever chat is shown.
+			// It steers the main chat's run, as typing it there would; while a thread is shown, `busy` is the thread's.
+			const state = current();
+			if (yes) send({ type: "submit", text: `confirm schedule ${a.code}`, conversationId: MAIN_CONVERSATION, steer: state.focusId === MAIN_CONVERSATION && state.busy, requestId: crypto.randomUUID() });
+			else {
+				// Only a 404 means it is gone; on any other failure the proposal still waits, so the buttons come back.
+				await api(`/jobs/proposals/${encodeURIComponent(String(a.code))}`, { method: "DELETE" }).catch((error: ApiError) => {
+					if (error.status === 404) setGone(true);
+					else setBusy(false);
+				});
+			}
+			return false;
+		}
+		const response = await answer(a.id, { approve: yes, always: forGood });
+		if (response?.status === 404) setGone(true);
+		else if (!response?.ok) setBusy(false);
+		// The grants it made are listed afresh where they show: the agent's settings, or Settings → Approvals.
+		else if (forGood && view) void queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes(view.agent.id) });
+		else if (forGood) void queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
+		return response?.ok === true;
+	};
+
+	const deny = (
+		<button key="deny" type="button" className="ghost approval-deny" disabled={busy} onClick={() => void decide(false)}>
+			{label("deny", push ? "No" : "Deny")}
+		</button>
+	);
+	const approve = (
+		<button key="approve" type="button" className="primary" disabled={busy} onClick={() => void decide(true)}>
+			{label("once", ci ? "Allow pushes" : push ? "Allow" : "Approve")}
+		</button>
+	);
+	const always =
+		push || offered ? (
+			<button key="always" type="button" className="ghost" disabled={busy} title={offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)"} onClick={() => void decide(true, true)}>
+				{offered?.label ?? "Always"}
+			</button>
+		) : undefined;
+	// Change it: denied, and the chat that asked gets "Change the reply to @alice: " to finish.
+	const change = lead?.change;
+	const changeButton = change ? (
+		<button
+			key="change"
+			type="button"
+			className="ghost"
+			disabled={busy}
+			title={view?.buttons.find((button) => button.action === "change")?.title ?? "Deny this, and say what to change"}
+			onClick={async () => {
+				// Only once the denial is in: a card answered elsewhere meanwhile leaves the composer alone.
+				if (await decide(false)) composeIn(change.conversationId, change.text);
+			}}
+		>
+			{label("change", "Change it")}
+		</button>
+	) : undefined;
+	// An agent's in the mockups' order: Allow once, Always allow for it, Change it, Deny. Main's as they were.
+	const buttons = view ? [approve, always, changeButton, deny] : [deny, changeButton, always, approve];
+
+	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
+	// The opened card wraps it, so a long one (a post or command on one line) is cut here: the detail below has all of it.
+	// Its post's start while folded; opened, the post itself follows, whole.
+	let what: ReactNode = null;
+	if (lead) what = <span className="approval-peek approval-peek-post">{`: ${lead.peek}`}</span>;
+	else if (!ci && !schedule && a.detail) {
+		const line = peek(a.detail).replace(/:$/, "");
+		what = (
+			<>
+				{" "}
+				<span className="approval-peek">{line.length > 200 ? `${line.slice(0, 200)}…` : line}</span>
+			</>
+		);
+	}
+	const toggles = more && !gone;
+	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
+	return (
+		<article className={classes}>
+			<div className="approval-row">
+				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
+				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
+					{gone ? (
+						// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
+						ci ? (
+							`The request to push to ${ci.repo} expired. Ask the agent to push again.`
+						) : (
+							GONE
+						)
+					) : (
+						<>
+							{/* Asked in a thread: which one, above the question. */}
+							{a.conversationTitle && !view && <span className="approval-chat">{a.conversationTitle}</span>}
+							{view ? (
+								<>
+									<Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />
+									<b>{view.agent.name}</b>
+									{` wants to ${view.wants}`}
+								</>
+							) : ci ? (
+								`Allow pushes to ${ci.repo}?`
+							) : (
+								a.what
+							)}
+							{what}
+						</>
+					)}
+				</p>
+				<div className="approval-actions">{gone ? <DismissButton onDismiss={onDismiss} /> : buttons}</div>
+			</div>
+			{/* Approving a parked request means something else, so that stays in view. */}
+			{a.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Approving picks the task up again.</p> : null}
+			{more && !gone && (
+				<div className="approval-body" hidden={!open}>
+					{body}
+				</div>
+			)}
+		</article>
+	);
+}
+
+/**
+ * The agent asks to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): one card whichever chat
+ * asked, with when and why it failed, where tools run meanwhile, and Wake it / Not now (`POST /approvals/<id>`).
+ */
+export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macOnline: boolean }) {
+	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
+	const [busy, setBusy] = useState(false);
+	const [gone, setGone] = useState(false);
+	const decide = async (yes: boolean) => {
+		setBusy(true);
+		const response = await answer(approval.id, { approve: yes });
+		if (response?.status === 404) setGone(true);
+		else if (!response?.ok) {
+			setBusy(false);
+			toast("error", cloudWakeAnswerError(response?.status));
+		}
+	};
+	const [wake, notNow] = view.buttons.map(({ action, label }) => (
+		<button key={action} type="button" className={action === "once" ? "primary" : "ghost approval-deny"} disabled={busy} onClick={() => void decide(action === "once")}>
+			{label}
+		</button>
+	));
+	return (
+		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
+			<div className="approval-row">
+				<p className="approval-what">{gone ? GONE : view.title}</p>
+				<div className="approval-actions">
+					{gone ? (
+						<DismissButton onDismiss={onDismiss} />
+					) : (
+						<>
+							{notNow}
+							{wake}
+						</>
+					)}
+				</div>
+			</div>
+			{!gone &&
+				view.lines.map((line, i) => (
+					<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
+						{line}
+					</p>
+				))}
+			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Wake it picks the task up again.</p> : null}
+		</article>
+	);
+}
+
+/** The agent Main proposes, or the settings it proposes for one (an edit, before → after). */
+type Proposed = { name?: string; avatar?: string; color?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
+
+/**
+ * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
+ * and Main's brief, or an edit of one as a diff. Approve and Reject answer it (`POST /agents/drafts/<code>`); Edit opens
+ * the New agent form prefilled, whose Create is the approval.
+ */
+export function AgentProposalCard({ approval, onDismiss }: Props) {
+	const a = approval as Approval & { code?: string; edit?: Proposed & { agentId: string; before: Record<string, unknown>; after: Record<string, unknown> }; agent?: Proposed };
+	const edit = a.edit;
+	const shown: Proposed = edit ?? a.agent ?? {};
+	const choices = useConv((c) => c.choices);
+	const summaries = useConv((c) => c.summaries);
+	const { data: records } = useQuery(agentsQuery);
+	const [busy, setBusy] = useState(false);
+	const [gone, setGone] = useState(false);
+	useEffect(() => {
+		if (!a.expiresAt) return;
+		const timer = setTimeout(() => setGone(true), cardWait(a, Date.now()));
+		return () => clearTimeout(timer);
+	}, []);
+	const ariaLabel = edit ? `New settings for ${shown.name}` : "Proposed agent";
+
+	if (gone)
+		return (
+			<article className="approval agent-proposal approval-gone" aria-label={ariaLabel}>
+				<div className="approval-row">
+					<p className="approval-what">{GONE}</p>
+					<div className="approval-actions">
+						<DismissButton onDismiss={onDismiss} />
+					</div>
+				</div>
+			</article>
+		);
+
+	const decide = async (decision: "approve" | "reject") => {
+		setBusy(true);
+		try {
+			const answered = await api<{ agent?: AgentRecord }>(`/agents/drafts/${encodeURIComponent(String(a.code))}`, { method: "POST", body: JSON.stringify({ decision }) });
+			if (answered.agent) {
+				learnAgent(answered.agent);
+				toast("info", edit ? `Changed ${answered.agent.name}.` : `Made ${answered.agent.name}.`);
+			}
+		} catch (error) {
+			// Only a 404 means it is gone; on any other failure it still waits, so the buttons come back.
+			if ((error as ApiError).status === 404) setGone(true);
+			else {
+				setBusy(false);
+				toast("error", `Couldn't answer Main's proposal: ${(error as Error).message ?? error}`);
+			}
+		}
+	};
+
+	let grid: ReactNode;
+	if (edit) {
+		// A gate changed alone reads with the schedule the agent has now.
+		const now = summaries.find((r) => r.agent?.id === edit.agentId)?.agent ?? (records?.agents.find((record) => record.id === edit.agentId) as { schedule?: unknown; gate?: unknown } | undefined);
+		grid = (
+			<div className="agent-proposal-grid">
+				{agentEditRows(edit, choices, now).map((row, i) => (
+					<Fragment key={i}>
+						<span className="agent-proposal-label">{row.label}</span>
+						<span className="agent-proposal-change">
+							<s className="agent-proposal-before">{row.before}</s>
+							<span className="agent-proposal-arrow"> → </span>
+							<span>{row.after}</span>
+						</span>
+					</Fragment>
+				))}
+			</div>
+		);
+	} else {
+		grid = (
+			<>
+				<p className="agent-proposal-purpose">{shown.purpose ?? ""}</p>
+				<div className="agent-proposal-grid">
+					{agentProposalRows(shown, choices).map((row, i) => (
+						<Fragment key={i}>
+							<span className="agent-proposal-label">{row.label}</span>
+							{!row.chips ? (
+								<span>{row.text}</span>
+							) : (
+								<span className="agent-proposal-chips">
+									{row.chips.map((chip, j) => (
+										<span key={j} className="agent-proposal-chip">
+											{chip}
+										</span>
+									))}
+								</span>
+							)}
+						</Fragment>
+					))}
+				</div>
+				<details className="agent-proposal-brief">
+					<summary>Brief from Main (what it will know)</summary>
+					<p>{shown.brief ?? ""}</p>
+				</details>
+			</>
+		);
+	}
+	return (
+		<article className="approval agent-proposal" aria-label={ariaLabel}>
+			<div className="agent-proposal-head">
+				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color }} className="agent-avatar agent-proposal-tile" />
+				<span className="agent-proposal-words">
+					<span className="agent-proposal-kicker">{edit ? "New settings · needs your approval" : "New agent · needs your approval"}</span>
+					<span className="agent-proposal-name">{shown.name ?? ""}</span>
+				</span>
+			</div>
+			{grid}
+			<div className="agent-proposal-actions">
+				<button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>
+					Approve
+				</button>
+				{!edit && (
+					<button type="button" className="ghost" disabled={busy} onClick={() => patch("ui", { agentSheet: { mode: "proposal", approval } })}>
+						Edit
+					</button>
+				)}
+				<button type="button" className="ghost agent-proposal-reject" disabled={busy} onClick={() => void decide("reject")}>
+					Reject
+				</button>
+			</div>
+		</article>
+	);
+}
+
+/** The agent made or changed, known at once (a chat with it is named from its record), then listed afresh in full. */
+function learnAgent(agent: AgentRecord): void {
+	queryClient.setQueryData(agentsQuery.queryKey, (old) =>
+		old ? { ...old, agents: old.agents.some((record) => record.id === agent.id) ? old.agents.map((record) => (record.id === agent.id ? agent : record)) : [...old.agents, agent] } : old,);
+	void queryClient.invalidateQueries({ queryKey: qk.agents });
+}
