@@ -4076,6 +4076,12 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	position: absolute;
 	inset: -8px -6px;
 }
+/* A long label is cut short here, not on the chip: clipping the chip would clip its hit area too. */
+.artifact-chip-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .artifact-public .icon,
 .artifact-private .icon {
 	flex: none;

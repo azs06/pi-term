@@ -55,7 +55,7 @@ function artifactMeta(item: GalleryItem): string {
 }
 
 /** An app's public link is pinned to the version the user approved: when that is older than the current one, both versions. */
-export function olderPublicVersion(item: GalleryItem): { published: number; current: number } | undefined {
+function olderPublicVersion(item: GalleryItem): { published: number; current: number } | undefined {
 	if (item.kind === "file" || !item.publicUrl || typeof item.publicVersion !== "number" || item.publicVersion >= item.version) return undefined;
 	return { published: item.publicVersion, current: item.version };
 }
@@ -113,7 +113,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 	const older = olderPublicVersion(item);
 	return (
 		<li className="artifact-card">
-			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}, opens the private version`}>
+			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener noreferrer" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}, opens the private version`}>
 				<span className="artifact-preview">
 					{/* A shared picture shows itself; anything else, or a picture that won't load, keeps its kind's icon. */}
 					{loaded ? <img src={item.url} alt="" loading="lazy" decoding="async" /> : <Icon path={ARTIFACT_ICONS[item.kind]} />}
@@ -129,15 +129,15 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					className="artifact-public"
 					href={item.publicUrl}
 					target="_blank"
-					rel="noopener"
+					rel="noopener noreferrer"
 					aria-label={`Open the public version of ${item.name}${older ? `, v${older.published}, older than the current v${older.current}` : ""}`}
 					title={older ? `The public link shows v${older.published}; the private one is the current v${older.current}` : "Open the public version"}
 				>
-					{older ? `Public v${older.published} · older` : "Public"}
+					<span className="artifact-chip-text">{older ? `Public v${older.published} · older` : "Public"}</span>
 					<Icon path={EXTERNAL_ICON} />
 				</a>
 			) : (
-				<span className="artifact-private" title="Only you can open this, signed in">
+				<span className="artifact-private">
 					<Icon path={LOCK_ICON} />
 					Private
 				</span>
@@ -222,7 +222,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 			) : null}
 			<MenuRow
 				icon={EXTERNAL_ICON}
-				label="Open private version"
+				label={item.publicUrl ? "Open private version" : "Open"}
 				onClick={() => {
 					closeMenu();
 					openTab(item.url);
