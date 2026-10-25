@@ -96,7 +96,7 @@ export function pushUrl(url: string): void {
 export const here = (): string => location.pathname + location.search;
 
 /** The Navigation API (Chrome; Safari 26.2 on), where there is one: the entries Back walks. */
-type NavigationEntries = { canGoBack: boolean; currentEntry: { index: number } | null; entries(): { url: string | null }[] };
+type NavigationEntries = { canGoBack: boolean; currentEntry: { index: number } | null; entries(): { url: string | null; sameDocument: boolean }[] };
 const navigation = (): NavigationEntries | undefined => (globalThis as { navigation?: NavigationEntries }).navigation;
 
 /** Whether the browser has an entry to go Back to (so its edge swipe goes there): without the Navigation API, any history. */
@@ -112,8 +112,9 @@ export function canGoBack(): boolean {
 export function backToMain(): void {
 	const nav = navigation();
 	const index = nav?.currentEntry?.index ?? 0;
-	const behind = index > 0 ? nav?.entries()[index - 1]?.url : undefined;
-	const url = behind ? new URL(behind) : undefined;
+	// Only an entry of this document: Back to an earlier one (the tab restored, the app relaunched) would reload the app.
+	const entry = index > 0 ? nav?.entries()[index - 1] : undefined;
+	const url = entry?.sameDocument && entry.url ? new URL(entry.url) : undefined;
 	if (url && url.origin === location.origin && url.pathname + url.search === here() && (parseRoute(url.hash, KNOWN) as ChatRoute).kind === "main") return history.back();
 	replaceUrl(here());
 	applyRoute();
