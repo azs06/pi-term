@@ -19,6 +19,9 @@ export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | nul
 
 const isOpen = (): boolean => app.getState().prefs.sidebarOpen;
 
+/** What an open drawer covers, made inert by App while it is open. */
+const COVERED = "body > .bar, body > .panels, #tickers, #approvals, #composer";
+
 /** The toggle in the bar: open or close it; opening lists the background runs afresh. */
 export function toggleSidebar(): void {
 	const open = !isOpen();
@@ -34,12 +37,14 @@ export function toggleSidebar(): void {
 export function useDrawer(drawer: boolean): void {
 	useEffect(() => {
 		// Focus inside a sidebar about to go inert would fall to the page's top: it goes back to the toggle instead, once
-		// the header is live again (App lifts its inert after this render, so the next frame).
+		// the header is live again. Both now, in the closing's own call (app.js setSidebar), not after React's render: what
+		// closed it may move focus on at once (New chat puts it in the composer), and that must find the page live.
 		const stop = app.subscribe(
 			(s) => s.prefs.sidebarOpen,
 			(open) => {
-				if (open || !drawerEls.aside?.contains(document.activeElement)) return;
-				requestAnimationFrame(() => drawerEls.toggle?.focus());
+				if (open) return;
+				for (const el of document.querySelectorAll<HTMLElement>(COVERED)) el.inert = false;
+				if (drawerEls.aside?.contains(document.activeElement)) drawerEls.toggle?.focus();
 			},
 		);
 		const escape = (event: KeyboardEvent) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer();

@@ -5,7 +5,7 @@
  * more than the projects region reads (the bar's view title, the sidebar) are here too: GET /git and GET /projects.
  */
 import { queryOptions } from "@tanstack/react-query";
-import { api, getOrNothing, qk, queryClient } from "./queries.ts";
+import { api, type ApiError, getOrNothing, qk, queryClient, sideListsReady } from "./queries.ts";
 
 export type Change = { code: string; path: string };
 
@@ -86,7 +86,7 @@ export const gitQuery = queryOptions({
 		if (!git) return queryClient.getQueryData<Git>(qk.git) ?? NO_GIT;
 		return { machine: git.machine, repos: git.repos ?? [], github: git.github ?? [] };
 	},
-	refetchOnWindowFocus: true,
+	enabled: sideListsReady,
 });
 
 /**
@@ -106,11 +106,13 @@ export const projectsQuery = queryOptions({
 		} catch (error) {
 			// Offline (fetch's TypeError): the projects last listed stay. Anything else: this server has none.
 			if (last?.available && error instanceof TypeError) return last;
-			return { github: false, folders: false, limits: {}, ...last, available: false, list: [], open: null, checkedAt: Date.now() };
+			// A token refused says nothing about the server: asked again next time, not in 5 minutes.
+			const refused = [401, 403].includes((error as ApiError).status ?? 0);
+			return { github: false, folders: false, limits: {}, ...last, available: false, list: [], open: null, checkedAt: refused ? undefined : Date.now() };
 		}
 	},
 	staleTime: PROJECTS_RECHECK_MS,
-	refetchOnWindowFocus: true,
+	enabled: sideListsReady,
 });
 
 /** The projects as last listed (none yet: undefined). */

@@ -5,7 +5,7 @@
  * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
  */
 import DOMPurify from "dompurify";
-import { Marked, marked, type TokenizerExtension, type TokenizerObject } from "marked";
+import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
 import { setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders } from "../store/queries.ts";
@@ -38,18 +38,46 @@ const notesMarked = new Marked(doubleTildes, {
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
 
+/** A streaming reply's finished blocks by their Markdown: each drawn once while the reply grows. */
+const blockCache = new Lru<string, string>(200);
+
 /**
  * A reply's HTML. `live`: a reply still streaming, drawn afresh and not cached (its every prefix would fill the cache
  * and push finished messages out); once it settles it is cached like any other.
  */
 export function markdown(text: string, { live = false } = {}): string {
-	if (live) return enhance(DOMPurify.sanitize(marked.parse(text) as string));
+	if (live) return liveBlocks(text).join("");
 	let html = markdownCache.get(text);
 	if (html === undefined) {
 		html = enhance(DOMPurify.sanitize(marked.parse(text) as string));
 		markdownCache.set(text, html);
 	}
 	return html;
+}
+
+/**
+ * A streaming reply's HTML, one string per top-level block (joined, markdown()'s). Words arrive at the end, so only the
+ * last block can still change (a paragraph grows, a list takes an item, a fence closes); the ones before it are drawn
+ * once, by their Markdown, and a row that keeps each block's nodes redraws only the last. The whole text is lexed each
+ * time, which is cheap next to drawing it.
+ */
+export function liveBlocks(text: string): string[] {
+	const tokens = marked.lexer(text);
+	let last = tokens.length - 1;
+	while (last > 0 && tokens[last]?.type === "space") last--;
+	return tokens.map((token, i) => {
+		if (i >= last) return drawBlock(token, tokens.links);
+		let html = blockCache.get(token.raw);
+		if (html === undefined) {
+			html = drawBlock(token, tokens.links);
+			blockCache.set(token.raw, html);
+		}
+		return html;
+	});
+}
+
+function drawBlock(token: Token, links: TokensList["links"]): string {
+	return enhance(DOMPurify.sanitize(marked.parser(Object.assign([token], { links }))));
 }
 
 /** Notes and briefs: as markdown(), with HTML shown as written. */
@@ -68,6 +96,7 @@ app.subscribe(
 	() => {
 		markdownCache.clear();
 		notesCache.clear();
+		blockCache.clear();
 	},
 	{ equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
 );

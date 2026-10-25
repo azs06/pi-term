@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
-import { api, authHeaders, qk, queryClient } from "../../store/queries.ts";
+import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, openMenu, useArmed } from "../common/Menu.tsx";
 
@@ -15,12 +15,12 @@ type Kind = "all" | GalleryItem["kind"];
 
 /**
  * The artifacts, which the sidebar counts and the page shows: asked again when a frame says they may have changed
- * (refreshSideLists), when the page shows, and when the window comes back. A failed ask keeps the list last shown.
+ * (refreshSideLists), when the page shows, and when the page comes back. A failed ask keeps the list last shown.
  */
 const galleryQuery = {
 	queryKey: qk.gallery,
 	queryFn: async () => (await api<{ items?: GalleryItem[] }>("/gallery")).items ?? [],
-	refetchOnWindowFocus: true,
+	enabled: sideListsReady,
 };
 
 const ARTIFACT_KINDS: [Kind, string][] = [

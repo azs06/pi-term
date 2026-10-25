@@ -5,6 +5,7 @@
  */
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 import { learnPluginLabels } from "../state.js";
+import { app } from "./app.ts";
 import { token } from "./token.ts";
 import type { Frame } from "./types.ts";
 
@@ -113,10 +114,21 @@ export const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
 /** Tools whose end may have changed a project's notes or files. */
 export const PROJECT_TOOLS = new Set(["project_notes", "project_files", "coding_session"]);
 
+/** Whether refreshSideListsNow has listed them once, with the socket open. */
+let listed = false;
+
+/**
+ * Whether the sidebar's lists (/git, /projects, /helpers, /gallery) may be asked for (their queries' `enabled`): with
+ * the socket open, and once the open's refreshSideLists has first asked, as app.js asked for them only from refreshGit
+ * (the socket's open, a frame, the page shown again). Before the token is entered each would be a 401, and /projects
+ * would remember "none here" for 5 minutes; and a list drawn in between (a page's chunk come in) would ask twice.
+ */
+export const sideListsReady = (): boolean => listed && app.getState().session.connected;
+
 /**
  * The sidebar's lists (app.js refreshGit: /git, /projects, then /helpers and /gallery), asked again in a moment:
- * changes close together are listed once. With the page hidden they are only marked stale, and the sidebar's queries
- * (refetchOnWindowFocus) list them when it is back.
+ * changes close together are listed once. With the page hidden they are only marked stale, and listed when it is back
+ * (installConnection's visibilitychange).
  */
 let sideTimer: ReturnType<typeof setTimeout> | undefined;
 export function refreshSideLists(): void {
@@ -126,6 +138,7 @@ export function refreshSideLists(): void {
 
 /** The sidebar's lists asked again now (app.js refreshGit), after an action that changed them; hidden, marked stale. */
 export async function refreshSideListsNow(): Promise<void> {
+	if (app.getState().session.connected) listed = true;
 	const refetchType = document.visibilityState === "visible" ? "active" : "none";
 	await Promise.all([qk.git, qk.projects, qk.helpers, qk.gallery].map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType })));
 }

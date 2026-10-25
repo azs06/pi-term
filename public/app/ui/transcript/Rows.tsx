@@ -5,7 +5,7 @@
  */
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, toolSummary } from "../../state.js";
-import { markdown } from "../../lib/markdown.ts";
+import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
@@ -71,12 +71,53 @@ function Item({ item }: { item: TranscriptItem }) {
 	}
 }
 
-/** A reply's HTML, cached by its words once it settles; the streaming one is drawn afresh (lib/markdown.ts). */
-function useMarkdown(text: string, live: boolean): string {
+/** A settled reply's HTML, cached by its words (lib/markdown.ts); a streaming one is LiveBody's. */
+function useMarkdown(text: string): string {
 	// The addresses from /whoami change how links and images are drawn: HTML from before them is drawn again.
 	const appsUrl = useApp((s) => s.session.appsUrl);
 	const formerUrls = useApp((s) => s.session.formerUrls);
-	return useMemo(() => markdown(text, { live }), [text, live, appsUrl, formerUrls]);
+	return useMemo(() => markdown(text), [text, appsUrl, formerUrls]);
+}
+
+/**
+ * A reply's .body: its HTML once settled; while it streams, block by block (lib/markdown.ts liveBlocks), each block's
+ * nodes kept while its HTML is the same, so a delta replaces only the last block's (the whole reply's, app.js). The
+ * blocks are the body's own children, as style.css's `.body > :first-child` wants them.
+ */
+function MarkdownBody({ text, live }: { text: string; live: boolean }) {
+	return live ? <LiveBody text={text} /> : <SettledBody text={text} />;
+}
+
+function SettledBody({ text }: { text: string }) {
+	const html = useMarkdown(text);
+	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function LiveBody({ text }: { text: string }) {
+	const appsUrl = useApp((s) => s.session.appsUrl);
+	const formerUrls = useApp((s) => s.session.formerUrls);
+	const ref = useRef<HTMLDivElement>(null);
+	/** What is drawn: each block's HTML and its nodes. */
+	const drawn = useRef<{ html: string; nodes: ChildNode[] }[]>([]);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		const blocks = liveBlocks(text);
+		const was = drawn.current;
+		let kept = 0;
+		while (kept < was.length && kept < blocks.length && was[kept]?.html === blocks[kept]) kept++;
+		for (const block of was.slice(kept)) for (const node of block.nodes) node.remove();
+		const next = was.slice(0, kept);
+		for (const html of blocks.slice(kept)) {
+			const template = document.createElement("template");
+			template.innerHTML = html;
+			const nodes = [...template.content.childNodes];
+			el.append(...nodes);
+			next.push({ html, nodes });
+		}
+		drawn.current = next;
+	}, [text, appsUrl, formerUrls]);
+	return <div className="body" ref={ref} />;
 }
 
 /** An agent's name as its sidebar row has it now, for a step that names it by id: a string, so only a rename re-renders. */
@@ -207,10 +248,9 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 }
 
 function Assistant({ item }: { item: AssistantItem }) {
-	const html = useMarkdown(item.text, item.live);
 	return (
 		<li className="item assistant" data-live={item.live ? "true" : undefined} {...pressHandlers(item.entry !== undefined ? item : undefined)}>
-			<div className="body" dangerouslySetInnerHTML={{ __html: html }} />
+			<MarkdownBody key={item.live ? "live" : "settled"} text={item.text} live={item.live} />
 			{item.entry !== undefined && <Reactions item={item} />}
 		</li>
 	);
@@ -298,10 +338,9 @@ function Ask({ item }: { item: AskItem }) {
 	);
 }
 
-/** The answer while it streams in (its tool output) is drawn afresh, not cached: as a live reply's. */
+/** The answer while it streams in (its tool output) is drawn as a live reply's, not cached. */
 function AskAnswer({ text, live }: { text: string; live: boolean }) {
-	const html = useMarkdown(text, live);
-	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+	return <MarkdownBody key={live ? "live" : "settled"} text={text} live={live} />;
 }
 
 /** Main handed coding work to a session (docs/coding-sessions.md §5): one line, its title and state, with a link. */
@@ -347,7 +386,7 @@ function Card({ item }: { item: CardItem | LinkCardItem }) {
 }
 
 function JobBody({ text }: { text: string }) {
-	const html = useMarkdown(text, false);
+	const html = useMarkdown(text);
 	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

@@ -48,11 +48,6 @@ export const sessionsQuery = (id: string) =>
 		queryFn: async (): Promise<Session[]> => (await api<{ sessions?: Session[] }>(`/projects/${id}/sessions`)).sessions ?? [],
 	});
 
-/** A project's sessions: the full list once fetched, else the latest that /projects carried. */
-export function sessionsOf(project: Project, full: Session[] | undefined = queryClient.getQueryData(sessionsQuery(project.id).queryKey)): Session[] {
-	return full ?? project.sessions ?? [];
-}
-
 /**
  * The bar's lists asked for again now (app.js refreshGit: /git, /projects and with them the shown project's files,
  * trash and sessions, then /helpers and /gallery), after an action here changed them. With the page hidden they are
@@ -64,7 +59,6 @@ export const refreshGit = refreshSideListsNow;
 export function refetchProjects(): Promise<void> {
 	return queryClient.refetchQueries({ queryKey: qk.projects, exact: true });
 }
-
 
 /** The added project whose page is on screen, while one is. */
 export function shownProject(): Project | undefined {
@@ -81,19 +75,6 @@ export function goToProject(id: string): void {
 /** A failure said as a notice. */
 export function failed(error: unknown): void {
 	notify("error", errorText(error));
-}
-
-/**
- * A project's action: a failure becomes a notice, then the bar is listed afresh. `run` answering false: nothing
- * changed (a download, a view), so no refresh.
- */
-export async function projectAction(run: () => Promise<unknown>): Promise<void> {
-	try {
-		if ((await run()) === false) return;
-	} catch (error) {
-		failed(error);
-	}
-	await refreshGit();
 }
 
 /* ---------- The region's own state: what is typed or on its way, kept across pages and refreshes ---------- */

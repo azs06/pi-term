@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
+import { app } from "../../store/app.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
@@ -60,8 +61,9 @@ function Empty() {
  * Keep the chat pinned to its newest message while the user is at the bottom (within 80px), and leave it where it is
  * once they scroll up. It is pinned again when something asks (ui.stick: a send, a note saved, a chat opened), when
  * another chat is opened (session.epoch), and when the chat comes back after another view took its place, if it was
- * pinned when it went. Growth is seen by a ResizeObserver on what the chat holds (a streamed line, an image that
- * loaded, the composer growing under it), so the scroll height is read only then, and only while pinned.
+ * pinned when it went. Growth is seen by a ResizeObserver on what the chat holds, so the scroll height is read only
+ * then, and only while pinned. Only growth a frame brought pins it (app.js pinned as it drew each frame): a fold the
+ * user opened, or the composer growing as they type, leaves the chat where it is until the next frame grows it.
  */
 function useStickToBottom(tab: string, epoch: number) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -98,10 +100,28 @@ function useStickToBottom(tab: string, epoch: number) {
 		}
 	}, [tab]);
 
+	// A frame came in: what it drew this frame (the observer's answer comes after layout, this frame) may pin the chat.
+	// Next frame it is over, so a frame that changed no size leaves nothing for a later fold to pin with.
+	const framed = useRef(true);
+	useEffect(
+		() =>
+			app.subscribe(
+				(s) => s.conv.version,
+				() => {
+					framed.current = true;
+					requestAnimationFrame(() => void (framed.current = false));
+				},
+			),
+		[],
+	);
+
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const observer = new ResizeObserver(pin);
+		const observer = new ResizeObserver(() => {
+			if (!framed.current) return;
+			pin();
+		});
 		// The chat's own box (the composer, the keyboard, the window) and each thing in it: the log, the empty state, the
 		// agent's next check.
 		observer.observe(el);

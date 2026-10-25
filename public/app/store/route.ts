@@ -89,8 +89,12 @@ export const here = (): string => location.pathname + location.search;
 /** Open a page or view through the URL, pushed (Back returns). */
 export function goTo(hash: string): void {
 	pagePushed = true;
+	const opener = document.activeElement;
 	if (location.hash === hash) applyRoute();
 	else location.hash = hash;
+	// Moving to a fragment takes focus off the control that asked (the browser blurs it on the spot), so the page's
+	// dialog, shown after, would have nothing to give focus back to on closing: it is put back, as app.js's dialog found it.
+	if (opener instanceof HTMLElement && opener !== document.body && document.activeElement !== opener && opener.isConnected) opener.focus({ preventScroll: true });
 }
 
 /**

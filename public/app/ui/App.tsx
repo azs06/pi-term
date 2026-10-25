@@ -3,11 +3,9 @@
  * wrapper, because style.css lays the page out with body's own children (body > .panels takes what is left of the
  * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac, data-sidebar) are set here.
  */
-import { useEffect } from "react";
+import { type ComponentType, lazy, Suspense, useEffect } from "react";
 import { MEDIA, useMediaQuery } from "../lib/media.ts";
 import { useApp, useShallow } from "../store/hooks.ts";
-import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
-import { AgentSheet } from "./agents/AgentSheet.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
@@ -16,17 +14,7 @@ import { Composer } from "./composer/Composer.tsx";
 import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
-import { MemoryPage } from "./pages/MemoryPage.tsx";
-import { TodayPage } from "./pages/TodayPage.tsx";
-import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
-import { DiffDialog } from "./projects/DiffDialog.tsx";
-import { FilesPanel } from "./projects/FilesPanel.tsx";
-import { ProjectPage } from "./projects/ProjectPage.tsx";
-import { ProjectSheet } from "./projects/ProjectSheet.tsx";
-import { ProjectTrashDialog } from "./projects/ProjectTrashDialog.tsx";
-import { Viewer } from "./projects/Viewer.tsx";
-import { SettingsDialog } from "./settings/SettingsDialog.tsx";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
 import { ChatTitle, ConnectionChip, SidebarToggle, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
@@ -35,6 +23,35 @@ import { Approvals } from "./transcript/Approvals.tsx";
 import { ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
+
+/*
+ * What isn't on screen at load comes in its own chunk, asked for at the first render rather than parsed before it: the
+ * pages over the chat (Settings, a diff, a file), the sheets, and the views a sidebar row picks. Each waits in its own
+ * Suspense with nothing in its place, so the rest of the page draws at once; a URL that names one shows it once it is in.
+ */
+function later<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K): ComponentType {
+	const Part = lazy<ComponentType>(() => load().then((module) => ({ default: module[name] })));
+	return function Later() {
+		return (
+			<Suspense fallback={null}>
+				<Part />
+			</Suspense>
+		);
+	};
+}
+
+const AgentDeleteDialog = later(() => import("./agents/AgentDeleteDialog.tsx"), "AgentDeleteDialog");
+const AgentSheet = later(() => import("./agents/AgentSheet.tsx"), "AgentSheet");
+const FilesPanel = later(() => import("./projects/FilesPanel.tsx"), "FilesPanel");
+const MemoryPage = later(() => import("./pages/MemoryPage.tsx"), "MemoryPage");
+const TodayPage = later(() => import("./pages/TodayPage.tsx"), "TodayPage");
+const UsagePage = later(() => import("./pages/UsagePage.tsx"), "UsagePage");
+const DiffDialog = later(() => import("./projects/DiffDialog.tsx"), "DiffDialog");
+const ProjectPage = later(() => import("./projects/ProjectPage.tsx"), "ProjectPage");
+const ProjectSheet = later(() => import("./projects/ProjectSheet.tsx"), "ProjectSheet");
+const ProjectTrashDialog = later(() => import("./projects/ProjectTrashDialog.tsx"), "ProjectTrashDialog");
+const Viewer = later(() => import("./projects/Viewer.tsx"), "Viewer");
+const SettingsDialog = later(() => import("./settings/SettingsDialog.tsx"), "SettingsDialog");
 
 export function App() {
 	useBodyAttributes();

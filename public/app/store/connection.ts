@@ -44,7 +44,12 @@ export async function start(): Promise<void> {
 		return;
 	}
 	const who = (await response.json().catch(() => ({}))) as { appsUrl?: string; formerUrls?: Record<string, string> };
-	patch("session", { appsUrl: who.appsUrl ?? undefined, formerUrls: who.formerUrls ?? {} });
+	// Set only when they changed: new addresses draw every reply's HTML again (lib/markdown.ts), and start() runs again
+	// on each reconnect that rechecks the credential.
+	const { appsUrl, formerUrls } = app.getState().session;
+	const urls = who.formerUrls ?? {};
+	const sameUrls = Object.keys(urls).length === Object.keys(formerUrls).length && Object.entries(urls).every(([from, to]) => formerUrls[from] === to);
+	if (appsUrl !== (who.appsUrl ?? undefined) || !sameUrls) patch("session", { appsUrl: who.appsUrl ?? undefined, formerUrls: sameUrls ? formerUrls : urls });
 	connect();
 }
 

@@ -91,6 +91,9 @@ export function SettingsDialog() {
 			// The cards show their own fonts: Geist only arrives once asked for.
 			loadStyleFont("vercel");
 			setHasToken(Boolean(token()));
+			// Focus on the dialog itself, not its × (app.js's ended there: the URL's #settings took it, after showModal).
+			// What had it before still gets it back on closing.
+			dialog.current?.focus();
 		} else if (jump !== before.jump) {
 			if (start === "integration" && id !== undefined) openIntegration(id);
 			else showPage(start);

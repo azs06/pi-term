@@ -63,8 +63,6 @@ type Inputs = { entries: State["entries"]; length: number; summaries: State["sum
 /** What the last flush built its rows from. */
 let inputs: Inputs | undefined;
 let rows = new Map<string, TranscriptItem>();
-/** The live rows' JSON, as last published. */
-let liveJson = new Map<string, string>();
 let ids: readonly string[] = [];
 /** Tests: check every row the fast path keeps against a full comparison. */
 let verifyFastPath = false;
@@ -78,7 +76,7 @@ function moves(item: TranscriptItem, calls: Set<string>): boolean {
 
 /**
  * Whether a row is (or holds) part of the live reply. reduce grows the live message's blocks in place (a tool call's
- * arguments as they stream), and its rows share those objects: such a row is compared by its JSON and published as a
+ * arguments as they stream), and its rows share those objects: such a row is compared in full and published as a
  * copy, so no row on screen holds an object that changes under it.
  */
 function isLive(item: TranscriptItem): boolean {
@@ -108,17 +106,13 @@ export function flush(): void {
 	// A tool that stopped running since last time changes its row too.
 	const touched = settled ? new Set([...calls, ...(inputs?.calls ?? [])]) : calls;
 	const next = new Map<string, TranscriptItem>();
-	const nextJson = new Map<string, string>();
 	const order: string[] = [];
 	for (const item of items) {
 		const key = String(item.id);
 		const old = rows.get(key);
 		let kept: TranscriptItem = item;
-		if (isLive(item)) {
-			const json = JSON.stringify(item);
-			kept = old !== undefined && liveJson.get(key) === json ? old : (JSON.parse(json) as TranscriptItem);
-			nextJson.set(key, json);
-		} else if (old !== undefined) {
+		if (isLive(item)) kept = old !== undefined && same(old, item) ? old : (copy(item) as TranscriptItem);
+		else if (old !== undefined) {
 			if (settled && !moves(item, touched)) {
 				if (verifyFastPath && !same(old, item)) throw new Error(`the fast path kept a changed row: ${key}`);
 				kept = old;
@@ -128,7 +122,6 @@ export function flush(): void {
 		order.push(key);
 	}
 	rows = next;
-	liveJson = nextJson;
 	if (order.length !== ids.length || order.some((id, i) => id !== ids[i])) ids = order;
 	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, choices: state.choices, focusId: state.focusId, calls };
 
@@ -170,6 +163,18 @@ function keep<T>(before: T, now: T): T {
 	return same(before, now) ? before : now;
 }
 
+/**
+ * A copy of plain data, down to its strings (shared: they never change), with undefined fields left out as JSON's
+ * round trip, which this replaces, left them: without re-encoding a streaming reply's whole text each frame.
+ */
+function copy(value: unknown): unknown {
+	if (typeof value !== "object" || value === null) return value;
+	if (Array.isArray(value)) return value.map(copy);
+	const out: Record<string, unknown> = {};
+	for (const [key, field] of Object.entries(value)) if (field !== undefined) out[key] = copy(field);
+	return out;
+}
+
 /** Deep equality of plain data (what transcript() builds): stops at the first difference, allocates nothing. */
 export function same(a: unknown, b: unknown): boolean {
 	if (a === b) return true;
@@ -204,7 +209,6 @@ export function resetBridge(options: { schedule?: Schedule; verify?: boolean } =
 	queued = false;
 	inputs = undefined;
 	rows = new Map();
-	liveJson = new Map();
 	ids = [];
 	verifyFastPath = options.verify ?? false;
 	if (options.schedule) schedule = options.schedule;

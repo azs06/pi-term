@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
 import { useNow } from "../../lib/time.ts";
-import { api, qk } from "../../store/queries.ts";
+import { api, qk, sideListsReady } from "../../store/queries.ts";
 import { SideHeading, SideRow } from "../common/Icon.tsx";
 
 /** A helper running in the background (GET /helpers): what it was asked, where, since when. */
@@ -14,7 +14,7 @@ type Run = { id: string; title: string; task: string; machine: boolean; startedA
 const helpersQuery = {
 	queryKey: qk.helpers,
 	queryFn: async () => (await api<{ runs?: Run[] }>("/helpers")).runs ?? [],
-	refetchOnWindowFocus: true,
+	enabled: sideListsReady,
 };
 
 /** Which runs' tasks are open, kept across refreshes. */
