@@ -7,12 +7,13 @@ import { AgentDoc, type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-w
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import type { ServerToClient } from "../../src/clients.ts";
-import { hn } from "../../src/plugins/hn/manifest.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, extensionLabel, reduce } from "../../public/app/state.js";
+import { addPlugins } from "./fake.ts";
 
-// Where Hacker News, given as the registry will have it (no test plugin; this build switches none on yet), is offered:
-// to an agent that names it; never to Main, threads, temporary chats or coding sessions, and a thread can't be given it.
+// Where Hacker News, this build's own integration (the default registry, no test plugin), is offered: to an agent that
+// names it, and to Main while Settings leaves it to Main; never to threads, temporary chats or coding sessions, and a
+// thread can't be given it.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
@@ -30,7 +31,6 @@ beforeEach(() => {
 			models,
 			model: { provider: "faux", modelId: "chat" },
 			jobModel: { provider: "titler", modelId: "haiku" },
-			plugins: [hn],
 			pluginFetch: (async (url: string) => {
 				sent.push(String(url));
 				if (String(url).endsWith("/topstories.json")) return Response.json([1]);
@@ -60,8 +60,9 @@ const newSession = (stub: DurableObjectStub) =>
 const hnTools = (names: string[]) => names.filter((name) => name.startsWith("hn_"));
 
 describe("Hacker News, where it is offered", () => {
-	it("to an agent that names it, by its name in the form; not to Main, a new thread, a temporary chat or a coding session", { timeout: 60_000 }, async () => {
+	it("to an agent that names it, by its name in the form, and to Main; not to a new thread, a temporary chat or a coding session", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-offered");
+		await addPlugins(stub, "hn");
 		expect((await call(stub, "/agents")).body.offered).toContain("hn");
 		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
 		expect(made.status).toBe(201);
@@ -70,7 +71,8 @@ describe("Hacker News, where it is offered", () => {
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
 		const session = await newSession(stub);
-		for (const conversation of [undefined, thread, temp, session]) {
+		expect(hnTools(await toolsOffered(stub))).toEqual(["hn_top", "hn_item", "hn_search"]);
+		for (const conversation of [thread, temp, session]) {
 			const offered = await toolsOffered(stub, conversation);
 			expect(offered).toContain("web_fetch");
 			expect(hnTools(offered)).toEqual([]);
@@ -80,6 +82,7 @@ describe("Hacker News, where it is offered", () => {
 
 	it("is read through by the agent's model, framed as other people's words", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-read");
+		await addPlugins(stub, "hn");
 		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
 		let result = "";
 		faux.setResponses([
@@ -107,6 +110,7 @@ describe("Hacker News, where it is offered", () => {
 
 	it("is named in every snapshot a client gets, for an agent's chip", { timeout: 60_000 }, async () => {
 		const stub = agent("hn-client");
+		await addPlugins(stub, "hn");
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
 		const response = await stub.fetch(`https://agent/client?c=${thread}`, { headers: { upgrade: "websocket" } });
 		const socket = response.webSocket!;
@@ -122,6 +126,7 @@ describe("Hacker News, where it is offered", () => {
 			throw new Error("never came");
 		};
 		const snapshot = (await until((message) => message.type === "snapshot" && message.conversationId === thread)) as Extract<ServerToClient, { type: "snapshot" }>;
+		// The ones the user added: X and Reddit, not added here, aren't named.
 		expect(snapshot.plugins).toEqual([{ id: "hn", label: "Hacker News" }]);
 		socket.close();
 	});

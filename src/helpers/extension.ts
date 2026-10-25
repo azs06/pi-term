@@ -27,14 +27,19 @@ const Parameters = Type.Object({
 
 export type HelperDeps = {
 	readonly harness: () => Harness;
-	/** The helper's model and extensions, with or without the machine. */
-	readonly agentFor: (machine: boolean) => AgentChange;
+	/** The helper's model and extensions, with or without the machine; `parent` is the chat that starts it. */
+	readonly agentFor: (machine: boolean, parent?: ConversationId) => AgentChange;
 	/** Helpers that run in the background (src/helpers/background.ts). */
 	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<{ id: string }> };
 	/** Which of the user's chats a conversation is; helpers work in all of them. */
 	readonly chatOf?: ChatOf;
 	/** A helper's conversation was made for this one: an agent's helper's spend counts against the agent (docs/threads.md §18.11). */
 	readonly attribute?: (helper: ConversationId, parent: ConversationId, context: Context) => Promise<void>;
+	/**
+	 * A helper waited for is done, and its answer (whole, partial or none) goes back into the chat that started it: what
+	 * it read comes with it (src/agent-do.ts, an integration's untrusted mark).
+	 */
+	readonly returned?: (helper: ConversationId, parent: ConversationId) => Promise<void>;
 	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
 	readonly stopFor?: (helper: ConversationId) => Promise<string | undefined>;
 };
@@ -98,7 +103,7 @@ export function helpersExtension(deps: HelperDeps) {
 				const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
 				if (existing !== undefined) return existing.id;
 				const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
-				await configure(tx, created.id, deps.agentFor(machine));
+				await configure(tx, created.id, deps.agentFor(machine, api.conversationId));
 				return created.id;
 			}, context);
 			// Every run of the tool, so a rerun after a crash between the commit and this still records it.
@@ -129,6 +134,7 @@ export function helpersExtension(deps: HelperDeps) {
 				clearTimeout(timer);
 				await stream.stop();
 			}
+			await deps.returned?.(child, api.conversationId);
 			const usage = await spendOf(harness, child, context);
 			const answer = await answerOf(harness, child, context);
 			const spent = `(helper spent $${usage.cost.total.toFixed(4)})`;

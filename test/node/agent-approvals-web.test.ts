@@ -11,6 +11,7 @@ import {
 	agentPayload,
 	agentRows,
 	agentState,
+	approvalLead,
 	approvalView,
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
@@ -54,6 +55,47 @@ describe("an agent's approval card", () => {
 	it("leaves Main's cards and schedule proposals as they were", () => {
 		expect(approvalView({ id: "m", what: "Push code", kind: "push", conversationId: "1" }, [scoutRow])).toBeUndefined();
 		expect(approvalView({ id: "schedule:x", kind: "schedule", what: "Schedule", agent: { id: "a1", name: "x" } }, [])).toBeUndefined();
+	});
+});
+
+describe("an integration's post card", () => {
+	const lead = {
+		text: "Thanks! The DO storage API landed in\nthe last release.",
+		short: "reply to @alice",
+		quote: { author: "@alice", text: "does pi-term support DOs?", url: "https://x.com/alice/status/11" },
+		cost: "Costs $0.010",
+		notes: ["Checking the post you reply to cost $0.005, also if you deny"],
+		change: "Change the reply to @alice: ",
+	};
+	const post = (more: Record<string, unknown> = {}) => card({ what: "Reply on X as @soikat", detail: "text: Thanks!\nreply_to: 11", plugin: "x", lead, ...more });
+
+	it("says what the agent wants as the post, and offers Allow once, Change it and Deny, never Always", () => {
+		const view = approvalView(post(), [scoutRow]);
+		expect(view.wants).toBe("reply on X as @soikat");
+		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Allow once", "Change it", "Deny"]);
+		expect(view.buttons[1]).toMatchObject({ action: "change", title: "Deny this, and say what to change in Reddit scout's chat" });
+	});
+
+	it("leads with the post (its first line after the question), then what it answers, its cost and notes; Change it goes to the agent's chat", () => {
+		expect(approvalLead(post())).toEqual({
+			text: lead.text,
+			peek: "“Thanks! The DO storage API landed in”",
+			quote: { label: "Replying to @alice:", text: "does pi-term support DOs?", url: "https://x.com/alice/status/11" },
+			cost: { text: "Costs $0.010", warn: false },
+			notes: ["Checking the post you reply to cost $0.005, also if you deny"],
+			change: { text: "Change the reply to @alice: ", conversationId: 7 },
+		});
+		// A post with a link warns; a link that isn't HTTPS is not one to show.
+		const linked = approvalLead(post({ lead: { ...lead, cost: "Has a link: this post costs $0.20", warn: true, quote: { ...lead.quote, url: "javascript:alert(1)" } } }));
+		expect(linked.cost).toEqual({ text: "Has a link: this post costs $0.20", warn: true });
+		expect(linked.quote).toEqual({ label: "Replying to @alice:", text: "does pi-term support DOs?" });
+	});
+
+	it("is a card like any other without a lead", () => {
+		expect(approvalLead(card())).toBeUndefined();
+		expect(approvalLead(post({ lead: { ...lead, text: " " } }))).toBeUndefined();
+		const plain = approvalView(post({ lead: { ...lead, change: undefined } }), [scoutRow]);
+		expect(plain.buttons.map((b: { action: string }) => b.action)).toEqual(["once", "deny"]);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { type AuthSpec, type Item, type Plugin, pluginTool } from "../../src/plugins/types.ts";
+import { type AuthSpec, type Item, type Plugin, pluginTool, pluginWatch } from "../../src/plugins/types.ts";
 
 /**
  * A plugin for tests only, never in the registry: one of each kind of endpoint (a priced read, a `{me}` read, a POST
@@ -77,6 +77,22 @@ const like = pluginTool({
 	},
 });
 
+/** New items in a feed (`GET /v1/items/feed`, a list of items), by id: those above the cursor, the highest id seen. */
+export const feedWatch = pluginWatch({
+	name: "feed",
+	description: "new items in the feed",
+	params: Type.Object({ topic: Type.Optional(Type.String()) }, { additionalProperties: false }),
+	minEveryMinutes: 30,
+	async read(_params, cursor, ctx) {
+		const response = await ctx.http(`${API}/v1/items/feed`);
+		if (!response.ok) throw new Error(`feed: HTTP ${response.status}`);
+		const all = (await response.json()) as unknown;
+		const items = Array.isArray(all) ? (all as Item[]) : [];
+		const after = Number(cursor ?? 0);
+		return { items: items.filter((item) => Number(item.id) > after), cursor: String(Math.max(after, ...items.map((item) => Number(item.id)))) };
+	},
+});
+
 export function fakePlugin(auth: AuthSpec = API_KEY_AUTH, more: Partial<Plugin> = {}): Plugin {
 	return {
 		id: "fake",
@@ -94,6 +110,34 @@ export function fakePlugin(auth: AuthSpec = API_KEY_AUTH, more: Partial<Plugin> 
 		],
 		auth,
 		tools: [probe, items, post, like],
+		watches: [feedWatch],
 		...more,
 	};
+}
+
+/** Add integrations as the user does in Settings (`POST /plugins/<id>/add`): none is on until then. */
+export async function addPlugins(stub: DurableObjectStub, ...ids: string[]): Promise<void> {
+	for (const id of ids) {
+		const response = await stub.fetch(`https://pi.example/plugins/${id}/add`, { method: "POST" });
+		if (!response.ok) throw new Error(`adding ${id}: HTTP ${response.status} ${await response.text()}`);
+	}
+}
+
+/**
+ * Give integrations to the shared Scout (Settings' Used by, `PUT /plugins/<id>/use`), or with `use` to Main or each to
+ * its own agent. Main uses an added one itself until then.
+ */
+export async function useBy(stub: DurableObjectStub, use: "main" | "shared" | "own", ...ids: string[]): Promise<void> {
+	for (const id of ids) {
+		const response = await stub.fetch(`https://pi.example/plugins/${id}/use`, { method: "PUT", body: JSON.stringify({ use }) });
+		if (!response.ok) throw new Error(`${id} to ${use}: HTTP ${response.status} ${await response.text()}`);
+	}
+}
+
+/** Add every integration Settings lists (GET /plugins), as the user would, one by one; with `use`, given to it too (`useBy`). */
+export async function addAllPlugins(stub: DurableObjectStub, use?: "shared" | "own"): Promise<void> {
+	const listed = (await (await stub.fetch("https://pi.example/plugins")).json()) as { plugins: { id: string }[] };
+	const ids = listed.plugins.map((plugin) => plugin.id);
+	await addPlugins(stub, ...ids);
+	if (use !== undefined) await useBy(stub, use, ...ids);
 }

@@ -7,7 +7,7 @@ import { codemodeExtension } from "../../src/codemode/extension.ts";
 import { plainText } from "../../src/plugins/hn/api.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import { PluginHost } from "../../src/plugins/host.ts";
-import { checkPlugin } from "../../src/plugins/registry.ts";
+import { checkPlugin, PLUGINS } from "../../src/plugins/registry.ts";
 
 // Hacker News through the host, against a fake of its two APIs shaped as they answer: Firebase's lists and items, and
 // Algolia's search. What the requests were, what the model reads (framed), and what is cached.
@@ -76,7 +76,10 @@ function hnWeb() {
 const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =>
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
-const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => new PluginHost({ kv, plugins: [hn], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread" });
+const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => {
+	kv.put("plugin:hn:added", true);
+	return new PluginHost({ kv, plugins: [hn], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread" });
+};
 
 async function run(host: PluginHost, name: string, args: Record<string, unknown>): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === name)!;
@@ -85,7 +88,8 @@ async function run(host: PluginHost, name: string, args: Record<string, unknown>
 }
 
 describe("the Hacker News plugin", () => {
-	it("reads only, needs no sign-in, and passes the registry's checks", () => {
+	it("ships in this build, reads only, needs no sign-in, and passes the registry's checks", () => {
+		expect(PLUGINS.map((plugin) => plugin.id)).toContain("hn");
 		expect(checkPlugin(hn)).toBeUndefined();
 		expect(hn.auth).toEqual({ kind: "none" });
 		expect(hn.tools.map((tool) => [tool.name, tool.effect])).toEqual([
@@ -103,7 +107,12 @@ describe("the Hacker News plugin", () => {
 			expect(result.isError).toBeFalsy();
 			expect(seen.map((each) => each.url)).toEqual([`${FIREBASE}/topstories.json`, `${FIREBASE}/item/8863.json`, `${FIREBASE}/item/99999.json`, `${FIREBASE}/item/121003.json`]);
 			expect(seen.every((each) => each.method === "GET")).toBe(true);
-			expect(result.details).toEqual({ items: 2 });
+			expect(result.details).toMatchObject({ items: 2 });
+			// For a report's chips (src/agents/reports.ts): each story's discussion on HN, its title and points, no text.
+			expect((result.details as { sources: { link: string; figure?: string }[] }).sources.map((each) => [each.link, each.figure])).toEqual([
+				["https://news.ycombinator.com/item?id=8863", "111 points"],
+				["https://news.ycombinator.com/item?id=121003", "25 points"],
+			]);
 			expect(result.text).toMatch(/^<plugin_data source="hn">\n\[8863\] My YC app: Dropbox - Throw away your USB drive\nby dhouston, 2007-04-04T/);
 			expect(result.text).toContain("http://www.getdropbox.com/u/2/screencast.html\npoints: 111 · comments: 71 · discussion: https://news.ycombinator.com/item?id=8863");
 			// An Ask HN's own text, as plain text and cut in a list; its link is its discussion.
@@ -133,7 +142,7 @@ describe("the Hacker News plugin", () => {
 			const host = hostOf(kv, fetcher);
 			const result = await run(host, "hn_item", { id: 8863, comments: 3 });
 			expect(seen.map((each) => each.url)).toEqual([`${FIREBASE}/item/8863.json`, `${FIREBASE}/item/9224.json`, `${FIREBASE}/item/8917.json`, `${FIREBASE}/item/8952.json`]);
-			expect(result.details).toEqual({ items: 3 });
+			expect(result.details).toMatchObject({ items: 3 });
 			expect(result.text).toContain("[9224]\nby BrandonM");
 			expect(result.text).toContain("replies: 2 · parent: 8863\nI have a few qualms with this app:\n\n1. For a Linux user");
 			expect(result.text).toContain("See https://en.wikipedia.org/wiki/Curlftpfs & more 'soon'.");

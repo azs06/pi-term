@@ -17,8 +17,18 @@ export type Tokens = {
 	readonly obtainedAt?: number;
 };
 
-/** The authorization server refused the grant (a used or revoked code or refresh token): sign in again. */
-export class GrantRefused extends Error {}
+/**
+ * The authorization server refused the grant (a used or revoked code or refresh token): sign in again. `code`: its
+ * OAuth error code (`invalid_grant`, `invalid_client`), when it gave one.
+ */
+export class GrantRefused extends Error {
+	constructor(
+		message: string,
+		readonly code?: string,
+	) {
+		super(message);
+	}
+}
 
 const TIMEOUT_MS = 20_000;
 /** How early tokens are renewed before they expire, at most. */
@@ -75,7 +85,7 @@ export async function grant(tokenEndpoint: string, client: OAuthClient, params: 
 	const body = (await response.json().catch(() => ({}))) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; error?: unknown; error_description?: unknown };
 	if (!response.ok || typeof body.access_token !== "string") {
 		const why = `sign-in failed: ${String(body.error_description ?? body.error ?? `HTTP ${response.status}`).slice(0, 200)}`;
-		throw response.status === 400 || response.status === 401 ? new GrantRefused(why) : new Error(why);
+		throw response.status === 400 || response.status === 401 ? new GrantRefused(why, typeof body.error === "string" ? body.error.slice(0, 64) : undefined) : new Error(why);
 	}
 	const refresh = typeof body.refresh_token === "string" ? body.refresh_token : previousRefresh;
 	return {

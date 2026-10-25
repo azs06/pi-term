@@ -42,8 +42,16 @@ export type CodemodeDeps = {
 	readonly loader: WorkerLoader;
 	/** The tools the main chat has; the description declares those of CODEMODE_TOOLS among them. */
 	readonly tools: readonly ToolRegistration[];
-	/** Why a call would need the user's approval, or undefined (the approvals hook's own rule). */
-	readonly outward: (call: Pick<ToolCall, "name" | "arguments">) => string | undefined;
+	/**
+	 * Tools the main chat has now and not always (the integrations it holds, src/plugins/): declared too while they are
+	 * there, read each turn.
+	 */
+	readonly more?: () => readonly ToolRegistration[];
+	/**
+	 * Why a call would need the user's approval in this conversation's run, or undefined (the approvals hook's own rule,
+	 * an untrusted run's included).
+	 */
+	readonly outward: (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) => string | undefined | Promise<string | undefined>;
 	/** An integration's read tool left to run unasked (src/plugins/host.ts): callable too, and its text is other people's. */
 	readonly pluginRead?: (name: string) => boolean;
 };
@@ -92,23 +100,43 @@ export function scriptText(result: ScriptResult, calls: readonly CallRecord[], u
 	return capText(parts.join("\n\n"), RESULT_CHARS);
 }
 
-export function codemodeExtension({ loader, tools, outward, pluginRead = () => false }: CodemodeDeps) {
+export function codemodeExtension({ loader, tools, more = () => [], outward, pluginRead = () => false }: CodemodeDeps) {
 	const allowed = (name: string) => (CODEMODE_TOOLS as readonly string[]).includes(name) || pluginRead(name);
 	const untrusted = (name: string) => UNTRUSTED.has(name) || pluginRead(name);
-	const declared = tools.filter((tool) => allowed(tool.name));
-	const declarations = renderDeclarations({
-		tools: declared.map((tool) => ({
-			name: tool.name,
-			description: tool.description,
-			inputSchema: tool.parameters as unknown as CodemodeJsonSchema,
-			outputSchema: { type: "string" },
-			execute: async () => undefined,
-		})),
-	});
+	const render = (list: readonly ToolRegistration[]) =>
+		renderDeclarations({
+			tools: list
+				.filter((tool) => allowed(tool.name))
+				.map((tool) => ({
+					name: tool.name,
+					description: tool.description,
+					inputSchema: tool.parameters as unknown as CodemodeJsonSchema,
+					outputSchema: { type: "string" },
+					execute: async () => undefined,
+				})),
+		});
+	const describe = (declarations: string) =>
+		`Run JavaScript that calls your read-only tools, so their raw output never enters the chat: read many files, pages or API results, filter or combine them, and give back only what matters. \`code\` is the body of an async function. \`await tools.<name>(args)\` resolves to the tool's text (JSON.parse what is JSON) and throws when the tool fails; Promise.all runs calls at once. console.log() and return are what you get back. There is no network, no timers and no modules besides the tools; at most ${MAX_CALLS} tool calls, 2 s of CPU and ${SCRIPT_MS / 60_000} minutes per script. Only these tools, and only what needs no approval: write, edit, bash and anything outward are called directly.\n\n${declarations}`;
+	// The same text, the same object, while the tools are the same: with none of `more`, the one built here.
+	const fixed = describe(render(tools));
+	const described = new Map<string, string>();
+	const description = () => {
+		const extra = more().filter((tool) => allowed(tool.name));
+		if (extra.length === 0) return fixed;
+		const key = extra.map((tool) => tool.name).join(",");
+		let found = described.get(key);
+		if (found === undefined) {
+			found = describe(render([...tools, ...extra]));
+			described.set(key, found);
+		}
+		return found;
+	};
 
 	const codemode = defineTool({
 		name: "codemode",
-		description: `Run JavaScript that calls your read-only tools, so their raw output never enters the chat: read many files, pages or API results, filter or combine them, and give back only what matters. \`code\` is the body of an async function. \`await tools.<name>(args)\` resolves to the tool's text (JSON.parse what is JSON) and throws when the tool fails; Promise.all runs calls at once. console.log() and return are what you get back. There is no network, no timers and no modules besides the tools; at most ${MAX_CALLS} tool calls, 2 s of CPU and ${SCRIPT_MS / 60_000} minutes per script. Only these tools, and only what needs no approval: write, edit, bash and anything outward are called directly.\n\n${declarations}`,
+		get description() {
+			return description();
+		},
 		parameters: Type.Object({ code: Type.String({ description: "The body of an async function", minLength: 1 }) }),
 		async execute(args, api, context) {
 			const agent = await api.agent(context);
@@ -152,17 +180,17 @@ export function codemodeExtension({ loader, tools, outward, pluginRead = () => f
 			/** A validated call: refused if it would need approval, then hooks, execution and hooks again, as a direct call. */
 			const runChecked = async (tool: ToolRegistration, call: ToolCall): Promise<string> => {
 				const name = tool.name;
-				const refuse = () => {
-					const why = outward(call);
+				const refuse = async () => {
+					const why = await outward(call, String(api.conversationId));
 					if (why !== undefined) throw new Error(`${why} needs the user's approval, which a script can't ask for: call ${name} directly.`);
 				};
-				refuse();
+				await refuse();
 				for (const { beforeTool } of hooks) {
 					const decision = await beforeTool?.(call, api, scriptContext);
 					if (decision?.block !== undefined) throw new Error(`Tool call blocked: ${decision.block}`);
 					if (decision?.arguments !== undefined) {
 						call.arguments = validateToolArguments(tool, { ...call, arguments: decision.arguments });
-						refuse(); // the arguments that run are the ones checked
+						await refuse(); // the arguments that run are the ones checked
 					}
 				}
 				// The call reports into its own buffers: its output is the script's to use, not this tool's.
@@ -216,7 +244,15 @@ export function codemodeExtension({ loader, tools, outward, pluginRead = () => f
 				clearTimeout(timer);
 			}
 			for (const call of calls) if (call.status === "running") call.status = "cancelled";
-			return { content: [{ type: "text", text: scriptText(result, calls, untrusted) }], diagnostics: [...notes.values()], ...(result.ok ? {} : { isError: true }) };
+			// The integrations' tools it called (`reads`): what it gives back may be their posts, which memory doesn't keep
+			// (src/memory/log.ts), as it keeps none of theirs called directly.
+			const reads = [...new Set(calls.filter((call) => pluginRead(call.name)).map((call) => call.name))];
+			return {
+				content: [{ type: "text", text: scriptText(result, calls, untrusted) }],
+				diagnostics: [...notes.values()],
+				...(reads.length === 0 ? {} : { details: { reads } }),
+				...(result.ok ? {} : { isError: true }),
+			};
 		},
 	});
 

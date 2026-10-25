@@ -61,3 +61,41 @@ export class Vault {
 		return this.key;
 	}
 }
+
+/** One value kept by `OneTime`: when, and the value sealed under its key. */
+type Kept = { readonly state: string; readonly at: number; readonly sealed: Sealed };
+
+/**
+ * Values kept under a one-time key (a sign-in's `state`) until taken, once, while fresh: sealed, since what a sign-in
+ * keeps for its callback may hold a client secret or a PKCE verifier. The last ten are kept; older ones are dropped.
+ */
+export class OneTime {
+	constructor(
+		private readonly kv: SyncKvStorage,
+		/** The storage key of the list. */
+		private readonly key: string,
+		private readonly vault: Vault,
+		/** How long a value may wait to be taken. */
+		private readonly ttlMs: number,
+	) {}
+
+	async put(state: string, data: unknown, now = Date.now()): Promise<void> {
+		const sealed = await this.vault.seal(`sign-in ${state}`, data);
+		// Read after the wait, so two kept together don't drop each other.
+		const kept = (this.kv.get<Kept[]>(this.key) ?? []).filter((each) => now - each.at < this.ttlMs).slice(-9);
+		this.kv.put(this.key, [...kept, { state, at: now, sealed }]);
+	}
+
+	/** The value kept under `state`: once only, and only while it is fresh. */
+	async take<T>(state: string, now = Date.now()): Promise<T | undefined> {
+		const all = this.kv.get<Kept[]>(this.key) ?? [];
+		const found = all.find((each) => each.state === state);
+		if (found === undefined) return undefined;
+		this.kv.put(
+			this.key,
+			all.filter((each) => each !== found && now - each.at < this.ttlMs),
+		);
+		if (now - found.at >= this.ttlMs) return undefined;
+		return (await this.vault.open(`sign-in ${state}`, found.sealed)) as T | undefined;
+	}
+}

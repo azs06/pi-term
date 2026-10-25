@@ -414,7 +414,7 @@
 
 	<dialog id="settings" class="sheet page modal settings" aria-labelledby="settings-title" data-page="general">
 		<header class="panel-head">
-			<!-- A phone's way back from Connectors, Approvals or the token to the first page; a wide screen has the list. -->
+			<!-- A phone's way back from Connectors, Approvals or the token to the first page, and anywhere's from a built-in connector's page to Connectors. -->
 			<button type="button" id="settings-back" class="icon-button settings-back" aria-label="Back to Settings" title="Back">
 				<svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
 			</button>
@@ -539,8 +539,16 @@
 						</div>
 					</div>
 				</section>
+				<!-- Built into pi-term (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
+				     list names one: a build with none looks as if there were no such group. -->
+				<section id="integrations-group" class="integrations" data-page="connectors" aria-labelledby="integrations-title" hidden>
+					<h3 id="integrations-title" class="settings-head">Built in</h3>
+					<p id="integrations-intro" class="sheet-note" hidden>Ask Main things like “any new X mentions?”. Main uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.</p>
+					<p id="integrations-note" class="sheet-note connectors-warn" hidden></p>
+					<ul id="integrations-list" class="connectors-list settings-card integrations-list"></ul>
+				</section>
 				<section class="connectors" data-page="connectors" aria-labelledby="connectors-title">
-					<h3 id="connectors-title" class="settings-head">Connectors</h3>
+					<h3 id="connectors-title" class="settings-head">Your servers (MCP)</h3>
 					<p class="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>
 					<p id="connectors-note" class="sheet-note connectors-warn" hidden></p>
 					<ul id="connectors-list" class="connectors-list settings-card"></ul>
@@ -555,6 +563,8 @@
 						</form>
 					</details>
 				</section>
+				<!-- A built-in connector's own page, opened from its row: its setup checklist until it is signed in, then its settings. -->
+				<section id="integration-page" class="integration-page" data-page="integration"></section>
 				<section data-page="approvals" aria-labelledby="grants-title">
 					<h3 id="grants-title" class="settings-head">Approvals</h3>
 					<p class="sheet-note">Pushes to GitHub and pull requests don't ask: the agent pushes any branch that isn't protected, and opens pull requests for you to merge.</p>

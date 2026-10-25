@@ -14,6 +14,7 @@ import {
 	type Conversation,
 	type ConversationId,
 	createRegistry,
+	type Cursor,
 	defineExtension,
 	defineTool,
 	type EntryId,
@@ -33,12 +34,14 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, nextAgentColor, runsInWords, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
-import { agentsExtension } from "./agents/extension.ts";
-import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
+import { agentsExtension, setupLink } from "./agents/extension.ts";
+import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
+import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
+import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
@@ -82,16 +85,16 @@ import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./gi
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
 import { skillsExtension, storeSkills } from "./skills.ts";
-import { applyForget, FORGOTTEN, type ForgetRequest, planForget } from "./memory/erase.ts";
+import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
-import { type Gate, gateProblem } from "./jobs/gate.ts";
+import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalTiming, Approvals, callDigest, type CiRepository, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -113,9 +116,11 @@ import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversa
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
-import { PluginHost } from "./plugins/host.ts";
+import { PluginGrants } from "./plugins/grants.ts";
+import { forgetInPlugins, PluginHost } from "./plugins/host.ts";
+import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } from "./plugins/routes.ts";
 import { loadable, PLUGINS } from "./plugins/registry.ts";
-import type { Plugin } from "./plugins/types.ts";
+import { type Plugin, PLUGIN_EVENT_KIND } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
@@ -149,6 +154,39 @@ const context = BACKGROUND_CONTEXT;
  * plain `true` from before it named the conversation means the main chat too.
  */
 const TELEGRAM_REPLY_KEY = "telegram-reply";
+/** A helper started by a run an integration's watch woke (`watchWoken`): it asks the user nothing either. */
+const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
+/** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
+const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
+/**
+ * A helper started by a run a scout's words started, or by a Main run that read an integration, or one that read an
+ * integration itself (`untrusted`): everything outward asks there too, for its one task.
+ */
+const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
+/**
+ * A Main conversation that read an integration's results (`readIn`): the main chat's run that read them (its inputs,
+ * so the next run, which has others, is clean whenever this record goes), or none for a helper or a job, marked for its
+ * one task; and the hosts those results linked to, whose pages it may fetch unasked. Main's next request is its memory view and the run
+ * going, and the view keeps an integration's result as a count (src/memory/log.ts), so the posts leave its context when
+ * the run ends. Gone at the run's end, or with its chat at the purge.
+ */
+const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversationId}`;
+type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[] };
+/** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
+const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
+/**
+ * An input whose words are a scout's, or follow from them, by its requestId, into the chat it goes to (the value): a
+ * scout's message or report to Main, a message or a helper's report from a run they started, a late approval's rerun
+ * there. The run it starts asks for everything outward. Gone when that run ends, or with its chat at the purge.
+ */
+const scoutToldInputKey = (requestId: string) => `scout-told-input:${requestId}`;
+/**
+ * An agent saved with an integration, by its chat: held as a scout (`agentScout`) for good, since what it read stays
+ * in its history, whatever its extensions are later and whichever plugins a later build has. Written as
+ * each save with one is stored (made, edited, a proposed edit approved, or found so at startup); gone only with the
+ * agent's chat, at the purge.
+ */
+const agentScoutKey = (conversationId: number) => `agent-scout:${conversationId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
@@ -651,6 +689,12 @@ export type AgentDeps = {
 	pluginFetch?: typeof fetch;
 };
 
+/** A Worker secret (or var) by name, when it is text. */
+function workerSecret(env: Env, name: string): string | undefined {
+	const value = (env as unknown as Record<string, unknown>)[name];
+	return typeof value === "string" ? value : undefined;
+}
+
 /** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
 function imageMakers(env: Env): ImageMaker[] {
 	return [
@@ -754,6 +798,8 @@ type AgentSpec = {
 	readonly temp?: boolean;
 	/** A coding session: a thread's tools, with its project's section and notes (docs/coding-sessions.md §4). */
 	readonly session?: boolean;
+	/** An agent held as a scout (`agentScout`), with an integration now or not. */
+	readonly scout?: boolean;
 };
 
 export class AgentDO extends DurableObject<Env> {
@@ -784,6 +830,8 @@ export class AgentDO extends DurableObject<Env> {
 	private defaultModel: ModelRef = DEFAULT_MODEL;
 	/** Agents being made for a requestId now, so one sent again (another socket, a retried POST) waits for it. */
 	private readonly makingAgents = new Map<string, Promise<AgentRecord>>();
+	/** pi-term's scouts being made now, by their KV key (`scoutFor`), so two requests at once make one. */
+	private readonly makingScouts = new Map<string, Promise<AgentRecord>>();
 	/** Approvals of Main's drafts being carried out now, by code, so the same Approve sent again waits for it. */
 	private readonly approvingDrafts = new Map<string, Promise<AgentRecord>>();
 	/** Creates and edits of agents, one at a time: a name is checked unique, then stored, with no other in between. */
@@ -819,8 +867,10 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
-	/** Integrations (src/plugins/): offered to dedicated agents by id, never to Main, threads, temporary chats or sessions. */
+	/** Integrations (src/plugins/): Main's while Used by says so, offered to dedicated agents by id, never to threads, temporary chats or sessions. */
 	private plugins: PluginHost | undefined;
+	/** Integrations' sign-ins: their tokens and secret settings, sealed (src/plugins/grants.ts). */
+	private pluginGrants: PluginGrants | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
 	private approvalsOn = false;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
@@ -992,6 +1042,10 @@ export class AgentDO extends DurableObject<Env> {
 				// An agent's chat and the helpers working for it use the agent's own grants (docs/threads.md §18.7).
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
 				plugin: (name) => this.plugins?.call(name),
+				watchWoken: (conversationId) => this.watchWoken(conversationId),
+				untrusted: (conversationId) => this.untrusted(conversationId),
+				linkedHosts: async (conversationId) => (await this.untrustedRun(Number(conversationId) as unknown as ConversationId))?.hosts ?? [],
+				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
 						console.error(`could not resume after a late approval: ${String(error)}`);
@@ -1008,16 +1062,11 @@ export class AgentDO extends DurableObject<Env> {
 							: "The cloud machine stops a few minutes after this turn and keeps nothing, so this work will be gone by the time they approve: tell them that, and that it would have to be redone. ",
 				announce: (pending, added) => {
 					this.clients.broadcastApprovals(this.pendingWithProposals(pending));
-					// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
-					const shown = added === undefined ? "" : added.detail.length > 500 ? `${added.detail.slice(0, 500)}… (the app shows all of it)` : added.detail;
 					if (added === undefined) return;
 					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
 					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
-					// A wake is a question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
-					const wake = added.kind === "cloud-wake";
-					const title = wake ? `☁ ${added.what}` : agent === undefined ? `Approve? ${added.what}` : `${agent.name} wants to: ${added.what}`;
 					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
-					void this.notify({ title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}`, tag: `approval-${added.id}`, url });
+					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url });
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -1120,28 +1169,44 @@ export class AgentDO extends DurableObject<Env> {
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId));
-			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or helpers.
-			const helperAgent = (withMachine: boolean): AgentChange => ({
-				model: jobModel,
-				thinkingLevel: "low",
-				// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
-				// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
-				tools: null,
-				extensions: [
-					...(withMachine ? [CodingTools] : []),
-					webTools,
-					usageTap,
-					// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
-					...(env.ARTIFACTS === undefined ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
-					instructions,
-					...(withMachine ? [machine] : []),
-					// A helper's outward actions wait for the user too.
-					...(approvals === undefined ? [] : [approvals]),
-					...(githubTools === undefined ? [] : [githubTools]),
-					// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
-					agentCapsTools,
-				],
-			});
+			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
+			// those that change something left out. Without one, it has all its extensions' tools.
+			const readsOnly = (agent: AgentChange): AgentChange => {
+				const extensions = (agent.extensions ?? []) as Extension[];
+				const plugins = this.plugins;
+				// `null`, not left out: a conversation keeps an allowlist it was given until told otherwise (a job's gate changed).
+				if (plugins === undefined || !extensions.some((extension) => plugins.ids().includes(extension.name))) return { ...agent, tools: null };
+				return { ...agent, tools: extensions.flatMap((extension) => (extension.tools ?? []).filter((tool) => !plugins.writes(tool.name))) };
+			};
+			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or
+			// helpers. `parent`: the chat that starts it; an agent's helper reads through the integrations the agent has.
+			const helperAgent = (asked: boolean, parent?: ConversationId): AgentChange => {
+				// A scout's gets nothing that reaches the machine or private data.
+				const scout = this.scoutChat(parent);
+				const withMachine = asked && !scout;
+				return readsOnly({
+					model: jobModel,
+					thinkingLevel: "low",
+					// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
+					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
+					tools: null,
+					extensions: [
+						...(withMachine ? [CodingTools] : []),
+						webTools,
+						usageTap,
+						// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
+						...(env.ARTIFACTS === undefined || scout ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
+						instructions,
+						...(withMachine ? [machine] : []),
+						// A helper's outward actions wait for the user too.
+						...(approvals === undefined ? [] : [approvals]),
+						...(githubTools === undefined || scout ? [] : [githubTools]),
+						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
+						agentCapsTools,
+						...this.agentPlugins(parent),
+					],
+				});
+			};
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
@@ -1166,7 +1231,7 @@ export class AgentDO extends DurableObject<Env> {
 				};
 			});
 			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
-			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.agentCaps.attribute(helper, parent, context), stopFor: (helper) => this.agentCaps.helperStop(helper) });
+			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
@@ -1196,6 +1261,8 @@ export class AgentDO extends DurableObject<Env> {
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
 				setNotes: (agentId, notes) => void this.agents.setNotes(agentId, notes),
+				scout: (agent) => this.agentScout(agent),
+				fixedBrief: (agent) => this.fixedBrief(agent),
 				readerAgent,
 				markReader: (reader, parent, context) => this.agentCaps.attribute(reader, parent, context, { reader: true }),
 				stopFor: (reader) => this.agentCaps.helperStop(reader),
@@ -1208,6 +1275,7 @@ export class AgentDO extends DurableObject<Env> {
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
 				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
+				scout: (agent) => this.agentScout(agent),
 				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
 				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
@@ -1229,8 +1297,9 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			const sessionTools = codingSessionExtension({
 				projects: () => this.projects.list(),
+				// Main's task or message, from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body) => {
-					const started = await this.startSession(project, body);
+					const started = await this.startSession(project, body, await this.untrusted(String(ROOT_CONVERSATION_ID)));
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
@@ -1238,7 +1307,7 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: (session, text, requestId) => this.sendToSession(session, text, requestId),
+				send: async (session, text, requestId) => this.sendToSession(session, text, requestId, await this.untrusted(String(ROOT_CONVERSATION_ID))),
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
 				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
@@ -1249,6 +1318,9 @@ export class AgentDO extends DurableObject<Env> {
 				declined: () => this.projects.declined(),
 				decline: (repo) => this.projects.decline(repo),
 			});
+			// Whether an integration the user has added has a watch: without one, `schedule` and `agents` don't offer
+			// `watch_plugin`. Asked each turn: adding or removing one shows at the next.
+			const watches = () => (this.plugins?.addedIds() ?? []).some((id) => (this.plugins!.plugin(id)!.watches ?? []).length > 0);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1276,7 +1348,7 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
-				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd),
+				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
 					isRoot: (conversationId) => conversationId === this.root.id,
@@ -1294,6 +1366,10 @@ export class AgentDO extends DurableObject<Env> {
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
+					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
+					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id), ...(this.integrationUse(plugin.id) === "main" ? {} : { scout: true as const }) })),
+					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
+					watches,
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
@@ -1302,8 +1378,13 @@ export class AgentDO extends DurableObject<Env> {
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
 			if (env.LOADER !== undefined) {
 				// An integration's tool turned off carries `what` with its refusal, so a script is refused it too.
-				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what;
-				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
+				// In a run an integration's results or a scout's words marked untrusted, what else asks there is refused too
+				// (`strictWhat`): a script can't wait on a card.
+				const outward = async (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) =>
+					outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what ?? (await this.approvals.strictWhat(call, conversationId));
+				// The integrations Main holds now are declared too (`mainPlugins`): with none, the description is as it always was.
+				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
+				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
@@ -1311,6 +1392,20 @@ export class AgentDO extends DurableObject<Env> {
 			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
+			// Sign-ins sealed under CONNECTORS_KEY, as connectors' are; their token requests go out as the plugins' do.
+			const grants = new PluginGrants({
+				kv: ctx.storage.kv,
+				keyMaterial: connectorsKey ?? env.CONNECTORS_KEY,
+				fetch: pluginFetch ?? ((input, init) => fetch(input, init)),
+				env: (name) => workerSecret(env, name),
+				// An approval covers one sign-in: a new one (or none) drops that plugin's cards, parked ones too. One signed in
+				// joins the scout it is assigned to (src/agents/scouts.ts).
+				changed: (plugin) => {
+					this.approvals?.dropPlugin(plugin.id);
+					void this.syncScouts();
+				},
+			});
+			this.pluginGrants = grants;
 			this.plugins = new PluginHost({
 				kv: ctx.storage.kv,
 				plugins: loadable(pluginList, reserved),
@@ -1319,10 +1414,24 @@ export class AgentDO extends DurableObject<Env> {
 				writes: approvals !== undefined,
 				chatOf,
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
-				// Worker secrets by name (the registry holds each to its plugin's prefix); sealed Settings fields come with Settings.
-				secret: async (_plugin, ref) => {
-					const value = "env" in ref ? (env as unknown as Record<string, unknown>)[ref.env] : undefined;
-					return typeof value === "string" ? value : undefined;
+				// Worker secrets by name (the registry holds each to its plugin's prefix), or secret settings, sealed.
+				secret: (plugin, ref) => grants.secret(plugin, ref),
+				accessToken: (plugin) => grants.accessToken(plugin),
+				unauthorized: (plugin, sent) => grants.unauthorized(plugin, sent),
+				ready: (plugin) => grants.ready(plugin),
+				me: (plugin) => grants.me(plugin),
+				watchWoken: (conversationId) => this.watchWoken(conversationId),
+				// What an integration returns marks the run that reads it untrusted (`readIn`).
+				readIn: (conversationId, hosts) => this.readIn(conversationId, hosts),
+				// A write is held to the sign-in its card was approved under, until it is sent.
+				signIn: (plugin) => {
+					const record = grants.record(plugin);
+					return record.connected ? { generation: record.generation, ...(record.account?.id && { id: record.account.id }), ...(record.account?.handle && { handle: record.account.handle }), ...(record.writes && { writes: true }) } : undefined;
+				},
+				// Only a card the user approved (or a late approval's rerun) answers for a task: one asked and not answered never does.
+				approvedAs: (taskId) => {
+					const approval = this.approvals?.find(taskId);
+					return approval?.decision === "approved" ? approval.binding : undefined;
 				},
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
@@ -1363,15 +1472,26 @@ export class AgentDO extends DurableObject<Env> {
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
-				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are left out.
-				const chosen = spec.extensions === undefined ? undefined : new Set(spec.extensions);
-				const picked = chatSet.filter((each) => (chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) : each.with === "" || chosen.has(each.with)));
+				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
+				// with no allowlist.
+				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
+				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
+				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
+				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
+				// still name some.
+				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
+				const picked = chatSet.filter((each) =>
+					chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
 				// An agent's own tools (agent_notes, ask_main, list_agents, message_agent) are always its own, whatever the allowlist.
 				// cloud_machine only with a machine tool kept: without one, the agent has nothing to run there.
 				const kept = (tool: { name: string }) => (tool.name === "cloud_machine" ? [...MACHINE_TOOLS].some((name) => allow!.has(name)) : true);
-				const tools = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => (each.with !== undefined ? kept(tool) : allow.has(tool.name)))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
+				const listed = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => (each.with !== undefined ? kept(tool) : allow.has(tool.name)))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
+				const tools = !scout
+					? listed
+					: (listed ?? [...picked.flatMap((each) => each.extension.tools ?? []), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])]).filter((tool) => tool.name !== "ask_main");
 				return {
 					model: spec.model,
 					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
@@ -1384,25 +1504,41 @@ export class AgentDO extends DurableObject<Env> {
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
 			};
-			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job asked for a machine.
-			const jobAgent = (job: { machine: string }): AgentChange => ({
-				model: jobModel,
-				thinkingLevel: "low",
-				extensions: [
-					...(job.machine === "none" ? [] : [CodingTools]),
-					webTools,
-					usageTap,
-					instructions,
-					...(job.machine === "none" ? [] : [machine]),
-					...(approvals === undefined ? [] : [approvals]),
-					...(githubTools === undefined ? [] : [githubTools]),
-					...(emailTools === undefined ? [] : [emailTools]),
-					...(appTools === undefined ? [] : [appTools]),
-					jobRun,
-				],
-			});
+			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job
+			// asked for a machine; one an integration's watch wakes gets that integration's reads, and, as a scout, no machine,
+			// GitHub or hosted apps (its jobs can't ask for a machine: src/jobs/jobs.ts).
+			const jobAgent = (job: { machine: string; gate?: Gate }): AgentChange => {
+				const scout = isPluginGate(job.gate);
+				const withMachine = job.machine !== "none" && !scout;
+				return readsOnly({
+					model: jobModel,
+					thinkingLevel: "low",
+					extensions: [
+						...(withMachine ? [CodingTools] : []),
+						webTools,
+						usageTap,
+						instructions,
+						...(withMachine ? [machine] : []),
+						...(approvals === undefined ? [] : [approvals]),
+						...(githubTools === undefined || scout ? [] : [githubTools]),
+						...(emailTools === undefined ? [] : [emailTools]),
+						// Hosted apps neither: listing, previewing (a link that opens without sign-in), overwriting and deleting the user's own ask nothing.
+						...(appTools === undefined || scout ? [] : [appTools]),
+						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
+						jobRun,
+					],
+				});
+			};
 			// Made after the harness: until then, pi-durable's default.
 			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
+			// Main's extensions, the harness's default selection (only the main chat goes by it): `mainChat`, with the
+			// integrations Main holds (`mainPlugins`) after where the web is, as an agent's come. With none, `mainChat` itself.
+			const mainExtensions = () => {
+				const plugins = this.mainPlugins();
+				if (plugins.length === 0) return mainChat;
+				const at = mainChat.indexOf(connectors ?? webTools) + 1;
+				return [...mainChat.slice(0, at), ...plugins, ...mainChat.slice(at)];
+			};
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
 			// the usage hook and the transcript: an agent's is recorded here, so its daily limit counts it (§18.11).
 			const harnessModels = new Proxy(models, {
@@ -1426,7 +1562,8 @@ export class AgentDO extends DurableObject<Env> {
 					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
 						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
 						// hand, keeping what fits their model's window (read at each compaction).
-						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, extensions: mainChat },
+						// Main's list is read each turn: the integrations it holds join it while they are added and used by Main.
+						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, get extensions() { return mainExtensions(); } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -1459,7 +1596,7 @@ export class AgentDO extends DurableObject<Env> {
 				context,
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions });
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name) });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
@@ -1482,7 +1619,15 @@ export class AgentDO extends DurableObject<Env> {
 				// Its report starts a run in the thread: followed like a message the user sent (push, index, compaction).
 				delivered: (deliverTo) => this.submitted(deliverTo as unknown as ConversationId),
 				// An agent's report is gated by its limits and pause, and waits for the Mac if it is set to (src/agents/caps.ts).
-				report: async (into, deliverTo, report) => {
+				report: async (into, deliverTo, report, helper) => {
+					// What a helper of a run a watch woke found is still the watch's words: the run it starts asks nothing either.
+					if (deliverTo !== undefined && this.ctx.storage.kv.get<boolean>(watchWokenKey(helper as unknown as number)) === true) {
+						this.ctx.storage.kv.put(watchWokenReportKey(report.requestId), deliverTo);
+					}
+					// So is what a helper of a run a scout's words started found: the run it starts asks for everything outward.
+					if (this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) === true) {
+						this.ctx.storage.kv.put(scoutToldInputKey(report.requestId), deliverTo ?? (ROOT_CONVERSATION_ID as unknown as number));
+					}
 					const agentId = deliverTo === undefined ? undefined : this.conversations.agentOf(deliverTo);
 					const record = agentId === undefined ? undefined : this.agents.live(agentId);
 					if (record === undefined) {
@@ -1496,7 +1641,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Its report is as far along a chain of messages between agents as the run that started it (src/agents/messages.ts).
 				carry: (requestId, starter) => this.messages.carry(requestId, starter),
 				release: (requestId) => this.messages.release(requestId),
-				attribute: (helper, deliverTo) => this.agentCaps.attribute(helper, deliverTo),
+				attribute: (helper, deliverTo) => this.attributeHelper(helper, deliverTo as unknown as ConversationId),
 				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
 				keepAlive: () => this.keepAlive(),
@@ -1507,7 +1652,7 @@ export class AgentDO extends DurableObject<Env> {
 				root: () => this.root,
 				agentFor: jobAgent,
 				macOnline: () => this.link(DEFAULT_RUNNER)?.alive ?? false,
-				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github },
+				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github, plugins: () => this.plugins },
 				timeZone,
 				dailyCapUsd: Number.isFinite(dailyCapUsd) && dailyCapUsd >= 0 ? dailyCapUsd : 0.25,
 				searchCostUsd: env.BRAVE_API_KEY ? BRAVE_SEARCH_USD : 0,
@@ -1543,6 +1688,7 @@ export class AgentDO extends DurableObject<Env> {
 					for (const event of events) {
 						if (event.type === "run_start") void this.jobs.runStarted(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
 						if (event.type === "run_end") void this.jobs.runEnded(conversationId, event.inputs).catch((error: unknown) => console.warn(`agent ticks: ${String(error)}`));
+						if (event.type === "run_end") void this.reportsAnswered(event.inputs).catch((error: unknown) => console.warn(`watch-woken reports: ${String(error)}`));
 					}
 				},
 				onAnswer: (conversationId, text, run) => this.pushAnswer(conversationId, text, run),
@@ -1811,6 +1957,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
+			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
+			const pluginBack = PLUGIN_CALLBACK.exec(url.pathname);
+			if (pluginBack !== null) return request.method === "GET" ? await pluginCallback(pluginBack[1]!, url, this.pluginRoutes(url)) : Response.json({ error: "not found" }, { status: 404 });
+			if (url.pathname === "/plugins" || url.pathname.startsWith("/plugins/")) return await pluginsRoute(request, url, this.pluginRoutes(url), (name) => workerSecret(this.env, name));
 			if (url.pathname === "/capture/voice" && request.method === "POST") {
 				if (this.transcribe === undefined) return Response.json({ error: "voice notes need the Workers AI binding" }, { status: 503 });
 				const audio = new Uint8Array(await request.arrayBuffer());
@@ -1966,7 +2116,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -2001,6 +2151,7 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(id);
 				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				const body = (await request.json().catch(() => ({}))) as { requestId?: unknown };
+				if (this.hostScoutOf(record.id) !== undefined) return fail(new AgentInputError(`${record.name}'s brief is pi-term's: it follows the integrations it has`), 409);
 				await this.requestBrief(record, typeof body.requestId === "string" ? body.requestId : undefined);
 				return Response.json(this.withToday(this.agents.live(id)!), { status: 202 });
 			}
@@ -2018,10 +2169,15 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this deployment installed. */
-	private agentOffered(): string[] {
+	/**
+	 * The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this
+	 * deployment installed; a plugin only once the user has added it and it is set up (signed in, or needing nothing).
+	 * `keep`: names an agent has already, which stay offered to it while signed out.
+	 */
+	private agentOffered(keep: readonly string[] = []): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
-		return agentExtensionNames(this.plugins?.ids() ?? []).filter((name) => installed.has(name));
+		const plugins = this.plugins?.ids() ?? [];
+		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || (this.plugins!.added(name) && (keep.includes(name) || this.plugins!.ready(name)))));
 	}
 
 	/**
@@ -2029,11 +2185,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * Main was last asked for its brief, while that request is newer than the brief and under `BRIEF_ASK_MS` old
 	 * (settings shows Main is on it, and offers to ask again once Main has let it lapse).
 	 */
-	private withToday(record: AgentRecord): AgentRecord & AgentRuns & { readonly today: Today; readonly briefAskedAt?: number } {
+	private withToday(record: AgentRecord): AgentRecord & AgentRuns & { readonly today: Today; readonly briefAskedAt?: number; readonly fixedBrief?: string } {
 		const current = this.agentCaps.current(record);
 		const asked = this.ctx.storage.kv.get<number>(briefAskedKey(record.id));
 		const pending = asked !== undefined && asked > (record.briefAt ?? 0) && Date.now() - asked < BRIEF_ASK_MS;
-		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}) };
+		// One of pi-term's scouts shows pi-term's brief, which settings can't ask Main to refresh.
+		const fixed = this.fixedBrief(current);
+		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }) };
 	}
 
 	/**
@@ -2062,16 +2220,195 @@ export class AgentDO extends DurableObject<Env> {
 	/** An agent's record as `agentFor` takes it. */
 	private agentChange(record: AgentRecord): AgentChange {
 		// thinkingLevel null clears one the record no longer has; the conversation then follows the host's default.
-		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null }) };
+		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null, scout: this.agentScout(record) }) };
+	}
+
+	/** Whether an agent with these extensions is a scout (`isScout`): one with an integration. */
+	private scout(extensions: readonly string[] | undefined): boolean {
+		return isScout(extensions, this.plugins?.ids() ?? []);
+	}
+
+	/**
+	 * Whether an agent is held as a scout: it has an integration (`isScout`), or was ever saved with one (`agentScoutKey`).
+	 * Dropping the integration, or a build without that plugin, doesn't free it: what it read stays in its history.
+	 */
+	private agentScout(record: AgentRecord | undefined): boolean {
+		if (record === undefined) return false;
+		return this.ctx.storage.kv.get(agentScoutKey(record.conversationId)) !== undefined || this.scout(record.extensions);
+	}
+
+	/**
+	 * An edit that would make an agent a scout once its chat has talked, refused: what its machine, notes, connectors or
+	 * Main gave it could be sent out in a search. One held as a scout already
+	 * (`agentScout`) is no crossing. The other way is refused whatever its history (`checkAgent`, `held`).
+	 */
+	private async scoutTurnCheck(current: AgentRecord, extensions: readonly string[]): Promise<void> {
+		if (!this.scout(extensions) || this.agentScout(current)) return;
+		const conversation = await this.harness.conversation(current.conversationId as unknown as ConversationId, context);
+		if (conversation === undefined || !(await this.hasTurns(conversation))) return;
+		throw new AgentInputError(`${current.name} has talked already, and what it said or read could be sent out in an integration's search: integrations go to a new agent, or one that has them already`);
+	}
+
+	/** Whether a chat has had a turn: anything the user said, or a model's answer, in its history. */
+	private async hasTurns(conversation: Conversation): Promise<boolean> {
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation.entries({}, 200, cursor, context);
+			if (page.items.some((entry) => entry.kind === "pi.user" || entry.kind === "pi.assistant")) return true;
+			cursor = page.next;
+		} while (cursor !== undefined);
+		return false;
+	}
+
+	/**
+	 * Whether a chat is a scout's: an agent's held as a scout (`agentScout`). A helper it starts gets nothing that reaches
+	 * the machine or private data either (`SCOUT_REFUSES`), since its report comes back to a chat that can send it out.
+	 */
+	private scoutChat(conversationId: ConversationId | undefined): boolean {
+		if (conversationId === undefined) return false;
+		const agentId = this.agentCaps?.agentFor(conversationId);
+		return agentId !== undefined && this.agentScout(this.agents.live(agentId));
+	}
+
+	/**
+	 * The integrations' extensions of the agent a chat works for (its own, or its helper's), or Main's own for the main
+	 * chat's: a helper of it reads through them.
+	 */
+	private agentPlugins(parent: ConversationId | undefined): Extension[] {
+		if (parent !== undefined && parent === this.root?.id) return this.mainPlugins();
+		const agentId = parent === undefined ? undefined : this.agentCaps?.agentFor(parent);
+		const extensions = agentId === undefined ? [] : (this.agents.live(agentId)?.extensions ?? []);
+		return (this.plugins?.extensions() ?? []).filter((extension) => extensions.includes(extension.name));
+	}
+
+	/**
+	 * Whether the run going in a conversation answers an agent's scheduled check that an integration's watch woke
+	 * (decision 14), or the conversation is a helper such a run started: what the watch brought is other people's words,
+	 * so nothing that would ask the user runs there (approvals refuse it, src/approvals/approvals.ts).
+	 */
+	private async watchWoken(conversationId: string): Promise<boolean> {
+		const id = Number(conversationId) as unknown as ConversationId;
+		if (this.ctx.storage.kv.get<boolean>(watchWokenKey(id as unknown as number)) === true) return true;
+		if (this.conversations.agentOf(id) === undefined) return false;
+		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (this.jobs.wokenByWatch(requestId)) return true;
+			// A report from a helper such a run started (`watchWokenReportKey`).
+			if (requestId !== undefined && this.ctx.storage.kv.get(watchWokenReportKey(requestId)) !== undefined) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the run going in a conversation is untrusted: it read an integration's results (`readIn`), or was started by
+	 * a scout's words (an agent with an integration, `agentScout`: its message or report to Main), or follows from either
+	 * (`scoutToldInputKey`), or the conversation is a helper such a run started. What was read is other people's words, so
+	 * everything outward asks there, also what Main does unasked, and no grant applies (src/approvals/approvals.ts
+	 * `untrustedCall`).
+	 */
+	private async untrusted(conversationId: string): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const id = Number(conversationId) as unknown as ConversationId;
+		if (kv.get<boolean>(scoutToldKey(id as unknown as number)) === true) return true;
+		if ((await this.untrustedRun(id)) !== undefined) return true;
+		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined && kv.get(scoutToldInputKey(requestId)) !== undefined) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * An integration's result is going back into a conversation (src/plugins/host.ts `readIn`): from here its run is
+	 * untrusted (`untrusted`, to its end), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
+	 * its helper's or job's task. A dedicated agent keeps the scout profile instead (`SCOUT_REFUSES`), held for good.
+	 */
+	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
+		const id = Number(conversationId) as unknown as ConversationId;
+		if (this.agentCaps?.agentFor(id) !== undefined) return;
+		const kv = this.ctx.storage.kv;
+		const key = untrustedRunKey(id as unknown as number);
+		const before = kv.get<UntrustedRun>(key);
+		if (id === this.root.id) {
+			// A run's inputs, not its task: each of its rounds is a task of its own. A message sent meanwhile joins them.
+			const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
+			const same = before !== undefined && sameRun(before, inputs);
+			kv.put(key, { inputs: [...new Set([...(same ? (before.inputs ?? []) : []), ...inputs])], hosts: [...new Set([...(same ? before.hosts : []), ...hosts])] } satisfies UntrustedRun);
+			return;
+		}
+		kv.put(scoutToldKey(id as unknown as number), true);
+		kv.put(key, { hosts: [...new Set([...(before?.hosts ?? []), ...hosts])] } satisfies UntrustedRun);
+	}
+
+	/** The mark `readIn` left on the run going in a conversation, if it is still that run's. */
+	private async untrustedRun(id: ConversationId): Promise<UntrustedRun | undefined> {
+		const mark = this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(id as unknown as number));
+		if (mark?.inputs === undefined) return mark;
+		return sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String)) ? mark : undefined;
+	}
+
+	/** The main chat's run ended: its mark goes, unless a run after it has already made its own. */
+	private async untrustedRunEnded(id: ConversationId): Promise<void> {
+		const key = untrustedRunKey(id as unknown as number);
+		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
+		if (mark === undefined) return;
+		if (!sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
+	}
+
+	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */
+	private async scoutToldAnswered(inputs: readonly (SubmissionId | string)[]): Promise<void> {
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined) this.ctx.storage.kv.delete(scoutToldInputKey(requestId));
+		}
+	}
+
+	/** A run in an agent's chat ended: the watch-woken helpers' reports it answered need no mark any more. */
+	private async reportsAnswered(inputs: readonly (SubmissionId | string)[]): Promise<void> {
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined) this.ctx.storage.kv.delete(watchWokenReportKey(requestId));
+		}
+	}
+
+	/**
+	 * A helper made for a chat: its spend is its agent's (`AgentCaps.attribute`), and one a watch-woken run, or a run a
+	 * scout's words started, made is marked so.
+	 */
+	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
+		await this.agentCaps.attribute(helper, parent, ctx);
+		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
+		if (await this.untrusted(String(parent))) {
+			this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
+			// What the parent's results linked to, its helper may fetch too.
+			const hosts = (await this.untrustedRun(parent))?.hosts ?? [];
+			if (hosts.length > 0) this.ctx.storage.kv.put(untrustedRunKey(helper as unknown as number), { hosts } satisfies UntrustedRun);
+		}
+	}
+
+	/**
+	 * A helper Main waited for answered (or stopped): one marked untrusted (it read an integration, or its parent was)
+	 * marks the main chat's run in turn, with the hosts its results linked to, as its answer goes in. The main chat's only:
+	 * only Main's helpers hold integrations, and another chat would keep the mark for good.
+	 */
+	private async helperReturned(helper: ConversationId, parent: ConversationId): Promise<void> {
+		if (parent !== this.root.id || this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) !== true) return;
+		await this.readIn(String(parent), this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(helper as unknown as number))?.hosts ?? []);
 	}
 
 	/**
 	 * Whether a conversation's prompt has the user's standing instructions (USER.md): every chat's does, but an agent's
-	 * whose "Share my USER.md" switch is off, and its helpers' and readers' (docs/threads.md §18.10).
+	 * whose "Share my USER.md" switch is off, and its helpers' and readers' (docs/threads.md §18.10); and a scheduled job's
+	 * that an integration's watch wakes, which reads other people's words and sends its searches out, as a scout does.
 	 */
 	private sharesUserMd(conversationId: ConversationId): boolean {
+		if (isPluginGate(this.jobs?.ofConversation(conversationId)?.gate)) return false;
 		const agentId = this.agentCaps?.agentFor(conversationId);
-		return agentId === undefined || (this.agents.get(agentId)?.shareUserMd ?? true);
+		const record = agentId === undefined ? undefined : this.agents.get(agentId);
+		// A scout's never (`agentScout`), whatever its switch says.
+		return agentId === undefined || ((record?.shareUserMd ?? true) && !this.agentScout(record));
 	}
 
 	/**
@@ -2100,8 +2437,11 @@ export class AgentDO extends DurableObject<Env> {
 			`Write a brief for the agent ${record.name} (id ${record.id}). It is for, in the user's words:`,
 			tag("agent_purpose", record.purpose),
 			"",
-			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that; it can ask you more later with ask_main. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here: say in one line that you briefed it.`,
-			...(record.shareUserMd ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
+			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that${this.agentScout(record) ? "" : "; it can ask you more later with ask_main"}. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here: say in one line that you briefed it.`,
+			...(this.agentScout(record)
+				? ["", "It has integrations: it reads what other people wrote, and what it searches for is sent out. Leave out of the brief anything private it doesn't need for what it's for."]
+				: []),
+			...(record.shareUserMd && !this.agentScout(record) ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
 			...(again ? ["", `Its brief now, from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
 			...(notes === ""
 				? []
@@ -2139,6 +2479,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Main's `set_brief`: stored, dated, and the request it answers done. */
 	private setBrief(agentId: string, brief: string): void {
+		// One of pi-term's scouts has pi-term's brief: Main writes none for it (src/agents/scouts.ts).
+		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is pi-term's, from the integrations it has: put what it needs for a request in your message instead.`);
 		this.agents.setBrief(agentId, brief);
 		this.ctx.storage.kv.delete(briefAskedKey(agentId));
 		this.clients.broadcastSummaries();
@@ -2154,12 +2496,15 @@ export class AgentDO extends DurableObject<Env> {
 	 * Neither goes through `confirmProposals`, so no code or "approve" in it is taken as the user's. `ref` is the sending
 	 * tool call's (`<conversation>:<call>`), and the requestId `agent-msg:<ref>`: a rerun submits nothing new, and goes
 	 * to the receiver the first run admitted it for (by id, from its record), never to whoever has that name now.
+	 * `asked`: Main asked one of pi-term's scouts by integration (`askIntegration`), whose answer comes back as a message.
 	 */
-	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string): Promise<string> {
+	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string, asked?: { readonly text: string }): Promise<string> {
 		const requestId = `${MESSAGE_PREFIX}${ref}`;
 		const admittedTo = this.messages.admitted(requestId)?.to;
 		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
 		const named = (admittedTo ?? to).toLowerCase();
+		// A scout messages Main only (`isScout`): what it read can't be passed to an agent with more reach.
+		if (from.id !== "main" && named !== "main" && this.agentScout(this.agents.live(from.id))) throw new AgentInputError("Not sent: you have integrations, so you message Main only. Send it to main, or finish in this chat.");
 		const agent = named === "main" ? undefined : admittedTo !== undefined ? this.agents.live(admittedTo) : (this.agents.live(to) ?? this.agents.list().find((each) => each.name.toLowerCase() === named));
 		if (named !== "main" && agent === undefined) throw new AgentInputError(`There is no agent ${to}${from.id === "main" ? "" : " (list_agents names them)"}.`);
 		if ((agent?.id ?? "main") === from.id) throw new AgentInputError(from.id === "main" ? "Main is you: that is this chat." : "That is you: answer in this chat.");
@@ -2173,17 +2518,252 @@ export class AgentDO extends DurableObject<Env> {
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
 		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
 		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
+		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
+		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)))) {
+			this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		}
 		if (current === undefined) {
 			// Main has no limits of its own: the chain's limits are what bound it.
 			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 			await this.submitted(this.root.id);
+			const sender = from.id === "main" ? undefined : this.agents.live(from.id);
+			if (sender !== undefined) await this.writeReport(sender, from.conversationId, text, ref, admitted.record);
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
 		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
+		if (asked !== undefined) {
+			const said = asked.text.length > 80 ? `${asked.text.slice(0, 79)}…` : asked.text;
+			const back = "Its answer comes in here as its message after your turn: end your turn now, saying in a line that you asked it, and don't answer for it.";
+			if (delivered === "held") return `Asked ${current.name}: ${said} It waits for the Mac to answer (up to 6 hours). ${back}`;
+			if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the request is in its chat for its next turn.`;
+			return `Asked ${current.name}: ${said} ${back}`;
+		}
 		const where = from.id === "main" ? "It will answer in its own chat; read it with agents read." : "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/**
+	 * Beside an agent's message to Main, what the app's card for it needs (src/agents/reports.ts): whether it answers
+	 * Main's own request to that agent, the hosts its links may go to (its integrations'), and chips for what those
+	 * read in its chat that the words cite. A `write`, never an input: it starts no run and no model reads it. Keyed by
+	 * the message's ref, so a rerun writes it once. A failure is only logged: the message stands without its chips.
+	 */
+	private async writeReport(agent: AgentRecord, conversationId: ConversationId, text: string, ref: string, record: MessageRecord): Promise<void> {
+		try {
+			// The message the sending run answers is the one before this in its chain: Main's to this agent, for an answer.
+			const answers = record.hop > 1 && (await this.messages.incoming(conversationId))?.from === "main";
+			const plugins = agent.extensions.flatMap((name) => {
+				const plugin = this.plugins?.plugin(name);
+				return plugin === undefined ? [] : [plugin];
+			});
+			const read: ReadSource[] = [];
+			if (plugins.length > 0) {
+				const chat = await this.harness.conversation(conversationId, context);
+				let cursor: Cursor | undefined;
+				// Its last hundred entries, newest first: the run that sends this, and the runs just before it.
+				for (let pages = 0; pages < 2 && chat !== undefined; pages++) {
+					const page = await chat.entries({}, 50, cursor, context);
+					for (const entry of page.items) {
+						const result = entry.kind === "pi.tool-result" ? (entry.model?.[0] as { toolName?: string; isError?: boolean; details?: unknown } | undefined) : undefined;
+						if (result !== undefined && !result.isError && result.toolName !== undefined && this.plugins?.sourceOf(result.toolName) !== undefined) read.push(...readSourcesOf(result.details));
+					}
+					cursor = page.next;
+					if (cursor === undefined) break;
+				}
+			}
+			const data: AgentReportData = { ref, agentId: agent.id, answers, hosts: [...new Set(plugins.flatMap((plugin) => plugin.links))], sources: reportSources(text, read), at: Date.now() };
+			await this.root.submit({ type: "write", entry: { kind: AGENT_REPORT_KIND, data }, requestId: `agent-report:${ref}` }, context);
+		} catch (error) {
+			console.warn(`agent report ${ref}: no card data: ${String(error)}`);
+		}
+	}
+
+	/** Who uses an integration (src/agents/scouts.ts): Main, unless Settings gives it to the shared Scout or its own agent. */
+	private integrationUse(plugin: string): IntegrationUse {
+		const use = this.ctx.storage.kv.get(integrationUseKey(plugin));
+		return use === "own" || use === "shared" ? use : "main";
+	}
+
+	/** The integrations Main holds itself: added, and used by Main (`integrationUse`). Their extensions, in the registry's order. */
+	private mainPlugins(): Extension[] {
+		const plugins = this.plugins;
+		if (plugins === undefined) return [];
+		return plugins.extensions().filter((extension) => plugins.added(extension.name) && this.integrationUse(extension.name) === "main");
+	}
+
+	/** pi-term's scout, while the user still has it: the shared one, or with `plugin`, that integration's own. */
+	private hostScout(plugin?: string): AgentRecord | undefined {
+		const id = this.ctx.storage.kv.get<string>(scoutKey(plugin));
+		return id === undefined ? undefined : this.agents.live(id);
+	}
+
+	/** Which of pi-term's scouts an agent is: "shared", the integration's id for one's own, or undefined for any other. */
+	private hostScoutOf(agentId: string): string | undefined {
+		const kv = this.ctx.storage.kv;
+		if (kv.get(scoutKey()) === agentId) return "shared";
+		return this.plugins?.ids().find((id) => kv.get(scoutKey(id)) === agentId);
+	}
+
+	/** pi-term's brief for one of its scouts, from the integrations it has now (`scoutBrief`); undefined for any other agent. */
+	private fixedBrief(record: AgentRecord): string | undefined {
+		if (this.hostScoutOf(record.id) === undefined) return undefined;
+		return scoutBrief(
+			record.extensions.flatMap((name) => {
+				const plugin = this.plugins?.plugin(name);
+				return plugin === undefined ? [] : [{ label: plugin.displayName, summary: plugin.summary }];
+			}),
+		);
+	}
+
+	/**
+	 * The integrations one of pi-term's scouts is to have, of those the user added (one removed leaves it). The shared
+	 * Scout: each assigned to it that is set up, or that it has already (signed out, it keeps it, and its tools refuse
+	 * until a sign-in). An integration's own: that one, and any others it was given.
+	 */
+	private scoutPlugins(record: AgentRecord, plugin?: string): string[] {
+		const ids = this.plugins?.addedIds() ?? [];
+		if (plugin !== undefined) return ids.filter((id) => id === plugin || record.extensions.includes(id));
+		return ids.filter((id) => this.integrationUse(id) === "shared" && (record.extensions.includes(id) || this.plugins!.ready(id)));
+	}
+
+	/**
+	 * One of pi-term's scouts brought in step with what is assigned to it (`scoutPlugins`): an integration set up joins,
+	 * one moved to its own agent leaves, and the rest it has stays. An edit as the user's is (`writeEdit`), after the
+	 * others: it stays held as a scout, which an integration added or taken away doesn't change, so neither the history
+	 * rule nor the hold refuses it. An own one is kept so only while its integration is assigned to it. Undefined when
+	 * it isn't there.
+	 */
+	private syncScout(plugin?: string): Promise<AgentRecord | undefined> {
+		return this.oneAgentWrite(async () => {
+			const record = this.hostScout(plugin);
+			if (record === undefined || (plugin !== undefined && this.integrationUse(plugin) !== "own")) return record;
+			const ids = this.plugins?.ids() ?? [];
+			const wanted = this.scoutPlugins(record, plugin);
+			if (record.extensions.filter((name) => ids.includes(name)).join("\n") === wanted.join("\n")) {
+				// In step, but an edit before was stored and not configured (its configure failed): configured now, so its
+				// chat has the tools its record names.
+				if (record.appliedRev < record.rev) await this.applyAgent(record);
+				return this.agents.live(record.id);
+			}
+			const extensions = [...record.extensions.filter((name) => !ids.includes(name)), ...wanted];
+			return await this.writeEdit(record.id, this.narrowedTools(record, { extensions }));
+		});
+	}
+
+	/** Every one of pi-term's scouts brought in step (`syncScout`), after a sign-in or sign-out: a failure is only logged. */
+	private async syncScouts(): Promise<void> {
+		for (const plugin of [undefined, ...(this.plugins?.ids() ?? [])]) {
+			await this.syncScout(plugin).catch((error: unknown) => console.warn(`scout ${plugin ?? "shared"} not kept in step: ${String(error)}`));
+		}
+	}
+
+	/**
+	 * pi-term's agent for an integration, as Settings assigns it (src/agents/scouts.ts): brought in step and returned, or
+	 * made now, the first time Main asks or after the user deleted it (never at deploy). The shared Scout is made with
+	 * every integration set up and assigned to it, an own one ("X scout") with its one; each with the web, the
+	 * deployment's model, the default limits, no USER.md, and no brief from Main (pi-term's is read live, `fixedBrief`).
+	 * A name the user has taken gets a number. One made at a time for each.
+	 */
+	private async scoutFor(pluginId: string): Promise<AgentRecord> {
+		const own = this.integrationUse(pluginId) === "own" ? pluginId : undefined;
+		const key = scoutKey(own);
+		const making = this.makingScouts.get(key);
+		if (making !== undefined) return await making;
+		const make = (async () => {
+			const synced = await this.syncScout(own);
+			if (synced !== undefined) return synced;
+			const plugins = own !== undefined ? [own] : (this.plugins?.addedIds() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
+			const label = this.plugins!.plugin(pluginId)!.displayName;
+			const input: AgentInput = {
+				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name)),
+				avatar: own === undefined ? SCOUT_AVATAR : scoutAvatar(label),
+				color: nextAgentColor(this.agents.list().map((agent) => agent.color)),
+				purpose: scoutPurpose(plugins.map((id) => this.plugins!.plugin(id)!.displayName)),
+				model: this.defaultModel,
+				extensions: [...(this.agentOffered().includes("web") ? ["web"] : []), ...plugins],
+				dailyUsd: AGENT_DEFAULT_DAILY_USD,
+				runsPerDay: AGENT_DEFAULT_RUNS,
+				shareUserMd: false,
+			};
+			return await this.createAgent(input, undefined, { createdBy: "main", stored: (record) => this.ctx.storage.kv.put(key, record.id) });
+		})();
+		this.makingScouts.set(key, make);
+		try {
+			return await make;
+		} finally {
+			this.makingScouts.delete(key);
+		}
+	}
+
+	/**
+	 * Main's `agents message {integration, text}`: to pi-term's agent for it (`scoutFor`), with pi-term's request for the
+	 * answer back (`TELL_MAIN`) after Main's words, delivered in Main's turn as any message from Main is (`sendMessage`).
+	 * The answer comes later, as the agent's message to Main. One not set up sends nothing and makes nothing: Main is
+	 * told to link the user to its setup. A rerun of the call goes where the first run sent it.
+	 */
+	private async askIntegration(id: string, text: string, ref: string): Promise<{ readonly text: string; readonly agent?: AgentRecord }> {
+		// One the user hasn't added is as if there were none: nothing is sent, and no agent is made for it.
+		const plugin = this.plugins?.added(id) === true ? this.plugins.plugin(id) : undefined;
+		if (plugin === undefined) throw new AgentInputError(`There is no integration ${id}: ${(this.plugins?.addedIds() ?? []).join(", ") || "none here"}.`);
+		const label = plugin.displayName;
+		// A rerun goes to the agent the first run sent it to (`sendMessage`), and makes none: one deleted since is refused.
+		const admitted = this.messages.admitted(`${MESSAGE_PREFIX}${ref}`)?.to;
+		// Main's own: nothing is sent, and no scout is made for it.
+		if (admitted === undefined && this.integrationUse(id) === "main") throw new AgentInputError(`${label} is yours to use directly: call its tools.`);
+		if (admitted === undefined && !this.plugins!.ready(id)) {
+			return { text: `${label} isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: ${setupLink({ id, label })}` };
+		}
+		const to = admitted ?? (await this.assignedScout(id)).id;
+		const said = await this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, to, `${text}\n\n${TELL_MAIN}`, ref, { text });
+		const agent = this.agents.live(to);
+		return agent === undefined ? { text: said } : { text: said, agent };
+	}
+
+	/**
+	 * pi-term's agent for an integration (`scoutFor`), checked still to be the one it is assigned to and to have it: a move
+	 * in Settings while that agent was made or brought in step sends the request where it goes now. Refused after three
+	 * tries, which only a user moving it back and forth meanwhile would need.
+	 */
+	private async assignedScout(id: string): Promise<AgentRecord> {
+		for (let tries = 0; tries < 3; tries++) {
+			const agent = await this.scoutFor(id);
+			const now = this.hostScout(this.integrationUse(id) === "own" ? id : undefined);
+			if (now?.id === agent.id && now.extensions.includes(id)) return now;
+		}
+		throw new AgentInputError(`Not sent: which agent has ${this.plugins?.plugin(id)?.displayName ?? id} changed in Settings meanwhile. Ask again.`);
+	}
+
+	/** An integration as Settings shows who uses it: its assignment, and pi-term's agent for it if there is one now. */
+	private integrationUser(plugin: string): { readonly use: IntegrationUse; readonly agent: { readonly id: string; readonly name: string } | null } {
+		const use = this.integrationUse(plugin);
+		const agent = use === "main" ? undefined : this.hostScout(use === "own" ? plugin : undefined);
+		return { use, agent: agent === undefined ? null : { id: agent.id, name: agent.name } };
+	}
+
+	/**
+	 * Settings' "Used by": an integration to Main, to the shared Scout or to its own agent. pi-term's scouts follow at
+	 * once: moved to Main or its own, it leaves the Scout (which stays held as a scout); moved back, it joins the Scout.
+	 * Main's tool list follows at its next turn (`mainExtensions`). Its own agent is made when Main first asks, as the
+	 * Scout is, and one made before is left as it is. Refused (the Scout's schedule watches it), the assignment stays as
+	 * it was.
+	 */
+	private async setIntegrationUse(plugin: string, use: IntegrationUse): Promise<void> {
+		const before = this.integrationUse(plugin);
+		if (before === use) return;
+		const kv = this.ctx.storage.kv;
+		const assign = (to: IntegrationUse) => (to === "main" ? kv.delete(integrationUseKey(plugin)) : kv.put(integrationUseKey(plugin), to));
+		assign(use);
+		try {
+			await this.syncScout();
+			await this.syncScout(plugin);
+		} catch (error) {
+			assign(before);
+			const scout = this.hostScout();
+			throw error instanceof AgentInputError && scout !== undefined ? new AgentInputError(`${scout.name}: ${error.message}`) : error;
+		}
+		this.clients.broadcastSummaries();
 	}
 
 	/**
@@ -2220,8 +2800,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (made !== undefined) return made;
 		const color = input.color ?? nextAgentColor(this.agents.list().map((agent) => agent.color));
 		const full = { ...input, model: input.model ?? this.defaultModel, color };
-		checkAgent(full, this.agentChoices());
-		const draft = this.drafts.add({ kind: "create", input: full, brief }, requestId);
+		const checked = checkAgent(full, this.agentChoices());
+		// A scout never gets USER.md (`checkAgent` stores it so): its card says so too, whatever Main sent.
+		const draft = this.drafts.add({ kind: "create", input: checked.shareUserMd ? full : { ...full, shareUserMd: false }, brief }, requestId);
 		this.clients.broadcastApprovals(this.pendingWithProposals());
 		return draft;
 	}
@@ -2369,11 +2950,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.agentOffer === undefined) throw new Error("not started yet");
 		return {
 			...this.agentOffer,
+			// Plugins not set up aren't offered anew, but an agent keeps one it has while it is signed out.
+			extensions: new Set(this.agentOffered(except === undefined ? [] : (this.agents.get(except)?.extensions ?? []))),
 			plugins: this.plugins?.ids() ?? [],
+			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
 			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
-			gateProblem: (gate: Parameters<typeof gateProblem>[0]) => gateProblem(gate, this.github),
+			gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => gateProblem(gate, this.github, { plugins: this.plugins, schedule, agent: extensions }),
 			scheduleOf: (agentId: string) => this.scheduleOf(agentId),
 		};
 	}
@@ -2404,7 +2988,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * A requestId sent again within a day gets the agent the first one made, not another. The form is the user's
 	 * approval: nothing more is asked.
 	 */
-	private async createAgent(input: AgentInput, requestId?: string, from: { readonly createdBy: "user" | "main"; readonly brief?: string } = { createdBy: "user" }): Promise<AgentRecord> {
+	private async createAgent(input: AgentInput, requestId?: string, from: { readonly createdBy: "user" | "main"; readonly brief?: string; readonly stored?: (record: AgentRecord) => void } = { createdBy: "user" }): Promise<AgentRecord> {
 		if (requestId !== undefined) {
 			const made = this.agents.madeFor(requestId);
 			if (made !== undefined) {
@@ -2425,11 +3009,15 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.transactionSync(() => {
 				this.conversations.insertAgent(record.conversationId, id, record.name);
 				this.agents.insert(record);
+				// Held as a scout from now on, whatever later edits or builds say (`agentScoutKey`).
+				if (this.scout(record.extensions)) this.ctx.storage.kv.put(agentScoutKey(record.conversationId), true);
 				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
 				due = this.storeSchedule(id, record.name, fields.schedule);
 				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
 				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
+				// pi-term's scout, kept as it is made: a restart never leaves one that isn't known as pi-term's.
+				from.stored?.(record);
 			});
 			this.conversations.changed();
 			if (due !== undefined) await this.alarmBy(due);
@@ -2460,6 +3048,9 @@ export class AgentDO extends DurableObject<Env> {
 		const current = this.agents.live(id);
 		if (current === undefined) throw new AgentInputError("unknown agent");
 		const fields = checkAgent(input, this.agentChoices(id), current);
+		await this.scoutTurnCheck(current, fields.extensions);
+		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
+		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 		const record = this.agents.update(id, fields);
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
@@ -2534,6 +3125,8 @@ export class AgentDO extends DurableObject<Env> {
 		for (const record of this.agents.list()) {
 			try {
 				let current = record;
+				// One saved with an integration before the mark was kept (`agentScoutKey`), marked before a name is dropped.
+				if (this.scout(current.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 				// A plugin's id is a known name too, so an agent keeps the integration it was given across restarts.
 				const known = agentExtensionNames(this.plugins?.ids() ?? []);
 				const unknown = current.extensions.filter((name) => !known.includes(name));
@@ -3302,6 +3895,10 @@ export class AgentDO extends DurableObject<Env> {
 					seenKey(id),
 					helperThreadKey(id),
 					conversationAgentKey(id),
+					watchWokenKey(id),
+					scoutToldKey(id),
+					untrustedRunKey(id),
+					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					gitRunKey(id, DEFAULT_RUNNER),
 					gitRunKey(id, CLOUD_RUNNER),
@@ -3318,6 +3915,10 @@ export class AgentDO extends DurableObject<Env> {
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
+					// A watch-woken helper's report into a purged agent's chat (`watchWokenReportKey`).
+					{ prefix: "watch-woken-report:", conversationOf: (deliverTo) => (typeof deliverTo === "number" ? deliverTo : undefined) },
+					// The scout's words, or what followed from them, into a purged chat (`scoutToldInputKey`).
+					{ prefix: "scout-told-input:", conversationOf: (into) => (typeof into === "number" ? into : undefined) },
 					// Approvals keep conversation ids as text; global grants (`approval-grant:`) are no chat's.
 					{ prefix: "approval:", conversationOf: (approval) => Number((approval as { conversationId?: string } | undefined)?.conversationId) },
 					// A job's run in progress: a job's own conversation's, or a deleted agent's scheduled check in its chat.
@@ -3450,6 +4051,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * was asked on, and the agent reruns it.
 	 */
 	private async resumeApproved(approval: Approval): Promise<void> {
+		// Asked in a run a scout's words started: the run its rerun starts asks for everything outward too.
+		if (approval.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(`approval:${approval.id}`), Number(approval.conversationId));
 		if (approval.kind === "cloud-wake") {
 			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
 			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
@@ -3849,6 +4452,12 @@ export class AgentDO extends DurableObject<Env> {
 				forgetInWork(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
+				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
+				// their cards keep no forgotten words, outside the user's threads.
+				forgetInPlugins(kv);
+				const threads = threadConversations(this.ctx.storage);
+				// A card shows a text of several lines indented under its name, so the words are looked for as shown there too.
+				forgetInPluginApprovals(kv, eraseOnCards(plan.strings, FORGOTTEN), (id) => threads.has(Number(id)));
 				store.audit("forget", request.by, {
 					from: request.from,
 					n: request.n,
@@ -3936,6 +4545,46 @@ export class AgentDO extends DurableObject<Env> {
 			save: async (renewed) => revision !== undefined && (await this.connectors.setSecret(name, renewed, { revision })),
 			refusedGrant: () => this.connectors.markSignInNeeded(name),
 		});
+	}
+
+	/** What the routes of Settings → Connectors' built-in integrations need (src/plugins/routes.ts). */
+	private pluginRoutes(url: URL): PluginRoutesDeps {
+		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
+		return {
+			host: this.plugins,
+			grants: this.pluginGrants,
+			kv: this.ctx.storage.kv,
+			approvals: this.approvalsOn,
+			base: (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, ""),
+			...(this.env.PUBLIC_URL && { publicUrl: this.env.PUBLIC_URL.replace(/\/$/, "") }),
+			usedBy: { get: (plugin) => this.integrationUser(plugin), set: (plugin, use) => this.setIntegrationUse(plugin, use) },
+			addedChanged: (plugin, added) => this.integrationAdded(plugin, added),
+		};
+	}
+
+	/**
+	 * An integration added or removed in Settings. Removed, it leaves every agent that has it, as an edit of the user's
+	 * would take it away (`writeEdit`), with the agent's schedule when that watches it; one that fails is logged, and the
+	 * rest still go. All in one agent write, after any create under way (that one is listed by then) and before any next
+	 * (refused it, not added). A scheduled job that watches it is skipped until it is added again (src/jobs/gate.ts `idle`).
+	 * Either way pi-term's scouts are brought in step after (`syncScouts`): one added and set up joins the Scout.
+	 */
+	private async integrationAdded(plugin: Plugin, added: boolean): Promise<void> {
+		if (added) return await this.syncScouts();
+		// Its cards go, parked ones too, as a sign-out drops them: one with no sign-in (a read set to ask first) has none to end.
+		this.approvals?.dropPlugin(plugin.id);
+		await this.oneAgentWrite(async () => {
+			for (const record of this.agents.list()) {
+				const current = this.agents.live(record.id);
+				if (current === undefined || !current.extensions.includes(plugin.id)) continue;
+				const watch = this.jobs.ofAgent(current.id)?.gate;
+				const schedule = isPluginGate(watch) && watch.plugin === plugin.id ? { schedule: null } : {};
+				await this.writeEdit(current.id, this.narrowedTools(current, { extensions: current.extensions.filter((name) => name !== plugin.id), ...schedule })).catch((error: unknown) =>
+					console.warn(`agent ${record.id}: ${plugin.id} not taken off: ${String(error)}`),
+				);
+			}
+		});
+		await this.syncScouts();
 	}
 
 	/** Where a sign-in comes back to: this deployment's public URL, else the origin the app was opened at. */
@@ -4498,9 +5147,10 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
-	 * has already resumes that session, with the task sent into it. Throws with what was wrong.
+	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `untrusted`).
+	 * Throws with what was wrong.
 	 */
-	private async startSession(project: Project, body: Record<string, unknown>): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
 		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
@@ -4519,7 +5169,7 @@ export class AgentDO extends DurableObject<Env> {
 		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));
 		this.sessionWrites = made.catch(() => {});
 		const { session, resumed } = await made;
-		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`);
+		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`, told);
 		const row = this.conversations.live(session.conversationId);
 		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
 	}
@@ -4565,11 +5215,16 @@ export class AgentDO extends DurableObject<Env> {
 		return { session: made!, resumed: false };
 	}
 
-	/** Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its run. */
-	private async sendToSession(session: SessionRecord, content: string, requestId: string): Promise<void> {
+	/**
+	 * Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its
+	 * run. `told`: Main sent it from a run a scout's words started, so the session's run it starts asks for everything
+	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included.
+	 */
+	private async sendToSession(session: SessionRecord, content: string, requestId: string, told = false): Promise<void> {
 		const id = session.conversationId as unknown as ConversationId;
 		const conversation = await this.harness.conversation(id, context);
 		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 		await this.submitted(id);
 	}
@@ -5505,8 +6160,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly lastAnswer = new Map<ConversationId, string>();
 
 	/**
-	 * Push what the user would want on their phone, from one conversation's events: a scheduled job's report and a
-	 * GitHub card always; an answer only when it finishes while no app or CLI watches that conversation (whoever is
+	 * Push what the user would want on their phone, from one conversation's events: a scheduled job's report, a GitHub
+	 * card and an integration's notice (`pt.plugin-event`, which nothing posts yet) always; an answer only when it finishes while no app or CLI watches that conversation (whoever is
 	 * watching already sees it).
 	 */
 	private async notifyFrom(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
@@ -5539,12 +6194,14 @@ export class AgentDO extends DurableObject<Env> {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
 				const text = Array.isArray(content) ? content.flatMap((part) => (part?.type === "text" ? [String(part.text)] : [])).join("\n").trim() : "";
 				if (text) this.lastAnswer.set(conversationId, text);
-			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || (event.entry.kind === REMINDER_KIND && main))) {
+			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === PLUGIN_EVENT_KIND || (event.entry.kind === REMINDER_KIND && main))) {
 				// A thread's reminder is pushed where it is fired (Reminders' `delivered`), by push alone: Telegram is the main chat's.
-				const data = (event.entry.data ?? {}) as { title?: string; text?: string };
-				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
+				const data = (event.entry.data ?? {}) as { title?: string; text?: string; source?: string };
+				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === PLUGIN_EVENT_KIND ? (data.source ?? "Integration") : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
+				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
+				if (main) void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";

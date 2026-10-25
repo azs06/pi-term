@@ -1741,6 +1741,9 @@ button.project-add:hover {
 	font: var(--type-text);
 	color: var(--muted);
 }
+.approval-open .approval-peek-post {
+	display: none;
+}
 .approval-body {
 	display: grid;
 	gap: 6px;
@@ -1781,6 +1784,52 @@ button.project-add:hover {
 .approval-ci .approval-detail {
 	margin-top: 6px;
 	max-height: 12em;
+}
+/* An integration's post (state.js approvalLead): the post as it will read, what it answers quoted under a rule, its
+   cost (amber when a link makes it dear), then the exact request folded. */
+.approval-lead {
+	font: var(--type-text);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 12em;
+	overflow-y: auto;
+}
+.approval-quote {
+	display: grid;
+	gap: 2px;
+	padding-left: 10px;
+	border-left: 2px solid var(--rule);
+}
+.approval-quote-head {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+}
+.approval-quote-head a {
+	color: var(--live);
+	text-decoration: none;
+}
+.approval-quote blockquote {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 7.5em;
+	overflow-y: auto;
+}
+.approval-warn {
+	font: var(--type-hint);
+	color: var(--waiting);
+}
+.approval-exact summary {
+	font: var(--type-hint);
+	color: var(--muted);
+	cursor: pointer;
+}
+.approval-exact .approval-detail {
+	margin-top: 6px;
 }
 .approval-actions {
 	display: flex;
@@ -2322,6 +2371,101 @@ button.project-add:hover {
 	.item.agent-message .body {
 		max-width: none;
 	}
+}
+
+/*
+ * An agent's message to Main: a card, its tile, "Scout answered" and Open chat over its words, then its chips (the
+ * Apps SDK's app name over its result). Its words are plain text; only links to its integrations' hosts are links.
+ */
+.item.report {
+	padding-top: 16px;
+}
+.report-card {
+	max-width: min(100%, 600px);
+	box-sizing: border-box;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	padding: 12px 14px;
+}
+.report-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.report-tile {
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	font-size: 12px;
+}
+.report-title {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-label);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-open {
+	flex: none;
+	font: var(--type-hint);
+	font-weight: 600;
+	color: var(--mine);
+	text-decoration: none;
+}
+.report-body {
+	margin-top: 8px;
+	font: var(--type-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.report-body a {
+	color: var(--mine);
+}
+.report-sources {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+.report-source {
+	max-width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	font: var(--type-hint);
+	color: var(--muted);
+	text-decoration: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-source:hover {
+	color: var(--text);
+	border-color: var(--muted);
+}
+/* On a phone it fills the column, as an agent's message did. */
+@media (max-width: 640px) {
+	.report-card {
+		max-width: none;
+	}
+}
+/* Main's message to an agent, opened: what it sent, as written, then Open chat. */
+.item.agent-ask .body {
+	white-space: pre-wrap;
+}
+.item.agent-ask .ask-state:empty {
+	display: none;
+}
+.item.agent-ask[data-error="true"] .ask-state {
+	color: var(--danger);
+}
+.item.agent-ask .session-open {
+	padding-left: 0;
+	white-space: nowrap;
 }
 
 .item.assistant .body {
@@ -4158,6 +4302,7 @@ a.side-row > * {
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
+.settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
 .settings[data-page="token"] .settings-body > :not([data-page~="token"]),
 .settings[data-page="general"] #setting-token,
 .settings[data-page="general"] .settings-back {
@@ -4302,6 +4447,10 @@ label.setting {
 	}
 	.settings[data-page="general"] #setting-token:not([hidden]) {
 		display: block;
+	}
+	/* An integration's page is a step below Connectors: Back returns there. */
+	.settings[data-page="integration"] .settings-back {
+		display: inline-flex;
 	}
 	/* Theme: the name on the left, the three choices on a tray at the far edge. */
 	.theme-setting {
@@ -4452,6 +4601,265 @@ label.setting {
 }
 .connector-form button[type="submit"] {
 	justify-self: start;
+}
+
+/*
+ * Settings → Connectors, built in: a row per integration (its tile, name, a line on what it does, where it stands),
+ * opening a page of its own: the setup checklist until it is signed in, then its cards.
+ */
+.integration-row {
+	gap: 12px;
+}
+.integration-row .setting-text small {
+	white-space: normal;
+}
+.integration-tile {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 8px;
+	font: 600 15px/1 var(--body);
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+}
+.integration-head .integration-tile {
+	width: 44px;
+	height: 44px;
+	border-radius: 11px;
+	font-size: 20px;
+}
+/* "Set up" at a row's end: a small outlined button inside the row's own. */
+.integration-setup {
+	font: var(--type-control);
+	flex: none;
+	padding: 3px 12px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	color: var(--text);
+}
+.setting-value.integration-fault {
+	color: var(--danger);
+}
+.integration-page {
+	display: grid;
+	gap: 14px;
+}
+.integration-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 0 4px;
+}
+.integration-head > p {
+	font: var(--type-text);
+	margin: 0;
+	color: var(--muted);
+}
+.integration .setting-text small {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.integration .setting > input:not(.switch),
+.integration .setting > select,
+.integration .connector-tool select {
+	font: var(--type-text);
+	flex: 0 1 200px;
+	min-width: 0;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	padding: 6px 8px;
+}
+.integration .setting > select,
+.integration .connector-tool select {
+	flex: none;
+}
+.settings-card > .connector-tools {
+	padding: 6px;
+}
+/* What its last sign-in came to: plain for a cancel, the accent for done, red only for a fault. */
+.integration-notice {
+	font: var(--type-text);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 14px;
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+.integration-notice.ok {
+	color: var(--live);
+}
+.integration-notice.fault {
+	color: var(--danger);
+}
+.integration-line .setting-text {
+	font: var(--type-hint);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.integration-line.fault .setting-text {
+	color: var(--danger);
+}
+.integration-line.warn .setting-text,
+.integration-warn {
+	color: var(--waiting);
+}
+.integration-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.settings-card > .integration-actions {
+	justify-content: flex-end;
+}
+.integration-hint {
+	color: var(--muted);
+}
+a.integration-out {
+	font: var(--type-label);
+	color: var(--live);
+	text-decoration: none;
+}
+.integration-warn a {
+	color: inherit;
+	font-weight: 600;
+}
+a.integration-out:hover {
+	text-decoration: underline;
+}
+/* The checklist: a numbered step a card, its mark a tick once the server says it is done. */
+.setup-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 10px;
+}
+.setup-step {
+	display: flex;
+	gap: 12px;
+	padding: 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.setup-mark {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	font: var(--type-label);
+	color: var(--muted);
+	border: 1px solid var(--rule);
+}
+.setup-step.done .setup-mark {
+	color: var(--on-live);
+	background: var(--live);
+	border-color: var(--live);
+}
+.setup-body {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+	min-width: 0;
+	flex: 1;
+}
+.setup-body > h4 {
+	font: var(--type-label);
+	margin: 2px 0 0;
+}
+.setup-step.done .setup-body > h4 {
+	color: var(--muted);
+}
+.setup-body > p {
+	font: var(--type-hint);
+	margin: 0;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.setup-body > p.integration-warn {
+	color: var(--waiting);
+}
+.copy-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	justify-self: stretch;
+	padding: 8px 10px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--bg);
+}
+.copy-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.copy-text small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.copy-text code {
+	font: 13px/1.45 var(--mono);
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+.copy-row > button {
+	flex: none;
+}
+.setup-keys {
+	display: grid;
+	gap: 10px;
+	justify-self: stretch;
+}
+.setup-keys label {
+	font: var(--type-label);
+	display: grid;
+	gap: 4px;
+}
+.setup-keys label small {
+	font: var(--type-hint);
+	color: var(--live);
+	margin-left: 8px;
+}
+.setup-keys input {
+	font: var(--type-text);
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 8px 10px;
+	min-width: 0;
+}
+.setup-keys input:disabled {
+	opacity: 0.45;
+}
+.setup-keys button {
+	justify-self: start;
+}
+.setup-check {
+	font: var(--type-text);
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	cursor: pointer;
+}
+.setup-check input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 1px 0 0;
+	accent-color: var(--live);
 }
 
 /* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
@@ -5886,4 +6294,69 @@ body:not([data-tab="agent"]) .agent-next {
 	.agent-grant button {
 		min-height: 44px;
 	}
+}
+
+/* An integration's "Used by": three choices side by side, the one in use filled. */
+.segmented {
+	display: inline-flex;
+	flex: none;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+}
+.segmented > button {
+	font: var(--type-control);
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	border-radius: 6px;
+	padding: 4px 10px;
+	min-height: 0;
+	white-space: nowrap;
+}
+.segmented > button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+@media (max-width: 480px) {
+	/* On a phone the choices go under what they mean, the line at full width. */
+	.integration .setting:has(> .segmented) {
+		flex-wrap: wrap;
+	}
+	.integration .setting:has(> .segmented) > .setting-text {
+		flex-basis: 100%;
+	}
+}
+
+/* Main's link to an integration's setup, drawn as a chip that opens it in Settings. */
+a.setup-chip {
+	display: inline-flex;
+	align-items: center;
+	font: var(--type-control);
+	color: var(--text);
+	text-decoration: none;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	padding: 3px 12px;
+	margin: 2px 0;
+}
+a.setup-chip:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* A built-in connector not added: its row opens its page, and Add sits at its end, a button of its own. */
+.integrations-list > li.integration-unadded {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-right: 14px;
+}
+.integrations-list > li.integration-unadded > .integration-row {
+	flex: 1;
+	min-width: 0;
+}
+.integration-add {
+	min-width: 36px;
+	min-height: 36px;
 }

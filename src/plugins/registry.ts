@@ -1,17 +1,23 @@
+import { MIN_GATED_MINUTES } from "../jobs/schedule.ts";
 import { checkHost } from "../ticker/isolate.ts";
+import { hn } from "./hn/manifest.ts";
+import { reddit } from "./reddit/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
+import { x } from "./x/manifest.ts";
 
 /**
  * The plugins this build has: adding one is its folder and a line here. Each is checked as the module loads
- * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. A dedicated agent gets
- * one only by naming it; Main, threads, temporary chats and coding sessions never do (src/agent-do.ts).
+ * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. Main gets one the
+ * user added while its Used by is Main (src/agents/scouts.ts); a dedicated agent only by naming it; threads, temporary
+ * chats and coding sessions never do (src/agent-do.ts).
  *
- * None is switched on yet: Hacker News (src/plugins/hn/) is built and tested, and goes on here together with the scout
- * profile, which keeps what it reads from steering a private read into one of its searches.
+ * Switched on together with what holds what they read: in Main, the untrusted-run mark (a run that read one asks for
+ * everything outward to its end, src/approvals/approvals.ts `untrustedCall`); in an agent, the scout profile
+ * (`SCOUT_REFUSES`, src/agents/agents.ts), so a chat with one can't also reach the machine or private data.
  */
-const ALL: readonly Plugin[] = [];
+const ALL: readonly Plugin[] = [hn, x, reddit];
 
-const ID = /^[a-z][a-z0-9]{1,15}$/;
+const ID = /^[a-z][a-z0-9]{0,15}$/;
 
 function refsOf(auth: AuthSpec): SecretRef[] {
 	switch (auth.kind) {
@@ -33,7 +39,7 @@ function refsOf(auth: AuthSpec): SecretRef[] {
  * request.
  */
 export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: Iterable<string>; readonly tools?: Iterable<string> } = {}): string | undefined {
-	if (!ID.test(plugin.id)) return `id ${JSON.stringify(plugin.id)} must be 2-16 lowercase letters and digits, starting with a letter`;
+	if (!ID.test(plugin.id)) return `id ${JSON.stringify(plugin.id)} must be 1-16 lowercase letters and digits, starting with a letter`;
 	if (new Set(reserved.extensions).has(plugin.id)) return `id ${plugin.id} is a built-in extension's name`;
 	const builtIn = new Set(reserved.tools);
 	const names = new Set<string>();
@@ -45,6 +51,13 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		if (tool.effect !== "read" && tool.effect !== "write") return `tool ${tool.name} must say whether it reads or writes (effect)`;
 		if (tool.effect === "write" && tool.approval === undefined) return `write tool ${tool.name} needs its approval card (approval)`;
 		if (tool.writes !== undefined && !(Number.isInteger(tool.writes) && tool.writes >= 1)) return `tool ${tool.name}: writes must be a whole number of at least 1`;
+	}
+	const watches = new Set<string>();
+	for (const watch of plugin.watches ?? []) {
+		if (!/^[a-z][a-z0-9_]{0,31}$/.test(watch.name)) return `watch ${JSON.stringify(watch.name)} must be 1-32 lowercase letters, digits and _, starting with a letter`;
+		if (watches.has(watch.name)) return `watch ${watch.name} is declared twice`;
+		watches.add(watch.name);
+		if (!(Number.isInteger(watch.minEveryMinutes) && watch.minEveryMinutes >= MIN_GATED_MINUTES)) return `watch ${watch.name}: minEveryMinutes must be a whole number of at least ${MIN_GATED_MINUTES}`;
 	}
 	for (const endpoint of plugin.endpoints) {
 		const where = `${endpoint.method} ${endpoint.host}${endpoint.path}`;
@@ -60,8 +73,43 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		const plainRead = (endpoint.method === "GET" || endpoint.method === "HEAD") && endpoint.shared !== true;
 		if (endpoint.effect === "read" && !plainRead && endpoint.readOnly === undefined) return `endpoint ${where} is declared a read, but its operation isn't fixed by a GET or HEAD and its path: declare it a write, or give readOnly`;
 	}
+	const daily = plugin.limits?.dailyUsd;
+	if (daily !== undefined && !(Number.isFinite(daily) && daily > 0)) return "limits.dailyUsd must be a number of dollars above 0";
 	const prefix = `${plugin.id.toUpperCase()}_`;
-	for (const ref of refsOf(plugin.auth)) if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
+	for (const ref of refsOf(plugin.auth)) {
+		if ("env" in ref && !ref.env.startsWith(prefix)) return `secret ${ref.env} must be named ${prefix}<something>`;
+		if ("setting" in ref && plugin.settings?.[ref.setting]?.type !== "secret") return `secret setting ${ref.setting} must be one of its settings, of type secret`;
+	}
+	for (const [key, field] of Object.entries(plugin.settings ?? {})) {
+		if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(key)) return `setting ${JSON.stringify(key)} must be 1-32 letters and digits, starting with a letter`;
+		if (field.type === "enum" && !(field.options !== undefined && field.options.length > 0)) return `setting ${key} is an enum with no options`;
+		if (field.ask !== undefined && field.type !== "boolean") return `setting ${key} asks a question, so it must be a boolean`;
+	}
+	// Settings links to these from the checklist: never anything but the provider's own pages over HTTPS.
+	for (const [what, link] of [
+		["console", plugin.setup?.console],
+		["spendLimit", plugin.setup?.spendLimit],
+	] as const) {
+		if (link !== undefined && URL.parse(link)?.protocol !== "https:") return `setup.${what} must be an https link`;
+	}
+	if (plugin.settings?.writes !== undefined && plugin.settings.writes.type !== "boolean") return "setting writes must be a boolean (whether signing in asks to write)";
+	// The sign-in's own URLs carry the code, verifier and refresh token: HTTPS on the default port, like any credential.
+	if (plugin.auth.kind === "oauth2") {
+		for (const [what, address] of [
+			["authorizeUrl", plugin.auth.authorizeUrl],
+			["tokenUrl", plugin.auth.tokenUrl],
+			["revokeUrl", plugin.auth.revokeUrl],
+		] as const) {
+			if (address === undefined) continue;
+			const url = URL.parse(address);
+			if (url === null || url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return `${what} must be an https URL on the default port, with no credentials in it`;
+			try {
+				checkHost(url.hostname);
+			} catch {
+				return `${what}: ${url.hostname} is a local or private address`;
+			}
+		}
+	}
 	return undefined;
 }
 
