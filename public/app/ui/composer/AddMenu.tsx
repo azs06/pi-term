@@ -1,10 +1,8 @@
 import { type KeyboardEvent, type ToggleEvent, useEffect, useRef } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
+import { compactMemory } from "../pages/MemoryPage.tsx";
 import { addButton, pickers, saveNote } from "./compose.ts";
-
-/** The Memory page's compaction (pages region), whose chunk comes in with the page, not before the first paint. */
-const compact = async (button: HTMLButtonElement | null): Promise<void> => (await import("../pages/MemoryPage.tsx")).compactMemory(button);
 
 /**
  * #add-menu: the composer's + menu, outside the form so it is not inert with it. Photos, the camera, any file, then the
@@ -72,7 +70,7 @@ export function AddMenu() {
 			<button type="button" id="note" className="menu-row" role="menuitem" title="Save to workspace/inbox.md without asking the agent" hidden={busy} onClick={item(() => void saveNote())}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M11.5 4.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M14 3.5l2.5 2.5-6 6H8V9.5Z" /></svg><span>Save as note</span>
 			</button>
-			<button type="button" id="compact" className="menu-row" role="menuitem" title="Fold what the agent remembers into fewer, shorter lines now, so every message after sends less" onClick={item(() => void compact(addButton.current))}>
+			<button type="button" id="compact" className="menu-row" role="menuitem" title="Fold what the agent remembers into fewer, shorter lines now, so every message after sends less" onClick={item(() => void compactMemory(addButton.current))}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.5v5M7.5 5L10 7.5 12.5 5M10 17.5v-5M7.5 15l2.5-2.5 2.5 2.5M4 10h12" /></svg><span>Compact memory</span>
 			</button>
 		</div>

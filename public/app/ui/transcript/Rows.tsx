@@ -82,10 +82,14 @@ function useMarkdown(text: string): string {
 /**
  * A reply's .body: its HTML once settled; while it streams, block by block (lib/markdown.ts liveBlocks), each block's
  * nodes kept while its HTML is the same, so a delta replaces only the last block's (the whole reply's, app.js). The
- * blocks are the body's own children, as style.css's `.body > :first-child` wants them.
+ * blocks are the body's own children, as style.css's `.body > :first-child` wants them. A reply that streamed here keeps
+ * its body when it settles: drawn whole, the same HTML is left as it is (no nodes replaced, no height jump), and only
+ * HTML the blocks drew otherwise is drawn again, as a reply loaded finished is.
  */
 function MarkdownBody({ text, live }: { text: string; live: boolean }) {
-	return live ? <LiveBody text={text} /> : <SettledBody text={text} />;
+	const streamed = useRef(live);
+	if (live) streamed.current = true;
+	return streamed.current ? <LiveBody text={text} live={live} /> : <SettledBody text={text} />;
 }
 
 function SettledBody({ text }: { text: string }) {
@@ -93,7 +97,7 @@ function SettledBody({ text }: { text: string }) {
 	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function LiveBody({ text }: { text: string }) {
+function LiveBody({ text, live }: { text: string; live: boolean }) {
 	const appsUrl = useApp((s) => s.session.appsUrl);
 	const formerUrls = useApp((s) => s.session.formerUrls);
 	const ref = useRef<HTMLDivElement>(null);
@@ -102,8 +106,13 @@ function LiveBody({ text }: { text: string }) {
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const blocks = liveBlocks(text);
+		// Settled: one block, the whole reply's HTML (cached as any finished reply's).
+		const blocks = live ? liveBlocks(text) : [markdown(text)];
 		const was = drawn.current;
+		if (!live && was.map((block) => block.html).join("") === blocks[0]) {
+			drawn.current = [{ html: blocks[0], nodes: was.flatMap((block) => block.nodes) }];
+			return;
+		}
 		let kept = 0;
 		while (kept < was.length && kept < blocks.length && was[kept]?.html === blocks[kept]) kept++;
 		for (const block of was.slice(kept)) for (const node of block.nodes) node.remove();
@@ -116,7 +125,7 @@ function LiveBody({ text }: { text: string }) {
 			next.push({ html, nodes });
 		}
 		drawn.current = next;
-	}, [text, appsUrl, formerUrls]);
+	}, [text, live, appsUrl, formerUrls]);
 	return <div className="body" ref={ref} />;
 }
 
@@ -250,7 +259,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 function Assistant({ item }: { item: AssistantItem }) {
 	return (
 		<li className="item assistant" data-live={item.live ? "true" : undefined} {...pressHandlers(item.entry !== undefined ? item : undefined)}>
-			<MarkdownBody key={item.live ? "live" : "settled"} text={item.text} live={item.live} />
+			<MarkdownBody text={item.text} live={item.live} />
 			{item.entry !== undefined && <Reactions item={item} />}
 		</li>
 	);
@@ -340,7 +349,7 @@ function Ask({ item }: { item: AskItem }) {
 
 /** The answer while it streams in (its tool output) is drawn as a live reply's, not cached. */
 function AskAnswer({ text, live }: { text: string; live: boolean }) {
-	return <MarkdownBody key={live ? "live" : "settled"} text={text} live={live} />;
+	return <MarkdownBody text={text} live={live} />;
 }
 
 /** Main handed coding work to a session (docs/coding-sessions.md §5): one line, its title and state, with a link. */

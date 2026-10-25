@@ -3,9 +3,11 @@
  * wrapper, because style.css lays the page out with body's own children (body > .panels takes what is left of the
  * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac, data-sidebar) are set here.
  */
-import { type ComponentType, lazy, Suspense, useEffect } from "react";
+import { type ComponentType, useEffect, useSyncExternalStore } from "react";
 import { MEDIA, useMediaQuery } from "../lib/media.ts";
 import { useApp, useShallow } from "../store/hooks.ts";
+import { usePageOpen } from "../store/route.ts";
+import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
@@ -14,7 +16,11 @@ import { Composer } from "./composer/Composer.tsx";
 import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
+import { MemoryPage } from "./pages/MemoryPage.tsx";
+import { TodayPage } from "./pages/TodayPage.tsx";
+import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
+import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
 import { ChatTitle, ConnectionChip, SidebarToggle, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
@@ -24,34 +30,75 @@ import { ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
 
-/*
- * What isn't on screen at load comes in its own chunk, asked for at the first render rather than parsed before it: the
- * pages over the chat (Settings, a diff, a file), the sheets, and the views a sidebar row picks. Each waits in its own
- * Suspense with nothing in its place, so the rest of the page draws at once; a URL that names one shows it once it is in.
+/** later.ts's parts, once its chunk is in. */
+type Parts = typeof import("./later.ts");
+let parts: Parts | undefined;
+let loading: Promise<void> | undefined;
+const partsIn = new Set<() => void>();
+
+/** later.ts's chunk, asked for once: when the page needs one of its parts, else in the first idle time after the chat. */
+function loadParts(): void {
+	loading ??= import("./later.ts").then(
+		(module) => {
+			parts = module;
+			for (const told of partsIn) told();
+		},
+		(error: unknown) => {
+			// Offline, say: asked again when next needed.
+			loading = undefined;
+			console.error(error);
+		},
+	);
+}
+
+const subscribeParts = (told: () => void) => {
+	partsIn.add(told);
+	return () => partsIn.delete(told);
+};
+
+/**
+ * A part from later.ts, in its place once the chunk is in, and from then on: a page over the chat (Settings, a diff, a
+ * file), a sheet, Files and a project's page. They are dialogs and views that show and hide themselves, so each stays
+ * mounted once drawn (a dialog closes as it should, a view keeps its state).
  */
-function later<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K): ComponentType {
-	const Part = lazy<ComponentType>(() => load().then((module) => ({ default: module[name] })));
+function later(name: keyof Parts): ComponentType {
 	return function Later() {
-		return (
-			<Suspense fallback={null}>
-				<Part />
-			</Suspense>
-		);
+		const loaded = useSyncExternalStore(subscribeParts, () => parts !== undefined);
+		const Part = loaded && parts ? (parts[name] as ComponentType) : undefined;
+		return Part ? <Part /> : null;
 	};
 }
 
-const AgentDeleteDialog = later(() => import("./agents/AgentDeleteDialog.tsx"), "AgentDeleteDialog");
-const AgentSheet = later(() => import("./agents/AgentSheet.tsx"), "AgentSheet");
-const FilesPanel = later(() => import("./projects/FilesPanel.tsx"), "FilesPanel");
-const MemoryPage = later(() => import("./pages/MemoryPage.tsx"), "MemoryPage");
-const TodayPage = later(() => import("./pages/TodayPage.tsx"), "TodayPage");
-const UsagePage = later(() => import("./pages/UsagePage.tsx"), "UsagePage");
-const DiffDialog = later(() => import("./projects/DiffDialog.tsx"), "DiffDialog");
-const ProjectPage = later(() => import("./projects/ProjectPage.tsx"), "ProjectPage");
-const ProjectSheet = later(() => import("./projects/ProjectSheet.tsx"), "ProjectSheet");
-const ProjectTrashDialog = later(() => import("./projects/ProjectTrashDialog.tsx"), "ProjectTrashDialog");
-const Viewer = later(() => import("./projects/Viewer.tsx"), "Viewer");
-const SettingsDialog = later(() => import("./settings/SettingsDialog.tsx"), "SettingsDialog");
+const AgentSheet = later("AgentSheet");
+const FilesPanel = later("FilesPanel");
+const DiffDialog = later("DiffDialog");
+const ProjectPage = later("ProjectPage");
+const ProjectSheet = later("ProjectSheet");
+const ProjectTrashDialog = later("ProjectTrashDialog");
+const Viewer = later("Viewer");
+const SettingsDialog = later("SettingsDialog");
+
+/**
+ * Asks for later.ts's chunk: at once when what is shown needs a part of it (the URL names Settings, a diff, Files or a
+ * project; a sheet or the viewer is asked for), else when the browser is next idle after the chat's first snapshot is
+ * drawn, so a first tap on one doesn't wait for it.
+ */
+function LoadParts() {
+	const tab = useApp((s) => s.ui.tab === "files" || s.ui.tab === "project");
+	const sheet = useApp((s) => s.ui.agentSheet !== undefined || s.ui.projectSheet);
+	const viewer = useLocal((s) => s.viewer !== undefined);
+	const settings = usePageOpen("settings");
+	const diff = usePageOpen("diff");
+	const drawn = useApp((s) => s.session.loadedFocus !== undefined);
+	const needed = tab || sheet || viewer || settings || diff;
+	useEffect(() => {
+		if (needed) loadParts();
+		else if (drawn && "requestIdleCallback" in window) requestIdleCallback(loadParts, { timeout: 2000 });
+		// Safari has no requestIdleCallback: a moment after.
+		else if (drawn) setTimeout(loadParts, 200);
+	}, [needed, drawn]);
+	return null;
+}
 
 export function App() {
 	useBodyAttributes();
@@ -115,6 +162,7 @@ export function App() {
 			<Viewer />
 			<ProjectTrashDialog />
 			<ProjectSheet />
+			<LoadParts />
 			{/* The page's one popover menu (a message's, a chat's, an agent's…), last in the body as app.js appended it. */}
 			<MenuHost />
 		</>

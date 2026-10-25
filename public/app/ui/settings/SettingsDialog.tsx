@@ -52,8 +52,10 @@ export function SettingsDialog() {
 	const [hasToken, setHasToken] = useState(false);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const body = useRef<HTMLDivElement>(null);
-	const plugins = useQuery(pluginsQuery(open));
-	const connectors = useQuery(connectorsQuery(open));
+	/** Its lists are asked for once the socket is open: before the token is entered each would be a 401, kept. */
+	const ready = useApp((s) => open && s.session.connected);
+	const plugins = useQuery(pluginsQuery(ready));
+	const connectors = useQuery(connectorsQuery(ready));
 	const count = connectors.data?.servers.length ?? 0;
 	const plugin = page === "integration" ? plugins.data?.plugins.find((each) => each.id === shown) : undefined;
 
@@ -277,12 +279,12 @@ export function SettingsDialog() {
 						{/* Built into pi-term (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
 						     list names one: a build with none looks as if there were no such group. */}
 						<IntegrationsGroup />
-						<ConnectorsSection open={open} />
+						<ConnectorsSection open={ready} />
 						{/* A built-in connector's own page, opened from its row: its setup checklist until it is signed in, then its settings. */}
 						<section id="integration-page" className="integration-page" data-page="integration">
 							{shown !== undefined && <IntegrationPage key={shown} />}
 						</section>
-						<ApprovalsSection open={open} />
+						<ApprovalsSection open={ready} />
 					</IntegrationsProvider>
 				</div>
 			</div>

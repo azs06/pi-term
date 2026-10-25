@@ -38,7 +38,10 @@ const notesMarked = new Marked(doubleTildes, {
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
 
-/** A streaming reply's finished blocks by their Markdown: each drawn once while the reply grows. */
+/**
+ * A streaming reply's finished blocks by their Markdown and the reference definitions in force (a `[docs]` drawn before
+ * its `[docs]: …` line came is drawn again once it has), each drawn once while the reply grows.
+ */
 const blockCache = new Lru<string, string>(200);
 
 /**
@@ -60,24 +63,35 @@ export function markdown(text: string, { live = false } = {}): string {
  * last block can still change (a paragraph grows, a list takes an item, a fence closes); the ones before it are drawn
  * once, by their Markdown, and a row that keeps each block's nodes redraws only the last. The whole text is lexed each
  * time, which is cheap next to drawing it.
+ *
+ * From the first HTML block on, the rest is one block, drawn afresh each time: an element it opens (`<details>`, a
+ * `<div>`) may close blocks later, and sanitized apart its contents would fall out of it. The reply as a whole draws it
+ * that way.
  */
 export function liveBlocks(text: string): string[] {
 	const tokens = marked.lexer(text);
-	let last = tokens.length - 1;
-	while (last > 0 && tokens[last]?.type === "space") last--;
-	return tokens.map((token, i) => {
-		if (i >= last) return drawBlock(token, tokens.links);
-		let html = blockCache.get(token.raw);
-		if (html === undefined) {
-			html = drawBlock(token, tokens.links);
-			blockCache.set(token.raw, html);
+	const { links } = tokens;
+	const linked = Object.keys(links).length > 0 ? `\0${JSON.stringify(links)}` : "";
+	const html = tokens.findIndex((token) => token.type === "html");
+	const blocks = html === -1 ? tokens : [...tokens.slice(0, html), tokens.slice(html)];
+	let last = blocks.length - 1;
+	while (last > 0 && isSpace(blocks[last])) last--;
+	return blocks.map((block, i) => {
+		if (i >= last || Array.isArray(block)) return drawBlocks(block, links);
+		const key = block.raw + linked;
+		let drawn = blockCache.get(key);
+		if (drawn === undefined) {
+			drawn = drawBlocks(block, links);
+			blockCache.set(key, drawn);
 		}
-		return html;
+		return drawn;
 	});
 }
 
-function drawBlock(token: Token, links: TokensList["links"]): string {
-	return enhance(DOMPurify.sanitize(marked.parser(Object.assign([token], { links }))));
+const isSpace = (block: Token | Token[] | undefined): boolean => !Array.isArray(block) && block?.type === "space";
+
+function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string {
+	return enhance(DOMPurify.sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
 /** Notes and briefs: as markdown(), with HTML shown as written. */

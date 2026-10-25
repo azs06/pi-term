@@ -22,7 +22,7 @@ import { armedRun, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, FOLDER_ICON, MORE_ICON, NEXT_ICON, openCount, ProjectButton, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
-import { FILE_TYPES, openViewer, viewerKind } from "./Viewer.tsx";
+import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 
 /** On a phone: the page's cards unfolded. */
 type Fold = "files" | "notes";

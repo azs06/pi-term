@@ -1,8 +1,9 @@
 /**
  * Builds the web app: public/ is the source, dist/ what the Worker serves (wrangler.jsonc `assets`). The app
- * (public/app/main.tsx, React) is bundled with its npm libraries, the diff view and the file trees split off and loaded
- * on first use; the stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a
- * browser can keep them; the service worker, icon and manifest are copied as they are, at the same paths.
+ * (public/app/main.tsx, React) is bundled with its npm libraries; the large parts a load rarely shows first
+ * (public/app/ui/later.ts), the diff renderer and the file trees split off and loaded on first use or when idle; the
+ * stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a browser can keep
+ * them; the service worker, icon and manifest are copied as they are, at the same paths.
  *
  * The app before React was one imperative file, public/app/app.js, with its markup in public/index.html; it is gone
  * (last at beeb2b5), and the comments that cite "app.js" with a line number mean that version.
@@ -27,7 +28,8 @@ export async function build(outdir = `${root}dist`): Promise<void> {
 		outdir,
 		bundle: true,
 		format: "esm",
-		// The diff view (and the grammar of each language it highlights) and the file trees load only when opened.
+		// later.ts's parts, the diff renderer (and the grammar of each language it highlights) and the file trees load only
+		// when needed. What the entry shares with them is one chunk more, fetched with it.
 		splitting: true,
 		entryNames: "[dir]/[name]-[hash]",
 		chunkNames: "app/chunks/[name]-[hash]",

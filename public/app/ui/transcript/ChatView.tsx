@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { app } from "../../store/app.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
@@ -15,18 +15,50 @@ export function ChatView() {
 	const tab = useTab();
 	const epoch = useApp((s) => s.session.epoch);
 	const ids = useTranscriptIds();
+	const keys = useRowKeys(ids, epoch);
 	const scroller = useStickToBottom(tab, epoch);
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			<ol id="log" className="log" aria-live="polite" aria-relevant="additions" {...logPressHandlers}>
-				{ids.map((id) => (
-					<Row key={`${epoch}:${id}`} id={id} />
+				{ids.map((id, i) => (
+					<Row key={keys[i]} id={id} />
 				))}
 			</ol>
 			<Empty />
 			<AgentNext />
 		</div>
 	);
+}
+
+/** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
+let streamed = 0;
+
+/**
+ * Each row's key: its chat's epoch and its id. A reply's rows are "live:<n>" while it streams and "<entry>:<n>" once its
+ * entry comes (state.js pushAssistant); the row that comes in a live one's place keeps the key it streamed under, so
+ * React keeps its element (the reply's nodes stay as drawn, a fold stays open) instead of drawing it anew.
+ */
+function useRowKeys(ids: readonly string[], epoch: number): string[] {
+	const last = useRef<{ epoch: number; byId: Map<string, string> }>({ epoch, byId: new Map() });
+	return useMemo(() => {
+		const was = last.current.epoch === epoch ? last.current.byId : new Map<string, string>();
+		const present = new Set(ids);
+		/** The keys of live rows gone in this change, by what follows "live" in their id (":0", ":model"). */
+		const settled = new Map<string, string>();
+		for (const [id, key] of was) if (id.startsWith("live:") && !present.has(id)) settled.set(id.slice(4), key);
+		const byId = new Map<string, string>();
+		for (const id of ids) {
+			let key = was.get(id);
+			if (key === undefined && settled.size > 0) {
+				const rest = id.slice(id.indexOf(":"));
+				key = settled.get(rest);
+				settled.delete(rest);
+			}
+			byId.set(id, key ?? (id.startsWith("live:") ? `${epoch}:${id}#${++streamed}` : `${epoch}:${id}`));
+		}
+		last.current = { epoch, byId };
+		return ids.map((id) => byId.get(id) ?? id);
+	}, [ids, epoch]);
 }
 
 /** The empty state: shown while the chat has no rows and isn't busy, in words for the kind of chat it is. */

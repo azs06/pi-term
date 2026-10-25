@@ -37,6 +37,15 @@ export type Route = { hash: string; name: string; params: URLSearchParams; chat:
 
 /** Whether the page on screen was pushed by this page, rather than opened from the URL. */
 let pagePushed = false;
+/**
+ * What had focus when a page closed by going Back (closePage's, or the browser's: its dialog gave focus back, see
+ * focusGivenBack). The entry Back lands on may be a fragment that is also an element's id (#today, #artifacts, #memory
+ * are their sections'), and moving there takes focus off it (to the body, or to the section): applyRoute gives it back.
+ */
+let focusBeforeBack: HTMLElement | undefined;
+/** The route's name as applyRoute last showed it, and whether the browser's Back is leaving a page now. */
+let shownName = "";
+let leavingPage = false;
 const listeners = new Set<() => void>();
 
 function subscribe(changed: () => void): () => void {
@@ -132,6 +141,16 @@ export function settingsAt(page: string, integration?: string): void {
 
 /** Shows what the URL names (app.js route). `event`: the hashchange or popstate that called it. */
 export function applyRoute(event?: Event): void {
+	if (event?.type === "popstate") leavingPage = isPage(shownName) && !isPage(readRoute().name);
+	// Back fires popstate, then hashchange; the focus may move off between them, to the body or to the section the
+	// fragment names (#memory's can take focus).
+	if (focusBeforeBack !== undefined) {
+		const was = focusBeforeBack;
+		if (event?.type === "hashchange") focusBeforeBack = undefined;
+		const landed = document.activeElement;
+		const moved = landed === document.body || (landed !== null && landed !== was && landed.id !== "" && landed.id === readRoute().name);
+		if (moved && was.isConnected) was.focus({ preventScroll: true });
+	}
 	// A setup chip's link (#settings/connectors/<id>, or the older #settings/integrations/<id>): Settings, on that
 	// integration's page. A tap on the chip pushed the entry, which closing goes back from; a page opened at the link has
 	// nothing to go back to in the app.
@@ -165,6 +184,16 @@ export function applyRoute(event?: Event): void {
 	if (isView(name) && tab() !== name) showTab(name);
 	// An added project's page (#p/<id>): one gone, or never known, shows the main chat (projects region: leaveProject).
 	if (chat.kind === "project") showProject(chat.id);
+	shownName = readRoute().name;
+	if (event?.type === "hashchange") leavingPage = false;
+}
+
+/**
+ * A dialog closed because its `open` went false (Dialog.tsx), and gave focus back to `to`. When the browser's Back closed
+ * a page that way, the fragment it lands on may take the focus after: applyRoute gives it back.
+ */
+export function focusGivenBack(to: Element | null): void {
+	if (leavingPage && to instanceof HTMLElement && to !== document.body) focusBeforeBack = to;
 }
 
 /**
@@ -173,8 +202,11 @@ export function applyRoute(event?: Event): void {
  */
 export function closePage(key: Page): void {
 	if (readRoute().name !== key) return;
-	if (pagePushed) history.back();
-	else {
+	if (pagePushed) {
+		const opener = document.activeElement;
+		focusBeforeBack = opener instanceof HTMLElement && opener !== document.body ? opener : undefined;
+		history.back();
+	} else {
 		const { tab, projectShown } = app.getState().ui;
 		replaceUrl(tab === "project" && projectShown ? projectHash(projectShown) : tab && tab !== "agent" ? `#${tab}` : here() + focusHash(current()));
 	}

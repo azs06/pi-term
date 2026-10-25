@@ -7,7 +7,7 @@ import { app, patch } from "./app.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
 import { commit, current, receive } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
-import { invalidateFor, refreshSideLists } from "./queries.ts";
+import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
 
@@ -44,6 +44,8 @@ export async function start(): Promise<void> {
 		return;
 	}
 	const who = (await response.json().catch(() => ({}))) as { appsUrl?: string; formerUrls?: Record<string, string> };
+	// What was refused before the token was entered (GET /agents at load, a list opened meanwhile) is asked again with it.
+	void queryClient.resetQueries({ predicate: (query) => query.state.status === "error" && (query.state.error as ApiError | null)?.status === 401 });
 	// Set only when they changed: new addresses draw every reply's HTML again (lib/markdown.ts), and start() runs again
 	// on each reconnect that rechecks the credential.
 	const { appsUrl, formerUrls } = app.getState().session;

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useShownAgain, useTab } from "../../store/hooks.ts";
+import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { renderUsage } from "../../usage.js";
 
@@ -12,6 +12,8 @@ type UsageView = { days: number; metric: string; day?: string };
 /** #usage: what the models cost, by model and by day (usage.js draws it). */
 export function UsagePage() {
 	const shown = useTab() === "usage";
+	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
+	const connected = useApp((s) => s.session.connected);
 	const [days, setDays] = useState(30);
 	const [metric, setMetric] = useState("cost");
 	// Mutable, as usage.js keeps the picked day in it between draws.
@@ -22,7 +24,7 @@ export function UsagePage() {
 	const { data: report, error, isFetching } = useQuery({
 		queryKey: qk.usage(days),
 		queryFn: () => api<UsageReport>(`/usage?days=${days}`),
-		enabled: shown,
+		enabled: shown && connected,
 		placeholderData: keepPreviousData,
 	});
 	useShownAgain("usage", () => void queryClient.refetchQueries({ queryKey: qk.usage(days) }, { cancelRefetch: false }));

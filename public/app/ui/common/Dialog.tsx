@@ -4,6 +4,7 @@
  * false, or, for a page in the URL, calls route.ts closePage, which moves the URL and so `open`.
  */
 import { type ComponentPropsWithoutRef, type MouseEvent, useEffect, useLayoutEffect, useRef } from "react";
+import { focusGivenBack } from "../../store/route.ts";
 
 type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose"> & {
 	open: boolean;
@@ -23,7 +24,17 @@ export function Dialog({ open, onClose, closeOnBackdrop = false, onClick, ref, c
 		if (open && !el.open) {
 			el.returnValue = "";
 			el.showModal();
-		} else if (!open && el.open) el.close();
+			// The token is asked over everything: a page shown after it (#settings at load, its chunk come in) goes under
+			// it, not over it. Shown again, it is the top modal; its close event finds it open, so it stays asked.
+			const token = document.getElementById("token-dialog");
+			if (token instanceof HTMLDialogElement && token !== el && token.open) {
+				token.close();
+				token.showModal();
+			}
+		} else if (!open && el.open) {
+			el.close();
+			focusGivenBack(document.activeElement);
+		}
 	}, [open]);
 	useEffect(() => {
 		const el = own.current;
