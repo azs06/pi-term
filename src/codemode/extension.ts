@@ -244,7 +244,15 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 				clearTimeout(timer);
 			}
 			for (const call of calls) if (call.status === "running") call.status = "cancelled";
-			return { content: [{ type: "text", text: scriptText(result, calls, untrusted) }], diagnostics: [...notes.values()], ...(result.ok ? {} : { isError: true }) };
+			// The integrations' tools it called (`reads`): what it gives back may be their posts, which memory doesn't keep
+			// (src/memory/log.ts), as it keeps none of theirs called directly.
+			const reads = [...new Set(calls.filter((call) => pluginRead(call.name)).map((call) => call.name))];
+			return {
+				content: [{ type: "text", text: scriptText(result, calls, untrusted) }],
+				diagnostics: [...notes.values()],
+				...(reads.length === 0 ? {} : { details: { reads } }),
+				...(result.ok ? {} : { isError: true }),
+			};
 		},
 	});
 

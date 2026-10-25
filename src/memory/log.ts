@@ -16,7 +16,8 @@ import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
  * `talk` and each tool call → `tool`; a tool result → `echo`; a scheduled job's report → `talk` (pi-term said it, from
  * a run of its own); the user's reaction to a reply → a short `user` line. Thinking, system prompt changes, resets, and compaction markers are never logged (spec §2:
  * thoughts make the compactor refuse and add little). What an integration's tool read (src/plugins/) is other people's
- * posts and comments, and isn't kept: its result is logged as how many items it gave, and a notice as its title alone.
+ * posts and comments, and isn't kept: its result is logged as how many items it gave, a script's that called one as
+ * that alone, and a notice as its title alone.
  */
 
 export type LogKind = "user" | "talk" | "tool" | "echo" | "note";
@@ -132,6 +133,13 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 			if (message.isError) return [{ kind: "echo", text: `(${message.toolName}: failed, from ${source}, not kept)` }];
 			const items = (message as { details?: { items?: unknown } }).details?.items;
 			return [{ kind: "echo", text: `(${message.toolName}: ${typeof items === "number" ? `${items} item${items === 1 ? "" : "s"}` : "a result"} from ${source}, not kept)` }];
+		}
+		// A script that called an integration's tools (src/codemode/ `reads`) may give back their posts: not kept either,
+		// whatever else it read. The script's call above it says what it did.
+		const reads = message.toolName === "codemode" ? (message as { details?: { reads?: unknown } }).details?.reads : undefined;
+		if (Array.isArray(reads) && reads.length > 0) {
+			const sources = [...new Set(reads.map((name) => (typeof name === "string" ? pluginSource?.(name) : undefined) ?? "an integration"))];
+			return [{ kind: "echo", text: `(codemode: a script's result, with what it read from ${sources.join(", ")}, not kept)` }];
 		}
 		const text = capText(textOf(message.content));
 		return [{ kind: "echo", text: message.isError ? `(failed) ${text}` : text }];
