@@ -1,0 +1,30 @@
+import { useLayoutEffect, useRef } from "react";
+import { hideToast } from "../../lib/toast.ts";
+import { useApp } from "../../store/hooks.ts";
+
+/** #toast: lib/toast.ts's word, a popover so it shows over an open page (Settings, a diff) too. */
+export function Toast() {
+	const toast = useApp((s) => s.ui.toast);
+	const ref = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		if (!toast) {
+			el.hidePopover?.();
+			return;
+		}
+		// Just above the composer while it shows, so it covers neither the message being typed nor the header.
+		const composer = document.getElementById("composer");
+		const composerTop = composer?.offsetParent ? composer.getBoundingClientRect().top : innerHeight;
+		el.style.bottom = `${Math.max(16, innerHeight - composerTop + 8)}px`;
+		el.hidePopover?.();
+		el.showPopover?.();
+		const timer = setTimeout(hideToast, toast.level === "error" ? 8000 : 4000);
+		return () => clearTimeout(timer);
+	}, [toast]);
+	return (
+		<div id="toast" className="toast" role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
+			{toast?.text}
+		</div>
+	);
+}

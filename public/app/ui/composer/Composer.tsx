@@ -1,0 +1,293 @@
+import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { agentComposerHint, answerPath, MAIN_CONVERSATION, money, pathNote, sizeLabel, tokens } from "../../state.js";
+import { composerInput } from "../../lib/focus.ts";
+import { MEDIA, mediaQuery } from "../../lib/media.ts";
+import { toast } from "../../lib/toast.ts";
+import { app } from "../../store/app.ts";
+import { replaceDraft, setDraftText } from "../../store/chat.ts";
+import { send } from "../../store/connection.ts";
+import { current } from "../../store/conversation.ts";
+import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from "../../store/hooks.ts";
+import type { Tab } from "../../store/types.ts";
+import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
+import { addButton, addFiles, clock, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
+
+/**
+ * #composer: the context meter, Working, the tray, the file pickers, the hint, the input and its buttons. Hidden off
+ * the chat. Each part reads only what it draws, so a streamed reply re-renders none of it and a keystroke only the input
+ * and the buttons that depend on there being something to send.
+ */
+export function Composer() {
+	const tab = useTab();
+	const temporary = useConv((c) => c.focus.kind === "temp");
+	const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		submit(current().busy);
+	};
+	return (
+		// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
+		<form id="composer" className={temporary ? "composer composer-temp" : "composer"} autoComplete="off" hidden={tab !== "agent"} onSubmit={onSubmit}>
+			<Meter />
+			<Working />
+			<Tray />
+			{/* The + menu's pickers: photos, the camera, any file. */}
+			<input type="file" id="photos-input" className="attach-input" accept="image/*" multiple hidden ref={pickers.photos} onChange={picked} />
+			<input type="file" id="camera-input" className="attach-input" accept="image/*" capture="environment" hidden ref={pickers.camera} onChange={picked} />
+			<input type="file" id="files-input" className="attach-input" multiple hidden ref={pickers.files} onChange={picked} />
+			<ProjectFilesInput />
+			{/* Dedicated agents: an agent over today's limit or paused runs only when the user sends. */}
+			<Hint />
+			<label className="visually-hidden" htmlFor="input">Message</label>
+			<Input tab={tab} />
+			<Actions />
+		</form>
+	);
+}
+
+/** An attach-input's pick: taken, and the input emptied so the same file can be picked again. */
+function picked(event: ChangeEvent<HTMLInputElement>): void {
+	const input = event.currentTarget;
+	const chosen = [...(input.files ?? [])];
+	input.value = "";
+	void addFiles(chosen);
+}
+
+/* ---------- The context meter ---------- */
+
+const Meter = memo(function Meter() {
+	const m = useConv((c) => c.meter);
+	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
+	// yet, so the cost stands in.
+	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
+	return (
+		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined}>
+			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${m.lastModel}` : ""}>{summary}</summary>
+			<ul id="meter-models">
+				<SpendRow label="this chat" amount={money(m.total)} />
+				{m.lastCost !== undefined && <SpendRow label="last answer" amount={money(m.lastCost)} />}
+				{m.models.map((x) => (
+					<li key={x.key}>
+						<span>{x.key}</span>
+						<span>{`${tokens(x.input)} in · ${tokens(x.output)} out · ${money(x.cost)}`}</span>
+					</li>
+				))}
+				{/* Memory's compactor: it summarizes every message in the background, outside the chat's own model calls. */}
+				{m.memory > 0 && <SpendRow label="memory summaries" amount={money(m.memory)} />}
+			</ul>
+		</details>
+	);
+});
+
+function SpendRow({ label, amount }: { label: string; amount: string }) {
+	return (
+		<li>
+			<span>{label}</span>
+			<span>{amount}</span>
+		</li>
+	);
+}
+
+const Working = memo(function Working() {
+	const busy = useConv((c) => c.busy);
+	return (
+		<div className="working" id="working" hidden={!busy}>
+			<span className="pulse" aria-hidden="true"></span>
+			<span>Working</span>
+		</div>
+	);
+});
+
+/* ---------- The tray: photos and files going with the next message ---------- */
+
+const Tray = memo(function Tray() {
+	const { photos, attachments } = useApp(useShallow((s) => ({ photos: s.composer.draft.photos, attachments: s.composer.draft.attachments })));
+	// From the draft as it is now: another file may have landed since this rendered.
+	const dropFile = (index: number) => replaceDraft({ attachments: app.getState().composer.draft.attachments.filter((_, i) => i !== index) });
+	const dropPhoto = (index: number) => replaceDraft({ photos: app.getState().composer.draft.photos.filter((_, i) => i !== index) });
+	return (
+		<div id="tray" className="tray" hidden={photos.length === 0 && attachments.length === 0}>
+			{attachments.map((file, index) => (
+				<figure key={`f${file.id}`} className="file-chip">
+					<span>{`${file.name} · ${sizeLabel(file.size)}`}</span>
+					<button type="button" title="Remove" aria-label={`Remove ${file.name}`} onClick={() => dropFile(index)}>
+						×
+					</button>
+				</figure>
+			))}
+			{photos.map((photo, index) => (
+				<figure key={`p${index}`}>
+					<img src={photo.url} alt={`Photo ${index + 1}`} />
+					<button type="button" title="Remove" aria-label={`Remove photo ${index + 1}`} onClick={() => dropPhoto(index)}>
+						×
+					</button>
+				</figure>
+			))}
+		</div>
+	);
+});
+
+/* ---------- The hint over the input ---------- */
+
+/** The fields answerPath reads: who answers the next message (the model, through the Mac or a fallback). */
+function usePath(): ReturnType<typeof answerPath> {
+	const view = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
+	return answerPath(view);
+}
+
+const Hint = memo(function Hint() {
+	const busy = useConv((c) => c.busy);
+	const connected = useConnected();
+	const path = usePath();
+	// An agent's chat: over today's limit or paused, it runs only when the user sends (docs/threads.md §18.3), said above the input.
+	const agent = useShownAgent();
+	const agentHint = agent && !busy ? agentComposerHint(agent.agent as Parameters<typeof agentComposerHint>[0], agent.title) : "";
+	// A broken sign-in on the Mac keeping the chosen model off it, and how to bring it back: the picker's tooltip says
+	// it too, but a phone can't hover.
+	const hint = [agentHint === `Message ${agent?.title}` ? "" : agentHint, connected ? pathNote(path) : ""].filter(Boolean).join(" ");
+	return (
+		<p id="composer-hint" className="composer-hint" hidden={!hint}>
+			{hint}
+		</p>
+	);
+});
+
+/* ---------- The input ---------- */
+
+const Input = memo(function Input({ tab }: { tab: Tab }) {
+	const text = useApp((s) => s.composer.draft.text);
+	const { busy, temporary, main } = useConv(useShallow((c) => ({ busy: c.busy, temporary: c.focus.kind === "temp", main: c.focusId === MAIN_CONVERSATION })));
+	const agent = useShownAgent();
+	const ref = useRef<HTMLTextAreaElement>(null);
+	// Grows with what is typed (or a draft brought back): measured when the text changes, never per frame. Not while
+	// the composer is hidden, where it measures nothing; again when the chat is back.
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || tab !== "agent") return;
+		el.style.height = "auto";
+		el.style.height = `${el.scrollHeight}px`;
+	}, [text, tab]);
+	const placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : main ? "Message Main" : "Ask anything";
+	// Enter sends, Shift+Enter breaks the line. A phone's keyboard has no Shift+Enter, so there Enter breaks the line and
+	// the button sends; a tablet counts as touch even with a keyboard attached, so it sends like a computer.
+	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !mediaQuery(MEDIA.phone).matches) {
+			event.preventDefault();
+			event.currentTarget.form?.requestSubmit();
+		}
+	};
+	return (
+		<textarea
+			id="input"
+			rows={1}
+			placeholder={placeholder}
+			enterKeyHint="send"
+			value={text}
+			onChange={(event) => setDraftText(event.target.value)}
+			onKeyDown={onKeyDown}
+			ref={(el) => {
+				ref.current = el;
+				composerInput.current = el;
+			}}
+		/>
+	);
+});
+
+/* ---------- The buttons ---------- */
+
+const Actions = memo(function Actions() {
+	const busy = useConv((c) => c.busy);
+	const something = useApp((s) => hasSomething(s.composer.draft));
+	// An arrow either way; while busy it steers, and turns the live color to say so. Idle with nothing to send, the
+	// microphone takes Send's place as the filled button; once there is, Send is back.
+	return (
+		<div className="actions">
+			{/* Its disabled state is set by what uses it (attaching, a note, compacting), and its expanded state by the menu. */}
+			<button type="button" id="add" className="round add" popoverTarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory" ref={addButton}>
+				<svg className="icon icon-open" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+				<svg className="icon icon-close" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg>
+			</button>
+			<span className="actions-gap"></span>
+			<Voice hidden={busy || !voiceSupported} primary={!something} />
+			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy} onClick={() => submit(false)}>
+				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 5.5h10M4 10h10M4 14.5h5M14.5 12.5v5M12 15l2.5 2.5L17 15" /></svg>
+			</button>
+			<button type="button" id="stop" className="round" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
+				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" /></svg>
+			</button>
+			<button type="submit" id="send" className="round primary" aria-label={busy ? "Steer" : "Send"} title={busy ? "Steer: add this to the current task after its next step" : "Send"} hidden={!busy && voiceSupported && !something}>
+				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 16V4.5M5 9l5-5 5 5" /></svg>
+			</button>
+		</div>
+	);
+});
+
+/* ---------- Voice notes ---------- */
+
+type Recording = { recorder: MediaRecorder; timer: ReturnType<typeof setInterval> };
+
+/** The voice button is a microphone; while recording it shows the time and stops on a tap. */
+function Voice({ hidden, primary }: { hidden: boolean; primary: boolean }) {
+	const recording = useRef<Recording | undefined>(undefined);
+	const [label, setLabel] = useState({ text: "", name: "Voice note" });
+	const [live, setLive] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const voiceState = (text: string, name = "Voice note") => setLabel({ text, name });
+	// A recording still going when the composer goes (it never does today) stops its timer.
+	useEffect(() => () => clearInterval(recording.current?.timer), []);
+
+	const startVoice = async () => {
+		const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+		const type = voiceType();
+		const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+		const chunks: Blob[] = [];
+		const startedAt = Date.now();
+		recorder.addEventListener("dataavailable", (event) => void (event.data.size && chunks.push(event.data)));
+		recorder.addEventListener("stop", () => {
+			stream.getTracks().forEach((track) => track.stop());
+			clearInterval(recording.current?.timer);
+			recording.current = undefined;
+			setLive(false);
+			setSaving(true);
+			voiceState("Saving…");
+			void saveVoice(new Blob(chunks, { type: recorder.mimeType || "audio/webm" })).finally(() => {
+				setSaving(false);
+				voiceState("");
+			});
+		});
+		recorder.start();
+		const timer = setInterval(() => {
+			const elapsed = Date.now() - startedAt;
+			voiceState(clock(elapsed), "Stop recording");
+			if (elapsed >= MAX_VOICE_MS) recorder.stop();
+		}, 250);
+		recording.current = { recorder, timer };
+		setLive(true);
+		voiceState("0:00", "Stop recording");
+	};
+
+	const onClick = async () => {
+		if (recording.current) return recording.current.recorder.stop();
+		try {
+			await startVoice();
+		} catch (error) {
+			toast("error", `Microphone unavailable: ${why(error)}`);
+		}
+	};
+
+	const className = ["round", "voice", primary && "primary", live && "recording"].filter(Boolean).join(" ");
+	return (
+		<button
+			type="button"
+			id="voice"
+			className={className}
+			aria-label={label.text && label.name === "Voice note" ? `Voice note: ${label.text}` : label.name}
+			title="Record a voice note to workspace/inbox.md"
+			hidden={hidden}
+			disabled={saving}
+			onClick={() => void onClick()}
+		>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5 9.5a5 5 0 0 0 10 0M10 14.5V17" /></svg>
+			<span id="voice-label" className="voice-label">{label.text}</span>
+		</button>
+	);
+}
