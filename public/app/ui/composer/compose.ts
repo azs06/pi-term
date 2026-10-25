@@ -1,0 +1,171 @@
+/*
+ * What the composer does, outside any component: sending, attaching photos and files, saving a note. Each reads the
+ * draft from the store when it runs (a file uploading lands in the draft it was added to, by key), and the + button
+ * and the file pickers through refs the components set.
+ */
+import { sizeLabel } from "../../state.js";
+import { focusComposer } from "../../lib/focus.ts";
+import { toast } from "../../lib/toast.ts";
+import { app, pinToBottom } from "../../store/app.ts";
+import { addToDraft, draftByKey, dropNoteFrom, replaceDraft, setDraftText } from "../../store/chat.ts";
+import { send } from "../../store/connection.ts";
+import { current, notify } from "../../store/conversation.ts";
+import { authHeaders } from "../../store/queries.ts";
+import type { Attachment, Draft, Photo } from "../../store/types.ts";
+
+/* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
+export const MAX_PHOTOS = 4;
+const MAX_EDGE = 1280;
+/** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
+const MAX_PHOTO_CHARS = 1_400_000;
+/** Other files, uploaded at once to the user's file storage; the message names them for the agent's attachment tool. */
+const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
+
+/**
+ * The + button (#add): what is attaching or saving a note disables it, and so does compacting memory, which gets the
+ * element itself. Set imperatively, never as a prop, so the two don't undo each other.
+ */
+export const addButton: { current: HTMLButtonElement | null } = { current: null };
+/** The + menu's pickers: photos, the camera, any file. */
+export const pickers: Record<"photos" | "camera" | "files", { current: HTMLInputElement | null }> = { photos: { current: null }, camera: { current: null }, files: { current: null } };
+
+/** What a failure says: its message, else itself (app.js `error.message ?? error`). */
+export function why(error: unknown): string {
+	return String((error as { message?: unknown } | null | undefined)?.message ?? error);
+}
+
+const isEmpty = (draft: Pick<Draft, "text" | "photos" | "attachments">): boolean => !draft.text.trim() && draft.photos.length === 0 && draft.attachments.length === 0;
+
+/** Whether the draft holds anything to send (Send is shown, the microphone steps back). */
+export function hasSomething(draft: Pick<Draft, "text" | "photos" | "attachments">): boolean {
+	return !isEmpty(draft);
+}
+
+/** The message's text: what was typed, then a line naming each attached file for the agent's attachment tool. */
+export function submitText(typed: string, attachments: readonly Attachment[]): string {
+	const named = attachments.map((f) => `[Attached file "${f.name}" (${sizeLabel(f.size)}), id ${f.id}: save it to the machine with the attachment tool to use it]`);
+	return [typed, ...named].filter(Boolean).join("\n");
+}
+
+/** Send the draft: `steer` adds it to the current task after its next step; otherwise it is queued or starts one. */
+export function submit(steer: boolean): void {
+	const draft = app.getState().composer.draft;
+	const typed = draft.text.trim();
+	if (isEmpty(draft)) return;
+	const images = draft.photos.map(({ data, mimeType }) => ({ data, mimeType }));
+	send({ type: "submit", text: submitText(typed, draft.attachments), steer, requestId: crypto.randomUUID(), ...(images.length > 0 && { images }) });
+	replaceDraft({ text: "", photos: [], attachments: [] });
+	pinToBottom();
+}
+
+async function uploadAttachment(file: File): Promise<Attachment> {
+	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
+	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: authHeaders({ "content-type": "application/octet-stream" }), body: file });
+	const result = (await response.json().catch(() => ({}))) as Attachment & { error?: string };
+	if (!response.ok) throw new Error(result.error ?? `upload failed (${response.status})`);
+	return result;
+}
+
+async function shrink(file: File): Promise<Photo> {
+	const bitmap = await createImageBitmap(file);
+	const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+	const canvas = document.createElement("canvas");
+	canvas.width = Math.round(bitmap.width * scale);
+	canvas.height = Math.round(bitmap.height * scale);
+	canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close?.();
+	const url = canvas.toDataURL("image/jpeg", 0.8);
+	return { url, mimeType: "image/jpeg", data: url.slice(url.indexOf(",") + 1) };
+}
+
+/** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
+export async function addFiles(chosen: File[]): Promise<void> {
+	const draft = app.getState().composer.draft;
+	const images = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - draft.photos.length);
+	// The chat's draft these are for: another chat may be shown by the time each is ready (store/chat.ts swapDraft).
+	const key = draft.key;
+	addToDraft(key, { busy: 1 });
+	const add = addButton.current;
+	if (add) add.disabled = true;
+	try {
+		await addFilesTo(key, chosen, images);
+	} finally {
+		addToDraft(key, { busy: -1 });
+		if (add) add.disabled = false;
+	}
+}
+
+async function addFilesTo(key: number, chosen: File[], images: File[]): Promise<void> {
+	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
+		try {
+			const uploaded = await uploadAttachment(file);
+			addToDraft(key, { attachments: [uploaded] });
+		} catch (error) {
+			notify("error", `Could not attach ${file.name}: ${why(error)}`);
+		}
+	}
+	for (const file of images) {
+		try {
+			const photo = await shrink(file);
+			const photos = draftByKey(key)?.photos ?? [];
+			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
+				notify("error", "That's as many photos as one message can carry; send these first.");
+				break;
+			}
+			addToDraft(key, { photos: [photo] });
+		} catch {
+			notify("error", `Could not read ${file.name} as a photo.`);
+		}
+	}
+}
+
+/* Save as note: the typed text straight into workspace/inbox.md (and the chat), no model call. */
+export async function saveNote(): Promise<void> {
+	const text = app.getState().composer.draft.text.trim();
+	if (!text) return focusComposer();
+	// The chat it was typed in: another may be shown by the time it is saved.
+	const from = current().focusId;
+	const add = addButton.current;
+	if (add) add.disabled = true;
+	try {
+		const response = await fetch("/capture", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
+		const result = (await response.json()) as { written?: boolean; error?: string };
+		if (!response.ok) throw new Error(result.error ?? String(response.status));
+		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's).
+		if (current().focusId === from) setDraftText("");
+		else dropNoteFrom(from, text);
+		pinToBottom();
+		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
+	} catch (error) {
+		toast("error", `Could not save the note: ${why(error)}`);
+	} finally {
+		if (add) add.disabled = false;
+	}
+}
+
+/* ---------- Voice notes: record, then the agent transcribes it into workspace/inbox.md (no model call beyond the transcription) ---------- */
+
+export const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+export const MAX_VOICE_MS = 2 * 60_000;
+
+export function voiceType(): string {
+	return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
+}
+
+/** A recording's length as the button shows it: "1:05". */
+export function clock(elapsed: number): string {
+	return `${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
+}
+
+/** Upload a recorded voice note; the toast says whether it is written yet or waits for the Mac. */
+export async function saveVoice(blob: Blob): Promise<void> {
+	try {
+		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers: authHeaders({ "content-type": blob.type.split(";")[0] || "audio/webm" }), body: blob });
+		const result = (await response.json()) as { written?: boolean; error?: string };
+		if (!response.ok) throw new Error(result.error ?? String(response.status));
+		pinToBottom();
+		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.");
+	} catch (error) {
+		toast("error", `Could not save the voice note: ${why(error)}`);
+	}
+}
