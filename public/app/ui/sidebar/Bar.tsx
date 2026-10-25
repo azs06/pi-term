@@ -1,0 +1,50 @@
+import { useApp } from "../../store/hooks.ts";
+
+/*
+ * The bar's sidebar pieces: the menu toggle, Back to chat, the thread's title, the view's title and the connection
+ * chip. App.tsx places them in <header class="bar"> among other regions' pieces.
+ */
+
+/** #sidebar-toggle. Stub: the region's static markup from index.html until it is ported. */
+export function SidebarToggle() {
+	return (
+		<button type="button" id="sidebar-toggle" className="icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Today, Files, Artifacts, Memory, Usage, agents, devices, projects and Settings">
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
+		</button>
+	);
+}
+
+/** #view-back: on a view in the chat's place, back to the chat. Stub: the region's static markup from index.html until it is ported. */
+export function ViewBack() {
+	return (
+		<button type="button" id="view-back" className="icon-button view-back" aria-label="Back to chat" title="Back to chat">
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+		</button>
+	);
+}
+
+/** #chat-title: the thread shown (experimental), after the model. Stub: the region's static markup from index.html until it is ported. */
+export function ChatTitle() {
+	return (
+		<p id="chat-title" className="chat-title" hidden></p>
+	);
+}
+
+/** #view-title: the view's name in the model picker's place (style.css keys it on body[data-tab]). Stub: the region's static markup from index.html until it is ported. */
+export function ViewTitle() {
+	return (
+		<h1 id="view-title" className="view-title"></h1>
+	);
+}
+
+/** #connection: only while this page is off the line. Stub: hidden once connected, counting what waits to go. */
+export function ConnectionChip() {
+	const connected = useApp((s) => s.session.connected);
+	const unsent = useApp((s) => s.session.unsent);
+	return (
+		<span id="connection" className="chip" role="status" hidden={connected}>
+			<span className="dot" aria-hidden="true"></span>
+			<span id="connection-label">{unsent ? `Connecting · ${unsent} unsent` : "Connecting"}</span>
+		</span>
+	);
+}

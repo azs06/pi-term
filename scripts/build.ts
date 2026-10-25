@@ -1,33 +1,61 @@
 /**
- * Builds the web app: public/ is the source, dist/ what the Worker serves (wrangler.jsonc `assets`). The app's script is
- * bundled with its npm libraries (Markdown, sanitizing, the diff view), the diff view split off and loaded on first use;
- * the stylesheet is bundled; the page, service worker, icon and manifest are copied as they are, at the same paths.
+ * Builds the web app: public/ is the source, dist/ what the Worker serves (wrangler.jsonc `assets`). The app
+ * (public/app/main.tsx, React) is bundled with its npm libraries, the diff view and the file trees split off and loaded
+ * on first use; the stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a
+ * browser can keep them; the service worker, icon and manifest are copied as they are, at the same paths.
+ *
+ * public/app/app.js, the app before React, is not built: it stays only as the reference the port follows.
  *
  * Wrangler runs this before `wrangler dev` and `wrangler deploy` (its `build` block), so Workers Builds runs it too.
  */
-import { cp, rm } from "node:fs/promises";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
-const COPIED = ["index.html", "sw.js", "icon.svg", "manifest.webmanifest"];
+const COPIED = ["sw.js", "icon.svg", "manifest.webmanifest"];
+/** The source page's references, each replaced with its built file's hashed path. */
+const ENTRIES = { "public/app/main.tsx": 'src="/app/main.js"', "public/app/style.css": 'href="/app/style.css"' };
 
 export async function build(outdir = `${root}dist`): Promise<void> {
 	await rm(outdir, { recursive: true, force: true });
-	await esbuild.build({
+	const result = await esbuild.build({
 		absWorkingDir: root,
-		entryPoints: { "app/app": "public/app/app.js", "app/style": "public/app/style.css" },
+		entryPoints: { "app/main": "public/app/main.tsx", "app/style": "public/app/style.css" },
 		outdir,
 		bundle: true,
 		format: "esm",
-		// The diff view (and the grammar of each language it highlights) loads only when it is opened.
+		// The diff view (and the grammar of each language it highlights) and the file trees load only when opened.
 		splitting: true,
+		entryNames: "[dir]/[name]-[hash]",
 		chunkNames: "app/chunks/[name]-[hash]",
+		jsx: "automatic",
+		// React's production build: no dev-only checks or warnings.
+		define: { "process.env.NODE_ENV": '"production"' },
 		minify: true,
 		sourcemap: true,
 		target: "es2022",
+		metafile: true,
 		logLevel: "warning",
 	});
+	let page = await readFile(`${root}public/index.html`, "utf8");
+	const outputs = Object.entries(result.metafile.outputs);
+	/** An output's path as the page asks for it: from the site's root. */
+	const served = (file: string) => `/${relative(outdir, resolve(root, file)).split("\\").join("/")}`;
+	for (const [source, reference] of Object.entries(ENTRIES)) {
+		const [file, output] = outputs.find(([, out]) => out.entryPoint === source) ?? [];
+		// A page edited to name its files another way must not ship pointing at files that aren't there.
+		if (!file || !output || !page.includes(reference)) throw new Error(`build: index.html has no ${reference} for ${source}`);
+		const path = served(file);
+		page = page.replace(reference, reference.replace(/"[^"]*"/, `"${path}"`));
+		// The chunks the app imports before it runs are fetched with it, not after it is parsed.
+		if (source.endsWith(".tsx")) {
+			const preloads = output.imports.filter((i) => i.kind === "import-statement").map((i) => `\t<link rel="modulepreload" href="${served(i.path)}" />\n`);
+			page = page.replace(`\t<script type="module" src="${path}"></script>\n`, (tag) => preloads.join("") + tag);
+		}
+	}
+	await writeFile(`${outdir}/index.html`, page);
 	await Promise.all(COPIED.map((file) => cp(`${root}public/${file}`, `${outdir}/${file}`)));
 }
 

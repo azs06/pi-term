@@ -1,0 +1,102 @@
+/*
+ * Types for what state.js gives the app. state.js is plain JavaScript with JSDoc (the `pt` CLI shares it), so its
+ * typedefs come through allowJs; the transcript's display items it builds as untyped objects are written out here.
+ */
+import type { Entry, Mark, Runner, State as StateDoc, Summary } from "../state.js";
+
+export type { Entry, Mark, Runner, Summary };
+
+/** An approval waiting for the user (src/approvals/), as the `approvals` frame lists it. */
+export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt?: number; [field: string]: unknown };
+/** A live ticker card (src/ticker/); ticker.js reads it. */
+export type Ticker = { id: string; updatedAt?: number; ended?: boolean; [field: string]: unknown };
+
+/** state.js's State with the fields reduce adds beyond its typedef. */
+export type State = StateDoc & { approvals?: Approval[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
+
+/** A server frame. Only the fields the app routes on are typed; state.js reads the rest. */
+export type Frame = {
+	type: string;
+	requestId?: string;
+	conversationId?: number;
+	kind?: string;
+	message?: string;
+	events?: { type: string; toolName?: string; entry?: { kind?: string } }[];
+	runners?: Runner[];
+	[field: string]: unknown;
+};
+
+/** A message this page sends. */
+export type Outgoing = { type: string; requestId?: string; conversationId?: number; [field: string]: unknown };
+
+export type Reaction = { emoji: string; user: boolean; agent: boolean };
+/** An agent's tile as transcript items carry it (state.js followAgents). */
+export type Tile = { name: string; avatar?: string; color?: string };
+
+type Base = { id: string | number };
+export type UserItem = Base & { kind: "user"; text: string; images: string[]; reactions?: Reaction[] };
+/** `entry` is set on a settled reply's last text (its reactions' target); a live one has none. */
+export type AssistantItem = Base & { kind: "assistant"; text: string; live: boolean; entry?: number; reactions?: Reaction[] };
+export type ThinkingItem = Base & { kind: "thinking"; text: string; live: boolean };
+type Call = { callId?: string; status: "pending" | "running" | "done" | string; output?: string; result?: string; isError?: boolean };
+export type ToolItem = Base & Call & { kind: "tool"; name: string; args?: unknown };
+export type ToolsItem = Base & { kind: "tools"; tools: ToolItem[]; summary: string; active: boolean; failed: boolean };
+export type AskItem = Base & Call & { kind: "ask"; question: string };
+export type AgentAskItem = Base &
+	Call & { kind: "agent-ask"; args: Record<string, unknown>; agentId?: string; name?: string; chat?: number; tile?: Tile; answered?: boolean; working?: boolean };
+export type SessionItem = Base & Call & { kind: "session"; args: Record<string, unknown> };
+export type ReportItem = Base & {
+	kind: "report";
+	name: string;
+	agentId: string;
+	text: string;
+	answers: boolean;
+	hosts: string[];
+	sources: { source: string; title: string; figure?: string; url: string }[];
+	chat?: number;
+	tile?: Tile;
+};
+export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; chat?: number; tile?: Tile };
+export type CardItem = Base & { kind: "job" | "ticker" | "capture" | "brief"; title?: string; text: string; at?: number };
+export type LinkCardItem = Base & { kind: "github" | "plugin"; title: string; text: string; url: string; at?: number };
+export type LineItem = Base & { kind: "divider" | "notice"; text: string; fallback?: boolean };
+export type ErrorItem = Base & { kind: "error"; text: string };
+
+/** One row of the chat: what state.js `groupTools(transcript(state))` returns. */
+export type TranscriptItem =
+	| UserItem
+	| AssistantItem
+	| ThinkingItem
+	| ToolItem
+	| ToolsItem
+	| AskItem
+	| AgentAskItem
+	| SessionItem
+	| ReportItem
+	| AgentMessageItem
+	| CardItem
+	| LinkCardItem
+	| LineItem
+	| ErrorItem;
+
+export type Notice = State["notices"][number];
+export type Focus = State["focus"] | { kind: "session"; title: string; agentId?: string };
+/** The last thing said in the chat shown (state.js lastMessage), for its sidebar row while it streams. */
+export type LastMessage = { text: string; at?: number; from: "user" | "assistant"; agent?: { id: string; name: string } };
+export type Meter = { total: number; models: { key: string; cost: number; input: number; output: number }[]; memory: number; context?: number; lastCost?: number; lastModel?: string };
+
+/** A photo to send, shrunk in the browser (composer). */
+export type Photo = { url: string; mimeType: string; data: string };
+/** A file uploaded to the user's storage, named in the message (POST /files/upload's answer). */
+export type Attachment = { id: string; name: string; size: number; [field: string]: unknown };
+
+/**
+ * A chat's unsent draft. `key` is its identity: a file still uploading lands in the draft it was added to even after
+ * another chat is shown (store/chat.ts addToDraft). `request`: a new chat's draft names the `open` making it.
+ */
+export type Draft = { key: number; text: string; photos: Photo[]; attachments: Attachment[]; busy?: number; request?: string };
+
+/** The temporary chat (store/chat.ts): its `open`'s requestId, its id once made, the chat it was started from. */
+export type Temp = { request?: string; id?: number; from: number };
+
+export type Tab = "agent" | "files" | "today" | "artifacts" | "memory" | "usage" | "project";
