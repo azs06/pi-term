@@ -22,7 +22,7 @@ import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { ChatTitle, ConnectionChip, SidebarToggle, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
+import { ChatBack, ChatTitle, ConnectionChip, SidebarToggle, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -109,6 +109,8 @@ export function App() {
 					<SidebarToggle />
 					{/* On Files and Today: back to the chat. */}
 					<ViewBack />
+					{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
+					<ChatBack />
 				</div>
 				<div className="bar-center">
 					{/* The agent this chat is with: its avatar and name, before the model it answers on. */}
