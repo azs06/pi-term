@@ -68,6 +68,11 @@ export function setSidebar(open: boolean, { remember = true } = {}): void {
 	if (remember && mediaQuery(MEDIA.wide).matches) writeKey(SIDEBAR_KEY, open ? "open" : "closed");
 }
 
+/** Close the sidebar if it is a phone's drawer; a docked one stays (picking a view, opening a chat or a sheet). */
+export function closeDrawer(): void {
+	if (!mediaQuery(MEDIA.wide).matches && app.getState().prefs.sidebarOpen) setSidebar(false);
+}
+
 /** The sidebar's remembered state, for a screen widening into a docked one. */
 export function sidebarPref(): string | undefined {
 	return readKey(SIDEBAR_KEY);
