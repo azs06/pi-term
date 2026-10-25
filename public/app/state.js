@@ -1773,6 +1773,7 @@ export const EXTENSION_LABELS = {
 	artifacts: "Publish",
 	apps: "Apps",
 	helpers: "Helpers",
+	advisor: "Advisor",
 	reminders: "Reminders",
 	ticker: "Live tickers",
 };

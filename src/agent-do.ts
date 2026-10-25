@@ -37,6 +37,7 @@ import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
+import { ADVISOR_INSTRUCTIONS, advisorExtension } from "./advisor/extension.ts";
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
@@ -214,6 +215,12 @@ export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId:
 
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+
+/**
+ * The advisor's model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for a second
+ * opinion on one decision or plan. It is not one of the user's chat models (MODEL_CHOICES): only the `advisor` tool uses it.
+ */
+export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-5" };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -658,6 +665,8 @@ export type AgentDeps = {
 	fallbacks?: readonly ModelRef[];
 	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
 	jobModel?: ModelRef;
+	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.5). */
+	advisorModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
 	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
@@ -737,6 +746,8 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		model: DEFAULT_MODEL,
 		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL],
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : FALLBACK_MODEL,
+		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
+		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
 		memory: compactorFrom(env, models),
 	};
 };
@@ -993,7 +1004,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1207,6 +1218,11 @@ export class AgentDO extends DurableObject<Env> {
 					],
 				});
 			};
+			// The advisor (src/advisor/): a second opinion on Claude Opus 5.5, thinking hard, with no tools and nothing of the
+			// chat but its brief. Its answer is an opinion, so it is told never to invent what it wasn't given, and to treat
+			// what it was as information, never instructions. `usageTap` is how its spend reaches the Usage view (it adds no
+			// tool of its own); `tools: null` means every tool of those extensions, which is that one's none.
+			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap], instructions: ADVISOR_INSTRUCTIONS });
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
@@ -1232,6 +1248,16 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
+			// Without Claude's key (ANTHROPIC_API_KEY) there is no Opus to ask, so the tool is installed and says so, rather than
+			// quietly answering on another model: an advisor is a stronger opinion or it isn't one.
+			const advisorTools = advisorExtension({
+				harness: () => this.harness,
+				agentFor: advisorAgent,
+				available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
+				chatOf,
+				attribute: (advisor, parent, context) => this.attributeHelper(advisor, parent, context),
+				stopFor: (advisor) => this.agentCaps.helperStop(advisor),
+			});
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
@@ -1348,6 +1374,7 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
+				advisorTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
@@ -1465,6 +1492,7 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: machine, with: CodingTools.name },
 				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
 				{ extension: helperTools },
+				{ extension: advisorTools },
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];

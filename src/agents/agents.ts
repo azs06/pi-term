@@ -30,7 +30,7 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
  * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered. Integrations
  * (src/plugins/) are offered after these, by their ids (`agentExtensionNames`).
  */
-export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "reminders", "ticker"] as const;
+export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "advisor", "reminders", "ticker"] as const;
 export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
 
 /** Every extension an agent may name in this build: AGENT_EXTENSIONS, then the plugins' ids. */
