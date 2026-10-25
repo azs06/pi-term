@@ -27,7 +27,7 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * and helpers, reports, coding sessions and late approvals that follow from it, asks for everything outward, also what
  * Main does unasked (`untrustedCall`): a plain push to GitHub, a pull request, an app published or deleted, an email to
  * the user, an agent's brief replaced, a connector set to run without approval, an edit of USER.md, an integration's
- * search, and a page fetched with a query string or from a site the run's results didn't link to. No grant applies
+ * search, and a page fetched or opened with a query string or from a site the run's results didn't link to. No grant applies
  * there, and its cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
  *
  * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
@@ -351,17 +351,43 @@ export function outwardCall(
 	return undefined;
 }
 
-/** The user's standing instructions (src/runner/protocol.ts `INSTRUCTIONS_FILE`), in every request of theirs from then on. */
-const USER_MD = /(?:^|\/)pi-term\/USER\.md$/;
+/**
+ * Whether a file tool's path is the user's standing instructions (src/runner/protocol.ts `INSTRUCTIONS_FILE`), in every
+ * request of theirs from then on: by its name, whatever folder or spelling (`./`, `//`, `..`, any case, as a Mac's disk
+ * reads it), since a relative path's folder depends on where the tool runs.
+ */
+function isUserMd(path: string): boolean {
+	const parts: string[] = [];
+	for (const part of path.split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	return parts.at(-1)?.toLowerCase() === "user.md";
+}
+
+/** A command naming the standing instructions file: one that writes it, by its plain name. */
+const NAMES_USER_MD = /user\.md\b/i;
+
+/**
+ * A page an untrusted run would open (`web_fetch`, the browser's `open`): one with a query string, or on a host nothing
+ * an integration returned in this run linked to, asks, since what the address carries goes out to that site.
+ */
+function pageCall(what: string, raw: string, linked: () => readonly string[]): { what: string; detail: string } | undefined {
+	const url = URL.parse(raw);
+	if (url === null || (url.search === "" && linked().includes(url.hostname.toLowerCase()))) return undefined;
+	return { what, detail: `${raw}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
+}
 
 /**
  * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
  * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
  * request, an app published, made private or deleted, an email to the user, an agent's brief replaced), a connector
  * tool its server doesn't mark read-only (`readOnly`), whatever Settings says, and what could carry the run's private
- * words out or keep an instruction for good: an edit of USER.md, an integration's read that sends the model's own words
- * out (`PluginCall.sendsText`: a search's query), and a web page fetched with a query string or from a host nothing an
- * integration returned in this run linked to (`linked`). Other reads stay unasked.
+ * words out or keep an instruction for good: an edit of USER.md (or a command naming it), an integration's read that
+ * sends the model's own words out (`PluginCall.sendsText`: a search's query), and a web page fetched or opened in the
+ * browser with a query string or from a host nothing an integration returned in this run linked to (`linked`). Other
+ * reads stay unasked.
  */
 export function untrustedCall(
 	call: Pick<ToolCall, "name" | "arguments">,
@@ -373,18 +399,19 @@ export function untrustedCall(
 ): ReturnType<typeof outwardCall> {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	// What it says is in every request from then on: the one place words read here could make themselves lasting.
-	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && USER_MD.test(args.path)) {
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
 		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
+	}
+	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
+		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
 	}
 	const integration = plugin(call.name);
 	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };
-	if (call.name === "web_fetch" && typeof args.url === "string") {
-		const url = URL.parse(args.url);
-		// What a query string carries is the model's to choose; a host nothing here linked to is too.
-		if (url !== null && (url.search !== "" || !linked().includes(url.hostname.toLowerCase()))) {
-			return { what: "Fetch a web page", detail: `${args.url}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
-		}
-	}
+	// What a query string carries is the model's to choose; a host nothing here linked to is too. A link the browser
+	// clicks is the page's own, not words the model chose.
+	if (call.name === "web_fetch" && typeof args.url === "string") return pageCall("Fetch a web page", args.url, linked);
+	if (call.name === "browser" && args.action === "open" && typeof args.url === "string") return pageCall("Open a web page in the browser", args.url, linked);
 	if (call.name === "github_pr") {
 		const base = typeof args.base === "string" && args.base ? args.base : "its default branch";
 		return { what: "Open a pull request", detail: `${String(args.repo ?? "?")}: ${String(args.head ?? "?")} into ${base}${args.draft === true ? " (draft)" : ""}\n\n${String(args.title ?? "")}\n\n${String(args.body ?? "")}` };
@@ -954,7 +981,7 @@ export class Approvals {
 	/** What else asks in an untrusted run (`untrustedCall`), with this deployment's connectors, integrations and the run's links. */
 	private async strictCall(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<ReturnType<typeof outwardCall>> {
 		// Looked up for a page fetch only, so everyday work doesn't read the run.
-		const linked = call.name === "web_fetch" ? ((await this.deps.linkedHosts?.(conversationId)) ?? []) : [];
+		const linked = call.name === "web_fetch" || call.name === "browser" ? ((await this.deps.linkedHosts?.(conversationId)) ?? []) : [];
 		return untrustedCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail, this.deps.plugin, () => linked);
 	}
 
@@ -1076,7 +1103,7 @@ export class Approvals {
 					async ({ conversationId }) =>
 						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
 						((await this.deps.untrusted?.(String(conversationId))) === true
-							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching a page with a query string or on a site those results didn't link to."
+							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
 							: ""),
 				),
 			],
