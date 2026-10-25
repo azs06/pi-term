@@ -35,6 +35,11 @@ export type HelperDeps = {
 	readonly chatOf?: ChatOf;
 	/** A helper's conversation was made for this one: an agent's helper's spend counts against the agent (docs/threads.md §18.11). */
 	readonly attribute?: (helper: ConversationId, parent: ConversationId, context: Context) => Promise<void>;
+	/**
+	 * A helper waited for is done, and its answer (whole, partial or none) goes back into the chat that started it: what
+	 * it read comes with it (src/agent-do.ts, an integration's untrusted mark).
+	 */
+	readonly returned?: (helper: ConversationId, parent: ConversationId) => Promise<void>;
 	/** After each of a helper's answers: why it stops now beyond its own limit (its agent's daily limit, src/agents/caps.ts). */
 	readonly stopFor?: (helper: ConversationId) => Promise<string | undefined>;
 };
@@ -129,6 +134,7 @@ export function helpersExtension(deps: HelperDeps) {
 				clearTimeout(timer);
 				await stream.stop();
 			}
+			await deps.returned?.(child, api.conversationId);
 			const usage = await spendOf(harness, child, context);
 			const answer = await answerOf(harness, child, context);
 			const spent = `(helper spent $${usage.cost.total.toFixed(4)})`;

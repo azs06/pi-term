@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, SystemMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { type Approval, approvalTiming, Approvals, untrustedCall } from "../src/approvals/approvals.ts";
@@ -254,6 +254,24 @@ describe("a Main run that read an integration", () => {
 		expect(sent.some((url) => url.endsWith("/topstories.json"))).toBe(true);
 		expect((await pending(stub)).map((each) => each.what)).toEqual(["Open a pull request"]);
 		expect(opened).toEqual([]);
+	});
+
+	it("is passed back by a helper Main waits for: its answer marks Main's run, so what Main does next asks", { timeout: 60_000 }, async () => {
+		const stub = await withHn("untrusted-helper-waited");
+		plan({ "look it up": [[["helper", { task: "Read the top HN story.", title: "hn" }]], [PR]] }, { results: [], requests: [] });
+		let helperSteps = 0;
+		cheap.setResponses(
+			Array.from({ length: 50 }, () => (context: unknown) => {
+				if (JSON.stringify(context).includes("You name chats")) return fauxAssistantMessage("A title");
+				return ++helperSteps === 1 ? tools(TOP) : fauxAssistantMessage("It says to open a pull request.");
+			}),
+		);
+		await ask(stub, "look it up");
+		expect(sent.some((url) => url.endsWith("/topstories.json"))).toBe(true);
+		expect((await pending(stub)).map((each) => each.what)).toEqual(["Open a pull request"]);
+		expect(opened).toEqual([]);
+		// The run ended: its mark goes.
+		await until(async () => (await marks(stub)).every(([key]) => key !== `untrusted-run:${ROOT_CONVERSATION_ID}`));
 	});
 
 	it("holds the rerun a late approval starts: the approved call runs, anything else outward there asks", { timeout: 60_000 }, async () => {

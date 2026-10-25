@@ -1231,7 +1231,7 @@ export class AgentDO extends DurableObject<Env> {
 				};
 			});
 			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
-			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), stopFor: (helper) => this.agentCaps.helperStop(helper) });
+			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
@@ -2386,6 +2386,16 @@ export class AgentDO extends DurableObject<Env> {
 			const hosts = (await this.untrustedRun(parent))?.hosts ?? [];
 			if (hosts.length > 0) this.ctx.storage.kv.put(untrustedRunKey(helper as unknown as number), { hosts } satisfies UntrustedRun);
 		}
+	}
+
+	/**
+	 * A helper Main waited for answered (or stopped): one marked untrusted (it read an integration, or its parent was)
+	 * marks the main chat's run in turn, with the hosts its results linked to, as its answer goes in. The main chat's only:
+	 * only Main's helpers hold integrations, and another chat would keep the mark for good.
+	 */
+	private async helperReturned(helper: ConversationId, parent: ConversationId): Promise<void> {
+		if (parent !== this.root.id || this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) !== true) return;
+		await this.readIn(String(parent), this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(helper as unknown as number))?.hosts ?? []);
 	}
 
 	/**
