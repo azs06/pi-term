@@ -1,12 +1,54 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { useTab } from "../../store/hooks.ts";
+import { api, qk } from "../../store/queries.ts";
+import { renderUsage } from "../../usage.js";
 
-/** #usage: what the models cost (usage.js draws it). Stub: the region's static markup from index.html until it is ported. */
+/** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
+type UsageReport = { days: string[]; [field: string]: unknown };
+/** What usage.js renderUsage draws by: the period, the measure, and the day picked (it sets `day` on a tap). */
+type UsageView = { days: number; metric: string; day?: string };
+
+/** #usage: what the models cost, by model and by day (usage.js draws it). */
 export function UsagePage() {
-	const tab = useTab();
+	const shown = useTab() === "usage";
+	const [days, setDays] = useState(30);
+	const [metric, setMetric] = useState("cost");
+	// Mutable, as usage.js keeps the picked day in it between draws.
+	const view = useRef<UsageView>({ days, metric });
+	const body = useRef<HTMLDivElement>(null);
+	// Asked afresh each time the page shows. Only the period on screen draws (it is the key), and the last report stays
+	// drawn while another period loads, as before.
+	const { data: report, error, isFetching } = useQuery({
+		queryKey: qk.usage(days),
+		queryFn: () => api<UsageReport>(`/usage?days=${days}`),
+		enabled: shown,
+		placeholderData: keepPreviousData,
+	});
+	/** Whether a report was ever drawn: "Loading…" shows only before the first. */
+	const drawn = useRef(false);
+
+	useEffect(() => {
+		if (!report || !body.current) return;
+		drawn.current = true;
+		view.current.days = days;
+		view.current.metric = metric;
+		// Today is picked first: it is the day most likely to be asked about.
+		view.current.day ??= report.days.at(-1);
+		renderUsage(body.current, report, view.current, {
+			days: (n: number) => {
+				view.current.day = undefined;
+				setDays(n);
+			},
+			metric: (key: string) => setMetric(key),
+		});
+	}, [report, metric]);
+
+	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (
-		<section id="usage" className="page-view" aria-label="Usage" hidden={tab !== "usage"}>
-			<p id="usage-status" className="sheet-note"></p>
-			<div id="usage-body"></div>
+		<section id="usage" className="page-view" aria-label="Usage" hidden={!shown}>
+			<p id="usage-status" className="sheet-note">{status}</p>
+			<div id="usage-body" ref={body}></div>
 		</section>
 	);
 }
