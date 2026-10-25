@@ -35,7 +35,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -141,6 +141,8 @@ export function reduce(state, message) {
 		next.usage = s.usage ?? next.usage;
 		next.runners = message.runners ?? [];
 		next.choices = message.choices ?? state.choices;
+		next.plugins = message.plugins ?? state.plugins ?? [];
+		learnPluginLabels(next.plugins);
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
 		next.tickers = state.tickers ?? [];
@@ -1636,8 +1638,16 @@ export const EXTENSION_LABELS = {
 	ticker: "Live tickers",
 };
 
+/** Integrations' names by id (src/plugins/), as the last snapshot listed them: they have no entry above. */
+const pluginLabels = new Map();
+
+/** Learn the integrations' names from a snapshot's `plugins`. */
+function learnPluginLabels(plugins) {
+	for (const plugin of plugins ?? []) if (typeof plugin?.id === "string" && typeof plugin.label === "string") pluginLabels.set(plugin.id, plugin.label);
+}
+
 export function extensionLabel(name) {
-	return EXTENSION_LABELS[name] ?? name;
+	return EXTENSION_LABELS[name] ?? pluginLabels.get(name) ?? name;
 }
 
 /** A `{provider, modelId}` as the picker names it ("Claude Sonnet 5.5"), else its id (modelLabel). */

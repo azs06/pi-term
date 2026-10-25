@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hn } from "../../src/plugins/hn/manifest.ts";
 import { checkPlugin, loadable, PLUGINS } from "../../src/plugins/registry.ts";
 import type { Endpoint, Plugin, PluginTool } from "../../src/plugins/types.ts";
 import { fakePlugin } from "./fake.ts";
@@ -9,8 +10,9 @@ const endpoint = (more: Partial<Endpoint>): Endpoint => ({ host: "api.fake.examp
 
 describe("the registry", () => {
 	it("passes every plugin of this build, and the test plugin", () => {
-		// None ships yet: nothing changes for anyone until one does.
+		// None is switched on until the scout profile is in; Hacker News is checked as it will be (its own tests: hn.test.ts).
 		expect(PLUGINS).toEqual([]);
+		expect(loadable([hn]).map((plugin) => plugin.id)).toEqual(["hn"]);
 		for (const plugin of PLUGINS) expect(checkPlugin(plugin)).toBeUndefined();
 		expect(checkPlugin(fake)).toBeUndefined();
 	});

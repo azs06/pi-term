@@ -1326,6 +1326,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 			});
 			for (const extension of [...builtIn, ...this.plugins.extensions()]) registry.install(extension);
+			this.clients.plugins = () => this.plugins?.choices() ?? [];
 			// A thread (docs/threads.md §3.3, §16.3): the main chat's tools for work and the web, with helpers, reminders,
 			// tickers, Claude Code and apps (theirs deliver into the thread), without memory, projects, scheduling, deploys,
 			// email, or codemode (built over the main chat's tool list). Prompt order as in the main chat. A temporary chat
