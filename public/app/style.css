@@ -4045,13 +4045,54 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-.artifact-public {
-	flex: none;
+/* The card's public chip (a link of its own, over the preview's corner) and its muted private label. */
+.artifact-public,
+.artifact-private {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: calc(100% - 12px);
+	min-height: 24px;
+	padding: 0 8px;
 	font: var(--type-hint);
-	color: var(--text);
-	padding: 0 6px;
+	white-space: nowrap;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
+	background: var(--surface);
+}
+.artifact-public {
+	color: var(--text);
+	text-decoration: none;
+}
+.artifact-public:hover {
+	background: color-mix(in srgb, var(--text) 9%, var(--surface));
+}
+/* A touch-sized target: the chip's hit area reaches past its border, to 40px tall. */
+.artifact-public::after {
+	content: "";
+	position: absolute;
+	inset: -8px -6px;
+}
+/* A long label is cut short here, not on the chip: clipping the chip would clip its hit area too. */
+.artifact-chip-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-public .icon,
+.artifact-private .icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+}
+.artifact-private {
+	color: var(--muted);
+	border-color: transparent;
+	background: color-mix(in srgb, var(--surface) 70%, transparent);
+	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
 .artifact-filter {
@@ -4125,12 +4166,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-}
-.artifact-preview .artifact-public {
-	position: absolute;
-	top: 6px;
-	right: 6px;
-	background: var(--surface);
 }
 /* The ⋯ button at the card's foot, beside the name and its line. */
 .artifact-card .artifact-more {

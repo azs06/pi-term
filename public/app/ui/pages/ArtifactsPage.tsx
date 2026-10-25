@@ -9,7 +9,7 @@ import { closeMenu, MenuRow, openMenu, useArmed } from "../common/Menu.tsx";
 
 /** One of GET /gallery's items, newest first: an app (a page if it has no script or worker), or a shared file. */
 type GalleryItem =
-	| { kind: "app" | "page"; name: string; version: number; url: string; publicUrl: string | null; updatedAt: number }
+	| { kind: "app" | "page"; name: string; version: number; url: string; publicUrl: string | null; publicVersion?: number | null; updatedAt: number }
 	| { kind: "file"; id: string; name: string; url: string; publicUrl: string | null; contentType: string; size: number; updatedAt: number };
 type Kind = "all" | GalleryItem["kind"];
 
@@ -36,6 +36,8 @@ const ARTIFACT_ICONS: Record<GalleryItem["kind"], string> = {
 };
 const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
 const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
+const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
+const LOCK_ICON = "M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9";
 const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
 
 function sinceText(at: number): string {
@@ -50,6 +52,17 @@ function sinceText(at: number): string {
 function artifactMeta(item: GalleryItem): string {
 	const kind = item.kind === "file" ? "Shared file" : item.kind === "page" ? "Page" : "App";
 	return [kind, item.kind === "file" ? "" : `v${item.version}`, sinceText(item.updatedAt)].filter(Boolean).join(" · ");
+}
+
+/** An app's public link is pinned to the version the user approved: when that is older than the current one, both versions. */
+function olderPublicVersion(item: GalleryItem): { published: number; current: number } | undefined {
+	if (item.kind === "file" || !item.publicUrl || typeof item.publicVersion !== "number" || item.publicVersion >= item.version) return undefined;
+	return { published: item.publicVersion, current: item.version };
+}
+
+/** Open a link in a new tab, without handing the page to it (the ⋯ menu's Open rows). */
+function openTab(url: string): void {
+	window.open(url, "_blank", "noopener,noreferrer");
 }
 
 /** #artifacts: the apps the agent built and the files it shared. */
@@ -97,25 +110,44 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 	const [deleting, setDeleting] = useState(false);
 	const picture = item.kind === "file" && item.contentType.startsWith("image/");
 	const loaded = useLoaded(picture ? item.url : undefined);
+	const older = olderPublicVersion(item);
 	return (
 		<li className="artifact-card">
-			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}${item.publicUrl ? ", public" : ", private"}`}>
+			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener noreferrer" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}, opens the private version`}>
 				<span className="artifact-preview">
 					{/* A shared picture shows itself; anything else, or a picture that won't load, keeps its kind's icon. */}
 					{loaded ? <img src={item.url} alt="" loading="lazy" decoding="async" /> : <Icon path={ARTIFACT_ICONS[item.kind]} />}
-					{item.publicUrl ? <span className="artifact-public">public</span> : null}
 				</span>
 				<span className="artifact-text">
 					<span className="artifact-name">{item.name}</span>
 					<span className="artifact-meta">{meta}</span>
 				</span>
 			</a>
+			{/* A sibling of the card's link (links don't nest): the public version, in its own tab. */}
+			{item.publicUrl ? (
+				<a
+					className="artifact-public"
+					href={item.publicUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					aria-label={`Open the public version of ${item.name}${older ? `, v${older.published}, older than the current v${older.current}` : ""}`}
+					title={older ? `The public link shows v${older.published}; the private one is the current v${older.current}` : "Open the public version"}
+				>
+					<span className="artifact-chip-text">{older ? `Public v${older.published} · older` : "Public"}</span>
+					<Icon path={EXTERNAL_ICON} />
+				</a>
+			) : (
+				<span className="artifact-private">
+					<Icon path={LOCK_ICON} />
+					Private
+				</span>
+			)}
 			<button
 				type="button"
 				className="icon-button artifact-more"
 				aria-label={`More for ${item.name}`}
 				aria-haspopup="menu"
-				title="Copy link, delete"
+				title="Open, copy link, delete"
 				disabled={deleting}
 				onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
 			>
@@ -146,7 +178,7 @@ function useLoaded(url: string | undefined): boolean {
 const deletingNow = new Set<string>();
 
 /**
- * An artifact's ⋯ menu, at its card's foot: it copies the public link when there is one (else the private one), and
+ * An artifact's ⋯ menu, at its card's foot: it opens the public version (when there is one) or the private one in a new tab, copies the public link when there is one (else the private one), and
  * deletes it for good. Delete's first tap arms it (it turns red and says so), a second within a few seconds deletes.
  * An app goes with every version and its public link; a file with its public link.
  */
@@ -178,6 +210,24 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 	}
 	return (
 		<>
+			{item.publicUrl ? (
+				<MenuRow
+					icon={EXTERNAL_ICON}
+					label="Open public version"
+					onClick={() => {
+						closeMenu();
+						openTab(item.publicUrl!);
+					}}
+				/>
+			) : null}
+			<MenuRow
+				icon={EXTERNAL_ICON}
+				label={item.publicUrl ? "Open private version" : "Open"}
+				onClick={() => {
+					closeMenu();
+					openTab(item.url);
+				}}
+			/>
 			<MenuRow
 				icon={LINK_ICON}
 				label={item.publicUrl ? "Copy public link" : "Copy link"}
