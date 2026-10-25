@@ -33,12 +33,20 @@ it("lists apps, pages, and shared files newest first, each with its links", asyn
 		updatedAt: 4_000,
 	});
 	// An app with no script is a page; one with a script, or a worker, is an app.
-	expect(items[1]).toMatchObject({ kind: "page", version: 1, url: "https://apps.example/reading-list/", publicUrl: null });
+	expect(items[1]).toMatchObject({ kind: "page", version: 1, url: "https://apps.example/reading-list/", publicUrl: null, publicVersion: null });
 	expect(items[2]).toMatchObject({ kind: "file", url: "https://pi.example/files/abc/report%20october.csv", publicUrl: null });
-	expect(items[3]).toMatchObject({ kind: "app", publicUrl: "https://apps.example/p/tracker/" });
+	expect(items[3]).toMatchObject({ kind: "app", publicUrl: "https://apps.example/p/tracker/", publicVersion: 1 });
 
 	// Without hosted apps set up, only the files.
 	expect((await list(false)).map((item) => item.kind)).toEqual(["file", "file"]);
+});
+
+it("says which version an app's public link serves, once the app has moved on", async () => {
+	await publishApp(bucket(), "drifting", { "index.html": "1" }, 1_000);
+	await makeAppPublic(bucket(), "drifting");
+	await publishApp(bucket(), "drifting", { "index.html": "2" }, 2_000);
+	const item = (await list()).find((entry) => entry.name === "drifting");
+	expect(item).toMatchObject({ version: 2, publicVersion: 1, publicUrl: "https://apps.example/p/drifting/" });
 });
 
 it("answers only GET", async () => {
