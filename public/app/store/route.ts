@@ -99,9 +99,14 @@ export const here = (): string => location.pathname + location.search;
 type NavigationEntries = { canGoBack: boolean; currentEntry: { index: number } | null; entries(): { url: string | null; sameDocument: boolean }[] };
 const navigation = (): NavigationEntries | undefined => (globalThis as { navigation?: NavigationEntries }).navigation;
 
-/** Whether the browser has an entry to go Back to (so its edge swipe goes there): without the Navigation API, any history. */
+/**
+ * Whether the browser has an entry to go Back to (so its edge swipe goes there). The Navigation API lists only this
+ * site's entries, so history holding more means another site's page, almost always the one this was opened from (one
+ * left and come back from is rare). Without the API, any history.
+ */
 export function canGoBack(): boolean {
-	return navigation()?.canGoBack ?? history.length > 1;
+	const nav = navigation();
+	return nav ? nav.canGoBack || history.length > nav.entries().length : history.length > 1;
 }
 
 /**
