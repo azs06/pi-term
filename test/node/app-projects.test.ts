@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { endEdit, endSaved, gitQuery, local, projectsQuery, startEdit } from "../../public/app/ui/projects/data.ts";
+import { endEdit, endSaved, local, startEdit } from "../../public/app/ui/projects/data.ts";
+import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
-import type { Projects } from "../../public/app/ui/projects/types.ts";
 
 /** fetch answering each call with the next of `answers` (an Error is thrown, as fetch's TypeError offline). */
 function answering(...answers: (object | Error | [number, object])[]) {

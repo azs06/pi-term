@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
+import { projectsQuery } from "../../store/projects.ts";
 import { showTab } from "../../store/route.ts";
 import { drawerEls, toggleSidebar } from "./drawer.ts";
 import { chatName } from "./chats.ts";
@@ -64,12 +66,17 @@ export function ChatTitle() {
 
 const VIEW_TITLES: Partial<Record<string, string>> = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory", usage: "Usage" };
 
-/** #view-title: the view's name in the model picker's place (style.css keys it on body[data-tab]). */
+/**
+ * #view-title: the view's name in the model picker's place (style.css keys it on body[data-tab]); on a project's page,
+ * the project's name once it is listed.
+ */
 export function ViewTitle() {
 	const tab = useTab();
+	const shown = useApp((s) => (s.ui.tab === "project" ? s.ui.projectShown : undefined));
+	const { data: project } = useQuery({ ...projectsQuery, select: (projects) => projects.list.find((p) => p.id === shown)?.name });
 	return (
 		<h1 id="view-title" className="view-title">
-			{VIEW_TITLES[tab] ?? ""}
+			{tab === "project" ? (project ?? "") : (VIEW_TITLES[tab] ?? "")}
 		</h1>
 	);
 }

@@ -1,11 +1,12 @@
 import { memo, type MouseEvent, useMemo } from "react";
-import { agentPreview, agentRows, relativeTime, shownUnread, unreadOf } from "../../state.js";
+import { agentPreview, agentRows, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { patch } from "../../store/app.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import type { Summary } from "../../store/types.ts";
+import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, Icon } from "../common/Icon.tsx";
 import { pointRect } from "../common/Menu.tsx";
 import { AGENT_STATE_WORDS, type AgentRowState, MORE_ICON, PAUSE_ICON } from "./agents.ts";
@@ -43,25 +44,9 @@ export function AgentRows() {
 	);
 }
 
-/**
- * A row's summary as the sidebar shows it (app.js chatSummary): the server's (the last thing said, busy), with the chat
- * on screen taken from its own transcript (a reply's words show as they stream, and busy follows its events). Only that
- * row reads the live words, so a streaming reply redraws no other.
- */
-function useRowSummary(row: Summary): Summary & { unread: number } {
-	const live = useApp((s) => s.conv.focusId === row.id && s.session.loadedFocus === row.id);
-	const mark = useApp((s) => s.chats.marks[row.id]);
-	const inSight = useApp((s) => (live ? s.chats.inSight : undefined));
-	const last = useApp((s) => (live ? s.conv.last : undefined));
-	const busy = useApp((s) => (live ? s.conv.busy : row.busy));
-	if (!live) return { ...row, unread: unreadOf(mark, row) };
-	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.
-	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } as Summary["last"] }), busy, unread: shownUnread(row.id, inSight, mark, row) };
-}
-
 /** One agent's row: a link to its chat (#c/<id>), as a chat's row is. */
 const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { row: Summary; rowState: AgentRowState | undefined; current: boolean }) {
-	const row = useRowSummary(summary);
+	const row = useChatSummary(summary);
 	const agent = row.agent;
 	if (!agent) return null;
 	const words = rowState ? AGENT_STATE_WORDS[rowState] : undefined;

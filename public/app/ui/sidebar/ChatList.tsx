@@ -10,7 +10,7 @@ import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, openMenu, pointRect, type Rect } from "../common/Menu.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { UnreadBadge } from "./MainRow.tsx";
-import { chatSummary, summaryInputs } from "./unread.ts";
+import { chatSummary, summaryInputs } from "../../store/unread.ts";
 
 /** How many threads the list shows before "Show all". */
 const THREADS_SHOWN = 8;

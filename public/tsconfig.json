@@ -1,8 +1,7 @@
 {
 	// The web app (public/app): the browser's libraries, React's JSX, and state.js, ticker.js and usage.js (plain
-	// JavaScript the CLI shares) typed from their JSDoc through allowJs without being checked themselves. app.js, the app
-	// before React, is left out: it is the port's reference, not built. The bridge's tests (test/node/app-*.test.ts) are
-	// checked here rather than with the Worker's, since they import the app.
+	// JavaScript the CLI shares) typed from their JSDoc through allowJs without being checked themselves. The bridge's
+	// tests (test/node/app-*.test.ts) are checked here rather than with the Worker's, since they import the app.
 	"compilerOptions": {
 		"target": "es2022",
 		"lib": ["es2024", "esnext.collection", "dom", "dom.iterable"],

@@ -11,52 +11,9 @@ import { useStore } from "zustand";
 import { endSavedEdit, projectHash, type trashSession } from "../../state.js";
 import { app } from "../../store/app.ts";
 import { notify } from "../../store/conversation.ts";
-import { api, authHeaders, getOrNothing, qk, queryClient } from "../../store/queries.ts";
+import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
-import type { FileListing, Git, Project, Projects, Session, TrashListing } from "./types.ts";
-
-/** When `available` last came back false, /projects is asked again after this long. */
-const PROJECTS_RECHECK_MS = 5 * 60_000;
-
-const NO_GIT: Git = { repos: [], github: [] };
-
-/**
- * GET /git: the machines' repos and the agent's PRs. No answer (offline, or no machine answered) keeps the repos last
- * seen, so the bar and the diff's file list stay as they were.
- */
-export const gitQuery = queryOptions({
-	queryKey: qk.git,
-	queryFn: async (): Promise<Git> => {
-		const git = await getOrNothing<Partial<Git>>("/git");
-		if (!git) return queryClient.getQueryData<Git>(qk.git) ?? NO_GIT;
-		return { machine: git.machine, repos: git.repos ?? [], github: git.github ?? [] };
-	},
-	refetchOnWindowFocus: true,
-});
-
-/**
- * GET /projects. A server from before projects answers 404 here (api() reads a page that isn't JSON as {}: only a list
- * of projects says the server has them), and the bar then shows only the agent's repos, as it always has. Never throws.
- */
-export const projectsQuery = queryOptions({
-	queryKey: qk.projects,
-	queryFn: async (): Promise<Projects> => {
-		const last = queryClient.getQueryData<Projects>(qk.projects);
-		if (last?.available === false && Date.now() - (last.checkedAt ?? 0) < PROJECTS_RECHECK_MS) return last;
-		try {
-			const body = await api<Partial<Omit<Projects, "list" | "available">> & { projects?: Project[] }>("/projects");
-			if (!Array.isArray(body.projects)) throw new Error("no projects here");
-			const { projects: list, ...rest } = body;
-			return { github: false, folders: false, limits: {}, ...rest, available: true, list, open: body.open ?? null };
-		} catch (error) {
-			// Offline (fetch's TypeError): the projects last listed stay. Anything else: this server has none.
-			if (last?.available && error instanceof TypeError) return last;
-			return { github: false, folders: false, limits: {}, ...last, available: false, list: [], open: null, checkedAt: Date.now() };
-		}
-	},
-	staleTime: PROJECTS_RECHECK_MS,
-	refetchOnWindowFocus: true,
-});
+import { type FileListing, listedProjects, type Project, type Session, type TrashListing } from "../../store/projects.ts";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -101,18 +58,13 @@ export function sessionsOf(project: Project, full: Session[] | undefined = query
  * trash and sessions, then /helpers and /gallery), after an action here changed them. With the page hidden they are
  * only marked stale, to be listed when it is back.
  */
-export async function refreshGit(): Promise<void> {
-	const refetchType = document.visibilityState === "visible" ? "active" : "none";
-	await Promise.all([qk.git, qk.projects, qk.helpers, qk.gallery].map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType })));
-}
+export const refreshGit = refreshSideListsNow;
 
 /** GET /projects again now, and wait for it. */
 export function refetchProjects(): Promise<void> {
 	return queryClient.refetchQueries({ queryKey: qk.projects, exact: true });
 }
 
-/** The projects as last listed (none yet: undefined). */
-export const listedProjects = (): Projects | undefined => queryClient.getQueryData<Projects>(qk.projects);
 
 /** The added project whose page is on screen, while one is. */
 export function shownProject(): Project | undefined {

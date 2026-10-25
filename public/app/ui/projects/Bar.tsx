@@ -3,10 +3,10 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { queryClient } from "../../store/queries.ts";
-import { goToProject, listedProjects, projectsQuery, refetchProjects, sessionsQuery } from "./data.ts";
+import { goToProject, refetchProjects, sessionsQuery } from "./data.ts";
+import { listedProjects, type Project, type Projects, projectsQuery, type Session } from "../../store/projects.ts";
 import { loadTree, refreshButton } from "./folders.ts";
 import { openProjectMenu } from "./menu.tsx";
-import type { Project, Projects, Session } from "./types.ts";
 
 /**
  * The coding session on screen, with its project, from the projects' last listing: a project's full list of sessions

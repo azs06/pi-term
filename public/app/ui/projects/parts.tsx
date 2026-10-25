@@ -6,7 +6,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import { Icon } from "../common/Icon.tsx";
 import { failed, refreshGit } from "./data.ts";
 import { ChangedTree } from "./trees.tsx";
-import type { Git, GithubRepo, Project, PullRequest, Repo } from "./types.ts";
+import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
 
 export const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
 /** A repo: GitHub's book with its bookmark. */

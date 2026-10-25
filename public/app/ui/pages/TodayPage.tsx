@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { notify } from "../../store/conversation.ts";
-import { useTab } from "../../store/hooks.ts";
+import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 
 type Reminder = { id: string; text: string; at: number };
@@ -71,6 +71,7 @@ export function TodayPage() {
 	const shown = useTab() === "today";
 	// Listed afresh each time the page shows: the agent may have set reminders since.
 	const { data } = useQuery({ ...todayQuery, enabled: shown });
+	useShownAgain("today", () => void queryClient.refetchQueries({ queryKey: qk.today }, { cancelRefetch: false }));
 	const zone = data?.reminders?.timeZone ?? data?.jobs?.timeZone;
 	const pending = data?.reminders?.reminders ?? [];
 	const list = data?.jobs?.jobs ?? [];

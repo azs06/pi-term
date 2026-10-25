@@ -5,21 +5,14 @@
  * draw it: the toggle, the banner under the bar, and the dialog leaving one with messages asks.
  */
 import { keepReady } from "../../state.js";
-import { app } from "../../store/app.ts";
 import { answerTempLeave, toggleTemp } from "../../store/chat.ts";
 import { useApp, useConnected, useConv } from "../../store/hooks.ts";
-import { closeDrawer } from "../../store/persist.ts";
 import { Dialog } from "../common/Dialog.tsx";
 
 /** #temp-toggle: a temporary chat with the agent on screen; pressed while one is, and then it ends it. */
 export function TempToggle() {
 	const kind = useConv((c) => c.focus.kind);
 	const on = kind === "temp";
-	const onClick = () => {
-		// Starting one closes a phone's drawer, as opening any chat does (app.js startTemp).
-		if (app.getState().session.temp === undefined) closeDrawer();
-		toggleTemp();
-	};
 	return (
 		// None on an agent's chat: the server makes temporary chats with Main only so far (an agent's own is a later PR).
 		<button
@@ -30,7 +23,7 @@ export function TempToggle() {
 			aria-label="Temporary chat"
 			title={on ? "End the temporary chat" : "Temporary chat: not saved, not remembered"}
 			hidden={kind === "agent"}
-			onClick={onClick}
+			onClick={toggleTemp}
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="7" strokeDasharray="2.4 2.2" /></svg><span className="temp-toggle-label">Temporary</span>
 		</button>

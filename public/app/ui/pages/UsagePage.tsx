@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useTab } from "../../store/hooks.ts";
-import { api, qk } from "../../store/queries.ts";
+import { useShownAgain, useTab } from "../../store/hooks.ts";
+import { api, qk, queryClient } from "../../store/queries.ts";
 import { renderUsage } from "../../usage.js";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
@@ -25,6 +25,7 @@ export function UsagePage() {
 		enabled: shown,
 		placeholderData: keepPreviousData,
 	});
+	useShownAgain("usage", () => void queryClient.refetchQueries({ queryKey: qk.usage(days) }, { cancelRefetch: false }));
 	/** Whether a report was ever drawn: "Loading…" shows only before the first. */
 	const drawn = useRef(false);
 

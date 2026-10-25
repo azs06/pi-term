@@ -5,13 +5,14 @@
  * render that could change its answer.
  */
 import { shallow } from "zustand/shallow";
-import { forgetSentOnReset, inSightOf, markUnread, seenToSend, shownUnread, unreadOf } from "../../state.js";
-import { MEDIA, mediaQuery } from "../../lib/media.ts";
-import { app, patch, type ConvView } from "../../store/app.ts";
-import { isConnected, sendRaw } from "../../store/connection.ts";
-import { current, same } from "../../store/conversation.ts";
-import { protocol } from "../../store/protocol.ts";
-import type { LastMessage, Mark, State, Summary } from "../../store/types.ts";
+import { forgetSentOnReset, inSightOf, markUnread, seenToSend, shownUnread, unreadOf } from "../state.js";
+import { MEDIA, mediaQuery } from "../lib/media.ts";
+import { app, patch, type ConvView } from "./app.ts";
+import { useApp } from "./hooks.ts";
+import { isConnected, sendRaw } from "./connection.ts";
+import { current, same } from "./conversation.ts";
+import { protocol } from "./protocol.ts";
+import type { LastMessage, Mark, State, Summary } from "./types.ts";
 
 /** The chat marked unread while it was the one shown: not counted as read until the user has gone to another (markAgentUnread). */
 export const heldUnread = new Set<number>();
@@ -66,7 +67,7 @@ export function trackUnread(): void {
 /** What trackUnread reads from the store: a change in any of them may change what is in sight or unread. */
 const watched = (s: ReturnType<typeof app.getState>) => [s.conv.summaries, s.conv.focusId, s.conv.ids, s.session.loadedFocus, s.session.connected, s.ui.tab, s.prefs.sidebarOpen] as const;
 
-/** Keep the marks current from now on (the sidebar, once, while mounted). */
+/** Keep the marks current from now on (main.tsx, once). */
 export function installUnread(): () => void {
 	const track = () => trackUnread();
 	const stop = app.subscribe(watched, track, { equalityFn: shallow });
@@ -126,4 +127,19 @@ export function chatSummary(id: number, inputs: SummaryInputs, fallback?: Partia
 		busy: inputs.busy,
 		unread: shownUnread(id, inputs.inSight, inputs.marks[id], row),
 	};
+}
+
+/**
+ * chatSummary for one row, as a hook (the agents' rows): each selects only its own mark, and only the row of the chat
+ * on screen reads the live words, so a streaming reply redraws no other row.
+ */
+export function useChatSummary(row: Summary): ChatSummary {
+	const live = useApp((s) => s.conv.focusId === row.id && s.session.loadedFocus === row.id);
+	const mark = useApp((s) => s.chats.marks[row.id]);
+	const inSight = useApp((s) => (live ? s.chats.inSight : undefined));
+	const last = useApp((s) => (live ? s.conv.last : undefined));
+	const busy = useApp((s) => (live ? s.conv.busy : row.busy));
+	if (!live) return { ...row, unread: unreadOf(mark, row) };
+	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.
+	return { ...row, ...(last && { last: { ...last, at: last.at ?? row.last?.at } as Summary["last"] }), busy, unread: shownUnread(row.id, inSight, mark, row) };
 }

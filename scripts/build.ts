@@ -4,7 +4,8 @@
  * on first use; the stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a
  * browser can keep them; the service worker, icon and manifest are copied as they are, at the same paths.
  *
- * public/app/app.js, the app before React, is not built: it stays only as the reference the port follows.
+ * The app before React was one imperative file, public/app/app.js, with its markup in public/index.html; it is gone
+ * (last at beeb2b5), and the comments that cite "app.js" with a line number mean that version.
  *
  * Wrangler runs this before `wrangler dev` and `wrangler deploy` (its `build` block), so Workers Builds runs it too.
  */

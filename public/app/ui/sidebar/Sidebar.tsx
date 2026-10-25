@@ -14,7 +14,6 @@ import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
 import { drawerEls, useDrawer } from "./drawer.ts";
 import { MainRow } from "./MainRow.tsx";
-import { installUnread } from "./unread.ts";
 
 /**
  * The backdrop and the sidebar (#sidebar): Agents (Main's row and its threads; the agents' rows are the agents
@@ -27,7 +26,6 @@ export function Sidebar() {
 	// A drawer covers the chat, so the backdrop takes the taps that would land on it; a docked panel sits beside it.
 	const drawer = open && !wide;
 	useDrawer(drawer);
-	useEffect(installUnread, []);
 	return (
 		<>
 			<div id="sidebar-backdrop" className={drawer ? "sidebar-backdrop shown" : "sidebar-backdrop"} ref={(el) => void (drawerEls.backdrop = el)} onClick={closeDrawer}></div>

@@ -8,13 +8,13 @@ import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { agentEditRows, agentProposalRows, approvalLead, approvalView, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { patch } from "../../store/app.ts";
+import { composeIn } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
 import { Avatar, IconButton } from "../common/Icon.tsx";
-import { composeIn } from "./compose.ts";
 import { DETAILS, peek } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
@@ -169,7 +169,7 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 		if (response?.status === 404) setGone(true);
 		else if (!response?.ok) setBusy(false);
 		// The grants it made are listed afresh where they show: the agent's settings, or Settings → Approvals.
-		else if (forGood && view) void queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes(view.agent.id) });
+		else if (forGood && view) void queryClient.invalidateQueries({ queryKey: qk.agentGrants(view.agent.id), exact: true });
 		else if (forGood) void queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
 		return response?.ok === true;
 	};

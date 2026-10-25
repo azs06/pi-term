@@ -1,7 +1,7 @@
 /* Changed files as a tree (@pierre/trees): in the repos of the sidebar and a project's page, and down the diff view's left. */
 import type { FileTree } from "@pierre/trees";
 import { useEffect, useMemo, useRef } from "react";
-import type { Change } from "./types.ts";
+import type { Change } from "../../store/projects.ts";
 
 type Trees = typeof import("@pierre/trees");
 /** Loaded on first use, a chunk of its own: the sidebar can show before it, and a repo with no changes never needs it. */

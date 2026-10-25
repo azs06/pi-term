@@ -3,7 +3,7 @@ import { type KeyboardEvent, memo, type RefObject, useEffect, useMemo, useRef, u
 import { toast } from "../../lib/toast.ts";
 import { parseMemoryView } from "../../state.js";
 import { app } from "../../store/app.ts";
-import { useTab } from "../../store/hooks.ts";
+import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { IconButton } from "../common/Icon.tsx";
 
@@ -34,6 +34,7 @@ export function MemoryPage() {
 	const shown = useTab() === "memory";
 	// Asked afresh each time the page shows.
 	const { data, error, isFetching, dataUpdatedAt } = useQuery({ ...memoryQuery, enabled: shown });
+	useShownAgain("memory", () => void queryClient.refetchQueries({ queryKey: qk.memory }, { cancelRefetch: false }));
 	const [filter, setFilter] = useState("");
 	/** The filter was typed in: its answer shows even before the lines have loaded. */
 	const [typed, setTyped] = useState(false);

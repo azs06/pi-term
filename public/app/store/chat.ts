@@ -4,6 +4,7 @@
  * protocol's, not any one region's: the connection's frames move drafts and end temporary chats, and the sidebar, the
  * composer, notifications and the router all open chats. Regions call these and draw what they publish.
  */
+import { flushSync } from "react-dom";
 import {
 	chatHash,
 	chatNavigation,
@@ -24,11 +25,12 @@ import {
 	tempLeave,
 	dropSavedNote,
 } from "../state.js";
-import { focusComposer } from "../lib/focus.ts";
+import { composerInput, focusComposer } from "../lib/focus.ts";
 import { toast } from "../lib/toast.ts";
 import { app, newDraft, patch, pinToBottom } from "./app.ts";
 import { isConnected, publishOutbox, send, sendRaw } from "./connection.ts";
 import { commit, current } from "./conversation.ts";
+import { closeDrawer } from "./persist.ts";
 import { type End, type Open, PENDING_CHAT, protocol } from "./protocol.ts";
 import { agentRecords } from "./queries.ts";
 import { applyRoute, here, KNOWN, pushUrl, replaceUrl, showTab } from "./route.ts";
@@ -223,6 +225,32 @@ export function goToChat(id: number): void {
 	}
 }
 
+/**
+ * Put `text` in chat `id`'s composer and go there, the cursor after it: Change it on an approval card ("Change the
+ * reply to @alice: "), for the user to finish. What was typed there already is kept, before it.
+ */
+export function composeIn(id: number, text: string): void {
+	const typed = (current().focusId === id ? app.getState().composer.draft.text : (protocol.drafts.get(id)?.text ?? "")).trim();
+	const value = typed ? `${typed}\n\n${text}` : text;
+	let done = false;
+	const ready = () => {
+		if (done || current().focusId !== id) return;
+		done = true;
+		window.removeEventListener("hashchange", ready);
+		// Drawn now, so the caret can go after it.
+		flushSync(() => replaceDraft({ text: value }));
+		const input = composerInput.current;
+		input?.focus();
+		input?.setSelectionRange(value.length, value.length);
+	};
+	if (current().focusId === id) return ready();
+	protocol.drafts.set(id, { ...(protocol.drafts.get(id) ?? newDraft()), text: value });
+	// The router opens it now, or on the hashchange the URL's move fires (its listener came first, so the chat is shown).
+	window.addEventListener("hashchange", ready, { once: true });
+	goToChat(id);
+	ready();
+}
+
 /** The server watches this chat for this page now: keep the URL on it (after reduce took the `opened`). */
 export function opened(message: Frame): void {
 	if (message.requestId === undefined || message.requestId === protocol.pendingOpen?.requestId) protocol.pendingOpen = undefined;
@@ -322,6 +350,7 @@ export function recallEnds(): End[] {
 
 /** The temporary chat with the agent on screen (the bar's toggle): its id is held here only, never in the URL. */
 export function startTemp(): void {
+	closeDrawer();
 	if (app.getState().ui.tab !== "agent") showTab("agent");
 	const state = current();
 	const from = state.focus.kind === "thread" && state.focusId !== PENDING_CHAT ? state.focusId : MAIN_CONVERSATION;

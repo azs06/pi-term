@@ -8,8 +8,8 @@ import { patch } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { goToProject, plural, projectsQuery, refreshGit } from "./data.ts";
-import type { Project, SheetRepo, SheetRepos } from "./types.ts";
+import { goToProject, plural, refreshGit } from "./data.ts";
+import { type Project, projectsQuery, type SheetRepo, type SheetRepos } from "../../store/projects.ts";
 
 type Pane = "pick" | "github" | "folder";
 

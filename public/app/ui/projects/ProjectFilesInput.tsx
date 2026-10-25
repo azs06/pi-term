@@ -1,10 +1,9 @@
 /* A folder's files: uploaded one at a time from the picker, into the folder's top level under each file's own name. */
 import { sizeLabel } from "../../state.js";
+import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { authHeaders, queryClient } from "../../store/queries.ts";
-import { failed, filesQuery, listedProjects, local, projectFileUrl, refreshGit, withKey } from "./data.ts";
-
-/** A file the server would take as an attachment, when /projects names no limit of its own. */
-const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
+import { listedProjects } from "../../store/projects.ts";
+import { failed, filesQuery, local, projectFileUrl, refreshGit, withKey } from "./data.ts";
 
 let input: HTMLInputElement | null = null;
 

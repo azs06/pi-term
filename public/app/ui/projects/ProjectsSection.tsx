@@ -9,9 +9,9 @@ import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { SideHeading, SideRow } from "../common/Icon.tsx";
-import { gitQuery, goToProject, plural, projectsQuery } from "./data.ts";
+import { goToProject, plural } from "./data.ts";
+import { type GithubRepo, gitQuery, type Project, projectsQuery, type Repo } from "../../store/projects.ts";
 import { FOLDER_ICON, openCount, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
-import type { GithubRepo, Project, Repo } from "./types.ts";
 
 /** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
 const SIDEBAR_SESSIONS = 3;

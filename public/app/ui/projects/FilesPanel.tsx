@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
-import { useApp, useTab } from "../../store/hooks.ts";
+import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { backToFolders, type FileBody, files, filesPath, loadTree, treeList } from "./folders.ts";
 
 /** #files: the agent's folders and a file. */
@@ -14,6 +14,7 @@ export function FilesPanel() {
 	useEffect(() => {
 		if (shown) void loadTree();
 	}, [shown]);
+	useShownAgain("files", () => void loadTree());
 	// Another machine (or none) serves the folders now: the listed tree is stale, so list it again when it is in view.
 	const macWas = useRef(mac);
 	useEffect(() => {

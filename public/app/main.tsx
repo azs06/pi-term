@@ -10,6 +10,7 @@ import { installConnection, start } from "./store/connection.ts";
 import { installPrefs } from "./store/persist.ts";
 import { agentsQuery, queryClient } from "./store/queries.ts";
 import { applyRoute, installRouter } from "./store/route.ts";
+import { installUnread } from "./store/unread.ts";
 import { App } from "./ui/App.tsx";
 import { installNotificationTaps, setupPush } from "./ui/pages/boot.ts";
 import { signInReturn } from "./ui/settings/boot.ts";
@@ -18,6 +19,8 @@ installPrefs();
 installContentHandlers();
 installEnds();
 installConnection();
+// What is unread, and what this page tells the server it showed, kept current from the first frame.
+installUnread();
 installRouter();
 // Before the first route: a sign-in's return names #settings, so the first route opens it.
 signInReturn();

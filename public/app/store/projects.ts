@@ -1,8 +1,11 @@
 /*
  * What the server sends the projects region, as the app reads it: GET /git (src/git-status.ts, src/github/prs.ts),
  * GET /projects (src/projects/projects.ts projectView, with each GitHub project's latest sessions), a folder's files and
- * trash, GET /browse (src/browse.ts). Written out here rather than imported: src/ is the Worker's program.
+ * trash, GET /browse (src/browse.ts). Written out here rather than imported: src/ is the Worker's program. The two lists
+ * more than the projects region reads (the bar's view title, the sidebar) are here too: GET /git and GET /projects.
  */
+import { queryOptions } from "@tanstack/react-query";
+import { api, getOrNothing, qk, queryClient } from "./queries.ts";
 
 export type Change = { code: string; path: string };
 
@@ -66,3 +69,49 @@ export type SheetRepos = { repos?: SheetRepo[]; truncated?: boolean; error?: und
 export type BrowseRoots = { machine: string; roots: { path: string; access: string; note?: string }[] };
 export type BrowseFolder = { path: string; entries: { name: string; path: string; kind: string }[]; more: boolean };
 export type BrowseFile = { path: string; text: string };
+
+/** When `available` last came back false, /projects is asked again after this long. */
+const PROJECTS_RECHECK_MS = 5 * 60_000;
+
+const NO_GIT: Git = { repos: [], github: [] };
+
+/**
+ * GET /git: the machines' repos and the agent's PRs. No answer (offline, or no machine answered) keeps the repos last
+ * seen, so the bar and the diff's file list stay as they were.
+ */
+export const gitQuery = queryOptions({
+	queryKey: qk.git,
+	queryFn: async (): Promise<Git> => {
+		const git = await getOrNothing<Partial<Git>>("/git");
+		if (!git) return queryClient.getQueryData<Git>(qk.git) ?? NO_GIT;
+		return { machine: git.machine, repos: git.repos ?? [], github: git.github ?? [] };
+	},
+	refetchOnWindowFocus: true,
+});
+
+/**
+ * GET /projects. A server from before projects answers 404 here (api() reads a page that isn't JSON as {}: only a list
+ * of projects says the server has them), and the bar then shows only the agent's repos, as it always has. Never throws.
+ */
+export const projectsQuery = queryOptions({
+	queryKey: qk.projects,
+	queryFn: async (): Promise<Projects> => {
+		const last = queryClient.getQueryData<Projects>(qk.projects);
+		if (last?.available === false && Date.now() - (last.checkedAt ?? 0) < PROJECTS_RECHECK_MS) return last;
+		try {
+			const body = await api<Partial<Omit<Projects, "list" | "available">> & { projects?: Project[] }>("/projects");
+			if (!Array.isArray(body.projects)) throw new Error("no projects here");
+			const { projects: list, ...rest } = body;
+			return { github: false, folders: false, limits: {}, ...rest, available: true, list, open: body.open ?? null };
+		} catch (error) {
+			// Offline (fetch's TypeError): the projects last listed stay. Anything else: this server has none.
+			if (last?.available && error instanceof TypeError) return last;
+			return { github: false, folders: false, limits: {}, ...last, available: false, list: [], open: null, checkedAt: Date.now() };
+		}
+	},
+	staleTime: PROJECTS_RECHECK_MS,
+	refetchOnWindowFocus: true,
+});
+
+/** The projects as last listed (none yet: undefined). */
+export const listedProjects = (): Projects | undefined => queryClient.getQueryData<Projects>(qk.projects);

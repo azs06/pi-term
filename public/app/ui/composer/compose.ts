@@ -4,6 +4,7 @@
  * and the file pickers through refs the components set.
  */
 import { sizeLabel } from "../../state.js";
+import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
 import { app, pinToBottom } from "../../store/app.ts";
@@ -18,8 +19,6 @@ export const MAX_PHOTOS = 4;
 const MAX_EDGE = 1280;
 /** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
 const MAX_PHOTO_CHARS = 1_400_000;
-/** Other files, uploaded at once to the user's file storage; the message names them for the agent's attachment tool. */
-const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
 
 /**
  * The + button (#add): what is attaching or saving a note disables it, and so does compacting memory, which gets the

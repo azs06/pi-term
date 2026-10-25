@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useState } from "react";
 import { toast } from "../../lib/toast.ts";
-import { useTab } from "../../store/hooks.ts";
+import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, openMenu, useArmed } from "../common/Menu.tsx";
@@ -62,6 +62,7 @@ export function ArtifactsPage() {
 	useEffect(() => {
 		if (shown) void queryClient.refetchQueries({ queryKey: qk.gallery }, { cancelRefetch: false });
 	}, [shown]);
+	useShownAgain("artifacts", () => void queryClient.refetchQueries({ queryKey: qk.gallery }, { cancelRefetch: false }));
 	const count = (kind: Kind) => (kind === "all" ? artifacts.length : artifacts.filter((item) => item.kind === kind).length);
 	const cards = artifacts.filter((item) => artifactKind === "all" || item.kind === artifactKind);
 	return (

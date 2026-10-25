@@ -13,7 +13,7 @@ beforeAll(() => {
 	});
 });
 
-const { chatSummary, summaryInputs, trackUnread, holdUnread, heldUnread } = await import("../../public/app/ui/sidebar/unread.ts");
+const { chatSummary, summaryInputs, trackUnread, holdUnread, heldUnread } = await import("../../public/app/store/unread.ts");
 
 const row = (id: number, entryId: number, from: "user" | "assistant" = "assistant"): Summary => ({ id, kind: "thread", title: `t${id}`, updatedAt: entryId, pinned: false, busy: false, last: { text: "hi", at: entryId, from, entryId } });
 

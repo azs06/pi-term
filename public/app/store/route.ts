@@ -66,6 +66,11 @@ export function useRoute(): Route {
 	return useMemo(() => ({ hash, ...readRoute(hash), chat: parseRoute(hash, KNOWN) as ChatRoute }), [hash]);
 }
 
+/** Whether the URL names page `key`: an always-mounted page's dialog re-renders when that changes, not on every hash. */
+export function usePageOpen(key: Page): boolean {
+	return useSyncExternalStore(subscribe, () => readRoute().name === key);
+}
+
 /** history.replaceState, told to useRoute. */
 export function replaceUrl(url: string): void {
 	history.replaceState(null, "", url);
@@ -97,7 +102,7 @@ export function showTab(name: Tab): void {
 	const { ui } = app.getState();
 	// Off a project's page, its row is no longer marked; its trash goes with it (projects region, on projectShown).
 	const projectShown = name === "project" ? ui.projectShown : undefined;
-	patch("ui", { tab: name, projectShown });
+	patch("ui", { tab: name, projectShown, viewAsked: ui.viewAsked + 1 });
 	if (!isPage(readRoute().name)) replaceUrl(name === "agent" ? here() + focusHash(current()) : name === "project" ? projectHash(projectShown) : `#${name}`);
 }
 

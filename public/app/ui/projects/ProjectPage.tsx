@@ -16,30 +16,12 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { Icon } from "../common/Icon.tsx";
 import { ArmedMenuRow, openMenu } from "../common/Menu.tsx";
-import {
-	downloadProjectFile,
-	endEdit,
-	endSaved,
-	filesQuery,
-	gitQuery,
-	listedProjects,
-	local,
-	plural,
-	projectFileBlob,
-	projectFileUrl,
-	projectsQuery,
-	refetchProjects,
-	sessionsQuery,
-	startEdit,
-	trashQuery,
-	useLocal,
-	withKey,
-} from "./data.ts";
+import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
+import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
 import { armedRun, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, FOLDER_ICON, MORE_ICON, NEXT_ICON, openCount, ProjectButton, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
-import type { FileListing, Git, GithubRepo, Project, Projects, Repo, TrashListing } from "./types.ts";
 import { FILE_TYPES, openViewer, viewerKind } from "./Viewer.tsx";
 
 /** On a phone: the page's cards unfolded. */

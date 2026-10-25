@@ -6,9 +6,9 @@ import { useApp } from "../../store/hooks.ts";
 import { api, queryClient } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { closeTrash, local, projectsQuery, shownProject, trashChanged, trashQuery, useLocal } from "./data.ts";
+import { closeTrash, local, shownProject, trashChanged, trashQuery, useLocal } from "./data.ts";
+import { type Project, projectsQuery, type TrashedFile } from "../../store/projects.ts";
 import { ProjectButton, TRASH_ICON } from "./parts.tsx";
-import type { Project, TrashedFile } from "./types.ts";
 
 /** Open Recently deleted for the project shown: a new opening, its list asked for afresh. */
 export function openProjectTrash(): void {

@@ -67,6 +67,8 @@ export const qk = {
 	gallery: ["gallery"] as const,
 	/** GET /agents: records, the tools offered, integrations and connectors (agentsQuery). */
 	agents: ["agents"] as const,
+	/** GET /agents/<id>/grants: an agent's standing grants (its settings sheet), under agents so a change to them covers it. */
+	agentGrants: (id: string) => ["agents", id, "grants"] as const,
 	/** GET /reminders, /jobs, /capture: the Today page. */
 	today: ["today"] as const,
 	usage: (days: number) => ["usage", days] as const,
@@ -119,10 +121,13 @@ export const PROJECT_TOOLS = new Set(["project_notes", "project_files", "coding_
 let sideTimer: ReturnType<typeof setTimeout> | undefined;
 export function refreshSideLists(): void {
 	clearTimeout(sideTimer);
-	sideTimer = setTimeout(() => {
-		const refetchType = document.visibilityState === "visible" ? "active" : "none";
-		for (const queryKey of [qk.git, qk.projects, qk.helpers, qk.gallery]) void queryClient.invalidateQueries({ queryKey, refetchType });
-	}, 800);
+	sideTimer = setTimeout(() => void refreshSideListsNow(), 800);
+}
+
+/** The sidebar's lists asked again now (app.js refreshGit), after an action that changed them; hidden, marked stale. */
+export async function refreshSideListsNow(): Promise<void> {
+	const refetchType = document.visibilityState === "visible" ? "active" : "none";
+	await Promise.all([qk.git, qk.projects, qk.helpers, qk.gallery].map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType })));
 }
 
 /** The online runners when the lists were last asked for them. */

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { app } from "../../public/app/store/app.ts";
-import { flush, receive } from "../../public/app/store/conversation.ts";
+import { app, patch } from "../../public/app/store/app.ts";
+import { commit, flush, receive } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
-import { dropRecord, heldUnread, markAgentUnread, putRecord } from "../../public/app/ui/agents/agents.ts";
+import { dropRecord, markAgentUnread, putRecord } from "../../public/app/ui/agents/agents.ts";
+import { heldUnread } from "../../public/app/store/unread.ts";
 import { answerDelete, change, closeSheet, confirmAgentDelete, openAgentSheet, pauseAgent, sheetStore, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
 type Call = { path: string; method: string; body?: unknown };
@@ -109,11 +110,21 @@ it("pauses from a menu into the sheet open on that agent, and deletes once confi
 });
 
 it("marks a chat unread once the server took it, held while it is shown", async () => {
+	// trackUnread runs after the mark: the chat is on screen, nothing covers it.
+	vi.stubGlobal("document", { visibilityState: "visible", querySelector: () => null });
+	vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
 	receive({ type: "summaries", list: [{ id: 7, kind: "agent", title: "X", updatedAt: 1, pinned: false, busy: false, last: { text: "hi", at: 1, from: "assistant", entryId: 12 }, agent: { id: "x", name: "X" } }] });
+	// Chat 7 is the one on screen, loaded.
+	commit((state) => {
+		state.focusId = 7;
+	});
 	flush();
+	patch("session", { loadedFocus: 7 });
 	answers["PATCH /conversations/7"] = () => ({ body: {} });
 	await markAgentUnread({ id: 7, agent: { id: "x", name: "X" } });
 	expect(app.getState().chats.marks[7]).toEqual({ seen: 11, n: 1, counted: 12 });
 	expect(heldUnread.has(7)).toBe(true);
+	// Held, the shown chat is not read again at once: its mark stands and nothing is in sight.
+	expect(app.getState().chats.inSight).toBeUndefined();
 	expect(calls.at(-1)?.body).toEqual({ unread: true });
 });

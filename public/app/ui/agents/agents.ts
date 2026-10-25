@@ -14,6 +14,7 @@ import { current } from "../../store/conversation.ts";
 import { protocol } from "../../store/protocol.ts";
 import { agentsQuery, api, type AgentRecord, queryClient, qk } from "../../store/queries.ts";
 import type { Summary } from "../../store/types.ts";
+import { heldUnread, holdUnread, trackUnread } from "../../store/unread.ts";
 
 export const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
 export const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
@@ -61,7 +62,7 @@ export type AgentRowState = keyof typeof AGENT_STATE_WORDS;
 export type MenuTarget = { id: number; pinned?: boolean; unread?: number; agent?: Pick<SummaryAgent, "id" | "name"> & { paused?: boolean } };
 
 /** Where an agent's standing grants are kept in the cache: under its record's key, so a change to agents covers it. */
-export const grantsKey = (agentId: string) => [...qk.agents, agentId, "grants"] as const;
+export const grantsKey = qk.agentGrants;
 
 /** The agents' records as last loaded (agentRecords.get). */
 export function recordOf(id: string): Agent | undefined {
@@ -102,12 +103,6 @@ export async function patchAgentChat(conversationId: number, change: Record<stri
 	return true;
 }
 
-/**
- * The chat marked unread while it was the one shown: not counted as read until the user has gone to another (app.js
- * heldUnread). The sidebar's trackUnread must read and prune this one; until it moves to the store it is kept here.
- */
-export const heldUnread = new Set<number>();
-
 /** The server's row for a chat names its last reply's entry: the one drawn for the chat on screen, from its transcript, doesn't. */
 export function lastReply(id: number): Summary["last"] | undefined {
 	const reply = current().summaries.find((each) => each.id === id)?.last;
@@ -123,8 +118,7 @@ export async function markAgentUnread(row: MenuTarget): Promise<void> {
 	if (!reply) return;
 	// The chat on screen stays unread until the user leaves it and comes back (trackUnread), as Slack does; held before
 	// the request, so the server's reset arriving ahead of its answer isn't read (and reported seen) at once.
-	const held = !heldUnread.has(row.id);
-	heldUnread.add(row.id);
+	const held = holdUnread(row.id);
 	if (!(await patchAgentChat(row.id, { unread: true }, "Not marked unread"))) {
 		if (held) heldUnread.delete(row.id);
 		return;
@@ -132,5 +126,7 @@ export async function markAgentUnread(row: MenuTarget): Promise<void> {
 	app.setState((s) => ({ chats: { ...s.chats, marks: { ...s.chats.marks, [row.id]: { seen: reply.entryId - 1, n: 1, counted: reply.entryId } } } }));
 	// Shown again later, the chat says so to the server afresh.
 	protocol.seenSent.delete(row.id);
+	// As app.js's render after it: the chat on screen is found held, and stays unread.
+	trackUnread();
 }
 

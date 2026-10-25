@@ -11,7 +11,7 @@ import { markdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { authHeaders } from "../../store/queries.ts";
 import { clickedFile, loadTrees, TREE_CSS } from "./trees.tsx";
-import type { BrowseFile, BrowseFolder, BrowseRoots } from "./types.ts";
+import type { BrowseFile, BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 
 /** What the file pane shows: the picker's prompt, a line, a media file's link, a Markdown file, or text. */
 export type FileBody = { kind: "pick" } | { kind: "note"; text: string } | { kind: "media"; path: string } | { kind: "doc"; html: string } | { kind: "text"; text: string };

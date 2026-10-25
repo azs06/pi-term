@@ -4,6 +4,7 @@
  * ("getSnapshot should be cached").
  */
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { app, type AppState, type ConvView } from "./app.ts";
@@ -38,6 +39,21 @@ export function useConnected(): boolean {
 
 export function useTab(): AppState["ui"]["tab"] {
 	return useStore(app, (s) => s.ui.tab);
+}
+
+/**
+ * Run `again` when view `tab` is picked while it is already shown (app.js showTab listed each view afresh on every
+ * pick). Its first showing is the view's own effect on `ui.tab`.
+ */
+export function useShownAgain(tab: AppState["ui"]["tab"], again: () => void): void {
+	const asked = useStore(app, (s) => s.ui.viewAsked);
+	const shown = useStore(app, (s) => s.ui.tab === tab);
+	const was = useRef({ asked, shown });
+	useEffect(() => {
+		const before = was.current;
+		was.current = { asked, shown };
+		if (shown && before.shown && asked !== before.asked) again();
+	}, [asked, shown]);
 }
 
 /** The agent whose chat is shown, as its sidebar row has it (name, limits, day so far); none on any other chat. */

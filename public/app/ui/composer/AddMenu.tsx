@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ToggleEvent, useEffect, useRef } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
-import { compactMemory } from "./compact.ts";
+import { compactMemory } from "../pages/MemoryPage.tsx";
 import { addButton, pickers, saveNote } from "./compose.ts";
 
 /**

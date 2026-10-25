@@ -83,10 +83,12 @@ export type PrefsSlice = {
 };
 
 /** What New agent, an agent's Settings, or a proposal's Change opens (agents region). */
-export type AgentSheetTarget = { mode: "new" } | { mode: "settings"; agentId: string; summary?: boolean } | { mode: "proposal"; approval: Approval };
+export type AgentSheetTarget = { mode: "new" } | { mode: "settings"; agentId: string } | { mode: "proposal"; approval: Approval };
 
 export type UiSlice = {
 	tab: Tab;
+	/** Bumped by every showTab, the view already shown included: a view picked again lists afresh (useShownAgain). */
+	viewAsked: number;
 	/** The added project whose page is shown (#p/<id>), while one is. */
 	projectShown?: string;
 	/** The page Settings opens on next: General, unless a sign-in or a setup link sends it elsewhere. */
@@ -163,7 +165,7 @@ export const app = createStore<AppState>()(
 		composer: { draft: newDraft() },
 		chats: { marks: {} },
 		prefs: startPrefs,
-		ui: { tab: "agent", settingsStart: "general", settingsJump: 0, projectSheet: false, stick: 0 },
+		ui: { tab: "agent", viewAsked: 0, settingsStart: "general", settingsJump: 0, projectSheet: false, stick: 0 },
 	})),
 );
 

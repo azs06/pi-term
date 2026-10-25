@@ -10,7 +10,7 @@ import { app, patch, type Style, type Theme } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
 import { loadStyleFont, setStyle, setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
-import { closePage, useRoute } from "../../store/route.ts";
+import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
@@ -39,7 +39,7 @@ const STYLE_OPTIONS: [Style, string][] = [
 const CHEVRON = <svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 
 export function SettingsDialog() {
-	const open = useRoute().name === "settings";
+	const open = usePageOpen("settings");
 	const jump = useApp((s) => s.ui.settingsJump);
 	const shown = useApp((s) => s.ui.integrationShown);
 	const theme = useApp((s) => s.prefs.theme);

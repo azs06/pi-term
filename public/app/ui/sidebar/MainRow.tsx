@@ -6,7 +6,7 @@ import { current } from "../../store/conversation.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { showTab } from "../../store/route.ts";
-import { chatSummary, summaryInputs } from "./unread.ts";
+import { chatSummary, summaryInputs } from "../../store/unread.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
 export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: string }) {

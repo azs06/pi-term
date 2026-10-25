@@ -10,7 +10,7 @@ import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { closePage, replaceUrl, useRoute } from "../../store/route.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { gitQuery } from "./data.ts";
+import { gitQuery } from "../../store/projects.ts";
 import { diffHash } from "./parts.tsx";
 import { ChangedTree } from "./trees.tsx";
 
