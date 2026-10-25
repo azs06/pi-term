@@ -9,11 +9,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
 import { useNow } from "../../lib/time.ts";
+import { toast } from "../../lib/toast.ts";
 import { ago, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
-import { toast } from "../../lib/toast.ts";
 import { Icon } from "../common/Icon.tsx";
 import { ArmedMenuRow, openMenu } from "../common/Menu.tsx";
 import {

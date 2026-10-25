@@ -47,10 +47,9 @@ export function ProjectSheet() {
 	const { data: repos } = useQuery({ ...reposQuery, enabled: open && asked });
 
 	// Each opening starts on the pick, with nothing typed and the repos to be asked for again (an answer for an
-	// earlier opening, still on its way, is dropped with them).
+	// earlier opening, still on its way, is dropped with them). Set back as it closes, so it opens already so.
 	useLayoutEffect(() => {
-		if (!open) return;
-		queryClient.removeQueries({ queryKey: qk.githubRepos });
+		if (open) return void queryClient.removeQueries({ queryKey: qk.githubRepos });
 		setPane("pick");
 		setFilter("");
 		setAsked(false);
