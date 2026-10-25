@@ -1805,6 +1805,33 @@ export function integrationsView(integrations, failure) {
 	};
 }
 
+/** Settings' Used by for an integration (src/agents/scouts.ts): Main itself, the default, or a scout. */
+export const INTEGRATION_USES = [
+	["main", "Main"],
+	["shared", "Scout (shared)"],
+	["own", "Its own agent"],
+];
+
+/**
+ * The line under Used by: what Main does with it, or who gets Main's requests for it (`agent`, pi-term's agent for it
+ * if there is one now, which it makes the first time Main asks).
+ * @param {string} label
+ * @param {{ use: string, agent: { name: string } | null }} usedBy
+ */
+export function integrationUseLine(label, { use, agent }) {
+	if (use === "main") return "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.";
+	const named = agent?.name ?? (use === "own" ? `${label} scout` : "Scout");
+	return agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`;
+}
+
+/**
+ * An integration's add button, a + as the sidebar's are: its name for screen readers and on hover, and its icon.
+ * @param {string} label
+ */
+export function integrationAddButton(label) {
+	return { label: `Add ${label}`, icon: "M10 4.5v11M4.5 10h11" };
+}
+
 /**
  * The integration a link to its setup names, `#settings/connectors/<id>` exactly (as Main writes it, src/agents/extension.ts
  * `setupLink`), or `#settings/integrations/<id>` from before Integrations moved into Connectors; undefined for any

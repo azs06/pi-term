@@ -8,7 +8,7 @@ import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { PLUGINS } from "../../src/plugins/registry.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
-import { addPlugins, fakePlugin } from "./fake.ts";
+import { addPlugins, fakePlugin, useBy } from "./fake.ts";
 
 // No integration is on until the user adds it in Settings: with none added, what Main's model is given (its prompt's
 // sections and every tool's declaration) is exactly what a build with no integrations at all gives it.
@@ -64,6 +64,21 @@ describe("integrations not added", () => {
 		expect(one.sections.agents).not.toMatch(/Hacker News|\bX \(x/);
 		const agents = (one.tools as { name: string; parameters: { properties: { extensions: { description: string } } } }[]).find((tool) => tool.name === "agents")!;
 		expect(agents.parameters.properties.extensions.description).toContain("or integration id");
+		// Main's own (Used by: Main, the default): its tools are Main's, and codemode declares its reads; nothing to ask a scout.
+		const names = (one.tools as { name: string }[]).map((tool) => tool.name);
+		expect(names).toEqual(expect.arrayContaining(["fake_items", "fake_fetch"]));
+		expect(names.filter((name) => !name.startsWith("fake_"))).toEqual((none.tools as { name: string }[]).map((tool) => tool.name));
+		expect(JSON.stringify((one.tools as { name: string }[]).find((tool) => tool.name === "codemode"))).toContain("fake_items");
+		expect(JSON.stringify(agents)).not.toContain("by integration");
+		// Given to a scout: none of its tools in Main, which may ask for it by name instead.
+		const scouted = await mainSees("added-one-scouted", [...PLUGINS, fakePlugin({ kind: "none" })], async (stub) => {
+			await addPlugins(stub, "fake");
+			await useBy(stub, "shared", "fake");
+		});
+		const scoutedNames = (scouted.tools as { name: string }[]).map((tool) => tool.name);
+		expect(scoutedNames).toEqual((none.tools as { name: string }[]).map((tool) => tool.name));
+		expect(JSON.stringify((scouted.tools as { name: string }[]).find((tool) => tool.name === "codemode"))).toBe(JSON.stringify((none.tools as { name: string }[]).find((tool) => tool.name === "codemode")));
+		expect(JSON.stringify((scouted.tools as { name: string }[]).find((tool) => tool.name === "agents"))).toContain("by integration");
 		const removed = await mainSees("added-one-removed", [...PLUGINS, fakePlugin({ kind: "none" })], async (stub) => {
 			await addPlugins(stub, "fake");
 			await stub.fetch("https://pi.example/plugins/fake/remove", { method: "POST" });

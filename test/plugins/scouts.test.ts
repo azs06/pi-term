@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
-import { TELL_MAIN } from "../../src/agents/scouts.ts";
+import { scoutBrief, TELL_MAIN } from "../../src/agents/scouts.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
@@ -94,6 +94,15 @@ const chatOf = (stub: DurableObjectStub, conversationId: number) =>
 
 const agents = async (stub: DurableObjectStub) => (await call(stub, "/agents")).body.agents as any[];
 const usedBy = async (stub: DurableObjectStub, id: string) => (await call(stub, "/plugins")).body.plugins.find((each: { id: string }) => each.id === id).usedBy;
+
+describe("pi-term's brief for a scout", () => {
+	it("says plainly when it has no integrations left", () => {
+		const brief = scoutBrief([]);
+		expect(brief.split("\n")[0]).toBe("pi-term made you to look things up for Main. You have no integrations now: the user gave them to Main or to other agents, so say so if Main asks you for one.");
+		expect(brief).not.toMatch(/Your integrations:|none now/);
+		expect(scoutBrief([{ label: "Hacker News", summary: "top stories" }]).split("\n").slice(0, 2)).toEqual(["pi-term made you to look things up for Main. Your integrations:", "- Hacker News: top stories."]);
+	});
+});
 
 describe("asking by integration", () => {
 	it("refuses one the user hasn't added, making no agent, and the Scout follows what is added and removed", { timeout: 60_000 }, async () => {

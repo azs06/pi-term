@@ -2958,7 +2958,7 @@ connectorsUi.form.addEventListener("submit", async (event) => {
  */
 
 // Imported here, next to its use, so this change stays apart from others to the import line above.
-import { dollars, integrationsView } from "./state.js";
+import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine } from "./state.js";
 
 const integrationsUi = { group: $("integrations-group"), list: $("integrations-list"), note: $("integrations-note"), intro: $("integrations-intro"), page: $("integration-page") };
 /** What GET /plugins said last, drawn again as pages change. */
@@ -3057,11 +3057,12 @@ function integrationRow(plugin) {
  * or its page). A failure shows where it was tapped.
  */
 function addButton(plugin) {
+	const view = integrationAddButton(plugin.label);
 	const button = tag("button", "icon-button integration-add");
 	button.type = "button";
-	button.setAttribute("aria-label", `Add ${plugin.label}`);
-	button.title = `Add ${plugin.label}`;
-	button.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>`;
+	button.setAttribute("aria-label", view.label);
+	button.title = view.label;
+	button.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="${view.icon}" /></svg>`;
 	button.addEventListener("click", async () => {
 		button.disabled = true;
 		try {
@@ -3438,25 +3439,14 @@ function integrationQuestion(plugin, field, as) {
  * of its own, which pi-term makes the first time Main asks.
  */
 function integrationUsedBy(plugin, path) {
-	const { use, agent } = plugin.usedBy;
+	const { use } = plugin.usedBy;
 	const row = tag("div", "setting");
 	const text = tag("span", "setting-text");
-	const named = agent?.name ?? (use === "own" ? `${plugin.label} scout` : "Scout");
-	const said =
-		use === "main"
-			? "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out."
-			: agent
-				? `Main hands its requests to ${named}.`
-				: `pi-term makes ${named} the first time Main asks.`;
-	text.append(tag("span", "", "Used by"), tag("small", "", said));
+	text.append(tag("span", "", "Used by"), tag("small", "", integrationUseLine(plugin.label, plugin.usedBy)));
 	const choices = tag("div", "segmented");
 	choices.setAttribute("role", "group");
 	choices.setAttribute("aria-label", `Who uses ${plugin.label}`);
-	for (const [value, label] of [
-		["main", "Main"],
-		["shared", "Scout (shared)"],
-		["own", "Its own agent"],
-	]) {
+	for (const [value, label] of INTEGRATION_USES) {
 		const button = tag("button", "", label);
 		button.type = "button";
 		button.setAttribute("aria-pressed", String(use === value));

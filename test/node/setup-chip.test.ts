@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentAskView, integrationsView, learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
+import { agentAskView, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, learnPluginLabels, setupChip, setupTarget, toolSummary } from "../../public/app/state.js";
 
 // Main's link to an integration's setup (src/agents/extension.ts `setupLink`) is drawn as a "Set up X" chip that opens
 // Settings there: only that exact link, to an integration this build has. Main's ask by integration reads as such.
@@ -67,5 +67,23 @@ describe("the built-in connectors before or without their list", () => {
 		expect(integrationsView({ plugins: [{ id: "x" }] }, undefined).group).toBe(true);
 		// Couldn't load: shown, to say why.
 		expect(integrationsView(undefined, "offline").group).toBe(true);
+	});
+});
+
+describe("an integration's controls in Settings", () => {
+	it("adds it with a + named for it, as the sidebar's + buttons are", () => {
+		expect(integrationAddButton("Hacker News")).toEqual({ label: "Add Hacker News", icon: "M10 4.5v11M4.5 10h11" });
+	});
+
+	it("offers Main, the Scout or its own agent under Used by, and says what each means", () => {
+		expect(INTEGRATION_USES).toEqual([
+			["main", "Main"],
+			["shared", "Scout (shared)"],
+			["own", "Its own agent"],
+		]);
+		expect(integrationUseLine("X", { use: "main", agent: null })).toBe("Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.");
+		expect(integrationUseLine("X", { use: "shared", agent: null })).toBe("pi-term makes Scout the first time Main asks.");
+		expect(integrationUseLine("X", { use: "own", agent: null })).toBe("pi-term makes X scout the first time Main asks.");
+		expect(integrationUseLine("X", { use: "own", agent: { name: "X scout 2" } })).toBe("Main hands its requests to X scout 2.");
 	});
 });
