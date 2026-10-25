@@ -53,7 +53,7 @@ export type ScoutIntegration = { readonly label: string; readonly summary: strin
 export function scoutBrief(integrations: readonly ScoutIntegration[]): string {
 	return [
 		...(integrations.length === 0
-			? ["pi-term made you to look things up for Main. You have no integrations now: the user gave them to Main or to other agents, so say so if Main asks you for one."]
+			? ["pi-term made you to look things up for Main. You have no integrations now, so if Main asks you for one, say it isn't yours to use."]
 			: ["pi-term made you to look things up for Main. Your integrations:", ...integrations.map((each) => `- ${each.label}: ${each.summary}.`)]),
 		"You have the web too.",
 		"Main asks you in a message. You don't see the user's notes, files, USER.md or Main's memory: work from what the message says, and send out in a search only what the request needs.",
