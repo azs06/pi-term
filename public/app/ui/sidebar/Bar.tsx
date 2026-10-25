@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
-import { showTab } from "../../store/route.ts";
+import { backToMain, showTab } from "../../store/route.ts";
 import { drawerEls, toggleSidebar } from "./drawer.ts";
 import { chatName } from "./chats.ts";
 
 /*
- * The bar's sidebar pieces: the menu toggle, Back to chat, the thread's title, the view's title and the connection
- * chip. App.tsx places them in <header class="bar"> among other regions' pieces.
+ * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title, the view's title and the
+ * connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
  */
 
 /** #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). */
@@ -42,6 +42,32 @@ export function ViewBack() {
 			title="Back to chat"
 			onClick={() => {
 				showTab("agent");
+				drawerEls.toggle?.focus();
+			}}
+		>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+		</button>
+	);
+}
+
+/**
+ * #chat-back: on a thread, a coding session or an agent's chat, back to the main chat (on a phone: style.css; a computer's
+ * docked sidebar has Main's row).
+ */
+export function ChatBack() {
+	const tab = useTab();
+	const kind = useConv((c) => c.focus.kind);
+	const focusId = useConv((c) => c.focusId);
+	if (tab !== "agent" || focusId === MAIN_CONVERSATION || kind === "main" || kind === "temp") return null;
+	return (
+		<button
+			type="button"
+			id="chat-back"
+			className="icon-button chat-back"
+			aria-label="Back to Main"
+			title="Back to Main"
+			onClick={() => {
+				backToMain();
 				drawerEls.toggle?.focus();
 			}}
 		>

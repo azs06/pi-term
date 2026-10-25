@@ -95,6 +95,36 @@ export function pushUrl(url: string): void {
 /** This page's address without its hash: the main chat's. */
 export const here = (): string => location.pathname + location.search;
 
+/** The Navigation API (Chrome; Safari 26.2 on), where there is one: the entries Back walks. */
+type NavigationEntries = { canGoBack: boolean; currentEntry: { index: number } | null; entries(): { url: string | null; sameDocument: boolean }[] };
+const navigation = (): NavigationEntries | undefined => (globalThis as { navigation?: NavigationEntries }).navigation;
+
+/**
+ * Whether the browser has an entry to go Back to (so its edge swipe goes there). The Navigation API lists only this
+ * site's entries, so history holding more means another site's page, almost always the one this was opened from (one
+ * left and come back from is rare). Without the API, any history.
+ */
+export function canGoBack(): boolean {
+	const nav = navigation();
+	return nav ? nav.canGoBack || history.length > nav.entries().length : history.length > 1;
+}
+
+/**
+ * The bar's Back on a thread: to the main chat. By the browser's Back when the entry behind is the main chat's, so the
+ * thread isn't left behind it (an edge swipe there would go to it, not open the sidebar); else the thread's entry is
+ * replaced (a reload on #c/<id> has nothing of this app behind it).
+ */
+export function backToMain(): void {
+	const nav = navigation();
+	const index = nav?.currentEntry?.index ?? 0;
+	// Only an entry of this document: Back to an earlier one (the tab restored, the app relaunched) would reload the app.
+	const entry = index > 0 ? nav?.entries()[index - 1] : undefined;
+	const url = entry?.sameDocument && entry.url ? new URL(entry.url) : undefined;
+	if (url && url.origin === location.origin && url.pathname + url.search === here() && (parseRoute(url.hash, KNOWN) as ChatRoute).kind === "main") return history.back();
+	replaceUrl(here());
+	applyRoute();
+}
+
 /** Open a page or view through the URL, pushed (Back returns). */
 export function goTo(hash: string): void {
 	pagePushed = true;

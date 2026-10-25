@@ -406,6 +406,7 @@ body {
 	text-overflow: ellipsis;
 }
 .bar .view-back,
+.bar .chat-back,
 .bar .tree-refresh,
 body[data-tab="files"] .model,
 body[data-tab="today"] .model,
@@ -5273,6 +5274,10 @@ a.integration-out:hover {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
+	/* Back to the main chat, beside the menu; a computer's docked sidebar has Main's row instead. */
+	.bar .chat-back {
+		display: inline-grid;
+	}
 	/* The agent and the model on one line, the thread's title centered under them. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;

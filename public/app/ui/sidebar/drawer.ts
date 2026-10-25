@@ -8,6 +8,7 @@ import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { app } from "../../store/app.ts";
 import { closeDrawer, setSidebar, sidebarPref } from "../../store/persist.ts";
 import { refreshSideLists } from "../../store/queries.ts";
+import { canGoBack } from "../../store/route.ts";
 
 /** The sidebar's own elements, set by the components that draw them (DOM refs, not the store's). */
 export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null } = {
@@ -77,6 +78,8 @@ export function useDrawer(drawer: boolean): void {
 /*
  * Slide the drawer on a phone: a swipe right from the left edge pulls it open, a swipe left on it (or on the chat
  * behind it) pushes it shut. It follows the finger, then settles open or shut by how far and how fast it went.
+ * The left edge is also the browser's Back (Safari's swipe, Android's back gesture): while there is an entry to go back
+ * to (a thread opened from the main chat), the edge is the browser's, and the menu button opens the drawer.
  */
 const EDGE_PX = 24;
 /** A flick is judged by the finger's last moments, and a finger that stopped before it let go isn't flicking. */
@@ -123,12 +126,14 @@ function swipeStart(event: TouchEvent): void {
 	const touch = event.touches[0]!;
 	const open = isOpen();
 	if (open ? !(event.target as Element | null)?.closest?.("#sidebar, #sidebar-backdrop") : touch.clientX > EDGE_PX) return;
-	// With the keyboard up an edge swipe stays with the page: it can't pull the drawer open.
-	if (!open && keyboardUp()) return;
+	// With the keyboard up an edge swipe stays with the page, and with an entry to go back to it is the browser's Back:
+	// either way it can't pull the drawer open.
+	if (!open && (keyboardUp() || canGoBack())) return;
 	swipe = { open, x: touch.clientX, y: touch.clientY, dx: 0, dragging: false, last: { x: touch.clientX, t: event.timeStamp }, velocity: 0 };
 	document.addEventListener("touchmove", swipeMove, { passive: false });
 	document.addEventListener("touchend", swipeEnd);
 	document.addEventListener("touchcancel", swipeEnd);
+	addEventListener("popstate", swipeBack);
 }
 
 function swipeStop(): void {
@@ -136,6 +141,13 @@ function swipeStop(): void {
 	document.removeEventListener("touchmove", swipeMove);
 	document.removeEventListener("touchend", swipeEnd);
 	document.removeEventListener("touchcancel", swipeEnd);
+	removeEventListener("popstate", swipeBack);
+}
+
+/** The browser went Back during a swipe (its own gesture took it, with no touchcancel): the drawer stays as it was. */
+function swipeBack(): void {
+	swipeStop();
+	for (const el of [drawerEls.aside, drawerEls.backdrop]) el?.removeAttribute("style");
 }
 
 function swipeMove(event: TouchEvent): void {
