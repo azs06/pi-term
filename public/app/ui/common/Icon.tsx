@@ -1,0 +1,74 @@
+import type { ComponentPropsWithoutRef, Ref } from "react";
+import { avatarText } from "../../state.js";
+import type { Tile } from "../../store/types.ts";
+
+/**
+ * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets width and height; none leaves them to
+ * the stylesheet (app.js iconSvg).
+ */
+export function Icon({ path, size, className = "icon" }: { path: string; size?: number; className?: string }) {
+	return (
+		<svg className={className} viewBox="0 0 20 20" width={size} height={size} aria-hidden="true">
+			<path d={path} />
+		</svg>
+	);
+}
+
+/** A small square button holding one icon, named for screen readers and on hover (app.js memoryIcon). */
+export function IconButton({ label, path, className = "", ref, ...rest }: { label: string; path: string; className?: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentPropsWithoutRef<"button">, "className" | "children">) {
+	return (
+		<button type="button" className={`memory-icon ${className}`.trim()} title={label} aria-label={label} ref={ref} {...rest}>
+			<Icon path={path} size={20} />
+		</button>
+	);
+}
+
+/** An agent's tile: its avatar (else its name's first letter) on its colour (app.js paintAvatar). */
+export function Avatar({ agent, className = "agent-avatar", ...rest }: { agent: Tile | undefined; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
+	return (
+		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} {...rest}>
+			{avatarText(agent)}
+		</span>
+	);
+}
+
+/** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge (app.js sideRow). */
+export function SideRow({
+	as: Tag = "div",
+	icon,
+	name,
+	details = [],
+	className = "",
+	children,
+	...rest
+}: { as?: "div" | "summary" | "button" | "a"; icon?: string; name: string; details?: ([className: string, text: string] | false | undefined)[]; className?: string } & Omit<ComponentPropsWithoutRef<"div">, "className">) {
+	return (
+		<Tag className={`side-row ${className}`.trim()} {...(rest as object)}>
+			{children}
+			{icon !== undefined && (
+				<span className="git-icon">
+					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+						<path d={icon} />
+					</svg>
+				</span>
+			)}
+			<span className="git-name">{name}</span>
+			<span className="git-leader"></span>
+			{details.filter((detail): detail is [string, string] => Boolean(detail)).map(([detailClass, text], i) => (
+				<span key={i} className={detailClass}>
+					{text}
+				</span>
+			))}
+		</Tag>
+	);
+}
+
+/** A sidebar section's heading, with a count after it (app.js sideHeading). */
+export function SideHeading({ text, count }: { text: string; count?: string }) {
+	return (
+		<h2 className="sidebar-heading">
+			{text}
+			{count ? <span className="sidebar-count">{count}</span> : null}
+		</h2>
+	);
+}

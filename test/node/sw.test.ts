@@ -9,7 +9,7 @@ const ORIGIN = "https://pi.example";
 
 type Sent = { type: string; url: string; nonce: string };
 
-/** A window as Clients.matchAll gives it: `answers` says whether its page acknowledges an `open` (app.js does). */
+/** A window as Clients.matchAll gives it: `answers` says whether its page acknowledges an `open` (the app does). */
 function windowClient(url: string, { focused = false, answers = false } = {}) {
 	const client = {
 		url: `${ORIGIN}${url}`,

@@ -1,0 +1,57 @@
+import { beforeEach, expect, it } from "vitest";
+import { app, newDraft, patch } from "../../public/app/store/app.ts";
+import { resetBridge } from "../../public/app/store/conversation.ts";
+import { protocol } from "../../public/app/store/protocol.ts";
+import { clock, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
+
+beforeEach(() => {
+	resetBridge({ schedule: () => {} });
+	protocol.outbox.clear();
+	patch("composer", { draft: newDraft() });
+});
+
+const file = { id: "f1", name: "notes.pdf", size: 2048 };
+
+it("names each attached file after the typed text, for the agent's attachment tool", () => {
+	expect(submitText("look", [file])).toBe('look\n[Attached file "notes.pdf" (2 KB), id f1: save it to the machine with the attachment tool to use it]');
+	// Nothing typed: only the files.
+	expect(submitText("", [file])).toBe('[Attached file "notes.pdf" (2 KB), id f1: save it to the machine with the attachment tool to use it]');
+	expect(submitText("hi", [])).toBe("hi");
+});
+
+it("shows a recording's length as m:ss", () => {
+	expect(clock(0)).toBe("0:00");
+	expect(clock(65_400)).toBe("1:05");
+	expect(clock(120_000)).toBe("2:00");
+});
+
+it("counts a photo or a file as something to send, but not blank text", () => {
+	expect(hasSomething({ text: "  \n", photos: [], attachments: [] })).toBe(false);
+	expect(hasSomething({ text: "x", photos: [], attachments: [] })).toBe(true);
+	expect(hasSomething({ text: "", photos: [], attachments: [file] })).toBe(true);
+	expect(hasSomething({ text: "", photos: [{ url: "data:,", mimeType: "image/jpeg", data: "" }], attachments: [] })).toBe(true);
+});
+
+it("sends the draft to the chat shown, empties it and pins the chat to the bottom", () => {
+	const key = app.getState().composer.draft.key;
+	patch("composer", { draft: { ...app.getState().composer.draft, text: "  hello  ", attachments: [file], photos: [{ url: "data:image/jpeg;base64,AA", mimeType: "image/jpeg", data: "AA" }] } });
+	const stick = app.getState().ui.stick;
+	submit(true);
+	const [sent] = [...protocol.outbox.values()];
+	expect(sent).toMatchObject({ type: "submit", steer: true, conversationId: 1, images: [{ data: "AA", mimeType: "image/jpeg" }] });
+	expect(sent?.text).toBe(submitText("hello", [file]));
+	// The same draft (an upload still on its way lands in it), emptied.
+	expect(app.getState().composer.draft).toMatchObject({ key, text: "", photos: [], attachments: [] });
+	expect(app.getState().ui.stick).toBe(stick + 1);
+});
+
+it("sends nothing for an empty draft, and no images field without photos", () => {
+	patch("composer", { draft: { ...app.getState().composer.draft, text: "   " } });
+	submit(false);
+	expect(protocol.outbox.size).toBe(0);
+	patch("composer", { draft: { ...app.getState().composer.draft, text: "hi" } });
+	submit(false);
+	const [sent] = [...protocol.outbox.values()];
+	expect(sent).not.toHaveProperty("images");
+	expect(sent).toMatchObject({ steer: false, text: "hi" });
+});

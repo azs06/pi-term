@@ -58,7 +58,7 @@ How-tos you teach the agent ("this is how I file expenses; remember it") live in
   - While attached: `/agents` lists your agents (avatar and name, active or paused and by whom, model, today's spend and runs, purpose); `/agent <name>` switches to an agent's chat and `/main` back; `/chats` lists the sidebar's chats with their ids, and `/chat <chat>` opens one as `--chat` takes it.
   - `pt status`, `pt runner-token <id>`, `pt revoke-runner <id>`.
 
-Both speak the same WebSocket protocol (`/client`, `src/clients.ts`) and share one reducer (`public/app/state.js`). It turns the agent's snapshot plus event batches into a transcript.
+Both speak the same WebSocket protocol (`/client`, `src/clients.ts`) and share one reducer (`public/app/state.js`). It turns the agent's snapshot plus event batches into a transcript. The web app is React and TypeScript (`public/app/main.tsx`): its state is one Zustand store over that reducer (`public/app/store/`), its HTTP lists are TanStack Query's, and each part of the page is a region under `public/app/ui/`. `scripts/build.ts` bundles it into `dist/`.
 
 ## Auth
 

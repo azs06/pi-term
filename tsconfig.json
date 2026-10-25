@@ -10,5 +10,7 @@
 		"skipLibCheck": true,
 		"types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"]
 	},
-	"include": ["src", "test", "apps", "vitest.config.ts"]
+	"include": ["src", "test", "apps", "vitest.config.ts"],
+	// The web app's tests are public/tsconfig.json's: they import the app, which needs the browser's types.
+	"exclude": ["test/node/app-*.test.ts"]
 }

@@ -1,0 +1,183 @@
+/*
+ * ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar; and the projects the
+ * user added (a GitHub repo or a folder of files), one of which the chat can work in ----------
+ */
+import { useQuery } from "@tanstack/react-query";
+import { type MouseEvent, type ReactNode, useState } from "react";
+import { ago, projectHash, sessionHash } from "../../state.js";
+import { patch } from "../../store/app.ts";
+import { useApp, useShallow } from "../../store/hooks.ts";
+import { closeDrawer } from "../../store/persist.ts";
+import { SideHeading, SideRow } from "../common/Icon.tsx";
+import { goToProject, plural } from "./data.ts";
+import { type GithubRepo, gitQuery, type Project, projectsQuery, type Repo } from "../../store/projects.ts";
+import { FOLDER_ICON, openCount, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
+
+/** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
+const SIDEBAR_SESSIONS = 3;
+
+/** A click to open a link in another tab or window: the browser's. */
+const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
+/** #git and #git-empty: the sidebar's Projects. */
+export function ProjectsSection() {
+	const { data: git } = useQuery(gitQuery);
+	const { data: projects } = useQuery(projectsQuery);
+	const { projectShown, focusKind, focusId } = useApp(useShallow((s) => ({ projectShown: s.ui.projectShown, focusKind: s.conv.focus.kind, focusId: s.conv.focusId })));
+	/** Which repos' rows are open, kept across refreshes. */
+	const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+	const toggled = (key: string, now: boolean) =>
+		setOpen((was) => {
+			if (was.has(key) === now) return was;
+			const next = new Set(was);
+			if (now) next.add(key);
+			else next.delete(key);
+			return next;
+		});
+
+	const { machine, repos = [], github = [] } = git ?? {};
+	const added = projects?.available === true;
+	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
+	const canAdd = added && (projects.github || projects.folders);
+	const hidden = !repos.length && !github.length && !(added && projects.list.length) && !canAdd;
+	const shownSession = focusKind === "session" ? focusId : undefined;
+	return (
+		<>
+			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
+				{!hidden && (
+					<>
+						<SideHeading text="Projects" />
+						{/* The added projects first, each with its clone and its PRs folded in; then the repos no project has. */}
+						{rowsOf(added ? projects.list : [], git).map((row) =>
+							row.project ? (
+								<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} />
+							) : row.repo ? (
+								<RepoRow key={row.key} repo={row.repo} machine={machine} open={open.has(row.key)} onToggle={toggled} />
+							) : row.ghProject ? (
+								<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} />
+							) : null,
+						)}
+						{canAdd && (
+							<SideRow
+								as="button"
+								icon="M10 4.5v11M4.5 10h11"
+								name="Add project"
+								className="project-add"
+								{...{ type: "button" }}
+								onClick={() => {
+									// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
+									closeDrawer();
+									patch("ui", { projectSheet: true });
+								}}
+							/>
+						)}
+					</>
+				)}
+			</section>
+			<p id="git-empty" className="sidebar-empty" hidden={!hidden}>
+				Projects the agent works in show up here: their branch, changes, and the agent's pull requests.
+			</p>
+		</>
+	);
+}
+
+/** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
+function ProjectRow({ rowKey, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
+	return (
+		<details className="git-repo" data-key={rowKey} open={open} onToggle={(event) => onToggle(rowKey, event.currentTarget.open)}>
+			<summary title={title}>
+				<span className="git-icon">
+					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+						<path d={FOLDER_ICON} />
+					</svg>
+				</span>
+				<span className="git-name">{name}</span>
+				<span className="project-where">{where}</span>
+				<span className="git-leader"></span>
+				<span className={stateClass}>{stateText}</span>
+			</summary>
+			{children}
+		</details>
+	);
+}
+
+/** A clone on a machine: its row, opening on its branch, its changed files and the agent's PRs. */
+function RepoRow({ repo, machine, open, onToggle }: { repo: Repo; machine?: string; open: boolean; onToggle: (key: string, open: boolean) => void }) {
+	// Its changed files' tree is made the first time the row opens, and kept while it stays listed.
+	const [seen, setSeen] = useState(open);
+	if (open && !seen) setSeen(true);
+	return (
+		<ProjectRow rowKey={repo.path} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle}>
+			<RepoDetails repo={repo} tree={seen} />
+		</ProjectRow>
+	);
+}
+
+/** A repo with the agent's PRs that no machine here has a clone of. */
+function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boolean; onToggle: (key: string, open: boolean) => void }) {
+	const key = `github:${project.repo}`;
+	return (
+		<ProjectRow rowKey={key} name={project.repo.split("/").at(-1) ?? project.repo} where="GitHub" state={["git-clean", openCount(project.prs) || "no open PRs"]} title={project.repo} open={open} onToggle={onToggle}>
+			<PullRequestList repo={project.repo} prs={project.prs} />
+		</ProjectRow>
+	);
+}
+
+/**
+ * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
+ * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen.
+ */
+function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
+	const { id } = project;
+	const [stateClass, stateText] = project.open
+		? ["project-open", "open"]
+		: project.kind === "github"
+			? repo
+				? repoState(repo)
+				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
+			: ["git-clean", plural(project.files ?? 0, "file")];
+	return (
+		<>
+			<a
+				className="side-row project-link"
+				href={projectHash(id)}
+				data-id={id}
+				title={`${project.name}: ${project.repo ? `${project.repo} at ${project.path}` : project.path}`}
+				aria-current={shown ? "page" : undefined}
+				onClick={(event) => {
+					// Through the URL (pushed, so Back returns), as a chat's row; the drawer closes as it does for a view.
+					if (elsewhere(event)) return;
+					event.preventDefault();
+					closeDrawer();
+					goToProject(id);
+				}}
+			>
+				<span className="git-icon">
+					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+						<path d={project.kind === "github" ? REPO_ICON : FOLDER_ICON} />
+					</svg>
+				</span>
+				<span className="git-name">{project.name}</span>
+				<span className="project-where">{project.kind === "github" ? "GitHub" : "Folder"}</span>
+				<span className="git-leader"></span>
+				<span className={stateClass}>{stateText}</span>
+			</a>
+			{(project.sessions ?? []).slice(0, SIDEBAR_SESSIONS).map((each) => (
+				<a
+					key={each.conversationId}
+					className="side-row session-link"
+					href={sessionHash(each.conversationId)}
+					title={`${each.title || "Untitled session"}: ${each.branch}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
+					aria-current={session === each.conversationId ? "page" : undefined}
+					onClick={(event) => {
+						if (!elsewhere(event)) closeDrawer();
+					}}
+				>
+					<span className="git-name">{each.title || "Untitled session"}</span>
+					<span className="git-leader"></span>
+					<span className="git-clean">{each.pr ? `#${each.pr}${each.prState && each.prState !== "open" ? ` ${each.prState}` : ""}` : ago(each.updatedAt)}</span>
+				</a>
+			))}
+		</>
+	);
+}
