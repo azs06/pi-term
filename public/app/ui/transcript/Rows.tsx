@@ -1,0 +1,421 @@
+/*
+ * The transcript's rows (app.js renderItem): one memo'd component per row, reading its own item from the store, so a
+ * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
+ * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
+ */
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, toolSummary } from "../../state.js";
+import { markdown } from "../../lib/markdown.ts";
+import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
+import type {
+	AgentAskItem,
+	AgentMessageItem,
+	AskItem,
+	AssistantItem,
+	CardItem,
+	ErrorItem,
+	LineItem,
+	LinkCardItem,
+	ReportItem,
+	SessionItem,
+	ThinkingItem,
+	ToolItem,
+	ToolsItem,
+	TranscriptItem,
+	UserItem,
+} from "../../store/types.ts";
+import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
+import { type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
+import { CHEVRON_RIGHT, peek, SMILE_PLUS } from "./text.ts";
+
+/** One row of the chat, by id. */
+export const Row = memo(function Row({ id }: { id: string }) {
+	const item = useTranscriptItem(id);
+	return item ? <Item item={item} /> : null;
+});
+
+function Item({ item }: { item: TranscriptItem }) {
+	switch (item.kind) {
+		case "user":
+			return <User item={item} />;
+		case "agent-message":
+			return <AgentMessage item={item} />;
+		case "report":
+			return <Report item={item} />;
+		case "agent-ask":
+			return <AgentAsk item={item} />;
+		case "assistant":
+			return <Assistant item={item} />;
+		case "thinking":
+			return <Thinking item={item} />;
+		case "tools":
+			return <Tools item={item} />;
+		case "tool":
+			return <Tool item={item} />;
+		case "ask":
+			return <Ask item={item} />;
+		case "session":
+			return <Session item={item} />;
+		case "divider":
+		case "notice":
+			return <Line item={item} />;
+		case "job":
+		case "capture":
+		case "ticker":
+		case "brief":
+		case "github":
+		case "plugin":
+			return <Card item={item} />;
+		case "error":
+			return <ErrorRow item={item} />;
+	}
+}
+
+/** A reply's HTML, cached by its words once it settles; the streaming one is drawn afresh (lib/markdown.ts). */
+function useMarkdown(text: string, live: boolean): string {
+	// The addresses from /whoami change how links and images are drawn: HTML from before them is drawn again.
+	const appsUrl = useApp((s) => s.session.appsUrl);
+	const formerUrls = useApp((s) => s.session.formerUrls);
+	return useMemo(() => markdown(text, { live }), [text, live, appsUrl, formerUrls]);
+}
+
+/** An agent's name as its sidebar row has it now, for a step that names it by id: a string, so only a rename re-renders. */
+function useAgentName(agentId: unknown): string | undefined {
+	return useConv((c) => (typeof agentId === "string" ? c.summaries.find((row) => row.agent?.id === agentId)?.agent?.name : undefined));
+}
+
+function User({ item }: { item: UserItem }) {
+	return (
+		<li className="item user" {...pressHandlers(item)}>
+			<span className="item-label">You</span>
+			<div className="body">{item.text}</div>
+			{(item.images?.length ?? 0) > 0 && (
+				<div className="photos">
+					{item.images.map((src, i) => (
+						<img key={i} src={src} alt={`Photo ${i + 1}`} loading="lazy" />
+					))}
+				</div>
+			)}
+			<Reactions item={item} />
+		</li>
+	);
+}
+
+/**
+ * A message from another agent or Main (Main.dc.html): "from <name>" over a bordered bubble, on the left. Plain text:
+ * it is another agent's words, which may quote what it read.
+ */
+function AgentMessage({ item }: { item: AgentMessageItem }) {
+	return (
+		<li className="item agent-message">
+			<span className="from-label">{`from ${item.name}`}</span>
+			<div className="body">{item.text}</div>
+		</li>
+	);
+}
+
+/**
+ * An agent's message to Main: its tile, "Scout answered" and Open chat over its words, then chips for what its
+ * integrations read that the words cite. Plain text, never Markdown: its words quote what it read, so only a link to
+ * one of its integrations' own hosts is a link.
+ */
+function Report({ item }: { item: ReportItem }) {
+	const pieces = useMemo(() => reportPieces(item.text, item.hosts), [item.text, item.hosts]);
+	return (
+		<li className="item report">
+			<article className="report-card">
+				<header className="report-head">
+					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
+					<span className="report-title">{item.answers ? `${item.name} answered` : `From ${item.name}`}</span>
+					{/* Its chat, while the agent is there (transcript's followAgents). */}
+					<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
+						Open chat
+					</a>
+				</header>
+				<div className="report-body">
+					{pieces.map((piece, i) =>
+						"href" in piece ? (
+							<a key={i} href={piece.href} target="_blank" rel="noopener noreferrer">
+								{piece.text}
+							</a>
+						) : (
+							piece.text
+						),
+					)}
+				</div>
+				{item.sources.length > 0 && (
+					<div className="report-sources">
+						{item.sources.map((source, i) => (
+							<a key={i} className="report-source" href={source.url} target="_blank" rel="noopener noreferrer">
+								{[source.source, source.title, source.figure].filter(Boolean).join(" · ")}
+							</a>
+						))}
+					</div>
+				)}
+			</article>
+		</li>
+	);
+}
+
+/**
+ * Main's message to an agent: one folded line, "Asked Scout: …", then "Scout is working…" while it does; opened, all
+ * of what Main sent (or why it wasn't sent) and a link to the agent's chat.
+ */
+function AgentAsk({ item }: { item: AgentAskItem }) {
+	const agentId = item.args?.agentId;
+	const name = useAgentName(agentId);
+	const view = agentAskView(item, name !== undefined ? new Map([[agentId as string, name]]) : undefined);
+	const notSent = askNotSent(item);
+	const why = notSent ? askNotSentBody(item) : undefined;
+	return (
+		// Not sent: "· not sent" in the colour of a failure, not of a step that went.
+		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined}>
+			<details className="ask-card">
+				<summary>
+					<Icon path={CHEVRON_RIGHT} size={14} />
+					<span className="ask-question">{view.line}</span>
+					<span className="ask-state">{view.state ? `· ${view.state}` : ""}</span>
+				</summary>
+				<div className="body">
+					{why ? (
+						<>
+							{why.text}
+							{why.setup && (
+								<>
+									{" "}
+									<a className="setup-chip" href={`#settings/connectors/${why.setup.id}`}>
+										{why.setup.label}
+									</a>
+								</>
+							)}
+						</>
+					) : (
+						String(item.args?.text ?? "")
+					)}
+					{item.chat !== undefined && (
+						<>
+							{" "}
+							<a className="session-open" href={chatHash(item.chat)}>
+								Open chat
+							</a>
+						</>
+					)}
+				</div>
+			</details>
+		</li>
+	);
+}
+
+function Assistant({ item }: { item: AssistantItem }) {
+	const html = useMarkdown(item.text, item.live);
+	return (
+		<li className="item assistant" data-live={item.live ? "true" : undefined} {...pressHandlers(item.entry !== undefined ? item : undefined)}>
+			<div className="body" dangerouslySetInnerHTML={{ __html: html }} />
+			{item.entry !== undefined && <Reactions item={item} />}
+		</li>
+	);
+}
+
+function Thinking({ item }: { item: ThinkingItem }) {
+	return (
+		<li className="item thinking" data-live={item.live ? "true" : undefined}>
+			<details>
+				<summary>Thinking</summary>
+				<div className="body">{item.text}</div>
+			</details>
+		</li>
+	);
+}
+
+/** A burst of tool calls is one muted line; tap it for the calls, each foldable as before. */
+function Tools({ item }: { item: ToolsItem }) {
+	const details = useRef<HTMLDetailsElement>(null);
+	// Open while a call runs; once they are done it stays as it was (open, unless the user folded it).
+	useLayoutEffect(() => {
+		if (item.active && details.current) details.current.open = true;
+	}, [item.active]);
+	return (
+		<li className="item tools" data-failed={String(item.failed)}>
+			<details className="tool-group" ref={details}>
+				<summary>
+					<span>{item.active ? `${item.summary}…` : item.summary}</span>
+					<span className="rule"></span>
+				</summary>
+				<ol className="tool-list">
+					{item.tools.map((tool) => (
+						<Tool key={String(tool.id)} item={tool} />
+					))}
+				</ol>
+			</details>
+		</li>
+	);
+}
+
+function Tool({ item }: { item: ToolItem }) {
+	const output = item.result ?? item.output ?? "";
+	const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running on Mac" : "starting";
+	// message_agent's receiver by name, from the sidebar's agent rows.
+	const to = item.name === "message_agent" && item.args && typeof (item.args as { to?: unknown }).to === "string" ? (item.args as { to: string }).to.trim() : undefined;
+	const name = useAgentName(to);
+	const details = useRef<HTMLDetailsElement>(null);
+	// Running commands open so their output streams in view; finished ones fold away (a failed one stays open).
+	const open = item.status !== "done" || Boolean(item.isError);
+	useLayoutEffect(() => {
+		if (details.current) details.current.open = open;
+	}, [open]);
+	return (
+		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))}>
+			<details className="tool-card" ref={details}>
+				<summary>
+					<span className="tool-name">{item.name}</span>
+					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
+					<span className="tool-state">{stateLabel}</span>
+				</summary>
+				{/* A call still starting or running with nothing printed yet shows no box: the state on its line says it's working. */}
+				<pre className="tool-output" hidden={!output && item.status !== "done"}>
+					{output || "(no output)"}
+				</pre>
+			</details>
+		</li>
+	);
+}
+
+/** An agent's question to Main's memory (Main.dc.html): one folded line, "Asked Main: …", the answer under it. */
+function Ask({ item }: { item: AskItem }) {
+	const body = askBody(item);
+	return (
+		<li className="item ask" data-status={item.status} data-error={String(Boolean(item.isError))}>
+			<details className="ask-card">
+				<summary>
+					<Icon path={CHEVRON_RIGHT} size={14} />
+					<span className="ask-question">{`Asked Main: ${item.question}`}</span>
+					<span className="ask-state">{`· ${askState(item)}`}</span>
+				</summary>
+				{/* The reader answers in Markdown, as any reply does: rendered (and sanitized) like one. */}
+				{"markdown" in body ? <AskAnswer text={body.markdown} live={item.status !== "done"} /> : <div className="body">{body.text}</div>}
+			</details>
+		</li>
+	);
+}
+
+/** The answer while it streams in (its tool output) is drawn afresh, not cached: as a live reply's. */
+function AskAnswer({ text, live }: { text: string; live: boolean }) {
+	const html = useMarkdown(text, live);
+	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** Main handed coding work to a session (docs/coding-sessions.md §5): one line, its title and state, with a link. */
+function Session({ item }: { item: SessionItem }) {
+	const card = sessionCard(item);
+	return (
+		<li className="item session" data-status={item.status} data-error={String(Boolean(item.isError))}>
+			<div className="ask-card session-card">
+				<span className="ask-question">{`Coding session: ${card.title}`}</span>
+				{/* Where it went (repo · branch), or why it didn't: the card is the only place the user sees either. */}
+				<span className="ask-state">{` · ${card.state}${card.detail ? ` · ${card.detail}` : ""}`}</span>
+				<a className="session-open" href={card.sessionId !== undefined ? sessionHash(card.sessionId) : undefined} hidden={card.sessionId === undefined}>
+					Open
+				</a>
+			</div>
+		</li>
+	);
+}
+
+function Line({ item }: { item: LineItem }) {
+	return <li className={`item ${item.kind}`}>{item.text}</li>;
+}
+
+/**
+ * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line,
+ * its label and the first line of its text; a tap shows the rest.
+ */
+function Card({ item }: { item: CardItem | LinkCardItem }) {
+	const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+	const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+	return (
+		<li className={`item ${item.kind}`}>
+			<details className="card">
+				<summary>
+					<span className="item-label">{`${title}${when ? ` · ${when}` : ""}`}</span>
+					<span className="card-peek">{peek(item.text)}</span>
+				</summary>
+				{/* Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own words: plain text. */}
+				{item.kind === "job" ? <JobBody text={item.text} /> : <CardBody item={item} />}
+			</details>
+		</li>
+	);
+}
+
+function JobBody({ text }: { text: string }) {
+	const html = useMarkdown(text, false);
+	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function CardBody({ item }: { item: CardItem | LinkCardItem }) {
+	const url = "url" in item ? item.url : "";
+	return (
+		<div className="body">
+			{item.text}
+			{item.kind === "github" && url.startsWith("https://github.com/") && (
+				<>
+					{" "}
+					<a className="github-link" href={url} target="_blank" rel="noopener noreferrer">
+						Open on GitHub
+					</a>
+				</>
+			)}
+			{/* The server keeps an integration's link only when it goes to one of that integration's own hosts. */}
+			{item.kind === "plugin" && url.startsWith("https://") && (
+				<>
+					{" "}
+					<a className="github-link" href={url} target="_blank" rel="noopener noreferrer">
+						Open
+					</a>
+				</>
+			)}
+		</div>
+	);
+}
+
+function ErrorRow({ item }: { item: ErrorItem }) {
+	return (
+		<li className="item error">
+			<div className="body">{item.text}</div>
+		</li>
+	);
+}
+
+/**
+ * Under a message: its reactions, and under a reply a button to add one (shown on hover, and always on a touch screen).
+ * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
+ */
+function Reactions({ item }: { item: MenuItem }) {
+	const reactions = item.reactions ?? [];
+	const reply = item.kind === "assistant";
+	return (
+		<div className="reactions" hidden={reactions.length === 0 && !reply}>
+			{reactions.map((r) =>
+				reply && r.user ? (
+					<button key={r.emoji} type="button" className="reaction" data-mine="true" title="Take back your reaction" onClick={() => item.entry !== undefined && react(item.entry, r.emoji, false)}>
+						{r.emoji}
+					</button>
+				) : (
+					<span key={r.emoji} className="reaction" title={reply ? "" : "The agent reacted"}>
+						{r.emoji}
+					</span>
+				),
+			)}
+			{reply && (
+				<IconButton
+					label="React"
+					path={SMILE_PLUS}
+					className="react-add"
+					onClick={(event) => {
+						// Opened from the keyboard (a click with no pointer): carry on in the menu.
+						openMessageMenu(item, event.currentTarget.getBoundingClientRect(), event.detail === 0 ? "first" : "none");
+					}}
+				/>
+			)}
+		</div>
+	);
+}
