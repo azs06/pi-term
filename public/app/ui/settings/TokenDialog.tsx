@@ -1,20 +1,29 @@
 import { useLayoutEffect, useRef } from "react";
+import { patch } from "../../store/app.ts";
 import { submitToken } from "../../store/connection.ts";
 import { useApp } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
 
 /**
  * #token-dialog: the access token, asked when /whoami refuses this browser (store/connection.ts start sets
- * session.tokenAsk). Working as app.js's so the shell can connect; the settings region owns it from here.
+ * session.tokenAsk). Escape closes it, as app.js's did; the next refusal asks again (app.js askForToken).
  */
 export function TokenDialog() {
 	const ask = useApp((s) => s.session.tokenAsk);
 	const input = useRef<HTMLInputElement>(null);
+	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => {
 		if (ask) input.current?.focus();
 	}, [ask]);
 	return (
-		<Dialog id="token-dialog" className="token" open={ask !== undefined}>
+		<Dialog
+			id="token-dialog"
+			className="token"
+			open={ask !== undefined}
+			ref={dialog}
+			// The close event comes a moment after: a refusal since then has shown it again, and stays asked.
+			onClose={() => !dialog.current?.open && patch("session", { tokenAsk: undefined })}
+		>
 			<form
 				method="dialog"
 				id="token-form"
