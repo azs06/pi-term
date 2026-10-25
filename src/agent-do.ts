@@ -158,8 +158,22 @@ const TELEGRAM_REPLY_KEY = "telegram-reply";
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
 const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
-/** A helper started by a run a scout's words started (`scoutTold`): everything outward asks there too. */
+/**
+ * A helper started by a run a scout's words started, or by a Main run that read an integration, or one that read an
+ * integration itself (`scoutTold`): everything outward asks there too, for its one task.
+ */
 const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
+/**
+ * A Main conversation that read an integration's results (`readIn`): the main chat's run that read them (its inputs,
+ * so the next run, which has others, is clean whenever this record goes), or none for a helper or a job, marked for its
+ * one task; and the hosts those results linked to, whose pages it may fetch unasked. Main's next request is its memory view and the run
+ * going, and the view keeps an integration's result as a count (src/memory/log.ts), so the posts leave its context when
+ * the run ends. Gone at the run's end, or with its chat at the purge.
+ */
+const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversationId}`;
+type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[] };
+/** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
+const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
 /**
  * An input whose words are a scout's, or follow from them, by its requestId, into the chat it goes to (the value): a
  * scout's message or report to Main, a message or a helper's report from a run they started, a late approval's rerun
@@ -1030,6 +1044,7 @@ export class AgentDO extends DurableObject<Env> {
 				plugin: (name) => this.plugins?.call(name),
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
 				scoutTold: (conversationId) => this.scoutTold(conversationId),
+				linkedHosts: async (conversationId) => (await this.untrustedRun(Number(conversationId) as unknown as ConversationId))?.hosts ?? [],
 				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
@@ -1363,8 +1378,13 @@ export class AgentDO extends DurableObject<Env> {
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
 			if (env.LOADER !== undefined) {
 				// An integration's tool turned off carries `what` with its refusal, so a script is refused it too.
-				const outward = (call: Pick<ToolCall, "name" | "arguments">) => outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what;
-				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
+				// In a run an integration's results or a scout's words marked untrusted, what else asks there is refused too
+				// (`strictWhat`): a script can't wait on a card.
+				const outward = async (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) =>
+					outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what ?? (await this.approvals.strictWhat(call, conversationId));
+				// The integrations Main holds now are declared too (`mainPlugins`): with none, the description is as it always was.
+				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
+				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
@@ -1401,6 +1421,8 @@ export class AgentDO extends DurableObject<Env> {
 				ready: (plugin) => grants.ready(plugin),
 				me: (plugin) => grants.me(plugin),
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
+				// What an integration returns marks the run that reads it untrusted (`readIn`).
+				readIn: (conversationId, hosts) => this.readIn(conversationId, hosts),
 				// A write is held to the sign-in its card was approved under, until it is sent.
 				signIn: (plugin) => {
 					const record = grants.record(plugin);
@@ -2288,12 +2310,50 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const id = Number(conversationId) as unknown as ConversationId;
 		if (kv.get<boolean>(scoutToldKey(id as unknown as number)) === true) return true;
+		if ((await this.untrustedRun(id)) !== undefined) return true;
 		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
 			if (requestId !== undefined && kv.get(scoutToldInputKey(requestId)) !== undefined) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * An integration's result is going back into a conversation (src/plugins/host.ts `readIn`): from here its run is
+	 * untrusted (`scoutTold`), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
+	 * its helper's or job's task. A dedicated agent keeps the scout profile instead (`SCOUT_REFUSES`), held for good.
+	 */
+	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
+		const id = Number(conversationId) as unknown as ConversationId;
+		if (this.agentCaps?.agentFor(id) !== undefined) return;
+		const kv = this.ctx.storage.kv;
+		const key = untrustedRunKey(id as unknown as number);
+		const before = kv.get<UntrustedRun>(key);
+		if (id === this.root.id) {
+			// A run's inputs, not its task: each of its rounds is a task of its own. A message sent meanwhile joins them.
+			const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
+			const same = before !== undefined && sameRun(before, inputs);
+			kv.put(key, { inputs: [...new Set([...(same ? (before.inputs ?? []) : []), ...inputs])], hosts: [...new Set([...(same ? before.hosts : []), ...hosts])] } satisfies UntrustedRun);
+			return;
+		}
+		kv.put(scoutToldKey(id as unknown as number), true);
+		kv.put(key, { hosts: [...new Set([...(before?.hosts ?? []), ...hosts])] } satisfies UntrustedRun);
+	}
+
+	/** The mark `readIn` left on the run going in a conversation, if it is still that run's. */
+	private async untrustedRun(id: ConversationId): Promise<UntrustedRun | undefined> {
+		const mark = this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(id as unknown as number));
+		if (mark?.inputs === undefined) return mark;
+		return sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String)) ? mark : undefined;
+	}
+
+	/** The main chat's run ended: its mark goes, unless a run after it has already made its own. */
+	private async untrustedRunEnded(id: ConversationId): Promise<void> {
+		const key = untrustedRunKey(id as unknown as number);
+		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
+		if (mark === undefined) return;
+		if (!sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
 	}
 
 	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */
@@ -2319,7 +2379,12 @@ export class AgentDO extends DurableObject<Env> {
 	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
 		await this.agentCaps.attribute(helper, parent, ctx);
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
-		if (await this.scoutTold(String(parent))) this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
+		if (await this.scoutTold(String(parent))) {
+			this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
+			// What the parent's results linked to, its helper may fetch too.
+			const hosts = (await this.untrustedRun(parent))?.hosts ?? [];
+			if (hosts.length > 0) this.ctx.storage.kv.put(untrustedRunKey(helper as unknown as number), { hosts } satisfies UntrustedRun);
+		}
 	}
 
 	/**
@@ -3821,6 +3886,7 @@ export class AgentDO extends DurableObject<Env> {
 					conversationAgentKey(id),
 					watchWokenKey(id),
 					scoutToldKey(id),
+					untrustedRunKey(id),
 					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					gitRunKey(id, DEFAULT_RUNNER),
@@ -6124,6 +6190,7 @@ export class AgentDO extends DurableObject<Env> {
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
+				if (main) void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";

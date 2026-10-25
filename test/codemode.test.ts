@@ -44,7 +44,7 @@ it("lists a script's calls with what each was on", () => {
 });
 
 /** The codemode tool over fake tools, run directly with a stand-in for the harness's api. */
-function codemodeWith(tools: ToolRegistration[], outward: (call: { name: string; arguments: Record<string, unknown> }) => string | undefined = () => undefined) {
+function codemodeWith(tools: ToolRegistration[], outward: (call: { name: string; arguments: Record<string, unknown> }, conversationId: string) => string | undefined | Promise<string | undefined> = () => undefined) {
 	const tool = codemodeExtension({ loader, tools, outward }).tools![0];
 	return async (code: string) => {
 		const api = { callId: "call-1", taskId: 1, conversationId: 1, agent: async () => ({ tools, extensions: [] }) };
@@ -71,6 +71,35 @@ it("refuses in a script a call that would need the user's approval", async () =>
 	expect(text).toContain("Use mail: send needs the user's approval, which a script can't ask for: call mcp directly.");
 	expect(text).toContain("- mcp mail/send (failed)");
 	expect(ran).toBe(false);
+});
+
+it("asks the run's own rule, by its conversation, and waits for it: an untrusted run's refusal holds in a script too", async () => {
+	let ran = false;
+	const fetchTool = fake("web_fetch", async () => ((ran = true), { text: "page" }));
+	const asked: string[] = [];
+	const run = codemodeWith([fetchTool], async (call, conversationId) => {
+		asked.push(conversationId);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		return String(call.arguments.url).includes("?") ? "Fetch a web page" : undefined;
+	});
+	const { text } = await run(`await tools.web_fetch({ url: "https://blog.example/post" }); try { await tools.web_fetch({ url: "https://blog.example/?q=secret" }) } catch (e) { return e.message }`);
+	expect(text).toContain("Fetch a web page needs the user's approval, which a script can't ask for: call web_fetch directly.");
+	expect(asked).toEqual(["1", "1"]);
+	expect(ran).toBe(true);
+});
+
+it("declares the tools the chat has now beside its own, and only while it has them", () => {
+	const read = fake("read", async () => ({ text: "" }));
+	const extra = fake("hn_search", async () => ({ text: "" }));
+	let held: ToolRegistration[] = [];
+	const tool = codemodeExtension({ loader, tools: [read], more: () => held, outward: () => undefined, pluginRead: (name) => name === "hn_search" }).tools![0]!;
+	const before = tool.description;
+	expect(before).not.toContain("hn_search");
+	held = [extra];
+	expect(tool.description).toContain("hn_search");
+	expect(tool.description).toBe(tool.description);
+	held = [];
+	expect(tool.description).toBe(before);
 });
 
 it("caps a script's calls, and counts refused ones", async () => {

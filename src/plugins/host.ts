@@ -231,6 +231,12 @@ export type PluginHostDeps = {
 	readonly signIn?: (plugin: Plugin) => { readonly generation: number; readonly id?: string; readonly handle?: string; readonly writes?: boolean } | undefined;
 	/** The sign-in (`PluginCall.binding`) the user approved a tool task's call under, by the task's id (src/approvals/approvals.ts). */
 	readonly approvedAs?: (taskId: string) => string | undefined;
+	/**
+	 * A tool's framed result is going back into a conversation (what it read, or the API's words in a refusal): the run
+	 * is marked untrusted from here (src/agent-do.ts). `hosts`: those its items link to, which that run may fetch unasked.
+	 * Called on every path that returns other people's words, whoever called the tool (a script too).
+	 */
+	readonly readIn?: (conversationId: string, hosts: readonly string[]) => Promise<void>;
 	readonly now?: () => number;
 };
 
@@ -352,6 +358,16 @@ export class PluginHost {
 		return this.built;
 	}
 
+	/** The hosts a read's items link to (each item's own link, an http or https URL), lower case. */
+	private linkedHosts(items: readonly Item[]): string[] {
+		const hosts = new Set<string>();
+		for (const item of items) {
+			const url = typeof item.url === "string" ? URL.parse(item.url) : null;
+			if (url !== null && (url.protocol === "https:" || url.protocol === "http:")) hosts.add(url.hostname.toLowerCase());
+		}
+		return [...hosts];
+	}
+
 	/** The plugin tool of this name, if one. */
 	tool(name: string): { readonly plugin: Plugin; readonly tool: PluginTool } | undefined {
 		return this.tools.get(name);
@@ -395,6 +411,7 @@ export class PluginHost {
 			plugin: plugin.id,
 			effect: tool.effect,
 			setting: this.setting(name),
+			...(!write && tool.sendsText === true ? { sendsText: true } : {}),
 			card: (args, checked) => {
 				// The label is one line: a line break in it (say, from an argument) can't start a line of the card's own. The
 				// account it acts as ends it ("Reply on X as @me"), one line too: what the provider said its name is can't
@@ -413,7 +430,7 @@ export class PluginHost {
 							const why = this.writesOff(plugin) ?? (this.ready(plugin.id) ? undefined : `${plugin.displayName} isn't connected: the user sets it up in Settings → Connectors`);
 							return why === undefined ? undefined : this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${why}.`);
 						},
-						precheck: (args: Record<string, unknown>, signal?: AbortSignal) => this.precheck(plugin, tool, args, signal),
+						precheck: (args: Record<string, unknown>, signal?: AbortSignal, conversationId?: string) => this.precheck(plugin, tool, args, signal, conversationId),
 					}
 				: {}),
 		};
@@ -449,7 +466,7 @@ export class PluginHost {
 	 * meanwhile), comes with the tool's handoff link, and no card is shown. What it quotes is other people's words: one
 	 * line for the author, the text cut to QUOTE_CHARS, the link only when it is to one of the plugin's `links`.
 	 */
-	private async precheck(plugin: Plugin, tool: PluginTool, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<Precheck> {
+	private async precheck(plugin: Plugin, tool: PluginTool, args: Record<string, unknown>, signal: AbortSignal | undefined, conversationId: string | undefined): Promise<Precheck> {
 		const stopped = this.stoppedUntil(plugin);
 		if (stopped !== undefined) return { refused: this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${SPEND_STOPPED(plugin, stopped)}.`) };
 		if (tool.precheck === undefined) return {};
@@ -469,11 +486,15 @@ export class PluginHost {
 			});
 		} catch (thrown) {
 			// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
+			if (!(thrown instanceof PluginRefused) && conversationId !== undefined) await this.deps.readIn?.(conversationId, []);
 			const why = thrown instanceof PluginRefused ? `${tool.name} can't run: ${thrown.message}` : `${tool.name} can't run:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`;
 			return { refused: this.withHandoff(plugin, tool, args, why) };
 		}
-		// The plugin's refusal may quote the API's answer: framed like any other.
-		if (typeof found?.refused === "string") return { refused: this.withHandoff(plugin, tool, args, framed(plugin, { text: found.refused })) };
+		// The plugin's refusal may quote the API's answer: framed like any other. (A card's quote is shown to the user, not the model.)
+		if (typeof found?.refused === "string") {
+			if (conversationId !== undefined) await this.deps.readIn?.(conversationId, []);
+			return { refused: this.withHandoff(plugin, tool, args, framed(plugin, { text: found.refused })) };
+		}
 		// Its read may have reached the stop: then the write would be refused as it went, so it gets no card either.
 		const reached = this.stoppedUntil(plugin);
 		if (reached !== undefined) return { refused: this.withHandoff(plugin, tool, args, `${tool.name} can't run: ${SPEND_STOPPED(plugin, reached)}.`) };
@@ -1017,15 +1038,18 @@ export class PluginHost {
 					} catch (thrown) {
 						// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
 						if (thrown instanceof PluginRefused) return error(withSent(`${tool.name} failed: ${thrown.message}`));
+						await this.deps.readIn?.(conversationId, []);
 						return error(withSent(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`));
 					}
 					// A refusal is the plugin's text, which may quote the API's error: framed like any other.
 					if (output.refused !== undefined) {
+						await this.deps.readIn?.(conversationId, []);
 						const refused = framed(plugin, { text: output.refused });
 						// No link to post it by hand when it may have gone through already: that would post it twice.
 						return error(withSent(tool.effect === "write" && state.landed !== true ? this.withHandoff(plugin, tool, args, refused) : refused));
 					}
 					const items = output.items ?? [];
+					await this.deps.readIn?.(conversationId, this.linkedHosts(items));
 					// A read's link to do the rest by hand comes after the frame, in the host's words, once checked against `links`.
 					const text = withSent(tool.effect === "read" ? this.withReadHandoff(plugin, tool, args, framed(plugin, output)) : framed(plugin, output));
 					// What a report citing them shows as chips (src/agents/reports.ts): each item's link, title and a figure, no text.

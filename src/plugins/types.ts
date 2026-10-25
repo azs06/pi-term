@@ -117,6 +117,12 @@ export interface PluginTool<A extends TSchema = TSchema> {
 	readonly description: string;
 	readonly parameters: A;
 	readonly effect: Effect;
+	/**
+	 * For a read: it sends the model's own words out (a search's query), so in a run already marked untrusted by what an
+	 * integration returned it asks first (src/approvals/approvals.ts `untrustedCall`): text read there can't have Main
+	 * put something private into a query unseen.
+	 */
+	readonly sendsText?: boolean;
 	/** Requests to write endpoints one approved call may make (default 1). */
 	readonly writes?: number;
 	/**
@@ -257,6 +263,8 @@ export type PluginCall = {
 	readonly plugin: string;
 	readonly effect: Effect;
 	readonly setting: ToolSetting;
+	/** A read that sends the model's own words out (`PluginTool.sendsText`). */
+	readonly sendsText?: boolean;
 	/**
 	 * The card, built by the host: the label and the account it acts as, then every argument in full; for a write whose
 	 * tool gives one, what it leads with, with what `precheck` found.
@@ -273,9 +281,10 @@ export type PluginCall = {
 	refused?(args: Record<string, unknown>): string | undefined;
 	/**
 	 * For a write, just before its card would be shown: the daily spend stop, then the tool's own `precheck`. `refused`
-	 * (with its handoff link): no card is shown. Else what `card` is given.
+	 * (with its handoff link): no card is shown. Else what `card` is given. `conversationId`: the chat that asks, whose
+	 * run a refusal quoting the API marks untrusted (`PluginHostDeps.readIn`).
 	 */
-	precheck?(args: Record<string, unknown>, signal?: AbortSignal): Promise<Precheck>;
+	precheck?(args: Record<string, unknown>, signal?: AbortSignal, conversationId?: string): Promise<Precheck>;
 };
 
 /**

@@ -350,19 +350,40 @@ export function outwardCall(
 	return undefined;
 }
 
+/** The user's standing instructions (src/runner/protocol.ts `INSTRUCTIONS_FILE`), in every request of theirs from then on. */
+const USER_MD = /(?:^|\/)pi-term\/USER\.md$/;
+
 /**
- * What else asks in a run a scout's words started (`ApprovalDeps.scoutTold`), beyond `outwardCall`: what Main otherwise
- * does unasked because the user asked for it or it only proposes (a pull request, an app published, made private or
- * deleted, an email to the user, an agent's brief replaced), and a connector tool its server doesn't mark read-only
- * (`readOnly`), whatever Settings says. Reads stay unasked.
+ * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.scoutTold`),
+ * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
+ * request, an app published, made private or deleted, an email to the user, an agent's brief replaced), a connector
+ * tool its server doesn't mark read-only (`readOnly`), whatever Settings says, and what could carry the run's private
+ * words out or keep an instruction for good: an edit of USER.md, an integration's read that sends the model's own words
+ * out (`PluginCall.sendsText`: a search's query), and a web page fetched with a query string or from a host nothing an
+ * integration returned in this run linked to (`linked`). Other reads stay unasked.
  */
 export function scoutToldCall(
 	call: Pick<ToolCall, "name" | "arguments">,
 	readOnly: (server: string, tool: string) => boolean = () => false,
 	destructive: (server: string, tool: string) => boolean = () => false,
 	ownerEmail: () => string | undefined = () => undefined,
+	plugin: (name: string) => PluginCall | undefined = () => undefined,
+	linked: () => readonly string[] = () => [],
 ): ReturnType<typeof outwardCall> {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	// What it says is in every request from then on: the one place words read here could make themselves lasting.
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && USER_MD.test(args.path)) {
+		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
+	}
+	const integration = plugin(call.name);
+	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };
+	if (call.name === "web_fetch" && typeof args.url === "string") {
+		const url = URL.parse(args.url);
+		// What a query string carries is the model's to choose; a host nothing here linked to is too.
+		if (url !== null && (url.search !== "" || !linked().includes(url.hostname.toLowerCase()))) {
+			return { what: "Fetch a web page", detail: `${args.url}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
+		}
+	}
 	if (call.name === "github_pr") {
 		const base = typeof args.base === "string" && args.base ? args.base : "its default branch";
 		return { what: "Open a pull request", detail: `${String(args.repo ?? "?")}: ${String(args.head ?? "?")} into ${base}${args.draft === true ? " (draft)" : ""}\n\n${String(args.title ?? "")}\n\n${String(args.body ?? "")}` };
@@ -442,6 +463,8 @@ export type ApprovalDeps = {
 	 * and no grant applies.
 	 */
 	readonly scoutTold?: (conversationId: string) => Promise<boolean>;
+	/** The hosts what an integration returned in the run going in a conversation linked to: a page there may be fetched unasked. */
+	readonly linkedHosts?: (conversationId: string) => Promise<readonly string[]>;
 	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
 	readonly readOnly?: (server: string, tool: string) => boolean;
 	readonly now?: () => number;
@@ -927,6 +950,22 @@ export class Approvals {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}
 
+	/** What else asks in an untrusted run (`scoutToldCall`), with this deployment's connectors, integrations and the run's links. */
+	private async strictCall(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<ReturnType<typeof outwardCall>> {
+		// Looked up for a page fetch only, so everyday work doesn't read the run.
+		const linked = call.name === "web_fetch" ? ((await this.deps.linkedHosts?.(conversationId)) ?? []) : [];
+		return scoutToldCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail, this.deps.plugin, () => linked);
+	}
+
+	/**
+	 * What a codemode script's call would ask for in this conversation's run beyond `outwardCall` (src/codemode/): in an
+	 * untrusted run, what `scoutToldCall` adds, so a script is refused it rather than left waiting on a card. Its label.
+	 */
+	async strictWhat(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<string | undefined> {
+		const strict = await this.strictCall(call, conversationId);
+		return strict !== undefined && (await this.deps.scoutTold?.(conversationId)) === true ? strict.what : undefined;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
@@ -936,7 +975,7 @@ export class Approvals {
 		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
 		// In a run a scout's words started, what would otherwise run unasked asks too. Only a call that would is looked
 		// up, so everyday work doesn't read the run's inputs.
-		const strict = asked ?? scoutToldCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail);
+		const strict = asked ?? (await this.strictCall(call, conversationId));
 		const told = (asked !== undefined || strict !== undefined) && (await this.deps.scoutTold?.(conversationId)) === true;
 		const outward = told ? strict : asked;
 		if (outward === undefined) return undefined;
@@ -978,7 +1017,7 @@ export class Approvals {
 		const integration = outward.plugin === undefined ? undefined : this.deps.plugin?.(call.name);
 		if (integration?.precheck !== undefined && this.find(String(api.taskId)) === undefined && this.resumeOf(conversationId, { detail: outward.detail, digest, ...(runnerId ? { runnerId } : {}) }) === undefined) {
 			const args = (call.arguments ?? {}) as Record<string, unknown>;
-			const checked = await awaitWithContext(integration.precheck(args, context.abortSignal), context);
+			const checked = await awaitWithContext(integration.precheck(args, context.abortSignal, conversationId), context);
 			if (checked.refused !== undefined) return { block: checked.refused };
 			// Signed out, or in again, while it was checked: its cards were dropped then, so none is shown now for the old
 			// sign-in (nor what it read). Nor once posting was turned off meanwhile.
@@ -1035,7 +1074,9 @@ export class Approvals {
 					// The line on a scout's words only in a run they started (`scoutTold`): no other chat pays for it.
 					async ({ conversationId }) =>
 						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
-						((await this.deps.scoutTold?.(String(conversationId))) === true ? " In a run started by a message from an agent with integrations, every outward action asks, these too, and so does replacing an agent's brief." : ""),
+						((await this.deps.scoutTold?.(String(conversationId))) === true
+							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching a page with a query string or on a site those results didn't link to."
+							: ""),
 				),
 			],
 			hooks: [

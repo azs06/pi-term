@@ -85,6 +85,7 @@ const search = pluginTool({
 		limit: Type.Optional(Type.Integer({ description: `How many hits (1-${HN_MAX}, default 10)`, minimum: 1, maximum: HN_MAX })),
 	}),
 	effect: "read",
+	sendsText: true,
 	execute: (args, ctx) =>
 		answered(async () => {
 			const kind = args.kind ?? "story";

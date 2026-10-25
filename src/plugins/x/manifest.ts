@@ -102,6 +102,7 @@ const search = pluginTool({
 		limit: Type.Optional(Type.Integer({ description: `How many posts (${SEARCH_MIN}-${X_MAX}; never more than Settings allow)`, minimum: SEARCH_MIN, maximum: X_MAX })),
 	}),
 	effect: "read",
+	sendsText: true,
 	execute: (args, ctx) =>
 		answered(async () => {
 			const most = clamp(ctx.settings.searchMax, SEARCH_MIN, X_MAX, SEARCH_DEFAULT);
