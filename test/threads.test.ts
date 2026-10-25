@@ -12,8 +12,12 @@ import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.t
 
 // Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
 
-/** "small": a window that holds a thread's tools and prompt with "hi" below the compaction threshold, and not a long note too. */
-const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 16_000 }], tokensPerSecond: 200 });
+/**
+ * "small": a window that holds a thread's tools and prompt with "hi" below the compaction threshold, and not a long note
+ * too. Its tools are every one a thread has (the faux provider counts them in the prompt), so a tool added later (the
+ * advisor) needs a little more room here: at 16,000 "hi" alone already sat over the threshold.
+ */
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 17_000 }], tokensPerSecond: 200 });
 /** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 
