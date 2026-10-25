@@ -160,7 +160,7 @@ const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}
 const watchWokenReportKey = (requestId: string) => `watch-woken-report:${requestId}`;
 /**
  * A helper started by a run a scout's words started, or by a Main run that read an integration, or one that read an
- * integration itself (`scoutTold`): everything outward asks there too, for its one task.
+ * integration itself (`untrusted`): everything outward asks there too, for its one task.
  */
 const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
 /**
@@ -867,7 +867,7 @@ export class AgentDO extends DurableObject<Env> {
 	private captures!: Captures;
 	private transcribe: Transcriber | undefined;
 	private approvals!: Approvals;
-	/** Integrations (src/plugins/): offered to dedicated agents by id, never to Main, threads, temporary chats or sessions. */
+	/** Integrations (src/plugins/): Main's while Used by says so, offered to dedicated agents by id, never to threads, temporary chats or sessions. */
 	private plugins: PluginHost | undefined;
 	/** Integrations' sign-ins: their tokens and secret settings, sealed (src/plugins/grants.ts). */
 	private pluginGrants: PluginGrants | undefined;
@@ -1043,7 +1043,7 @@ export class AgentDO extends DurableObject<Env> {
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
 				plugin: (name) => this.plugins?.call(name),
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
-				scoutTold: (conversationId) => this.scoutTold(conversationId),
+				untrusted: (conversationId) => this.untrusted(conversationId),
 				linkedHosts: async (conversationId) => (await this.untrustedRun(Number(conversationId) as unknown as ConversationId))?.hosts ?? [],
 				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				resume: (approval) =>
@@ -1299,7 +1299,7 @@ export class AgentDO extends DurableObject<Env> {
 				projects: () => this.projects.list(),
 				// Main's task or message, from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body) => {
-					const started = await this.startSession(project, body, await this.scoutTold(String(ROOT_CONVERSATION_ID)));
+					const started = await this.startSession(project, body, await this.untrusted(String(ROOT_CONVERSATION_ID)));
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
@@ -1307,7 +1307,7 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: async (session, text, requestId) => this.sendToSession(session, text, requestId, await this.scoutTold(String(ROOT_CONVERSATION_ID))),
+				send: async (session, text, requestId) => this.sendToSession(session, text, requestId, await this.untrusted(String(ROOT_CONVERSATION_ID))),
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
 				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
@@ -2301,12 +2301,13 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Whether the run going in a conversation was started by a scout's words (an agent with an integration, `agentScout`):
-	 * its message or report to Main, or what follows from one (`scoutToldInputKey`), or the conversation is a helper such
-	 * a run started. What the scout read is other people's words, so everything outward asks there, also what Main does
-	 * unasked, and no grant applies (src/approvals/approvals.ts `scoutToldCall`).
+	 * Whether the run going in a conversation is untrusted: it read an integration's results (`readIn`), or was started by
+	 * a scout's words (an agent with an integration, `agentScout`: its message or report to Main), or follows from either
+	 * (`scoutToldInputKey`), or the conversation is a helper such a run started. What was read is other people's words, so
+	 * everything outward asks there, also what Main does unasked, and no grant applies (src/approvals/approvals.ts
+	 * `untrustedCall`).
 	 */
-	private async scoutTold(conversationId: string): Promise<boolean> {
+	private async untrusted(conversationId: string): Promise<boolean> {
 		const kv = this.ctx.storage.kv;
 		const id = Number(conversationId) as unknown as ConversationId;
 		if (kv.get<boolean>(scoutToldKey(id as unknown as number)) === true) return true;
@@ -2321,7 +2322,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * An integration's result is going back into a conversation (src/plugins/host.ts `readIn`): from here its run is
-	 * untrusted (`scoutTold`), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
+	 * untrusted (`untrusted`, to its end), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
 	 * its helper's or job's task. A dedicated agent keeps the scout profile instead (`SCOUT_REFUSES`), held for good.
 	 */
 	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
@@ -2379,7 +2380,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
 		await this.agentCaps.attribute(helper, parent, ctx);
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
-		if (await this.scoutTold(String(parent))) {
+		if (await this.untrusted(String(parent))) {
 			this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
 			// What the parent's results linked to, its helper may fetch too.
 			const hosts = (await this.untrustedRun(parent))?.hosts ?? [];
@@ -2507,8 +2508,8 @@ export class AgentDO extends DurableObject<Env> {
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
 		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
 		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
-		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`scoutTold`).
-		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.scoutTold(String(from.conversationId)))) {
+		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
+		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)))) {
 			this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
 		}
 		if (current === undefined) {
@@ -4041,7 +4042,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async resumeApproved(approval: Approval): Promise<void> {
 		// Asked in a run a scout's words started: the run its rerun starts asks for everything outward too.
-		if (approval.scoutTold === true) this.ctx.storage.kv.put(scoutToldInputKey(`approval:${approval.id}`), Number(approval.conversationId));
+		if (approval.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(`approval:${approval.id}`), Number(approval.conversationId));
 		if (approval.kind === "cloud-wake") {
 			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
 			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
@@ -5136,7 +5137,7 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
-	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `scoutTold`).
+	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `untrusted`).
 	 * Throws with what was wrong.
 	 */
 	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {

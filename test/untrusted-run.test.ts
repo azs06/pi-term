@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { type Approval, approvalTiming, Approvals, scoutToldCall } from "../src/approvals/approvals.ts";
+import { type Approval, approvalTiming, Approvals, untrustedCall } from "../src/approvals/approvals.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import type { PluginCall } from "../src/plugins/types.ts";
 import { addPlugins, useBy } from "./plugins/fake.ts";
@@ -175,7 +175,7 @@ describe("a Main run that read an integration", () => {
 		await ask(stub, "what's on HN?");
 		const cards = await pending(stub);
 		expect(cards.map((card) => card.what).sort()).toEqual(["Open a pull request", "Push code", "Replace an agent's brief"]);
-		expect(cards.every((card) => card.kind === undefined && card.grant === undefined && card.scoutTold === true)).toBe(true);
+		expect(cards.every((card) => card.kind === undefined && card.grant === undefined && card.untrusted === true)).toBe(true);
 		expect(opened).toEqual([]);
 		// The read ran, framed, and so did the read after it.
 		expect(seen.results[0]).toContain(STORY);
@@ -262,7 +262,7 @@ describe("a Main run that read an integration", () => {
 		await ask(stub, "what's on HN?");
 		await until(async () => (await pending(stub)).length === 1);
 		const [card] = await pending(stub);
-		expect(card).toMatchObject({ what: "Open a pull request", scoutTold: true });
+		expect(card).toMatchObject({ what: "Open a pull request", untrusted: true });
 		expect((await call(stub, `/approvals/${card!.id}`, "POST", { approve: true })).status).toBe(200);
 		await until(async () => opened.length === 1);
 		await settle(stub);
@@ -295,7 +295,7 @@ describe("the check in a marked run", () => {
 				unattended: () => false,
 				announce: (_pending, added) => void (added && announced.push(added)),
 				plugin: (tool) => (tool === "hn_search" ? search : undefined),
-				scoutTold: async () => told,
+				untrusted: async () => told,
 				linkedHosts: async () => linked,
 			});
 			const decision = await approvals.check(toolCall as never, { conversationId: 5 as ConversationId, taskId: 1 }, BACKGROUND_CONTEXT);
@@ -316,7 +316,7 @@ describe("the check in a marked run", () => {
 		}
 		// Another file is as before.
 		expect((await check("user-md-other", { name: "write", arguments: { path: "pi-term/notes/USER.md.bak", content: "x" } }, true)).announced).toEqual([]);
-		expect(scoutToldCall({ name: "edit", arguments: { path: "pi-term/USER.md", edits: [] } })?.detail).toContain("path: pi-term/USER.md");
+		expect(untrustedCall({ name: "edit", arguments: { path: "pi-term/USER.md", edits: [] } })?.detail).toContain("path: pi-term/USER.md");
 	});
 
 	it("asks before an integration's search there, and not in a clean run; its other reads stay unasked", async () => {

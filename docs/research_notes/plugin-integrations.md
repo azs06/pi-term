@@ -31,7 +31,7 @@ Scores are in [section 5](#5-the-three-tiers-compared).
 
 ## Recommendation in one paragraph
 
-Build tier (b): `src/plugins/` with a `Plugin` type, a registry, a host that turns each plugin into an ordinary pi-durable extension, a vault, an OAuth broker and a `{plugin, watch}` gate kind. Take three things from tier (c). First, the declared endpoint table, enforced on every request. Second, approval cards that the host builds from the arguments. Third, a write budget and an audit log of what was actually sent. Take two things from tier (a). First, the MCP approval-card fix, shipped as PR 1. Second, the advice to give social-media plugins their own "scout" agent with no email, memory or GitHub, which becomes the default placement: plugins are offered to agents and opted into per thread, not loaded in Main (decision 16). Ship HN, then X reads, then X posting. Reddit is gated on the credentials question below. Polling is the default and webhooks are a late, optional PR. Move to tier (c) only if you say yes to agent-authored or downloaded plugins (decision 7). When you do, the same `Plugin` objects run behind a `PluginHost` RPC target in a Dynamic Worker, and `ctx` is still their only way out.
+Build tier (b): `src/plugins/` with a `Plugin` type, a registry, a host that turns each plugin into an ordinary pi-durable extension, a vault, an OAuth broker and a `{plugin, watch}` gate kind. Take three things from tier (c). First, the declared endpoint table, enforced on every request. Second, approval cards that the host builds from the arguments. Third, a write budget and an audit log of what was actually sent. Take two things from tier (a). First, the MCP approval-card fix, shipped as PR 1. Second, the advice to give social-media plugins their own "scout" agent with no email, memory or GitHub, which becomes the default placement: plugins are offered to agents and opted into per thread, not loaded in Main (decision 16, since changed: Main uses them directly, behind an untrusted-run mark, section 8). Ship HN, then X reads, then X posting. Reddit is gated on the credentials question below. Polling is the default and webhooks are a late, optional PR. Move to tier (c) only if you say yes to agent-authored or downloaded plugins (decision 7). When you do, the same `Plugin` objects run behind a `PluginHost` RPC target in a Dynamic Worker, and `ctx` is still their only way out.
 
 ## 2. What exists today in pi-term
 
@@ -403,15 +403,15 @@ if (t !== undefined) {
 
 ### 6.6 Per-agent selection, helpers and jobs
 
-- **Main, threads, temporary chats and coding sessions:** no plugins by default (decision 16).
-  - Main stays out because it holds your memory, email and GitHub. That is the lethal trifecta in section 8.
+- **Main:** each integration the user added whose Used by is Main, the default (decision 16). Its tools join Main's list (the harness's default selection, read each turn) after the web's, and leave it when removed or given to a scout: with none added, Main's prompt and tools are byte for byte a build with none. Main holds your memory, email and GitHub, so a run that reads one is held by the untrusted-run mark (section 8). One given to a scout Main asks for by name (`agents message {integration, text}`).
+- **Threads, temporary chats and coding sessions:** no plugins.
   - Threads take a plugin only when you turn it on for that thread. Threads have no extension picker today, so this is a new, generic per-thread toggle, built once in PR 4 **[inferred]**. Today a chat that names no extensions gets every one in `chatSet`, writes included (`agent-do.ts:1333-1336`); plugins are left out of that "everything".
   - Each plugin's tool schemas are sent with every request in a chat that has it, and per-turn cost follows the size of that view.
 - **Dedicated agents:**
   - They pick plugins by id in their extension list.
   - Their `tools` allowlist filters plugin tools like any other.
   - The New-agent form gets labels from `GET /agents` (`offered[].label = displayName`), so `EXTENSION_LABELS` needs no entry per plugin.
-- **Helpers** get a plugin's **read** tools only when the agent that spawns them has that plugin. They never get write tools (decision 9).
+- **Helpers** get a plugin's **read** tools only when the agent that spawns them has that plugin, or Main holds it for Main's. They never get write tools (decision 9).
 - **Jobs** depend on who they wake:
   - Main's side-conversation jobs get the **read** tools of the plugin named in their gate. They are blocked from writes (`approvals.ts:679`).
   - A job aimed at a dedicated agent runs with that agent's extensions and **asks**, because `tick()` delivers into the agent's lasting chat (`src/agents/caps.ts:237-240`), which is not "unattended" (`src/agent-do.ts:969`). A watch on the scout agent therefore turns attacker text into approval cards. Decision 6's "no Always allow" is what keeps that safe; decision 14 asks whether those ticks get read tools only.
@@ -464,7 +464,7 @@ if (t !== undefined) {
 
 - **One generic entry kind, `pt.plugin-event {plugin, title, text, url, at}`:**
   - Added once to `notifyFrom` (`agent-do.ts:5518-5522`), `memory/log.ts` (with the untrusted prefix), `state.js:355-364` and the folding card branch in `app.js:1324-1340`.
-- **Plugin tool results in the memory log.** `log.ts` echoes every `pi.tool-result` text into the compactor log; only `zoom`, `recall` and `agents` are exempt (`src/memory/log.ts:105-115`). So without a change, every X post a read tool returns in Main reaches memory automatically. Plugins are off in Main by default (decision 16), but the rule keeps that safe if you turn one on. `log.ts` gets one generic rule for plugin tools that echoes a count, such as `(x_mentions: 12 items from X, not kept)`, like the `agents` branch (decision 15).
+- **Plugin tool results in the memory log.** `log.ts` echoes every `pi.tool-result` text into the compactor log; only `zoom`, `recall` and `agents` are exempt (`src/memory/log.ts:105-115`). So without a change, every X post a read tool returns in Main reaches memory automatically. Main uses plugins by default since decision 16 changed, and this rule is what keeps their text out of Main's memory, and makes a one-run mark enough (section 8). `log.ts` gets one generic rule for plugin tools that echoes a count, such as `(x_mentions: 12 items from X, not kept)`, like the `agents` branch (decision 15).
   - The link is shown only when its host is in `p.links`.
 - **Settings → Integrations, one page rendered from `GET /plugins`:**
   - status, the reason it's unavailable, and a sunset banner;
@@ -628,9 +628,13 @@ export const hn: Plugin = {
   - webhooks only fill an inbox and never start a run.
 - **The card shows the full text.** A hidden instruction that makes the model write "post this link" shows up in full on the card before anything is sent.
 
-**The lethal trifecta would hold in Main.** Main combines your private memory, untrusted social text and the ability to post. Per-call approval is what breaks it. Two recommendations:
+**The lethal trifecta holds in Main, and is mitigated, not avoided.** Main combines your private memory, untrusted social text and the ability to post. Since decision 16 changed (2026-10-25), Main uses integrations directly by default, and what holds it is a mark on the run, set by the host as an integration's result goes back into a Main conversation, whatever called the tool (a script, a helper whose report then carries it back):
 
-- Put social plugins in a dedicated "scout" agent that has no memory, email or GitHub. This is the default placement (6.6, decision 16): plugins are not loaded in Main.
+- For the rest of that run every outward action asks, including what Main does unasked (a plain push to GitHub, `github_pr`, apps published or deleted, `send_email` to the owner, `agents set_brief`, an MCP tool its server doesn't mark read-only), and no grant applies.
+- An edit of USER.md asks (it is in every request from then on); a read that sends the model's own words out (`sendsText`: `x_search`, `hn_search`) asks; `web_fetch` with a query string, or to a host no integration result in the run linked to, asks. A codemode script is refused these rather than left waiting on a card.
+- It lasts to the end of the run: Main's next request is its memory view plus the current run, and the view keeps an integration's result as a count (decision 15), so the posts leave Main's context then. The mark is the run's inputs, so a stale run-end can't clear a later run's mark.
+- **Residual:** shell reads (`curl` with no data), `web_search`, MCP tools marked read-only, the path of a page on a linked host, and a shell write to USER.md stay unasked; an injected post could steer Main to put something private into one of those in the same run. Main's own paraphrase of a post persists in its log. A marked run raises more cards.
+- Dedicated agents keep the hard scout profile below: their chats keep raw posts from run to run, so a one-run mark doesn't fit them. Setting an integration's Used by to Scout puts it back behind one.
 - **A scout needs an enforced profile, not just a short extension list.** Every dedicated agent gets `ask_main`, `message_agent` and its notes whatever its allowlist (`src/agent-do.ts:1339-1350`), and `ask_main` answers from Main's memory (`src/agents/profile.ts:112-140`). An injected post could ask for something private through `ask_main` and then put the answer in an `x_search` query, with no approval anywhere. So an agent that has a social plugin gets a "scout" profile the host enforces: no `ask_main`, no `message_agent` to agents other than Main (reports only), and no USER.md sharing. This ships before X reads (PR 7). (Codex design review, 2026-10-23.)
 - Leave posting tools without "Always allow". ([Willison, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/))
 
@@ -638,7 +642,7 @@ export const hn: Plugin = {
 
 - Plugin code can reach only its declared hosts.
 - Read parameters are narrow where possible (IDs, enums, a capped `max_results`).
-- **Residual risk:** an injected instruction could still put private text into a search query bound for X. The scout-agent split is the defence. Approval is not, because reads must not prompt.
+- **Residual risk:** an injected instruction could still put private text into a search query bound for X. In a scout, the split is the defence. In Main, a search after an integration's results in the same run asks (`sendsText`); the first search of a run the user started runs unasked, since nothing untrusted is in it yet.
 
 **Egress.** `ctx.http` is the plugin's only network path. It enforces:
 
@@ -755,8 +759,8 @@ PRs 1-2 can ship this week. HN (PR 4) is the first visible result. X reads (PR 7
     - **No: plugin tool results are logged as a count only, such as `(x_mentions: 12 items from X, not kept)` (default).**
     - Yes, with the untrusted prefix, accepting the X Developer Agreement question in section 10.
 16. **Where are plugins offered?**
-    - **To dedicated agents (a "scout" agent first) and opt-in per thread; not in Main, temporary chats or coding sessions (default).** Keeps the lethal trifecta out of Main and the tool schemas out of every request.
-    - In Main and every thread, as other extensions are today.
+    - Was: to dedicated agents (a "scout" agent first) and opt-in per thread; not in Main, temporary chats or coding sessions. That kept the lethal trifecta out of Main and the tool schemas out of every request.
+    - **Decided 2026-10-25 (owner): Main uses an added integration directly, and Settings' Used by chooses per integration: Main (default), Scout (shared), or its own agent.** The owner: "the idea that main can never use these connectors is wrong; we would probably use other agents for scouting but a hard limit on Main does not make sense". Every product checked gives connectors to the agent you chat with and defends on actions instead (ChatGPT dots, Grok Bot, Claude, Gemini, Copilot; only OpenClaw scopes tools per agent, and its example gives `main` everything). Main's tool list shows an integration only while it is added and set to Main, so an unused one costs nothing per turn. What replaces the hard limit is the untrusted-run mark (section 8). Dedicated agents keep the scout profile; threads, temporary chats and coding sessions still get none.
 
 ## 12. Sources
 

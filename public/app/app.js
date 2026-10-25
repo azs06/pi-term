@@ -3040,13 +3040,11 @@ function integrationRow(plugin) {
 	text.append(tag("span", "", plugin.label), tag("small", "", plugin.tagline ?? plugin.summary));
 	row.addEventListener("click", () => openIntegration(plugin.id));
 	li.append(row);
-	// Not added: its row still opens its page, and Add sits at its end, a button of its own.
+	// Not added: its row still opens its page, and its + sits at its end, a button of its own.
 	if (!plugin.added) {
 		li.className = "integration-unadded";
 		row.append(integrationTile(plugin), text);
-		const add = addButton(plugin);
-		add.setAttribute("aria-label", `Add ${plugin.label}`);
-		li.append(add);
+		li.append(addButton(plugin));
 		return li;
 	}
 	row.append(integrationTile(plugin), text, integrationStatus(plugin));
@@ -3054,10 +3052,16 @@ function integrationRow(plugin) {
 	return li;
 }
 
-/** Add: on, and offered to agents from now on (its row, or its page). A failure shows where it was tapped. */
-function addButton(plugin, className = "") {
-	const button = tag("button", className, "Add");
+/**
+ * Add, a + as the sidebar's are, named for the integration: on, and Main's or an agent's to use from now on (its row,
+ * or its page). A failure shows where it was tapped.
+ */
+function addButton(plugin) {
+	const button = tag("button", "icon-button integration-add");
 	button.type = "button";
+	button.setAttribute("aria-label", `Add ${plugin.label}`);
+	button.title = `Add ${plugin.label}`;
+	button.innerHTML = `<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>`;
 	button.addEventListener("click", async () => {
 		button.disabled = true;
 		try {
@@ -3081,8 +3085,8 @@ function integrationIntro(plugin) {
 	const row = tag("div", "setting");
 	const text = tag("span", "setting-text");
 	const posts = plugin.tools.some((tool) => tool.effect === "write");
-	text.append(tag("span", "", `What it gives an agent: ${plugin.summary}.`), tag("small", "", `Not added. No agent can use it, and Main doesn't hear of it, until you add it.${posts ? " Anything it posts asks you first, every time." : ""}`));
-	row.append(text, addButton(plugin, "primary"));
+	text.append(tag("span", "", `What it gives: ${plugin.summary}.`), tag("small", "", `Not added. Nothing uses it, and Main doesn't hear of it, until you add it. Then Main can use it directly, or hand it to a scout.${posts ? " Anything it posts asks you first, every time." : ""}`));
+	row.append(text, addButton(plugin));
 	card.append(row);
 	return card;
 }
@@ -3430,19 +3434,26 @@ function integrationQuestion(plugin, field, as) {
 }
 
 /**
- * Who Main's requests for it go to (src/agents/scouts.ts): the shared Scout, or an agent of its own, which pi-term makes
- * the first time Main asks.
+ * Who uses it (src/agents/scouts.ts): Main itself, or a scout Main's requests for it go to, the shared Scout or an agent
+ * of its own, which pi-term makes the first time Main asks.
  */
 function integrationUsedBy(plugin, path) {
 	const { use, agent } = plugin.usedBy;
 	const row = tag("div", "setting");
 	const text = tag("span", "setting-text");
 	const named = agent?.name ?? (use === "own" ? `${plugin.label} scout` : "Scout");
-	text.append(tag("span", "", "Used by"), tag("small", "", agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`));
+	const said =
+		use === "main"
+			? "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out."
+			: agent
+				? `Main hands its requests to ${named}.`
+				: `pi-term makes ${named} the first time Main asks.`;
+	text.append(tag("span", "", "Used by"), tag("small", "", said));
 	const choices = tag("div", "segmented");
 	choices.setAttribute("role", "group");
 	choices.setAttribute("aria-label", `Who uses ${plugin.label}`);
 	for (const [value, label] of [
+		["main", "Main"],
 		["shared", "Scout (shared)"],
 		["own", "Its own agent"],
 	]) {

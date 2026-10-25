@@ -6352,3 +6352,7 @@ a.setup-chip:hover {
 	flex: 1;
 	min-width: 0;
 }
+.integration-add {
+	min-width: 36px;
+	min-height: 36px;
+}

@@ -7,11 +7,13 @@ import { x } from "./x/manifest.ts";
 
 /**
  * The plugins this build has: adding one is its folder and a line here. Each is checked as the module loads
- * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. A dedicated agent gets
- * one only by naming it; Main, threads, temporary chats and coding sessions never do (src/agent-do.ts).
+ * (`checkPlugin`); one that fails is left out with a log line, and everything else runs as usual. Main gets one the
+ * user added while its Used by is Main (src/agents/scouts.ts); a dedicated agent only by naming it; threads, temporary
+ * chats and coding sessions never do (src/agent-do.ts).
  *
- * Switched on together with the scout profile (`SCOUT_REFUSES`, src/agents/agents.ts): a chat with one can't also reach
- * the machine or private data, so what it reads can't steer either into one of its searches.
+ * Switched on together with what holds what they read: in Main, the untrusted-run mark (a run that read one asks for
+ * everything outward to its end, src/approvals/approvals.ts `untrustedCall`); in an agent, the scout profile
+ * (`SCOUT_REFUSES`, src/agents/agents.ts), so a chat with one can't also reach the machine or private data.
  */
 const ALL: readonly Plugin[] = [hn, x, reddit];
 

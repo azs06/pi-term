@@ -22,12 +22,13 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
- * A run a scout's words started (an agent with an integration, src/agents/agents.ts `isScout`: its `agent_report
- * tellMain` or `message_agent` to Main, and helpers, reports, coding sessions and late approvals that follow from that
- * run) asks for everything outward, also what Main does unasked (`scoutToldCall`): a plain push to GitHub, a pull
- * request, an app published or deleted, an email to the user, an agent's brief replaced, a connector set to run without
- * approval. No grant applies there, and its
- * cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
+ * An untrusted run, one that read an integration's results (Main using one itself) or that a scout's words started (an
+ * agent with an integration, src/agents/agents.ts `isScout`: its `agent_report tellMain` or `message_agent` to Main),
+ * and helpers, reports, coding sessions and late approvals that follow from it, asks for everything outward, also what
+ * Main does unasked (`untrustedCall`): a plain push to GitHub, a pull request, an app published or deleted, an email to
+ * the user, an agent's brief replaced, a connector set to run without approval, an edit of USER.md, an integration's
+ * search, and a page fetched with a query string or from a site the run's results didn't link to. No grant applies
+ * there, and its cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
  *
  * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
  * jobs) or one dedicated agent's (its chat and the helpers working for it). "Always allow" given to an agent is that
@@ -170,8 +171,8 @@ export type Approval = {
 	 * its id and `at`, kept here so the decision outlives the parked card's record (pruned first, decided earlier).
 	 */
 	readonly resumedFrom?: { readonly id: string; readonly at: number };
-	/** Server-owned: asked in a run a scout's words started (`scoutTold`), so a late approval's rerun run is held so too. */
-	readonly scoutTold?: true;
+	/** Server-owned: asked in an untrusted run (`ApprovalDeps.untrusted`), so a late approval's rerun run is held so too. */
+	readonly untrusted?: true;
 };
 
 /**
@@ -354,7 +355,7 @@ export function outwardCall(
 const USER_MD = /(?:^|\/)pi-term\/USER\.md$/;
 
 /**
- * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.scoutTold`),
+ * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
  * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
  * request, an app published, made private or deleted, an email to the user, an agent's brief replaced), a connector
  * tool its server doesn't mark read-only (`readOnly`), whatever Settings says, and what could carry the run's private
@@ -362,7 +363,7 @@ const USER_MD = /(?:^|\/)pi-term\/USER\.md$/;
  * out (`PluginCall.sendsText`: a search's query), and a web page fetched with a query string or from a host nothing an
  * integration returned in this run linked to (`linked`). Other reads stay unasked.
  */
-export function scoutToldCall(
+export function untrustedCall(
 	call: Pick<ToolCall, "name" | "arguments">,
 	readOnly: (server: string, tool: string) => boolean = () => false,
 	destructive: (server: string, tool: string) => boolean = () => false,
@@ -458,11 +459,11 @@ export type ApprovalDeps = {
 	 */
 	readonly watchWoken?: (conversationId: string) => Promise<boolean>;
 	/**
-	 * Whether the run going in a conversation was started by a scout's words (its message or report to Main), or follows
-	 * from one (a helper, a helper's report, a late approval's rerun): everything outward asks there (`scoutToldCall`),
-	 * and no grant applies.
+	 * Whether the run going in a conversation is untrusted: it read an integration's results, or was started by a scout's
+	 * words (its message or report to Main), or follows from either (a helper, a helper's report, a late approval's
+	 * rerun): everything outward asks there (`untrustedCall`), and no grant applies.
 	 */
-	readonly scoutTold?: (conversationId: string) => Promise<boolean>;
+	readonly untrusted?: (conversationId: string) => Promise<boolean>;
 	/** The hosts what an integration returned in the run going in a conversation linked to: a page there may be fetched unasked. */
 	readonly linkedHosts?: (conversationId: string) => Promise<readonly string[]>;
 	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
@@ -865,14 +866,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly scoutTold?: true; readonly lead?: CardLead } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, scoutTold, lead } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -893,7 +894,7 @@ export class Approvals {
 				...(grant ? { grant } : {}),
 				...(wake ? { wake } : {}),
 				...bound,
-				...(scoutTold ? { scoutTold } : {}),
+				...(untrusted ? { untrusted } : {}),
 				...(lead ? { lead } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
@@ -950,20 +951,20 @@ export class Approvals {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}
 
-	/** What else asks in an untrusted run (`scoutToldCall`), with this deployment's connectors, integrations and the run's links. */
+	/** What else asks in an untrusted run (`untrustedCall`), with this deployment's connectors, integrations and the run's links. */
 	private async strictCall(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<ReturnType<typeof outwardCall>> {
 		// Looked up for a page fetch only, so everyday work doesn't read the run.
 		const linked = call.name === "web_fetch" ? ((await this.deps.linkedHosts?.(conversationId)) ?? []) : [];
-		return scoutToldCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail, this.deps.plugin, () => linked);
+		return untrustedCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail, this.deps.plugin, () => linked);
 	}
 
 	/**
 	 * What a codemode script's call would ask for in this conversation's run beyond `outwardCall` (src/codemode/): in an
-	 * untrusted run, what `scoutToldCall` adds, so a script is refused it rather than left waiting on a card. Its label.
+	 * untrusted run, what `untrustedCall` adds, so a script is refused it rather than left waiting on a card. Its label.
 	 */
 	async strictWhat(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<string | undefined> {
 		const strict = await this.strictCall(call, conversationId);
-		return strict !== undefined && (await this.deps.scoutTold?.(conversationId)) === true ? strict.what : undefined;
+		return strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true ? strict.what : undefined;
 	}
 
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
@@ -973,10 +974,10 @@ export class Approvals {
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
 		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
-		// In a run a scout's words started, what would otherwise run unasked asks too. Only a call that would is looked
+		// In an untrusted run, what would otherwise run unasked asks too. Only a call that would is looked
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));
-		const told = (asked !== undefined || strict !== undefined) && (await this.deps.scoutTold?.(conversationId)) === true;
+		const told = (asked !== undefined || strict !== undefined) && (await this.deps.untrusted?.(conversationId)) === true;
 		const outward = told ? strict : asked;
 		if (outward === undefined) return undefined;
 		if (outward.refuse !== undefined) return { block: outward.refuse };
@@ -988,12 +989,12 @@ export class Approvals {
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
 		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: it runs unasked, a scheduled
-		// job's too (not where a scout's words started the run). It opens no Artifacts write window.
+		// job's too (not in an untrusted run). It opens no Artifacts write window.
 		if (probed?.github === true && !told) return undefined;
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		// No grant where a scout's words started the run: neither one given before, nor "Always" on its card.
+		// No grant in an untrusted run: neither one given before, nor "Always" on its card.
 		const grant = told ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
@@ -1039,7 +1040,7 @@ export class Approvals {
 			...(outward.binding ? { binding: outward.binding } : {}),
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
-			...(told ? { scoutTold: true as const } : {}),
+			...(told ? { untrusted: true as const } : {}),
 			...(lead ? { lead } : {}),
 		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, options);
@@ -1071,10 +1072,10 @@ export class Approvals {
 			sections: [
 				section(
 					"approvals",
-					// The line on a scout's words only in a run they started (`scoutTold`): no other chat pays for it.
+					// The line on a scout's words only in a run they started (`untrusted`): no other chat pays for it.
 					async ({ conversationId }) =>
 						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
-						((await this.deps.scoutTold?.(String(conversationId))) === true
+						((await this.deps.untrusted?.(String(conversationId))) === true
 							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching a page with a query string or on a site those results didn't link to."
 							: ""),
 				),
