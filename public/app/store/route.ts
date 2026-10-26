@@ -4,8 +4,10 @@
  * #s/<id> a chat, #temp the temporary chat. A page opened here is pushed, so Back closes it; one the URL opened (a
  * reload) is replaced on closing, as there is nothing of this app to go back to.
  *
- * Change the URL only through this file (`goTo`, `replaceUrl`, `pushUrl`, `showTab`): history.replaceState fires no
- * event, so these tell `useRoute` themselves.
+ * Change the URL only through this file (`goTo`, `setHash`, `replaceUrl`, `pushUrl`, `showTab`): history.replaceState
+ * fires no event, so these tell `useRoute` themselves.
+ *
+ * The iPhone's home-screen app keeps no entries of its own (`keepsNoHistory`): what pushes elsewhere replaces there.
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { focusHash, MAIN_CONVERSATION, parseRoute, projectHash, setupTarget } from "../state.js";
@@ -80,16 +82,32 @@ export function usePageOpen(key: Page): boolean {
 	return useSyncExternalStore(subscribe, () => readRoute().name === key);
 }
 
+/**
+ * Whether this is the iPhone's home-screen app (navigator.standalone is Safari's own): there an edge swipe goes Back
+ * through the page's entries, as in a Safari tab, and no page can stop it, but an app has its own Back in its bar and no
+ * address bar to go Back with. So it keeps no entries: with nothing to go Back to the swipe does nothing, and the edge
+ * is the drawer's. Android's Back is the system's own button and gesture, which an app without entries would close, so
+ * an Android home-screen app keeps them, as a browser tab does.
+ */
+export const keepsNoHistory = (): boolean => (navigator as { standalone?: boolean }).standalone === true;
+
 /** history.replaceState, told to useRoute. */
 export function replaceUrl(url: string): void {
 	history.replaceState(null, "", url);
 	told();
 }
 
-/** history.pushState, told to useRoute. */
+/** history.pushState, told to useRoute (replaced where the app keeps no entries). */
 export function pushUrl(url: string): void {
+	if (keepsNoHistory()) return replaceUrl(url);
 	history.pushState(null, "", url);
 	told();
+}
+
+/** location.hash = hash, a new entry (hashchange tells the router); replaced, with the same hashchange, where the app keeps none. */
+export function setHash(hash: string): void {
+	if (keepsNoHistory()) location.replace(hash);
+	else location.hash = hash;
 }
 
 /** This page's address without its hash: the main chat's. */
@@ -117,10 +135,10 @@ export function backToMain(): void {
 
 /** Open a page or view through the URL, pushed (Back returns). */
 export function goTo(hash: string): void {
-	pagePushed = true;
+	pagePushed = !keepsNoHistory();
 	const opener = document.activeElement;
 	if (location.hash === hash) applyRoute();
-	else location.hash = hash;
+	else setHash(hash);
 	// Moving to a fragment takes focus off the control that asked (the browser blurs it on the spot), so the page's
 	// dialog, shown after, would have nothing to give focus back to on closing: it is put back, as app.js's dialog found it.
 	if (opener instanceof HTMLElement && opener !== document.body && document.activeElement !== opener && opener.isConnected) opener.focus({ preventScroll: true });

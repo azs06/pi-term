@@ -13,7 +13,7 @@ import { toast } from "../../lib/toast.ts";
 import { ago, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { leaveProject } from "../../store/route.ts";
+import { leaveProject, setHash } from "../../store/route.ts";
 import { Icon } from "../common/Icon.tsx";
 import { ArmedMenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
@@ -208,7 +208,7 @@ async function startSession(project: Project, task: string): Promise<void> {
 		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined) }));
 		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
 		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
-		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
+		if (location.hash === hash) setHash(sessionHash(body.session.conversationId));
 	} catch (error) {
 		toast("error", `The session didn't start: ${error instanceof Error ? error.message : String(error)}`);
 	} finally {

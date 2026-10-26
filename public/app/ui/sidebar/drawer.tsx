@@ -9,6 +9,7 @@ import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { app } from "../../store/app.ts";
 import { closeDrawer, setSidebar, sidebarPref } from "../../store/persist.ts";
 import { refreshSideLists } from "../../store/queries.ts";
+import { keepsNoHistory } from "../../store/route.ts";
 
 /** The sidebar's own elements, set by the components that draw them (DOM refs, not the store's). */
 export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null } = {
@@ -98,7 +99,8 @@ export function useDrawer(drawer: boolean): void {
  * of a swipe clicks nothing), and only a text field or a slider keeps a sideways drag for itself. It follows the finger, then settles open or shut by how fast and how far it went. The screen's edges
  * are the browser's and the system's: Safari's Back and Forward swipes, Android's Back gesture. No page can take a
  * swipe back from them (with nothing kept of an entry of this page behind, Safari's Back shows a blank white page), so
- * a swipe that starts on one is left to them.
+ * a swipe that starts on one is left to them. The iPhone's home-screen app keeps no entries to go Back to
+ * (store/route.ts `keepsNoHistory`), so there the edge is the drawer's too, as in a native app.
  *
  * Plain touch events, as Amp's, not pointer events and CSS touch-action: once a finger that may be the drawer's has
  * gone 8px, more than twice as far across as up or down and the drawer's way, the drawer takes it (preventDefault: the
@@ -118,6 +120,8 @@ export function useDrawer(drawer: boolean): void {
  * gives way to body[data-sidebar]'s, the transitions on again to slide from where the finger left it.
  */
 const EDGE_PX = 24;
+/** The edges' width left to the browser and the system: none where there is nothing to go Back or Forward to. */
+const edge = (): number => (keepsNoHistory() ? 0 : EDGE_PX);
 /** How far in from the left edge a swipe that opens the drawer may start. */
 const STRIP_PX = 80;
 /** How far a finger goes before its way is read. */
@@ -183,9 +187,9 @@ function show(progress: number | undefined): void {
 /** Whether a touch that has just started may be the drawer's: from the strip on the chat, or on the drawer, off the edges. */
 function mayStart(target: Element, x: number): boolean {
 	if (mediaQuery(MEDIA.wide).matches || "zoomed" in document.body.dataset || document.querySelector("dialog[open]") || scrollsSideways(target)) return false;
-	if (isOpen()) return x <= innerWidth - EDGE_PX && !!target.closest("#sidebar, #sidebar-backdrop") && !target.closest(TEXT);
+	if (isOpen()) return x <= innerWidth - edge() && !!target.closest("#sidebar, #sidebar-backdrop") && !target.closest(TEXT);
 	// With the keyboard up a swipe stays with the page.
-	return x >= EDGE_PX && x <= STRIP_PX && !keyboardUp() && !!target.closest("body > .panels") && !target.closest(TEXT);
+	return x >= edge() && x <= STRIP_PX && !keyboardUp() && !!target.closest("body > .panels") && !target.closest(TEXT);
 }
 
 /** The swipe's own styles gone, the drawer where the store says. */

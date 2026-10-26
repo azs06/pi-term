@@ -33,7 +33,7 @@ import { commit, current } from "./conversation.ts";
 import { closeDrawer } from "./persist.ts";
 import { type End, type Open, PENDING_CHAT, protocol } from "./protocol.ts";
 import { agentRecords } from "./queries.ts";
-import { applyRoute, here, KNOWN, pushUrl, replaceUrl, showTab } from "./route.ts";
+import { applyRoute, here, KNOWN, pushUrl, replaceUrl, setHash, showTab } from "./route.ts";
 import type { Attachment, Draft, Frame, Photo, Temp } from "./types.ts";
 
 type Model = { provider: string; modelId: string };
@@ -218,7 +218,7 @@ export function goToChat(id: number): void {
 	// Leaving the temporary chat ends it (asked first), before the URL moves.
 	if (protocol.temp !== undefined && id !== protocol.temp.id) return leaveTemp(() => goToChat(id));
 	const how = chatNavigation(id, location.hash);
-	if (how === "assign") location.hash = chatHash(id);
+	if (how === "assign") setHash(chatHash(id));
 	else {
 		if (how === "push") pushUrl(here());
 		applyRoute();

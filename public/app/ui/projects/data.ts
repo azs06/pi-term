@@ -12,7 +12,7 @@ import { endSavedEdit, projectHash, type trashSession } from "../../state.js";
 import { app } from "../../store/app.ts";
 import { notify } from "../../store/conversation.ts";
 import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
-import { applyRoute } from "../../store/route.ts";
+import { applyRoute, setHash } from "../../store/route.ts";
 import { type FileListing, listedProjects, type Project, type Session, type TrashListing } from "../../store/projects.ts";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -69,7 +69,7 @@ export function shownProject(): Project | undefined {
 /** Show a project's page through the URL (pushed, so Back returns): the route shows it. */
 export function goToProject(id: string): void {
 	if (location.hash === projectHash(id)) applyRoute();
-	else location.hash = projectHash(id);
+	else setHash(projectHash(id));
 }
 
 /** A failure said as a notice. */

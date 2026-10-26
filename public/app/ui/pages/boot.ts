@@ -8,7 +8,7 @@ import { MAIN_CONVERSATION, parseRoute } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { postJSON } from "../../store/queries.ts";
-import { applyRoute } from "../../store/route.ts";
+import { applyRoute, setHash } from "../../store/route.ts";
 
 /* Web Push: on a phone, only the app added to the Home Screen gets PushManager (iOS 16.4+). */
 export const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -61,10 +61,10 @@ export function installNotificationTaps(): void {
 		const target = parseRoute(url.hash);
 		if (target.kind === "temp") {
 			if (location.hash === "#temp") applyRoute();
-			else location.hash = "#temp";
+			else setHash("#temp");
 		} else if (target.kind === "thread") goToChat(target.id);
 		else if (target.kind === "main") goToChat(MAIN_CONVERSATION);
-		else location.hash = url.hash;
+		else setHash(url.hash);
 		// Answered, so the worker doesn't navigate this window there too (a window that can't answer is navigated).
 		if (typeof event.data.nonce === "string") ((event.source as ServiceWorker | null) ?? navigator.serviceWorker.controller)?.postMessage({ type: "opened", nonce: event.data.nonce });
 	});
