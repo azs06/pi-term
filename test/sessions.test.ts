@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubApp } from "../src/github/app.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
+import { codingSessionExtension } from "../src/sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, Sessions, validBranch } from "../src/sessions/sessions.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
@@ -405,6 +406,18 @@ describe("Main's coding_session", () => {
 		expect(branches).toHaveLength(2);
 		expect(branches).toContain("pi/drawer");
 		expect(branches).toContain("pi/polish-the-drawer-more");
+	});
+});
+
+describe("Main's coding_session tool description", () => {
+	it("sends a review of a pull request (from Codex, from Claude) into the session, not into Main's chat", () => {
+		const deps = {} as Parameters<typeof codingSessionExtension>[0];
+		const tool = codingSessionExtension(deps).tools?.find((each) => (each as { name: string }).name === "coding_session") as
+			| { description?: string; parameters: { properties: Record<string, { description?: string }> } }
+			| undefined;
+		expect(tool?.description).toContain("don't do the coding or the review here");
+		expect(tool?.description).toContain("Codex, Claude");
+		expect(tool?.parameters.properties.pr.description).toContain("review");
 	});
 });
 
