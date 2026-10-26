@@ -14,6 +14,7 @@ const THEME_KEY = "pi-term.theme";
 const STYLE_KEY = "pi-term.style";
 const SIDEBAR_KEY = "pi-term.sidebar";
 const AGENTS_OPEN_KEY = "pi-term.agents";
+const CHANGES_OPEN_KEY = "pi-term.changes";
 const SEEN_KEY = "pi-term.seen";
 
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
@@ -103,6 +104,7 @@ export function installPrefs(): void {
 			sidebarOpen: mediaQuery(MEDIA.wide).matches && readKey(SIDEBAR_KEY) !== "closed",
 			agentsOpen: readKey(AGENTS_OPEN_KEY) !== "closed",
 			threadsOn: threadsFlag(safeStorage()),
+			changesOpen: readKey(CHANGES_OPEN_KEY) === "open",
 		},
 		chats: { ...app.getState().chats, marks: readMarks() },
 	});
@@ -128,6 +130,10 @@ export function installPrefs(): void {
 	app.subscribe(
 		(s) => s.prefs.agentsOpen,
 		(open) => writeKey(AGENTS_OPEN_KEY, open ? undefined : "closed"),
+	);
+	app.subscribe(
+		(s) => s.prefs.changesOpen,
+		(open) => writeKey(CHANGES_OPEN_KEY, open ? "open" : undefined),
 	);
 	app.subscribe(
 		(s) => s.prefs.threadsOn,

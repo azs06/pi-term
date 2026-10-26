@@ -1672,6 +1672,242 @@ button.project-add:hover {
 	color: var(--muted);
 }
 
+/*
+ * A coding session's changes (changes/Changes.tsx): docked beside its chat on a wide screen as the sidebar is on the
+ * other side, the chat making room; a page over the chat on a phone (.diff's full screen). Above the composer, a chip
+ * with its counts opens either.
+ */
+:root {
+	--changes-w: clamp(360px, 40vw, 720px);
+}
+.changes-added {
+	color: var(--added);
+}
+.changes-removed {
+	color: var(--danger);
+}
+.changes-chip-row {
+	box-sizing: border-box;
+	width: 100%;
+	max-width: calc(760px + 2 * var(--gutter));
+	margin: 0 auto;
+	padding: 4px var(--gutter) 0;
+	display: flex;
+	gap: 8px;
+}
+.changes-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 32px;
+	padding: 0 12px;
+	font: var(--type-code);
+	font-variant-numeric: tabular-nums;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	cursor: pointer;
+}
+.changes-chip .icon {
+	color: var(--muted);
+}
+.changes-chip:hover {
+	border-color: color-mix(in srgb, var(--text) 30%, var(--rule));
+}
+.changes-chip[aria-pressed="true"] {
+	border-color: var(--signal);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 18%, transparent);
+}
+.changes-panel {
+	position: fixed;
+	z-index: 15;
+	inset: 0 0 0 auto;
+	width: var(--changes-w);
+	display: flex;
+	flex-direction: column;
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+	box-sizing: border-box;
+	background: var(--surface);
+	border-left: 1px solid var(--rule);
+}
+@media (min-width: 960px) {
+	body[data-changes] {
+		padding-right: var(--changes-w);
+	}
+}
+.changes-page[open] {
+	padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+	box-sizing: border-box;
+}
+.changes-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 52px;
+	padding: 0 8px 0 var(--gutter);
+	border-bottom: 1px solid var(--rule);
+}
+.changes-page .changes-head {
+	padding: env(safe-area-inset-top) var(--gutter) 0 4px;
+}
+.changes-title {
+	flex: 1;
+	margin: 0;
+	font: var(--type-section);
+}
+.changes-counts {
+	display: inline-flex;
+	gap: 6px;
+	font: var(--type-code);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.changes-tools {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	padding: 8px var(--gutter);
+	border-bottom: 1px solid var(--rule);
+}
+.changes-scope {
+	display: inline-flex;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+.changes-scope button {
+	font: var(--type-control);
+	padding: 7px 12px;
+	color: var(--muted);
+	background: none;
+	border: 0;
+	border-radius: 0;
+	cursor: pointer;
+}
+.changes-scope button + button {
+	border-left: 1px solid var(--rule);
+}
+.changes-scope button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--signal) 18%, transparent);
+}
+.changes-collapse {
+	font: var(--type-control);
+	min-height: 0;
+	padding: 6px 4px;
+	color: var(--muted);
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+.changes-collapse:hover {
+	color: var(--text);
+}
+.changes-where {
+	flex: 1 1 100%;
+	min-width: 0;
+	margin: 0;
+	font: var(--type-hint);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.changes-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.changes-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.changes-file {
+	border-bottom: 1px solid var(--rule);
+}
+.changes-row {
+	display: grid;
+	grid-template-columns: 14px minmax(0, 1fr) auto 22px;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 40px;
+	padding: 6px var(--gutter) 6px 12px;
+	font: var(--type-label);
+	text-align: left;
+	color: var(--text);
+	background: none;
+	border: 0;
+	border-radius: 0;
+	cursor: pointer;
+}
+.changes-row:hover {
+	background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.changes-row:focus-visible {
+	outline: 2px solid var(--signal);
+	outline-offset: -2px;
+}
+.changes-chevron {
+	color: var(--muted);
+	transition: transform 0.15s;
+}
+.changes-row[aria-expanded="true"] .changes-chevron {
+	transform: rotate(90deg);
+}
+.changes-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.changes-name b {
+	font-weight: 600;
+}
+.changes-folder {
+	margin-left: 6px;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.changes-badge {
+	font: var(--type-eyebrow);
+	text-align: center;
+	padding: 3px 0;
+	border: 1px solid currentColor;
+	border-radius: 4px;
+}
+.changes-modified {
+	color: var(--signal);
+}
+.changes-added.changes-badge {
+	color: var(--added);
+}
+.changes-removed.changes-badge {
+	color: var(--danger);
+}
+.changes-moved {
+	color: var(--muted);
+}
+.changes-patch {
+	background: var(--bg);
+	border-top: 1px solid var(--rule);
+}
+.changes-note {
+	margin: 0;
+	padding: 12px var(--gutter);
+	font: var(--type-hint);
+	color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+	.changes-chevron {
+		transition: none;
+	}
+}
+
 /* Notices */
 /* Outward actions waiting for the user's approval, above the composer. */
 .approvals {
@@ -3776,7 +4012,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 }
 @media (min-width: 960px) {
 	body {
-		transition: padding-left var(--sidebar-slide);
+		/* The Changes panel makes room on the other side the same way (changes/Changes.tsx). */
+		transition:
+			padding-left var(--sidebar-slide),
+			padding-right var(--sidebar-slide);
 	}
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);

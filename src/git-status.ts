@@ -130,3 +130,99 @@ export async function repoDiff(env: Pick<RemoteExecutionEnv, "exec">, repo: stri
 	const cut = output.length > MAX_DIFF_BYTES;
 	return { diff: cut ? output.slice(0, MAX_DIFF_BYTES) : output, cut };
 }
+
+/*
+ * A coding session's changes (the Changes panel): from its checkout, against where its branch left the base
+ * ("branch": committed and not, as its pull request will show them) or against HEAD ("uncommitted").
+ */
+
+export type ChangeScope = "branch" | "uncommitted";
+
+/** A changed file with its line counts; none for a binary file or an untracked one (counted when its diff is read). */
+export type BranchFile = RepoChange & { readonly added?: number; readonly removed?: number };
+
+export type BranchChanges = { readonly files: readonly BranchFile[]; readonly more: boolean };
+
+/** Sets $from in the checkout: HEAD, or the commit its branch left `base` at (HEAD when that can't be found). */
+function fromCommit(scope: ChangeScope, base: string): string {
+	if (scope === "uncommitted") return "from=HEAD";
+	const ref = base === "HEAD" ? "origin/HEAD" : `origin/${base}`;
+	return `from=$(git merge-base HEAD ${quote(ref)} 2>/dev/null || git rev-parse HEAD)`;
+}
+
+/** Parses branchChanges' output: `N\t<added>\t<removed>\t<path>`, `S\t<status>\t<path>` and `U\t<path>` lines. */
+export function parseBranchChanges(text: string): BranchChanges {
+	const counts = new Map<string, { added?: number; removed?: number }>();
+	const files: BranchFile[] = [];
+	let more = false;
+	const add = (file: BranchFile) => {
+		if (files.length < MAX_CHANGES) files.push(file);
+		else more = true;
+	};
+	const lines = text.split("\n");
+	for (const line of lines) {
+		const [kind, a, b, ...rest] = line.split("\t");
+		// A binary file counts "-" for both.
+		if (kind === "N" && rest.length > 0) counts.set(rest.join("\t"), a === "-" ? {} : { added: Number(a), removed: Number(b) });
+	}
+	for (const line of lines) {
+		const [kind, status, ...rest] = line.split("\t");
+		if (kind === "S" && status && rest.length > 0) {
+			const path = rest.join("\t");
+			add({ code: status.slice(0, 1), path, ...counts.get(path) });
+		} else if (kind === "U" && status) add({ code: "?", path: [status, ...rest].join("\t") });
+	}
+	return { files, more };
+}
+
+/** The files a session's checkout (`dir`) changed in `scope`, read-only; undefined when it can't be read there. */
+export async function branchChanges(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope): Promise<BranchChanges | undefined> {
+	const git = "git -c core.quotePath=false --no-optional-locks";
+	const lines = MAX_CHANGES + 20;
+	const command = [
+		fromCommit(scope, base),
+		`${git} diff --no-color --no-ext-diff --no-renames --numstat "$from" | head -n ${lines} | sed 's/^/N\t/'`,
+		`${git} diff --no-color --no-ext-diff --no-renames --name-status "$from" | head -n ${lines} | sed 's/^/S\t/'`,
+		`${git} ls-files --others --exclude-standard | head -n ${lines} | sed 's/^/U\t/'`,
+	].join("\n");
+	let output = "";
+	const result = await env.exec(
+		command,
+		{
+			cwd: dir,
+			timeout: 15,
+			onOutput: (text) => {
+				if (output.length < 512 * 1024) output += text;
+			},
+		},
+		BACKGROUND_CONTEXT,
+	);
+	if (!result.ok || result.value.exitCode !== 0) return undefined;
+	return parseBranchChanges(output);
+}
+
+/** One file's diff in a session's checkout, in `scope` (an untracked file shows as all added); undefined when it can't be read. */
+export async function branchDiff(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope, file: string): Promise<{ diff: string; cut: boolean } | undefined> {
+	if (file === "" || file.startsWith("/") || file.split("/").includes("..")) return undefined;
+	const f = quote(file);
+	const git = "git --no-optional-locks";
+	const command = [
+		fromCommit(scope, base),
+		`if [ -e ${f} ] && ! git ls-files --error-unmatch -- ${f} >/dev/null 2>&1; then ${git} diff --no-color --no-ext-diff --no-index -- /dev/null ${f}; else ${git} diff --no-color --no-ext-diff --no-renames "$from" -- ${f}; fi | head -c ${MAX_DIFF_BYTES + 1}; true`,
+	].join("\n");
+	let output = "";
+	const result = await env.exec(
+		command,
+		{
+			cwd: dir,
+			timeout: 15,
+			onOutput: (text) => {
+				if (output.length <= MAX_DIFF_BYTES + 1) output += text;
+			},
+		},
+		BACKGROUND_CONTEXT,
+	);
+	if (!result.ok || result.value.exitCode !== 0) return undefined;
+	const cut = output.length > MAX_DIFF_BYTES;
+	return { diff: cut ? output.slice(0, MAX_DIFF_BYTES) : output, cut };
+}

@@ -409,6 +409,71 @@ describe("Main's coding_session", () => {
 	});
 });
 
+describe("a coding session's changes (the Changes panel)", () => {
+	it("reads them from the checkout on the Mac, against where the branch left its base", async () => {
+		const stub = agent("sessions-changes-mac");
+		const mac = await runner(stub, MAC);
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("on it")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer" });
+		await settle(stub);
+		const id = started.body.session.conversationId;
+		const dir = `/Users/test/code/pi-term-sessions/me/app/${id}-pi-fix-the-drawer`;
+
+		const changes = await call(stub, `/git?session=${id}`);
+		expect(changes.status).toBe(200);
+		expect(changes.body).toMatchObject({ branch: "pi/fix-the-drawer", base: "main", scope: "branch", source: "mac", machine: "test-mac", files: [], more: false });
+		const listing = mac.calls.find((each) => String(each.args[0]).includes("--numstat"));
+		expect((listing?.args[1] as { cwd?: string }).cwd).toBe(dir);
+		expect(String(listing?.args[0])).toContain("git merge-base HEAD 'origin/main'");
+
+		await call(stub, `/git?session=${id}&scope=uncommitted&path=${encodeURIComponent("src/a.ts")}`);
+		const diffed = String(mac.calls.find((each) => String(each.args[0]).includes("ls-files --error-unmatch"))?.args[0]);
+		expect(diffed).toContain("from=HEAD");
+		expect(diffed).toContain("-- 'src/a.ts'");
+		// Never a path out of the checkout.
+		expect((await call(stub, `/git?session=${id}&path=${encodeURIComponent("../x")}`)).status).not.toBe(200);
+		expect((await call(stub, "/git?session=999")).status).toBe(404);
+	});
+
+	it("falls back to the pushed branch on GitHub while neither machine is on", async () => {
+		const stub = agent("sessions-changes-github");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("on it")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer" });
+		await settle(stub);
+		const id = started.body.session.conversationId;
+
+		const notPushed = await call(stub, `/git?session=${id}`);
+		expect(notPushed.status).toBe(503);
+		expect(notPushed.body.error).toContain("isn't on GitHub yet");
+
+		github["/repos/me/app/compare/main...pi%2Ffix-the-drawer?per_page=300"] = {
+			files: [
+				{ filename: "src/drawer.ts", status: "modified", additions: 3, deletions: 1, patch: "@@ -1 +1,3 @@\n-a\n+b\n+c\n+d" },
+				{ filename: "logo.png", status: "added", additions: 0, deletions: 0 },
+			],
+		};
+		const changes = await call(stub, `/git?session=${id}`);
+		expect(changes.body).toEqual({
+			branch: "pi/fix-the-drawer",
+			base: "main",
+			scope: "branch",
+			source: "github",
+			files: [
+				{ code: "M", path: "src/drawer.ts", added: 3, removed: 1 },
+				{ code: "A", path: "logo.png", added: 0, removed: 0 },
+			],
+			more: false,
+		});
+		const diff = await call(stub, `/git?session=${id}&path=src%2Fdrawer.ts`);
+		expect(diff.body.diff).toBe("diff --git a/src/drawer.ts b/src/drawer.ts\n--- a/src/drawer.ts\n+++ b/src/drawer.ts\n@@ -1 +1,3 @@\n-a\n+b\n+c\n+d\n");
+		expect((await call(stub, `/git?session=${id}&path=logo.png`)).body.diff).toBe("");
+		// What isn't committed is only on a machine.
+		expect((await call(stub, `/git?session=${id}&scope=uncommitted`)).status).toBe(503);
+	});
+});
+
 describe("Main's coding_session tool description", () => {
 	// The prompt contract only: which work Main is told to route into a session (routing itself is tested below).
 	it("tells Main a review of a pull request (from Codex, from Claude) goes into the session, a fork's PR excepted", () => {

@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { MAX_CHANGES, parseStatus } from "../src/git-status.ts";
+import { MAX_CHANGES, parseBranchChanges, parseStatus } from "../src/git-status.ts";
 import type { GitHubNotice } from "../src/github/webhook.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
@@ -53,6 +53,21 @@ it("parses branch, ahead/behind, and each kind of change", () => {
 	expect(parseStatus("# branch.head (detached)\n", "x").branch).toBeUndefined();
 	const many = Array.from({ length: MAX_CHANGES + 5 }, (_, i) => `? f${i}`).join("\n");
 	expect(parseStatus(many, "x")).toMatchObject({ more: true, changes: { length: MAX_CHANGES } });
+});
+
+it("lists a session's changed files with their counts, untracked ones last", () => {
+	const output = ["N\t3\t1\tsrc/a.ts", "N\t-\t-\tlogo.png", "N\t0\t4\told name.md", "S\tM\tsrc/a.ts", "S\tA\tlogo.png", "S\tD\told name.md", "U\tnotes.txt", ""].join("\n");
+	expect(parseBranchChanges(output)).toEqual({
+		files: [
+			{ code: "M", path: "src/a.ts", added: 3, removed: 1 },
+			{ code: "A", path: "logo.png" },
+			{ code: "D", path: "old name.md", added: 0, removed: 4 },
+			{ code: "?", path: "notes.txt" },
+		],
+		more: false,
+	});
+	const many = Array.from({ length: MAX_CHANGES + 3 }, (_, i) => `U\tf${i}`).join("\n");
+	expect(parseBranchChanges(many)).toMatchObject({ more: true, files: { length: MAX_CHANGES } });
 });
 
 it("reports the repos in the agent's folders on the connected machine, each once", async () => {

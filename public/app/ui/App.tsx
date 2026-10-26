@@ -9,6 +9,7 @@ import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
+import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
@@ -72,6 +73,8 @@ function later(name: keyof Parts): ComponentType {
 const AgentSheet = later("AgentSheet");
 const FilesPanel = later("FilesPanel");
 const DiffDialog = later("DiffDialog");
+const ChangesPanel = later("ChangesPanel");
+const ChangesPage = later("ChangesPage");
 const ProjectPage = later("ProjectPage");
 const ProjectSheet = later("ProjectSheet");
 const ProjectTrashDialog = later("ProjectTrashDialog");
@@ -89,8 +92,11 @@ function LoadParts() {
 	const viewer = useLocal((s) => s.viewer !== undefined);
 	const settings = usePageOpen("settings");
 	const diff = usePageOpen("diff");
+	const changes = usePageOpen("changes");
+	// A coding session's Changes panel, kept open from before on this device.
+	const panel = useApp((s) => s.prefs.changesOpen && s.conv.focus.kind === "session");
 	const drawn = useApp((s) => s.session.loadedFocus !== undefined);
-	const needed = tab || sheet || viewer || settings || diff;
+	const needed = tab || sheet || viewer || settings || diff || changes || panel;
 	useEffect(() => {
 		if (needed) loadParts();
 		else if (drawn && "requestIdleCallback" in window) requestIdleCallback(loadParts, { timeout: 2000 });
@@ -141,6 +147,8 @@ export function App() {
 			<Tickers />
 			<Sidebar />
 			<DiffDialog />
+			<ChangesPanel />
+			<ChangesPage />
 			<Notices />
 			<Toast />
 
@@ -155,6 +163,8 @@ export function App() {
 			</main>
 
 			<Approvals />
+			{/* A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. */}
+			<ChangesChip />
 			<Composer />
 			{/* The composer's + menu: outside the form, so it is not inert with it while the drawer is open. */}
 			<AddMenu />

@@ -4,6 +4,7 @@
  * combination of them, each fetched before the first paint.
  */
 export { AgentSheet } from "./agents/AgentSheet.tsx";
+export { ChangesPage, ChangesPanel } from "./changes/Changes.tsx";
 export { DiffDialog } from "./projects/DiffDialog.tsx";
 export { FilesPanel } from "./projects/FilesPanel.tsx";
 export { ProjectPage } from "./projects/ProjectPage.tsx";
