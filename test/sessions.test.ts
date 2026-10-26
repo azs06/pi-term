@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubApp } from "../src/github/app.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
+import { codingSessionExtension } from "../src/sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, Sessions, validBranch } from "../src/sessions/sessions.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
@@ -405,6 +406,23 @@ describe("Main's coding_session", () => {
 		expect(branches).toHaveLength(2);
 		expect(branches).toContain("pi/drawer");
 		expect(branches).toContain("pi/polish-the-drawer-more");
+	});
+});
+
+describe("Main's coding_session tool description", () => {
+	// The prompt contract only: which work Main is told to route into a session (routing itself is tested below).
+	it("tells Main a review of a pull request (from Codex, from Claude) goes into the session, a fork's PR excepted", () => {
+		const deps = {} as Parameters<typeof codingSessionExtension>[0];
+		const tool = codingSessionExtension(deps).tools?.find((each) => (each as { name: string }).name === "coding_session") as
+			| { description?: string; parameters: { properties: Record<string, { description?: string }> } }
+			| undefined;
+		const description = tool?.description ?? "";
+		expect(description).toContain("don't do the coding or the review here");
+		expect(description).toContain("Codex");
+		expect(description).toContain("Claude");
+		expect(description).toContain("A review of a pull request goes into a session even though it changes nothing");
+		expect(description).toContain("pull requests from a fork");
+		expect(tool?.parameters.properties.pr.description).toContain("review");
 	});
 });
 
