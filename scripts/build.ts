@@ -14,6 +14,7 @@ import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { staleReason } from "./runner-image.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
 const COPIED = ["sw.js", "icon.svg", "manifest.webmanifest"];
@@ -62,4 +63,14 @@ export async function build(outdir = `${root}dist`): Promise<void> {
 	await Promise.all(COPIED.map((file) => cp(`${root}public/${file}`, `${outdir}/${file}`)));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await build();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	// The cloud machine's image is pushed ahead of the deploy (scripts/runner-image.ts). Workers Builds (WORKERS_CI) won't
+	// deploy past a stale one; here, where this also runs before `wrangler dev`, it only says so.
+	const stale = await staleReason();
+	if (stale !== undefined) {
+		const message = `The cloud machine's image is out of date: ${stale}. Run \`npm run image\` and commit wrangler.jsonc and cloud/runner-image.json.`;
+		if (process.env.WORKERS_CI) throw new Error(message);
+		console.warn(`warning: ${message}`);
+	}
+	await build();
+}
