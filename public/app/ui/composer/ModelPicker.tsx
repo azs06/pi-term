@@ -3,6 +3,7 @@ import { answerPath, pickerChoices, pickerSignature } from "../../state.js";
 import { app, patch, type Style } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
 import { useApp, useConnected, useConv, useShallow } from "../../store/hooks.ts";
+import { useSettledSession } from "../projects/Bar.tsx";
 
 type Choice = ReturnType<typeof pickerChoices>[number];
 type Path = ReturnType<typeof answerPath>;
@@ -50,12 +51,16 @@ function fitModel(select: HTMLSelectElement | null): void {
 	select.style.width = `${Math.ceil(context.measureText(text).width + measured.padding) + 2}px`;
 }
 
-/** #model-wrap: the model picker in the bar, shown while connected. A pick asks the server to answer on that model. */
+/**
+ * #model-wrap: the model picker in the bar, shown while connected, but not on a coding session whose PR is merged or
+ * closed (its bar says so instead: ChatStatus). A pick asks the server to answer on that model.
+ */
 export function ModelPicker() {
 	const { agent, choices: offered, runners } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
 	const connected = useConnected();
 	const reset = useApp((s) => s.session.pickerReset);
 	const style = useApp((s) => s.prefs.style);
+	const settled = useSettledSession().status !== "";
 	const ref = useRef<HTMLSelectElement>(null);
 
 	const model = agent?.model as { provider: string; modelId: string } | undefined;
@@ -103,7 +108,7 @@ export function ModelPicker() {
 	};
 
 	return (
-		<label className="model" id="model-wrap" hidden={!connected} data-path={path.kind} title={list.find((option) => option.value === current)?.title ?? ""}>
+		<label className="model" id="model-wrap" hidden={!connected || settled} data-path={path.kind} title={list.find((option) => option.value === current)?.title ?? ""}>
 			<span className="visually-hidden">Model</span>
 			<select id="model" aria-label="Model" ref={ref} onChange={onChange}>
 				{list.map((option) => (

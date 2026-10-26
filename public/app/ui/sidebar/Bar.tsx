@@ -1,14 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { MAIN_CONVERSATION } from "../../state.js";
+import { MAIN_CONVERSATION, threadHeader } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
+import { app } from "../../store/app.ts";
 import { backToMain, showTab } from "../../store/route.ts";
+import { chatSummary, summaryInputs } from "../../store/unread.ts";
+import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
+import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { drawerEls, toggleSidebar } from "./drawer.tsx";
-import { chatName } from "./chats.ts";
+import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 
 /*
- * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title, the view's title and the
- * connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
+ * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title and ⋯, the view's title and
+ * the connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
  */
 
 /** #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). */
@@ -87,6 +91,56 @@ export function ChatTitle() {
 		<p id="chat-title" className="chat-title" hidden={!thread}>
 			{thread ? chatName(focus) : ""}
 		</p>
+	);
+}
+
+/**
+ * Whether the bar is a thread's bare header (state.js threadHeader): Back, its name, the model it answers on and ⋯, and
+ * none of the main chat's bar. App.tsx sets body[data-thread] from it, which style.css keys on.
+ */
+export function useBareThread(): boolean {
+	const tab = useTab();
+	const threadsOn = useApp((s) => s.prefs.threadsOn);
+	const focus = useConv((c) => c.focus);
+	const focusId = useConv((c) => c.focusId);
+	return tab === "agent" && focusId !== MAIN_CONVERSATION && threadHeader(focus, threadsOn, undefined).bare;
+}
+
+/** #thread-more: a thread's ⋯ in its bare header, its sidebar row's menu (renaming stays in the row). */
+export function ThreadMore() {
+	const bare = useBareThread();
+	const chat = useConv((c) => (bare ? c.conversations?.find((each) => each.id === c.focusId) : undefined));
+	if (!chat) return null;
+	return (
+		<button
+			type="button"
+			id="thread-more"
+			className="icon-button thread-more"
+			aria-label="Chat menu"
+			aria-haspopup="menu"
+			title="Pin, mark as unread, delete"
+			onClick={(event) => openThreadMenu(chat, event.currentTarget.getBoundingClientRect())}
+		>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={MORE_ICON} /></svg>
+		</button>
+	);
+}
+
+/** Pin or Unpin, Mark as unread (only a reply not unread already, as on an agent's row), then Delete (confirmed). */
+function openThreadMenu(chat: Chat, at: Rect): void {
+	const unread = lastReply(chat.id) !== undefined && !(chatSummary(chat.id, summaryInputs(app.getState()), chat).unread > 0);
+	const act = (run: () => void) => () => {
+		closeMenu();
+		run();
+	};
+	openMenu(
+		<>
+			<MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />
+			{unread && <MenuRow icon={BELL_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
+			<MenuSeparator />
+			<MenuRow icon={TRASH_ICON} label="Delete" className="danger" onClick={act(() => confirmDelete(chat))} />
+		</>,
+		at,
 	);
 }
 
