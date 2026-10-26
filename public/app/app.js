@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { renderUsage } from "./usage.js";
 import { EVENTS_SHOWN, pinned as pinnedTickers, view as tickerView } from "./ticker.js";
-import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash } from "./state.js";
+import {  acceptOpened, shownUnread, addReaction, adoptPendingDraft, AGENT_COLORS, askBody, agentBriefFolds, agentBriefHead, agentComposerHint, agentNotesConflict, agentNotesPayload, askState, agentChanges, agentErrorField, agentErrorText, agentFormFields, agentGrantRows, agentGrantsNote, agentGrantsPath, agentShellNote, agentToolToggle, approvalView, agentPreview, agentPayload, agentRows, AGENTS_FLAG_KEY, agentsFlag, agentStatusLine, agentTodayLine, ago, answerPath, avatarText, chatHash, chatNavigation, chatRoute, draftOnOpened, dropReaction, dropSavedNote, emptyState, extensionLabel, focusHash, forgetEnd, groupChats, heldToDraft, inFocus, inSightOf, isFreshChat, keepAnswer, keepFailedText, keepReady, lastMessage, macRunner, MAIN_CONVERSATION, markUnread, meter, modelName, modelOptions, money, nextAgentColor, openedFallsBack, parseRoute, pathNote, PENDING_END_PREFIX, pickerChoices, pickerSignature, previewText, queueEnd, REACTIONS, reduce, relativeTime, resendOnOpen, resetConversation, seenToSend, settleEnd, sizeLabel, storedEnds, storeEnd, tempHasMessages, tempLeave, THREADS_FLAG_KEY, threadsFlag, tokens, toolSummary, transcript, unreadOf, urlFocus , agentEditRows, agentProposalRows, agentRunsLine, cardWait, DAY_LETTERS, cloudWakeAnswerError, cloudWakeView, forgetSentOnReset, sessionCard, sessionHash, threadHeader } from "./state.js";
 
 const TOKEN_KEY = "pi-term.token";
 const $ = (id) => document.getElementById(id);
@@ -1595,7 +1595,8 @@ function renderStatus() {
 		els.modelWrap.title = els.model.selectedOptions[0]?.title ?? "";
 		els.model.dataset.signature = signature;
 	}
-	els.modelWrap.hidden = !connected;
+	// A settled coding session's bar says its PR instead: nothing more is sent from it (renderThreadHeader).
+	els.modelWrap.hidden = !connected || (onChatTab() && threadHeader(state.focus, threadsOn, shownSession()?.session).status !== "");
 	if (connected) fitModel();
 }
 
@@ -4770,6 +4771,50 @@ function returnHeld(requestId) {
 	toast("error", "The new chat couldn't be made, so your message wasn't sent. It's kept in New chat.");
 }
 
+// A thread's header: Back returns to the threads, to the chat the thread was opened from (the URL, pushed), so a
+// phone's back gesture goes there too; ⋯ opens the chat's menu, with its pull request first when it is a session that
+// has one, and with Pin, Rename and Delete as its sidebar row has them.
+chatsUi.back.addEventListener("click", () => {
+	// The thread's way back is the main chat, as the menu's own "Main" row was: pushed, so a phone's back gesture returns
+	// to the thread; the threads stay a drawer away, in the menu.
+	if (state.focusId !== MAIN_CONVERSATION) {
+		history.pushState(null, "", location.pathname + location.search);
+		route();
+	}
+	if (document.body.dataset.tab !== "agent") showTab("agent");
+});
+
+chatsUi.more.addEventListener("click", () => {
+	const chat = state.summaries.find((each) => each.id === state.focusId);
+	if (chat !== undefined) openChatMenu(chat, chatsUi.more);
+});
+
+/** The pull request the coding session on screen is, as the bar's last listing had it (its link, if any). */
+let threadPr;
+
+/** Is a chat shown (not a view): the picker shows then, unless the session on screen is settled. */
+function onChatTab() {
+	return document.body.dataset.tab === "agent";
+}
+
+/**
+ * A thread's header: Back, its name, the model it answers on and ⋯ — nothing else (state.js threadHeader, style.css).
+ * A coding session settled, its PR merged or closed, says so in place of the picker; ⋯ opens that PR then.
+ */
+function renderThreadHeader(bare) {
+	document.body.toggleAttribute("data-thread", bare);
+	const inSession = shownSession();
+	const pr = inSession?.session.pr;
+	threadPr = inSession !== undefined && pr !== undefined ? { number: pr, project: inSession.project.id, url: lastGitFor(inSession.project).prs?.find((each) => each.number === pr)?.url } : undefined;
+	const head = threadHeader(state.focus, threadsOn, inSession?.session);
+	chatsUi.status.hidden = !head.status;
+	chatsUi.status.textContent = head.status;
+	chatsUi.more.hidden = !bare || !state.summaries.some((each) => each.id === state.focusId);
+	// Off the chat (a view, a project's page) the bar says the view, not a chat: the settled session's words are the chat's.
+	if (document.body.dataset.tab !== "agent") chatsUi.status.hidden = true;
+	chatsUi.more.title = threadPr === undefined ? "Pin, rename, delete" : `PR #${pr}: open it, pin, rename, delete`;
+}
+
 const chatsUi = {
 	section: $("chats"),
 	list: $("chat-list"),
@@ -4777,6 +4822,9 @@ const chatsUi = {
 	newChat: $("new-chat"),
 	main: $("nav-agent"),
 	title: $("chat-title"),
+	status: $("chat-status"),
+	back: $("thread-back"),
+	more: $("thread-more"),
 	dialog: $("chat-delete"),
 	dialogText: $("chat-delete-text"),
 };
@@ -6449,6 +6497,7 @@ function renderChats() {
 	const thread = threadsOn && tab === "agent" && state.focus.kind === "thread" && state.focusId !== MAIN_CONVERSATION;
 	chatsUi.title.hidden = !thread;
 	chatsUi.title.textContent = thread ? chatName(state.focus) : "";
+	renderThreadHeader(thread);
 	document.title =
 		state.focus.kind === "temp"
 			? tab === "agent"
@@ -6558,8 +6607,22 @@ function chatRow(chat, shown, snippet) {
 	return row;
 }
 
-/** A chat's menu: Rename (in its row), Pin or Unpin, Delete (confirmed). */
+/**
+ * A chat's menu: Rename (in its row), Pin or Unpin, Mark as unread, Delete (confirmed). The thread on screen, or a
+ * coding session whose PR is merged or closed, opens its pull request first.
+ */
 function openChatMenu(chat, at) {
+	const rows = [];
+	if (threadPr !== undefined) {
+		const { number, url } = threadPr;
+		const open = artifactMenuRow(LINK_ICON, url ? `Open PR #${number}` : `PR #${number} on GitHub`);
+		open.addEventListener("click", () => {
+			messageMenu.hidePopover();
+			if (url) window.open(url, "_blank", "noopener,noreferrer");
+			else if (threadPr.project) location.hash = projectHash(threadPr.project);
+		});
+		rows.push(open, menuSeparator());
+	}
 	const rename = artifactMenuRow(PENCIL_ICON, "Rename");
 	rename.addEventListener("click", () => {
 		messageMenu.hidePopover();
@@ -6576,10 +6639,14 @@ function openChatMenu(chat, at) {
 		messageMenu.hidePopover();
 		confirmDelete(chat);
 	});
-	messageMenu.replaceChildren(rename, pin, remove);
-	if (!messageMenu.matches(":popover-open")) messageMenu.showPopover();
-	place(at);
-	rename.focus();
+	// As on an agent's row: only a reply can be unread again, and only one not unread already.
+	const reply = state.summaries.find((each) => each.id === chat.id)?.last;
+	const unread = reply?.from === "assistant" && Number.isSafeInteger(reply.entryId) && !(chat.unread > 0) ? artifactMenuRow(BELL_ICON, "Mark as unread") : undefined;
+	unread?.addEventListener("click", () => {
+		messageMenu.hidePopover();
+		void markAgentUnread({ id: chat.id });
+	});
+	openMenu([...rows, rename, pin, ...(unread ? [unread] : []), menuSeparator(), remove], at instanceof Element ? at.getBoundingClientRect() : at);
 }
 
 /** Rename in the row: Enter or leaving the field saves, Escape keeps the old name. */

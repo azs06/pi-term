@@ -1095,7 +1095,8 @@ export function threadsFlag(storage) {
 }
 
 /**
- * A route as the app follows it: with the thread UI off, a thread's link (`#c/<id>`) shows the main chat instead.
+ * A route as the app follows it: with the thread UI off, a thread's link (`#c/<id>`) shows the main chat instead. A
+ * coding session's link (`#s/<id>`) is never a thread's: no experimental setting turns it into the main chat.
  * @param {ReturnType<typeof parseRoute>} route
  * @param {boolean} threads whether the thread UI is on
  */
@@ -1108,13 +1109,31 @@ export function chatRoute(route, threads, agents = false) {
 /**
  * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread let
  * through by dedicated agents' `#c/<id>` (chatRoute) while the thread UI is off, or an agent's chat (its push, a link,
- * let through by the thread UI's `#c/<id>`) while dedicated agents are off.
+ * let through by the thread UI's `#c/<id>`) while dedicated agents are off. A coding session's chat is never one of
+ * these: `#s/<id>` opens it whatever the settings say.
  * @param {{ kind?: string }} message an `opened` frame
  * @param {{ threads: boolean, agents: boolean }} flags
  */
 export function openedFallsBack(message, flags) {
 	if (message.kind === "agent") return !flags.agents;
 	return flags.agents && !flags.threads && message.kind === "thread";
+}
+
+/**
+ * What a chat's bar holds, for style.css. A thread shown gets a bare header — Back, its name, the model it answers on
+ * and More — and none of what the main chat's bar has (the agent's tile and day, the project chip, the temporary
+ * chat's toggle, the connection chip). A coding session's bar says its pull request instead of the model once that PR
+ * is merged or closed: the work there is done, so nothing more is started or sent from it.
+ * @param {{ kind?: string, title?: string, agentId?: string }} focus
+ * @param {boolean} threads whether the thread UI is on
+ * @param {{ pr?: number, prState?: string } | undefined} session the coding session shown, when one is
+ * @returns {{ bare: boolean, model: boolean, status: string }}
+ */
+export function threadHeader(focus, threads, session) {
+	const bare = threads && focus?.kind === "thread";
+	const settled = session?.pr !== undefined && (session.prState === "merged" || session.prState === "closed");
+	const status = !settled ? "" : session.prState === "merged" ? `PR #${session.pr} merged` : `PR #${session.pr} closed`;
+	return { bare, model: !settled, status };
 }
 
 /**

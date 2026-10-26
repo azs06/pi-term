@@ -4624,6 +4624,75 @@ label.setting {
 	}
 }
 
+/*
+ * A thread's header (state.js threadHeader, app.js renderChats): Back, its name, the model it answers on and ⋯, and
+ * nothing of the main chat's bar — the menu, Main's tile and day, the project chip, the temporary chat's toggle, the
+ * connection chip, an agent's ⋯ — which a thread doesn't need and a phone has no room for. Its name goes first, where
+ * the agent's tile and name were, the model after it, and the picker is a plain one (muted), not the pill.
+ */
+.bar .thread-back,
+.bar .thread-more,
+.chat-status {
+	display: none;
+}
+body[data-thread] .bar .thread-back {
+	display: inline-grid;
+}
+body[data-thread]:has(.thread-more:not([hidden])) .bar .thread-more {
+	display: inline-grid;
+}
+body[data-thread] .bar #sidebar-toggle,
+body[data-thread] .bar .bar-agent,
+body[data-thread] .bar .project-chip,
+body[data-thread] .bar .temp-toggle,
+body[data-thread] .bar #connection,
+body[data-thread] .bar .agent-more,
+body[data-thread] .bar .bar-project-more {
+	display: none;
+}
+body[data-thread] .bar {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+body[data-thread] .bar-center {
+	flex: 1 1 auto;
+	justify-content: flex-start;
+	gap: 2px;
+}
+body[data-thread] .chat-title {
+	flex: 0 1 auto;
+	font: 400 14px/1.2 var(--body);
+	/* The name first, the model after it, as the agent's name stood before the picker. */
+	order: -1;
+}
+body[data-thread] .model {
+	font-weight: 400;
+	color: var(--muted);
+}
+/* A settled session (its PR merged or closed): the words in place of the picker, muted as they were. */
+.chat-status:not([hidden]) {
+	display: block;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+}
+@media (max-width: 959px) {
+	/* On a phone the thread's name and the picker share one line, the name giving way first. */
+	body[data-thread] .bar-center:has(.chat-title:not([hidden])) {
+		flex-wrap: nowrap;
+		justify-content: flex-start;
+	}
+	body[data-thread] .bar-center:has(.chat-title:not([hidden])) .chat-title {
+		flex: 0 1 auto;
+		max-width: 100%;
+		text-align: left;
+		flex-basis: auto;
+		margin-top: 0;
+	}
+	body[data-thread] .model {
+		flex: none;
+	}
+}
+
 /* An approval asked in a thread names it, above its question. */
 .approval-chat {
 	display: block;
