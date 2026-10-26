@@ -410,13 +410,18 @@ describe("Main's coding_session", () => {
 });
 
 describe("Main's coding_session tool description", () => {
-	it("sends a review of a pull request (from Codex, from Claude) into the session, not into Main's chat", () => {
+	// The prompt contract only: which work Main is told to route into a session (routing itself is tested below).
+	it("tells Main a review of a pull request (from Codex, from Claude) goes into the session, a fork's PR excepted", () => {
 		const deps = {} as Parameters<typeof codingSessionExtension>[0];
 		const tool = codingSessionExtension(deps).tools?.find((each) => (each as { name: string }).name === "coding_session") as
 			| { description?: string; parameters: { properties: Record<string, { description?: string }> } }
 			| undefined;
-		expect(tool?.description).toContain("don't do the coding or the review here");
-		expect(tool?.description).toContain("Codex, Claude");
+		const description = tool?.description ?? "";
+		expect(description).toContain("don't do the coding or the review here");
+		expect(description).toContain("Codex");
+		expect(description).toContain("Claude");
+		expect(description).toContain("A review of a pull request goes into a session even though it changes nothing");
+		expect(description).toContain("pull requests from a fork");
 		expect(tool?.parameters.properties.pr.description).toContain("review");
 	});
 });
