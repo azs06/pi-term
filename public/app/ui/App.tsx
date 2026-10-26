@@ -10,6 +10,7 @@ import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
+import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
@@ -66,9 +67,27 @@ function later(name: keyof Parts): ComponentType {
 	return function Later() {
 		const loaded = useSyncExternalStore(subscribeParts, () => parts !== undefined);
 		const Part = loaded && parts ? (parts[name] as ComponentType) : undefined;
-		return Part ? <Part /> : null;
+		return Part ? (
+			<Guard name={PART_NAMES[name]}>
+				<Part />
+			</Guard>
+		) : null;
 	};
 }
+
+/** How a part's error line names it (common/Guard.tsx). */
+const PART_NAMES: Record<keyof Parts, string> = {
+	AgentSheet: "the agent's settings",
+	ChangesPage: "the changes",
+	ChangesPanel: "the changes",
+	DiffDialog: "the diff",
+	FilesPanel: "the files",
+	ProjectPage: "the project",
+	ProjectSheet: "the new project form",
+	ProjectTrashDialog: "the recently deleted files",
+	Viewer: "the file",
+	SettingsDialog: "Settings",
+};
 
 const AgentSheet = later("AgentSheet");
 const FilesPanel = later("FilesPanel");
@@ -110,70 +129,99 @@ export function App() {
 	useBodyAttributes();
 	return (
 		<>
-			<header className="bar">
-				<div className="bar-start">
-					<SidebarToggle />
-					{/* On Files and Today: back to the chat. */}
-					<ViewBack />
-					{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
-					<ChatBack />
-				</div>
-				<div className="bar-center">
-					{/* The agent this chat is with: its avatar and name, before the model it answers on. */}
-					<BarAgent />
-					<ModelPicker />
-					{/* Experimental: the thread shown (its title), after the model; the main chat says nothing. */}
-					<ChatTitle />
-					{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
-					<ChatStatus />
-					<ViewTitle />
-				</div>
-				<div className="bar-end">
-					{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
-					<ProjectChip />
-					{/* Only while this page is off the line: the machines themselves are under Devices in the sidebar. */}
-					<ConnectionChip />
-					{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
-					<BarProjectMore />
-					<TreeRefresh />
-					{/* A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. */}
-					<TempToggle />
-					{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}
-					<ChatMore />
-				</div>
-			</header>
+			{/* Each region in a boundary of its own (common/Guard.tsx): an error in one shows a line there, not a blank page. */}
+			<Guard name="the top bar">
+				<header className="bar">
+					<div className="bar-start">
+						<SidebarToggle />
+						{/* On Files and Today: back to the chat. */}
+						<ViewBack />
+						{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
+						<ChatBack />
+					</div>
+					<div className="bar-center">
+						{/* The agent this chat is with: its avatar and name, before the model it answers on. */}
+						<BarAgent />
+						<ModelPicker />
+						{/* Experimental: the thread shown (its title), after the model; the main chat says nothing. */}
+						<ChatTitle />
+						{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
+						<ChatStatus />
+						<ViewTitle />
+					</div>
+					<div className="bar-end">
+						{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
+						<ProjectChip />
+						{/* Only while this page is off the line: the machines themselves are under Devices in the sidebar. */}
+						<ConnectionChip />
+						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
+						<BarProjectMore />
+						<TreeRefresh />
+						{/* A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. */}
+						<TempToggle />
+						{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}
+						<ChatMore />
+					</div>
+				</header>
+			</Guard>
 
-			<TempBanner />
-			<Tickers />
-			<Sidebar />
+			<Guard name="the notices" quiet>
+				<TempBanner />
+				<Tickers />
+			</Guard>
+			<Guard name="the sidebar">
+				<Sidebar />
+			</Guard>
 			<DiffDialog />
 			<ChangesPanel />
 			<ChangesPage />
-			<Notices />
-			<Toast />
+			<Guard name="the notices" quiet>
+				<Notices />
+				<Toast />
+			</Guard>
 
 			<main className="panels">
-				<ChatView />
+				<Guard name="the chat">
+					<ChatView />
+				</Guard>
 				<FilesPanel />
-				<TodayPage />
-				<ArtifactsPage />
-				<MemoryPage />
-				<UsagePage />
+				<Guard name="Today">
+					<TodayPage />
+				</Guard>
+				<Guard name="Artifacts">
+					<ArtifactsPage />
+				</Guard>
+				<Guard name="Memory">
+					<MemoryPage />
+				</Guard>
+				<Guard name="Usage">
+					<UsagePage />
+				</Guard>
 				<ProjectPage />
 			</main>
 
-			<Approvals />
+			<Guard name="the approvals">
+				<Approvals />
+			</Guard>
 			{/* A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. */}
-			<ChangesChip />
-			<Composer />
-			{/* The composer's + menu: outside the form, so it is not inert with it while the drawer is open. */}
-			<AddMenu />
+			<Guard name="the changes" quiet>
+				<ChangesChip />
+			</Guard>
+			<Guard name="the composer">
+				<Composer />
+				{/* The composer's + menu: outside the form, so it is not inert with it while the drawer is open. */}
+				<AddMenu />
+			</Guard>
 
-			<TokenDialog />
-			<ChatDeleteDialog />
-			<TempEndDialog />
+			<Guard name="a dialog">
+				<TokenDialog />
+				<ChatDeleteDialog />
+				<TempEndDialog />
+			</Guard>
 			<AgentSheet />
-			<AgentDeleteDialog />
+			<Guard name="a dialog">
+				<AgentDeleteDialog />
+			</Guard>
 			<SettingsDialog />
 			<Viewer />
 			<ProjectTrashDialog />

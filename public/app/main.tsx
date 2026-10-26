@@ -13,6 +13,7 @@ import { agentsQuery, queryClient } from "./store/queries.ts";
 import { applyRoute, installRouter } from "./store/route.ts";
 import { installUnread } from "./store/unread.ts";
 import { App } from "./ui/App.tsx";
+import { Guard } from "./ui/common/Guard.tsx";
 import { installNotificationTaps, setupPush } from "./ui/pages/boot.ts";
 import { installSharedLinks } from "./ui/projects/viewing.ts";
 import { signInReturn } from "./ui/settings/boot.ts";
@@ -36,6 +37,9 @@ void queryClient.prefetchQuery(agentsQuery);
 
 createRoot(document.body).render(
 	<QueryClientProvider client={queryClient}>
-		<App />
+		{/* The last resort: an error no region's boundary caught (App.tsx) shows a line to reload, not a blank page. */}
+		<Guard name="pi-term" page>
+			<App />
+		</Guard>
 	</QueryClientProvider>,
 );
