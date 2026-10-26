@@ -24,13 +24,21 @@ export type SessionChanges = {
 };
 export type FilePatch = { diff: string; cut: boolean };
 
-async function ask<T>(session: number, scope: ChangeScope, path?: string): Promise<T> {
+/**
+ * GET /git?session: an answer of the shape asked for, else an error. A 200 of another shape is one too: a server that
+ * doesn't know `session` yet (the agent still on the version before it, just after a deploy) answers with the repos.
+ */
+async function ask<T>(session: number, scope: ChangeScope, path: string | undefined, shaped: (value: Record<string, unknown>) => boolean): Promise<T> {
 	const query = new URLSearchParams({ session: String(session), scope, ...(path === undefined ? {} : { path }) });
 	const response = await fetch(`/git?${query}`, { headers: authHeaders() });
-	const result = (await response.json().catch(() => ({}))) as T & { error?: string };
+	const result = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
 	if (!response.ok) throw new Error(result.error ?? `The changes couldn't be read (${response.status}).`);
-	return result;
+	if (!shaped(result)) throw new Error("The changes couldn't be read: the server answered something else. Reload to try again.");
+	return result as T;
 }
+
+const isChanges = (value: Record<string, unknown>) => Array.isArray(value.files);
+const isPatch = (value: Record<string, unknown>) => typeof value.diff === "string";
 
 /**
  * The session's changed files in `scope`, asked again every 15 seconds while shown, and when its run ends. Not while
@@ -38,7 +46,7 @@ async function ask<T>(session: number, scope: ChangeScope, path?: string): Promi
  */
 export const changesQuery = (session: number, scope: ChangeScope) => ({
 	queryKey: [...qk.changes(session), scope] as const,
-	queryFn: () => ask<SessionChanges>(session, scope),
+	queryFn: () => ask<SessionChanges>(session, scope, undefined, isChanges),
 	staleTime: 5_000,
 	refetchInterval: (query: { state: { status: string } }) => (query.state.status === "error" ? false : 15_000),
 	retry: false,
@@ -50,7 +58,7 @@ export const changesQuery = (session: number, scope: ChangeScope) => ({
  */
 export const patchQuery = (session: number, scope: ChangeScope, file: ChangedFile) => ({
 	queryKey: [...qk.changes(session), scope, file.path, file.added ?? -1, file.removed ?? -1] as const,
-	queryFn: () => ask<FilePatch>(session, scope, file.path),
+	queryFn: () => ask<FilePatch>(session, scope, file.path, isPatch),
 	staleTime: 30_000,
 	retry: false,
 });
