@@ -332,6 +332,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |
 | `GET /git` | `{machine, repos}`: for each git repo in the agent's folders on the connected machine, `{path, branch, upstream, ahead, behind, changes: [{code, path}], more}`. Read-only (`git --no-optional-locks status`) through the sandboxed shell. |
 | `GET /git?repo=<repo>&path=<file>` | That file's diff against HEAD (an untracked file as all added), up to 200 KB, read-only: `{diff, cut}`. The git bar opens it when a changed file is tapped. |
+| `GET /git?session=<id>&scope=branch\|uncommitted[&path=<file>]` | A coding session's changes, for its Changes panel: `{branch, base, scope, source, machine?, files: [{code, path, added?, removed?}], more}`, or with `path` that file's diff `{diff, cut}`. Branch compares with where the branch left its base, uncommitted with HEAD. Read from its checkout on the Mac, else the cloud machine (neither is started), else for branch from GitHub's compare of the pushed branch. |
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |

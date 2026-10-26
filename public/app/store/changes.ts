@@ -32,12 +32,15 @@ async function ask<T>(session: number, scope: ChangeScope, path?: string): Promi
 	return result;
 }
 
-/** The session's changed files in `scope`, asked again every 15 seconds while shown, and when its run ends. */
+/**
+ * The session's changed files in `scope`, asked again every 15 seconds while shown, and when its run ends. Not while
+ * they can't be read (a branch not pushed, both machines off): the run's end asks again.
+ */
 export const changesQuery = (session: number, scope: ChangeScope) => ({
 	queryKey: [...qk.changes(session), scope] as const,
 	queryFn: () => ask<SessionChanges>(session, scope),
 	staleTime: 5_000,
-	refetchInterval: 15_000,
+	refetchInterval: (query: { state: { status: string } }) => (query.state.status === "error" ? false : 15_000),
 	retry: false,
 });
 
