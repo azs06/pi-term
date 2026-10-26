@@ -5322,6 +5322,96 @@ a.integration-out:hover {
 	}
 }
 
+/*
+ * The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader), as Claude
+ * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). The line is the
+ * model picker, plain and muted, and on a session its branch and PR (ChatStatus), which takes the picker's place once
+ * the PR is merged or closed. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
+ * project is in ⋯), the temporary chat's toggle. The connection chip stays: it says the page is off the line. On a
+ * computer the menu stays too, to close or open the docked sidebar; on a phone Back takes its place, and a swipe still
+ * opens the drawer.
+ */
+.bar .chat-more-bar,
+.chat-status {
+	display: none;
+}
+body[data-thread] .bar .chat-back,
+body[data-thread] .bar .chat-more-bar {
+	display: inline-grid;
+}
+body[data-thread] .bar .bar-agent,
+body[data-thread] .bar .project-chip,
+body[data-thread] .bar .temp-toggle,
+body[data-thread] .bar .agent-more,
+body[data-thread] .bar .bar-project-more,
+body[data-thread] .bar .view-title {
+	display: none;
+}
+body[data-thread] .bar {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+/* The name on top, the line under it: from the left edge after Back on a computer; on a phone centred, as a thread's
+   title already is there (the rule on .bar-center:has(.chat-title) above). */
+body[data-thread][data-tab="agent"] .bar-center {
+	flex-wrap: wrap;
+	justify-content: flex-start;
+	column-gap: 6px;
+	row-gap: 0;
+}
+body[data-thread][data-tab="agent"] .bar-center .chat-title {
+	/* First, over the line: the picker comes before it in the bar. */
+	order: -1;
+	flex: 1 0 100%;
+	max-width: 100%;
+	margin: 0;
+	text-align: left;
+	font: 600 15px/1.25 var(--body);
+	color: var(--text);
+}
+body[data-thread][data-tab="agent"] .bar-center .model {
+	flex: 0 1 auto;
+}
+body[data-thread] .model select {
+	font: var(--type-hint);
+	font-weight: 400;
+	color: var(--muted);
+	min-height: 22px;
+	padding: 0 20px 0 0;
+}
+body[data-thread] .model select:hover {
+	background: transparent;
+	color: var(--text);
+}
+body[data-thread] .model::after {
+	right: 2px;
+	width: 12px;
+	height: 12px;
+	top: calc(50% - 6px);
+}
+body[data-thread] .chat-status {
+	display: block;
+	/* What room the picker leaves, cut short with an ellipsis rather than wrapped to a third line. */
+	flex: 1 1 0;
+	min-width: 0;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* The model and a session's branch on one line, a dot between them. */
+body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
+	content: "· ";
+}
+.chat-status a {
+	color: inherit;
+}
+@media (max-width: 959px) {
+	body[data-thread] .bar #sidebar-toggle {
+		display: none;
+	}
+}
+
 /* An approval asked in a thread names it, above its question. */
 .approval-chat {
 	display: block;

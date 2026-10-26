@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, threadHeader, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -342,6 +342,29 @@ describe("threadsFlag", () => {
 				},
 			}),
 		).toBe(false);
+	});
+});
+
+describe("threadHeader", () => {
+	it("is bare on a thread with the thread UI on, and not on the main chat or with it off", () => {
+		expect(threadHeader({ kind: "thread", title: "One" }, true, undefined)).toEqual({ bare: true, model: true, status: "" });
+		expect(threadHeader({ kind: "main", title: "" }, true, undefined)).toEqual({ bare: false, model: true, status: "" });
+		expect(threadHeader({ kind: "thread", title: "One" }, false, undefined)).toEqual({ bare: false, model: true, status: "" });
+	});
+
+	it("is bare on a coding session whatever the thread UI says", () => {
+		expect(threadHeader({ kind: "session" }, false, undefined)).toEqual({ bare: true, model: true, status: "" });
+		expect(threadHeader({ kind: "agent" }, true, undefined)).toEqual({ bare: false, model: true, status: "" });
+	});
+
+	it("says a coding session's PR instead of the model once it is merged or closed", () => {
+		expect(threadHeader({ kind: "session" }, true, { pr: 182, prState: "merged" })).toEqual({ bare: true, model: false, status: "PR #182 merged" });
+		expect(threadHeader({ kind: "session" }, true, { pr: 182, prState: "closed" })).toEqual({ bare: true, model: false, status: "PR #182 closed" });
+	});
+
+	it("keeps the model while the PR is open, or the session has none", () => {
+		expect(threadHeader({ kind: "session" }, true, { pr: 182, prState: "open" })).toEqual({ bare: true, model: true, status: "" });
+		expect(threadHeader({ kind: "session" }, true, { branch: "pi/x" })).toEqual({ bare: true, model: true, status: "" });
 	});
 });
 

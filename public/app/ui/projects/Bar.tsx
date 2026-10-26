@@ -1,7 +1,8 @@
-/* The bar's project pieces: the project chip, a project page's ⋯ on a phone, and Files' Reload. */
+/* The bar's project pieces: the project chip, a settled session's status, a project page's ⋯ on a phone, and Files' Reload. */
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { useApp, useShallow } from "../../store/hooks.ts";
+import { threadHeader } from "../../state.js";
+import { useApp, useShallow, useTab } from "../../store/hooks.ts";
 import { queryClient } from "../../store/queries.ts";
 import { goToProject, refetchProjects, sessionsQuery } from "./data.ts";
 import { listedProjects, type Project, type Projects, projectsQuery, type Session } from "../../store/projects.ts";
@@ -38,13 +39,16 @@ async function findSession(id: number): Promise<void> {
 	await Promise.all(github.map((project) => queryClient.fetchQuery({ ...sessionsQuery(project.id), staleTime: 0 }).catch(() => undefined)));
 }
 
-/** #project-chip: the open project's name, or a coding session's project, branch and PR; a tap shows its page. */
-export function ProjectChip() {
+/**
+ * The coding session on screen, with its project, as the projects' lists have it (undefined off a session, or before
+ * they are listed). Each GitHub project's full list is read from the cache: the one holding the session on screen is
+ * kept fresh (listed again with the projects), the others are only read. One started since the projects were listed
+ * lists them again.
+ */
+export function useShownSession(): { project: Project; session: Session } | undefined {
 	const { data: projects } = useQuery(projectsQuery);
 	const { inSession, focusId } = useApp(useShallow((s) => ({ inSession: s.conv.focus.kind === "session", focusId: s.conv.focusId })));
 	const github = projects?.available === true ? projects.list.filter((project) => project.kind === "github") : [];
-	// Each GitHub project's full list, as the cache has it: the one holding the session on screen is kept fresh (listed
-	// again with the projects), the others are only read.
 	const full = useQueries({
 		queries: github.map((project) => ({
 			...sessionsQuery(project.id),
@@ -53,12 +57,16 @@ export function ProjectChip() {
 		combine: (results) => results.map((result) => result.data),
 	});
 	const fullOf = (project: Project) => full[github.indexOf(project)];
-	const shown = inSession ? findShown(projects, focusId, fullOf) : undefined;
-	// A coding session's chip names its project and branch; one started since the projects were listed lists them again.
 	useEffect(() => {
 		if (inSession && projects?.available === true && !findShown(listedProjects(), focusId, cachedSessions)) void findSession(focusId);
 	}, [inSession, focusId, projects?.available]);
+	return inSession ? findShown(projects, focusId, fullOf) : undefined;
+}
 
+/** #project-chip: the open project's name, or a coding session's project, branch and PR; a tap shows its page. */
+export function ProjectChip() {
+	const { data: projects } = useQuery(projectsQuery);
+	const shown = useShownSession();
 	const open = shown ? undefined : projects?.available === true ? projects.list.find((p) => p.id === projects.open) : undefined;
 	const target = shown?.project ?? open;
 	const name = shown ? `${shown.project.name} · ${shown.session.branch}${shown.session.pr ? ` · #${shown.session.pr}` : ""}` : (open?.name ?? "");
@@ -99,5 +107,49 @@ export function TreeRefresh() {
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3" /></svg>
 		</button>
+	);
+}
+
+/**
+ * What a settled coding session's bar says in the model picker's place, "PR #182 merged" or "PR #182 closed" (state.js
+ * threadHeader), with its PR's page; "" while its PR is open, it has none, or the chat isn't on screen.
+ */
+export function useSettledSession(): { status: string; url?: string } {
+	const tab = useTab();
+	const shown = useShownSession();
+	const status = tab === "agent" ? threadHeader({ kind: "session" }, false, shown?.session).status : "";
+	return { status, url: status && shown?.project.repo ? `https://github.com/${shown.project.repo}/pull/${shown.session.pr}` : undefined };
+}
+
+/**
+ * #chat-status: a coding session's line under its name in the bare header: its branch and PR ("pi/x · #182"), and once
+ * that PR is merged or closed, "PR #182 merged" in place of the model picker, a link to the PR.
+ */
+export function ChatStatus() {
+	const tab = useTab();
+	const shown = useShownSession();
+	const { status, url } = useSettledSession();
+	if (tab !== "agent" || !shown) return null;
+	const { branch, pr } = shown.session;
+	return (
+		<span id="chat-status" className="chat-status" title={`${shown.project.repo ?? shown.project.name}, on ${branch}`}>
+			<span className="chat-status-branch">{branch}</span>
+			{status ? (
+				<>
+					{" · "}
+					{url ? (
+						<a href={url} target="_blank" rel="noopener noreferrer" title="Open the pull request on GitHub">
+							{status}
+						</a>
+					) : (
+						status
+					)}
+				</>
+			) : pr ? (
+				` · #${pr}`
+			) : (
+				""
+			)}
+		</span>
 	);
 }

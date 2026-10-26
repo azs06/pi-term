@@ -1,14 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { MAIN_CONVERSATION } from "../../state.js";
+import { MAIN_CONVERSATION, threadHeader } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
+import { app } from "../../store/app.ts";
 import { backToMain, showTab } from "../../store/route.ts";
+import { chatSummary, summaryInputs } from "../../store/unread.ts";
+import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
+import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { drawerEls, toggleSidebar } from "./drawer.tsx";
-import { chatName } from "./chats.ts";
+import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
+import { goToProject } from "../projects/data.ts";
+import { useShownSession } from "../projects/Bar.tsx";
 
 /*
- * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title, the view's title and the
- * connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
+ * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title and ⋯, the view's title and
+ * the connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
  */
 
 /** #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). */
@@ -76,19 +82,86 @@ export function ChatBack() {
 	);
 }
 
-/** #chat-title: the thread shown (experimental), after the model; the main chat, an agent's and a temporary one say nothing. */
+/**
+ * #chat-title: the name of the thread or coding session shown, first in its bare header (useBareHeader); the main chat,
+ * an agent's and a temporary one say nothing.
+ */
 export function ChatTitle() {
+	const bare = useBareHeader();
+	const focus = useConv((c) => c.focus);
+	const name = !bare ? "" : focus.kind === "session" ? focus.title || "Coding session" : chatName(focus);
+	return (
+		<p id="chat-title" className="chat-title" hidden={!bare}>
+			{name}
+		</p>
+	);
+}
+
+/**
+ * Whether the bar is a bare header, as Claude Code's mobile app has (state.js threadHeader): on a thread or a coding
+ * session, Back, its name over a small line, and ⋯ for the rest; none of the main chat's bar. App.tsx sets
+ * body[data-thread] from it, which style.css keys on.
+ */
+export function useBareHeader(): boolean {
 	const tab = useTab();
 	const threadsOn = useApp((s) => s.prefs.threadsOn);
 	const focus = useConv((c) => c.focus);
 	const focusId = useConv((c) => c.focusId);
-	const thread = threadsOn && tab === "agent" && focus.kind === "thread" && focusId !== MAIN_CONVERSATION;
+	return tab === "agent" && focusId !== MAIN_CONVERSATION && threadHeader(focus, threadsOn, undefined).bare;
+}
+
+/**
+ * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Open PR, Open
+ * project. A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
+ */
+export function ChatMore() {
+	const bare = useBareHeader();
+	const session = useShownSession();
+	const chat = useConv((c) => (bare ? c.conversations?.find((each) => each.id === c.focusId) : undefined));
+	if (!bare || (!chat && !session)) return null;
 	return (
-		<p id="chat-title" className="chat-title" hidden={!thread}>
-			{thread ? chatName(focus) : ""}
-		</p>
+		<button
+			type="button"
+			id="chat-more"
+			className="icon-button chat-more-bar"
+			aria-label="Chat menu"
+			aria-haspopup="menu"
+			title={session ? "Pull request, project" : "Pin, mark as unread, delete"}
+			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect())}
+		>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={MORE_ICON} /></svg>
+		</button>
 	);
 }
+
+function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect): void {
+	const unread = chat !== undefined && lastReply(chat.id) !== undefined && !(chatSummary(chat.id, summaryInputs(app.getState()), chat).unread > 0);
+	const pr = session?.session.pr;
+	const prUrl = pr !== undefined && session?.project.repo ? `https://github.com/${session.project.repo}/pull/${pr}` : undefined;
+	const act = (run: () => void) => () => {
+		closeMenu();
+		run();
+	};
+	openMenu(
+		<>
+			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
+			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
+			{chat && (
+				<>
+					{session && <MenuSeparator />}
+					<MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />
+					{unread && <MenuRow icon={BELL_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
+					<MenuSeparator />
+					<MenuRow icon={TRASH_ICON} label="Delete" className="danger" onClick={act(() => confirmDelete(chat))} />
+				</>
+			)}
+		</>,
+		at,
+	);
+}
+
+const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
+const LINK_ICON = "M8.5 11.5l3-3M7 9.5l-1.5 1.5a2.5 2.5 0 0 0 3.5 3.5L10.5 13M13 10.5l1.5-1.5A2.5 2.5 0 0 0 11 5.5L9.5 7";
 
 const VIEW_TITLES: Partial<Record<string, string>> = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory", usage: "Usage" };
 
