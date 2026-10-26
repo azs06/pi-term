@@ -178,6 +178,7 @@ const onDrag: Handler<"drag", PointerEvent> = ({ first, last, event, xy: [x], in
 		const open = isOpen();
 		swipe = { open, width, from: shownProgress(aside, width), progress: open ? 1 : 0 };
 		document.body.dataset.swiping = "";
+		swallowClick();
 	}
 	if (!swipe) return;
 	swipe.progress = Math.min(1, Math.max(0, swipe.from + (x - x0) / swipe.width));
@@ -192,11 +193,39 @@ const onDrag: Handler<"drag", PointerEvent> = ({ first, last, event, xy: [x], in
 	if (settled && !open) refreshSideLists();
 };
 
+/**
+ * The click a swipe's touch may still end in: the browser lets a touch that moved less than its slop (about 15px) end
+ * in a tap, and the drawer takes one from 10px. On the backdrop it would shut a drawer just settled open; on the
+ * drawer it would press what the finger started on. Swallowed in the capture phase, once, from the swipe taken until
+ * just after it ends (the click comes straight after the touch's end) or the next touch, whose own tap it is. Only a
+ * pointer's click: one from a key or a script (detail 0) is the user's own.
+ */
+let unswallow: (() => void) | undefined;
+function swallowClick(): void {
+	unswallow?.();
+	const swallow = (event: MouseEvent) => {
+		if (!event.detail) return;
+		event.preventDefault();
+		event.stopPropagation();
+		done();
+	};
+	const done = () => {
+		removeEventListener("click", swallow, true);
+		removeEventListener("pointerdown", done, true);
+		if (unswallow === done) unswallow = undefined;
+	};
+	addEventListener("click", swallow, true);
+	addEventListener("pointerdown", done, true);
+	unswallow = done;
+}
+
 /** The swipe's own styles gone, the drawer where the store says. */
 function endSwipe(): void {
 	swipe = undefined;
 	delete document.body.dataset.swiping;
 	show(undefined);
+	const stop = unswallow;
+	if (stop) setTimeout(stop, 500);
 }
 
 /** The drawer's swipe, on the whole page (its touches are told apart by where they start). */
