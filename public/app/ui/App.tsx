@@ -1,10 +1,10 @@
 /*
  * The page: index.html's body as it was, each region's component in its place. Rendered into <body> itself, not a
  * wrapper, because style.css lays the page out with body's own children (body > .panels takes what is left of the
- * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac, data-sidebar) are set here.
+ * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac) are set here; data-sidebar is the
+ * drawer's (sidebar/drawer.tsx).
  */
 import { type ComponentType, useEffect, useSyncExternalStore } from "react";
-import { MEDIA, useMediaQuery } from "../lib/media.ts";
 import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
@@ -172,21 +172,13 @@ export function App() {
 }
 
 /**
- * body[data-tab], [data-busy], [data-mac] and [data-sidebar], which style.css keys on; and an open drawer makes what it
- * covers inert (neither focus nor a screen reader's cursor goes there; the notices stay live).
+ * body[data-tab], [data-busy] and [data-mac], which style.css keys on. Not [data-sidebar]: the drawer sets it in the
+ * store's own call (sidebar/drawer.tsx), so opening and closing the sidebar draws nothing here again.
  */
 function useBodyAttributes(): void {
-	const { tab, busy, connected, sidebarOpen, runners } = useApp(
-		useShallow((s) => ({ tab: s.ui.tab, busy: s.conv.busy, connected: s.session.connected, sidebarOpen: s.prefs.sidebarOpen, runners: s.conv.runners })),
-	);
-	const wide = useMediaQuery(MEDIA.wide);
+	const { tab, busy, connected, runners } = useApp(useShallow((s) => ({ tab: s.ui.tab, busy: s.conv.busy, connected: s.session.connected, runners: s.conv.runners })));
 	const mac = !connected ? "unknown" : runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline";
 	useEffect(() => void (document.body.dataset.tab = tab), [tab]);
 	useEffect(() => void (document.body.dataset.busy = String(busy)), [busy]);
 	useEffect(() => void (document.body.dataset.mac = mac), [mac]);
-	const drawer = sidebarOpen && !wide;
-	useEffect(() => {
-		document.body.dataset.sidebar = sidebarOpen ? "open" : "closed";
-		for (const el of document.querySelectorAll<HTMLElement>("body > .bar, body > .panels, #tickers, #approvals, #composer")) el.inert = drawer;
-	}, [sidebarOpen, drawer]);
 }
