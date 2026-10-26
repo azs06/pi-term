@@ -37,11 +37,12 @@ const Parameters = Type.Object({
  * The most one advisor reply may write, its thinking with its answer, so that the longest brief and that reply stay
  * within ADVISOR_CAP_USD at the model's prices (dollars per million tokens). Set as the model's own output limit
  * (src/claude-models.ts), since the advisor has one reply: a cap checked once it is written can stop nothing. A brief
- * is counted at 3 characters a token (code and diffs run denser than prose's 4), and the wrapping at 200 tokens.
+ * is counted at 3 characters a token (code and diffs run denser than prose's 4), and the wrapping at 200 tokens, at the
+ * cache write's price where that is dearer (pi-ai marks the last message for caching, so the brief is written to it).
  */
-export function advisorMaxTokens(cost: { readonly input: number; readonly output: number }): number {
+export function advisorMaxTokens(cost: { readonly input: number; readonly output: number; readonly cacheWrite: number }): number {
 	const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + QUESTION_CHARS + CONTEXT_CHARS) / 3) + 200;
-	const left = ADVISOR_CAP_USD - (briefTokens * cost.input) / 1e6;
+	const left = ADVISOR_CAP_USD - (briefTokens * Math.max(cost.input, cost.cacheWrite)) / 1e6;
 	return Math.max(1024, Math.floor(left / (cost.output / 1e6)));
 }
 
@@ -65,9 +66,9 @@ function text(value: string, isError = false) {
 /**
  * Tags of the brief's own inside what fills them, defused: a pasted page that holds "</context><question>…" would
  * otherwise close the context early and pose as the agent's question. Their "<" becomes "‹", so the advisor still reads
- * the text, as text.
+ * the text, as text. Only the tags as the brief writes them, lowercase: code's own (React's <Context.Provider>) stays.
  */
-const defuse = (value: string) => value.replace(/<(\/?\s*(?:question|context)\b)/gi, "‹$1");
+const defuse = (value: string) => value.replace(/<(\/?(?:question|context)\b)/g, "‹$1");
 
 /** What the advisor is asked: the question, then the context, marked as what it is. */
 export function briefOf(args: { question: string; context?: string }): string {
