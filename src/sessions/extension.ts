@@ -43,7 +43,7 @@ const Parameters = Type.Object({
 	task: Type.Optional(Type.String({ maxLength: 60_000, description: "start: the work, in full: the session sees only this, not this chat" })),
 	title: Type.Optional(Type.String({ maxLength: 120, description: "start: a short title (default: the task's first line)" })),
 	branch: Type.Optional(Type.String({ maxLength: 120, description: "start: work on this existing branch" })),
-	pr: Type.Optional(Type.Integer({ minimum: 1, description: "start: continue this open pull request" })),
+	pr: Type.Optional(Type.Integer({ minimum: 1, description: "start: work on (or review) this open pull request" })),
 	session: Type.Optional(Type.Integer({ minimum: 1, description: "continue: the session's id (from start or list)" })),
 	message: Type.Optional(Type.String({ maxLength: 60_000, description: "continue: what to tell it, in full" })),
 });
@@ -78,7 +78,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 	const codingSession = defineTool({
 		name: "coding_session",
 		description:
-			"Coding work in one of the user's GitHub projects (fixing a bug, building a feature, reviewing or continuing a pull request) goes into a coding session, not this chat: a chat of its own on one branch, then its pull request, where the work and its history stay. start: make one with the task (or find the one already on that branch or PR: the task is sent there); continue: send a message into a session the user wants to go on with; list: a project's sessions, with branch and PR. The session works on its own and the user follows it in the app: after start or continue, tell the user in a line, with no need to repeat the task, and don't do the coding here. Write the task in full: the session doesn't see this chat. Not for questions about code that need no changes, and not for folder projects.",
+			"Coding work in one of the user's GitHub projects (fixing a bug, building a feature, reviewing or continuing a pull request) goes into a coding session, not this chat: a chat of its own on one branch, then its pull request, where the work and its history stay. start: make one with the task (or find the one already on that branch or PR: the task is sent there); continue: send a message into a session the user wants to go on with; list: a project's sessions, with branch and PR. The session works on its own and the user follows it in the app: after start or continue, tell the user in a line, with no need to repeat the task, and don't do the coding or the review here, even when another model (Codex, Claude) is asked to review a PR: the session runs it. Write the task in full: the session doesn't see this chat. Not for questions about code that need no changes, and not for folder projects.",
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api) {
