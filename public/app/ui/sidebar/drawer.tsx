@@ -100,11 +100,18 @@ export function useDrawer(drawer: boolean): void {
  * swipe back from them (with nothing kept of an entry of this page behind, Safari's Back shows a blank white page), so
  * a swipe that starts on one is left to them.
  *
- * Plain touch events, as Amp's, not pointer events and CSS touch-action: a touch that may be the drawer's gets a
- * touchmove listener that isn't passive, and once the finger has gone 8px, more than twice as far across as up or down
- * and the drawer's way, the drawer takes it (preventDefault: the page doesn't scroll, and letting go clicks nothing).
- * Any other way, or a second finger, and the touch is the page's. Pointer events leaned on the browser handing a
- * sideways drag over by touch-action, which the phones didn't do.
+ * Plain touch events, as Amp's, not pointer events and CSS touch-action: once a finger that may be the drawer's has
+ * gone 8px, more than twice as far across as up or down and the drawer's way, the drawer takes it (preventDefault: the
+ * page doesn't scroll, and letting go clicks nothing). Any other way, or a second finger, and the touch is the page's.
+ * Pointer events leaned on the browser handing a sideways drag over by touch-action, which the phones didn't do.
+ *
+ * The page's touchmove and touchend listeners are there from the start, not passive, though they do nothing: the
+ * browser reads which listeners a page has when a touch's first move comes in, and one added as the touch began (Amp's
+ * way) may not have reached it yet (the main thread busy with a streaming reply, or a 120Hz screen), so none of that
+ * touch's moves could be cancelled. It costs a scroll's start a wait for the main thread. The touch itself is followed
+ * on the element it began on: its events stay with that element, and stop reaching the page once it is replaced (the
+ * streaming reply's last paragraph is, on every update). A move that can't be cancelled after all (the browser is
+ * already scrolling) is left to the page.
  *
  * While the finger is down the drawer and the backdrop take its position as --drawer-progress, inline, with their
  * transitions off (body[data-swiping]); the store changes only on letting go, and in the same call the inline position
@@ -192,15 +199,17 @@ function endSwipe(): void {
 export function DrawerSwipe() {
 	useEffect(() => {
 		/** The touch that may be the drawer's: where it started, whether the drawer was open then, its recent moves. */
-		let touch: { id: number; x: number; y: number; open: boolean } | undefined;
+		let touch: { id: number; x: number; y: number; open: boolean; on: GlobalEventHandlers } | undefined;
 		let moves: { x: number; t: number }[] = [];
 		const progressAt = (x: number) => (swipe ? Math.min(1, Math.max(0, swipe.from + (x - touch!.x) / swipe.width)) : 0);
 		// Still the touch it started with, and the drawer as it was then (a button or a key may have moved it since).
 		const ours = (point: Touch | undefined): point is Touch => !!touch && point?.identifier === touch.id && isOpen() === touch.open;
 		const reset = () => {
+			touch?.on.removeEventListener("touchmove", moved);
+			touch?.on.removeEventListener("touchend", ended);
+			touch?.on.removeEventListener("touchcancel", reset);
 			touch = undefined;
 			moves = [];
-			removeEventListener("touchmove", moved);
 			if (swipe) endSwipe();
 		};
 		const take = (): boolean => {
@@ -216,8 +225,9 @@ export function DrawerSwipe() {
 			if (event.touches.length !== 1 || !ours(point)) return reset();
 			const way = (point.clientX - touch!.x) * (touch!.open ? -1 : 1);
 			if (!swipe) {
-				if (Math.max(Math.abs(way), Math.abs(point.clientY - touch!.y)) < SLOP_PX) return;
-				if (way <= Math.abs(point.clientY - touch!.y) * 2 || !take()) return reset();
+				// As the browser measures its own slop, before it scrolls.
+				if (Math.hypot(way, point.clientY - touch!.y) < SLOP_PX) return;
+				if (!event.cancelable || way <= Math.abs(point.clientY - touch!.y) * 2 || !take()) return reset();
 			}
 			event.preventDefault();
 			moves.push({ x: point.clientX, t: event.timeStamp });
@@ -238,10 +248,12 @@ export function DrawerSwipe() {
 		const started = (event: TouchEvent) => {
 			reset();
 			const point = event.touches[0];
-			if (event.touches.length !== 1 || !point || !(event.target instanceof Element) || !mayStart(event.target, point.clientX)) return;
-			touch = { id: point.identifier, x: point.clientX, y: point.clientY, open: isOpen() };
+			if (event.touches.length !== 1 || !point || !(event.target instanceof HTMLElement || event.target instanceof SVGElement) || !mayStart(event.target, point.clientX)) return;
+			touch = { id: point.identifier, x: point.clientX, y: point.clientY, open: isOpen(), on: event.target };
 			moves = [{ x: point.clientX, t: event.timeStamp }];
-			addEventListener("touchmove", moved, { passive: false });
+			touch.on.addEventListener("touchmove", moved, { passive: false });
+			touch.on.addEventListener("touchend", ended, { passive: false });
+			touch.on.addEventListener("touchcancel", reset, { passive: true });
 		};
 		const ended = (event: TouchEvent) => {
 			if (!touch) return;
@@ -259,17 +271,18 @@ export function DrawerSwipe() {
 		};
 		// The page hidden or gone Back with a finger down: a touch the system took without ending it is dropped.
 		const hidden = () => document.visibilityState === "hidden" && reset();
+		const waited = () => {};
 		addEventListener("touchstart", started, { passive: true });
-		addEventListener("touchend", ended, { passive: false });
-		addEventListener("touchcancel", reset, { passive: true });
+		addEventListener("touchmove", waited, { passive: false });
+		addEventListener("touchend", waited, { passive: false });
 		document.addEventListener("visibilitychange", hidden);
 		addEventListener("pagehide", reset);
 		addEventListener("popstate", reset);
 		return () => {
 			reset();
 			removeEventListener("touchstart", started);
-			removeEventListener("touchend", ended);
-			removeEventListener("touchcancel", reset);
+			removeEventListener("touchmove", waited);
+			removeEventListener("touchend", waited);
 			document.removeEventListener("visibilitychange", hidden);
 			removeEventListener("pagehide", reset);
 			removeEventListener("popstate", reset);

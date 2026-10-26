@@ -3744,7 +3744,6 @@ button.primary.danger {
 	opacity: var(--drawer-progress);
 	pointer-events: none;
 	transition: opacity var(--sidebar-slide);
-	touch-action: none;
 }
 body[data-sidebar="open"] .sidebar {
 	--drawer-progress: 1;
