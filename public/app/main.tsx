@@ -1,0 +1,41 @@
+/*
+ * The web app's entry. The order is app.js's at load: this device's prefs and the content handlers (a shared file's
+ * link opens the viewer), the pending ends, a sign-in's return (it names #settings), the first route, the connection,
+ * then push; React renders into <body>.
+ */
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createRoot } from "react-dom/client";
+import { installContentHandlers } from "./lib/markdown.ts";
+import { installEnds } from "./store/chat.ts";
+import { installConnection, start } from "./store/connection.ts";
+import { installPrefs } from "./store/persist.ts";
+import { agentsQuery, queryClient } from "./store/queries.ts";
+import { applyRoute, installRouter } from "./store/route.ts";
+import { installUnread } from "./store/unread.ts";
+import { App } from "./ui/App.tsx";
+import { installNotificationTaps, setupPush } from "./ui/pages/boot.ts";
+import { installSharedLinks } from "./ui/projects/viewing.ts";
+import { signInReturn } from "./ui/settings/boot.ts";
+
+installPrefs();
+installContentHandlers();
+installSharedLinks();
+installEnds();
+installConnection();
+// What is unread, and what this page tells the server it showed, kept current from the first frame.
+installUnread();
+installRouter();
+// Before the first route: a sign-in's return names #settings, so the first route opens it.
+signInReturn();
+applyRoute();
+void start();
+setupPush();
+installNotificationTaps();
+// The agents' records: a new agent's chat is named from them before its row is listed.
+void queryClient.prefetchQuery(agentsQuery);
+
+createRoot(document.body).render(
+	<QueryClientProvider client={queryClient}>
+		<App />
+	</QueryClientProvider>,
+);

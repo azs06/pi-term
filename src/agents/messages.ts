@@ -255,6 +255,8 @@ export type AgentCommsDeps = {
 	readonly agentOf: (conversationId: ConversationId) => AgentRecord | undefined;
 	/** Every live agent, oldest first, with its pause as it stands now. */
 	readonly list: () => readonly AgentRecord[];
+	/** Whether the agent is a scout (`isScout`, src/agents/agents.ts): it messages Main only, so it is shown no other agent. */
+	readonly scout?: (agent: AgentRecord) => boolean;
 	/**
 	 * Send `text` from the agent to `to` (an id, "main", or a name), as the run going in `conversationId`: what became of
 	 * it, for the sender. Throws `AgentInputError` with the reason when it isn't sent.
@@ -282,12 +284,9 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 		async execute(_args, api) {
 			const self = deps.agentOf(api.conversationId);
 			if (self === undefined) return out("Only an agent's own chat lists agents.", true);
-			return out(
-				[
-					"- Main (id main): the user's main agent, with their memory across conversations; it can read your chat",
-					...deps.list().map((agent) => listLine(agent, self.id)),
-				].join("\n"),
-			);
+			const main = "- Main (id main): the user's main agent, with their memory across conversations; it can read your chat";
+			if (deps.scout?.(self) === true) return out(`${main}\nYou have integrations, so you message Main only.`);
+			return out([main, ...deps.list().map((agent) => listLine(agent, self.id))].join("\n"));
 		},
 	});
 	const messageAgent = defineTool({

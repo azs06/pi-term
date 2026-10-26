@@ -27,10 +27,43 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
  * browser binding, approvals off); those are refused when chosen and left out when applied. Files and shell
  * (`coding-tools`) brings what runs on a machine with it (attachments, screenshots, the machine's prompt); usage,
  * approvals, reactions, standing instructions and skills are every agent's and never offered. Memory, projects,
- * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered.
+ * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered. Integrations
+ * (src/plugins/) are offered after these, by their ids (`agentExtensionNames`).
  */
 export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "reminders", "ticker"] as const;
 export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
+
+/** Every extension an agent may name in this build: AGENT_EXTENSIONS, then the plugins' ids. */
+export function agentExtensionNames(plugins: readonly string[]): string[] {
+	return [...AGENT_EXTENSIONS, ...plugins];
+}
+
+/**
+ * Whether an agent with these extensions is a scout: one with an integration (src/plugins/), which reads what other
+ * people wrote and sends its queries out. Its host-enforced profile keeps what is private out of its reach, so text it
+ * reads can't steer that into a query: no `ask_main` (Main's memory), messages to Main only, and no USER.md.
+ */
+export function isScout(extensions: readonly string[] | undefined, plugins: readonly string[]): boolean {
+	return (extensions ?? []).some((name) => plugins.includes(name));
+}
+
+/**
+ * What a scout can't have, since its reads could carry what these reach out in a query: files and shell on a machine
+ * (USER.md, the workspace, whatever is there) and what comes with them, Claude Code on the Mac, files shared from a
+ * machine, Artifacts (the notes repo is the synced workspace), the browser (one session, signed in where the user
+ * signed it in), connectors (email, documents), GitHub (private code) and hosted apps (it would list, read through a
+ * preview link that opens without sign-in, and overwrite or delete the user's own, none of it asked). The web, images,
+ * helpers (a scout's have none of these either), reminders and tickers reach nothing private.
+ */
+export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github", "apps"];
+
+/** Why these extensions can't be one agent's (an integration with what a scout can't have), or undefined. */
+export function scoutProblem(extensions: readonly string[], plugins: readonly string[]): string | undefined {
+	const integrations = extensions.filter((name) => plugins.includes(name));
+	const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
+	if (integrations.length === 0 || reaching.length === 0) return undefined;
+	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your machine, notes, email, code or apps: give that work to another agent`;
+}
 
 /** Hard ceilings on an agent's limits, whoever sets them (§18.2). */
 export const AGENT_MAX_DAILY_USD = 5;
@@ -182,16 +215,26 @@ export function runsInWords(scheduled: AgentSchedule | undefined): string {
 export type AgentChoices = {
 	/** Whether the registry has this model. */
 	readonly hasModel: (model: ModelRef) => boolean;
-	/** The `AGENT_EXTENSIONS` this deployment has installed. */
+	/** The `AGENT_EXTENSIONS` and plugins this deployment has installed. */
 	readonly extensions: ReadonlySet<string>;
+	/** The plugins this build has, by id (src/plugins/registry.ts): known names, as AGENT_EXTENSIONS are. */
+	readonly plugins: readonly string[];
+	/**
+	 * Whether the agent edited is held as a scout (src/agent-do.ts `agentScout`): saved with an integration once, so what
+	 * it read is in its history whatever its extensions are now. It is refused `SCOUT_REFUSES` and USER.md for good.
+	 */
+	readonly held?: boolean;
 	/** The tools an offered extension brings, by name. */
 	readonly toolsOf: (extension: string) => readonly string[];
 	/** The configured MCP servers' names. */
 	readonly connectors: () => readonly string[];
 	/** Whether another live agent has this name (any case). */
 	readonly nameTaken: (name: string) => boolean;
-	/** Why a gate can't be used here (a GitHub path without the GitHub App), or undefined. */
-	readonly gateProblem: (gate: Gate) => string | undefined;
+	/**
+	 * Why a gate can't be used here (a GitHub path without the GitHub App; a watch of an integration the agent, with
+	 * these extensions, doesn't have), or undefined.
+	 */
+	readonly gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => string | undefined;
 	/** The schedule an agent has now, if any. */
 	readonly scheduleOf: (agentId: string) => AgentSchedule | undefined;
 };
@@ -226,7 +269,7 @@ function avatarOf(value: unknown): string {
 
 /**
  * Check an input against what the deployment offers (§18.2): the model against the registry, the extensions against
- * `AGENT_EXTENSIONS` (and what is installed), the tools against those extensions, the connectors against the servers
+ * `AGENT_EXTENSIONS` and the plugins (and what is installed), the tools against those extensions, the connectors against the servers
  * configured, and the limits against the hard ceilings. `current`: the record a PATCH changes; without it every
  * required field must be given. Nothing in the input is trusted beyond these checks.
  */
@@ -276,8 +319,14 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	if (given("extensions") || current === undefined) {
 		const names = list(input.extensions ?? fail("choose the agent's tools (extensions)"), "extensions");
 		for (const each of names) {
-			if (!(AGENT_EXTENSIONS as readonly string[]).includes(each)) fail(`unknown extension ${each}`);
+			if (!agentExtensionNames(choices.plugins).includes(each)) fail(`unknown extension ${each}`);
 			if (!choices.extensions.has(each)) fail(`${each} isn't set up on this deployment`);
+		}
+		const problem = scoutProblem(names, choices.plugins);
+		if (problem !== undefined) fail(problem);
+		const reaching = names.filter((each) => SCOUT_REFUSES.includes(each));
+		if (choices.held === true && reaching.length > 0) {
+			fail(`${current?.name ?? "this agent"} has read what other people wrote through an integration, which stays in its history, so it can't be given ${reaching.join(", ")}: make a new agent for that work`);
 		}
 		extensions = names;
 	}
@@ -339,6 +388,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		if (typeof input.shareUserMd !== "boolean") fail("shareUserMd must be true or false");
 		shareUserMd = input.shareUserMd as boolean;
 	}
+	// A scout never sees USER.md (`isScout`), nor one held as a scout: stored so, so its settings say so too.
+	if (choices.held === true || isScout(extensions, choices.plugins)) shareUserMd = false;
 
 	let status = current?.status ?? "active";
 	let pausedReason = current?.pausedReason;
@@ -357,7 +408,10 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		color = input.color as string;
 	}
 
-	const schedule = given("schedule") || given("gate") ? scheduleOf(input, choices, current === undefined ? undefined : choices.scheduleOf(current.id)) : undefined;
+	const before = current === undefined ? undefined : choices.scheduleOf(current.id);
+	const schedule = given("schedule") || given("gate") ? scheduleOf(input, choices, before, extensions!) : undefined;
+	// Its extensions changed under the watch it has: an integration it no longer has can't be what wakes it.
+	if (schedule === undefined && before?.gate !== undefined && "plugin" in before.gate && !extensions!.includes(before.gate.plugin)) fail(watchNeeds(before.gate.plugin));
 
 	return {
 		name: name!,
@@ -380,6 +434,9 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	};
 }
 
+/** Why an agent can't watch an integration it doesn't have. */
+const watchNeeds = (plugin: string) => `its schedule watches ${plugin}, which it doesn't have: give it ${plugin}, or change or remove the watch first`;
+
 /** The field names a schedule's problem is told in, as the form sends them. */
 const SCHEDULE_NAMES = { every: "schedule.every (minutes)", daily: "schedule.daily", ungated: "a schedule without a gate" };
 
@@ -388,7 +445,7 @@ const SCHEDULE_NAMES = { every: "schedule.every (minutes)", daily: "schedule.dai
  * every 15 minutes with a gate, 60 without), the gate as a job's. `schedule: null` removes both; a gate alone changes
  * the gate of the schedule it has, and `gate: null` removes it.
  */
-function scheduleOf(input: AgentInput, choices: AgentChoices, before: AgentSchedule | undefined): AgentSchedule | null {
+function scheduleOf(input: AgentInput, choices: AgentChoices, before: AgentSchedule | undefined, extensions: readonly string[]): AgentSchedule | null {
 	if (input.schedule === null) {
 		if (input.gate !== undefined && input.gate !== null) fail("a gate needs a schedule (when it runs)");
 		return null;
@@ -411,13 +468,29 @@ function scheduleOf(input: AgentInput, choices: AgentChoices, before: AgentSched
 	let gate: Gate | undefined = before?.gate;
 	if (input.gate === null) gate = undefined;
 	else if (input.gate !== undefined) {
-		const asked = input.gate as { url?: unknown; github?: unknown };
-		if (typeof asked !== "object" || Array.isArray(input.gate) || (asked.url === undefined) === (asked.github === undefined)) fail("gate must be {url} or {github}, or null");
+		const asked = input.gate as { url?: unknown; github?: unknown; plugin?: unknown; watch?: unknown; params?: unknown };
+		const kinds = [asked?.url, asked?.github, asked?.plugin].filter((each) => each !== undefined).length;
+		if (typeof asked !== "object" || asked === null || Array.isArray(input.gate) || kinds !== 1) fail("gate must be {url}, {github} or {plugin, watch, params?}, or null");
 		if (asked.url !== undefined && typeof asked.url !== "string") fail("gate.url must be text");
 		if (asked.github !== undefined && typeof asked.github !== "string") fail("gate.github must be text");
-		gate = asked.url !== undefined ? { url: (asked.url as string).trim() } : { github: (asked.github as string).trim() };
-		const problem = choices.gateProblem(gate)?.replace("watch_url", "gate.url").replace("watch_github", "gate.github");
-		if (problem !== undefined) fail(problem);
+		if (asked.plugin !== undefined && (typeof asked.plugin !== "string" || typeof asked.watch !== "string")) fail("gate.plugin and gate.watch must be names");
+		if (asked.params !== undefined && (typeof asked.params !== "object" || asked.params === null || Array.isArray(asked.params))) fail("gate.params must be an object");
+		gate =
+			asked.url !== undefined
+				? { url: (asked.url as string).trim() }
+				: asked.github !== undefined
+					? { github: (asked.github as string).trim() }
+					: { plugin: asked.plugin as string, watch: asked.watch as string, ...(asked.params === undefined ? {} : { params: asked.params as Record<string, unknown> }) };
+	}
+	if (gate !== undefined) {
+		// A gate sent again as it is (a form that sends what it shows) isn't checked again, but a watch is against a new
+		// schedule (how often it may be read), and always against the extensions: the agent must have what it watches.
+		const kept = JSON.stringify(gate) === JSON.stringify(before?.gate);
+		if (!kept || ("plugin" in gate && JSON.stringify(schedule) !== JSON.stringify(before?.schedule))) {
+			const problem = choices.gateProblem(gate, extensions, schedule)?.replace("watch_url", "gate.url").replace("watch_github", "gate.github").replace("watch_plugin", "gate");
+			if (problem !== undefined) fail(problem);
+		}
+		if ("plugin" in gate && !extensions.includes(gate.plugin)) fail(watchNeeds(gate.plugin));
 	}
 	const problem = scheduleProblem(schedule, gate !== undefined, SCHEDULE_NAMES);
 	if (problem !== undefined) fail(problem);

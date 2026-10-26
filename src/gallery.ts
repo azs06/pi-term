@@ -14,6 +14,8 @@ export type GalleryItem =
 			readonly version: number;
 			readonly url: string;
 			readonly publicUrl: string | null;
+			/** The version the public link serves (the one the user made public), null when not public; older than `version` once the app has been published again. */
+			readonly publicVersion: number | null;
 			readonly updatedAt: number;
 	  }
 	| {
@@ -74,14 +76,18 @@ export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: 
 		appsBase === undefined
 			? []
 			: await Promise.all(
-					(await listApps(bucket)).map(async (app) => ({
-						kind: !app.hasWorker && app.files.every((file) => STATIC.test(file)) ? ("page" as const) : ("app" as const),
-						name: app.name,
-						version: app.version,
-						url: `${appsBase}/${app.name}/`,
-						publicUrl: (await publicApp(bucket, app.name)) === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`,
-						updatedAt: app.updatedAt,
-					})),
+					(await listApps(bucket)).map(async (app) => {
+						const shared = await publicApp(bucket, app.name);
+						return {
+							kind: !app.hasWorker && app.files.every((file) => STATIC.test(file)) ? ("page" as const) : ("app" as const),
+							name: app.name,
+							version: app.version,
+							url: `${appsBase}/${app.name}/`,
+							publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`,
+							publicVersion: shared?.version ?? null,
+							updatedAt: app.updatedAt,
+						};
+					}),
 				);
 	const items = [...apps, ...(await sharedFiles(bucket, base))].sort((a, b) => b.updatedAt - a.updatedAt);
 	return Response.json({ items });

@@ -4,13 +4,15 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
+import type { CardLead, PluginCall } from "../plugins/types.ts";
 import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
  * pi-term doesn't guard, sending a request that changes something, deploying, publishing, logging in elsewhere) waits
- * for the user to approve it in the app (with a push notification) before it runs. Denied, unanswered in time, or in a
- * scheduled job (nobody is there to ask), the call is blocked and the agent is told why. The check runs in a
+ * for the user to approve it in the app (with a push notification) before it runs. Denied, unanswered in time, in a
+ * scheduled job (nobody is there to ask), or in an agent's run that an integration's watch woke (what the watch brought
+ * is other people's words, and mustn't put a card in front of the user), the call is blocked and the agent is told why. The check runs in a
  * `beforeTool` hook, so it covers every conversation that selects the extension: the main chat and its helpers.
  * Pending approvals live in storage, so a restart waits on the same one again.
  *
@@ -20,11 +22,20 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
+ * An untrusted run, one that read an integration's results (Main using one itself) or that a scout's words started (an
+ * agent with an integration, src/agents/agents.ts `isScout`: its `agent_report tellMain` or `message_agent` to Main),
+ * and helpers, reports, coding sessions and late approvals that follow from it, asks for everything outward, also what
+ * Main does unasked (`untrustedCall`): a plain push to GitHub, a pull request, an app published or deleted, an email to
+ * the user, an agent's brief replaced, a connector set to run without approval, an edit of USER.md, an integration's
+ * search, and a page fetched or opened with a query string or from a site the run's results didn't link to. No grant applies
+ * there, and its cards offer none. Unlike a watch-woken run, the user is reachable (Main's chat), so it asks rather than refuses.
+ *
  * Grants are per scope (docs/threads.md §18.7, §18.15 decision 1): Main's (the main chat, its threads, helpers and
  * jobs) or one dedicated agent's (its chat and the helpers working for it). "Always allow" given to an agent is that
  * agent's only, never another's and never Main's, and Main's never reach an agent; an agent starts with none. Main can
  * always allow plain pushes, as before; an agent can also be always allowed a connector tool or comments on one repo
- * (`grantFor`). Anything else an agent does outward asks every time.
+ * (`grantFor`), or an integration's tool that its plugin lets be always allowed. Anything else an agent does outward
+ * asks every time.
  */
 
 export const APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -94,12 +105,18 @@ type Resume = {
 	readonly kind?: ApprovalKind;
 	readonly runnerId?: string;
 	readonly pushTo?: string;
+	/** An integration's write: its plugin, and the sign-in it was approved under. */
+	readonly plugin?: string;
+	readonly binding?: string;
 	readonly until: number;
 };
 
-/** The whole call (the card shows only its start), as a hash: a late approval covers exactly this call. */
-export async function callDigest(call: Pick<ToolCall, "name" | "arguments">): Promise<string> {
-	const bytes = new TextEncoder().encode(JSON.stringify([call.name, call.arguments ?? {}]));
+/**
+ * The whole call (the card shows only its start), as a hash: a late approval covers exactly this call. `binding`: an
+ * integration's sign-in it acts under (`PluginCall.binding`), so the approval covers that sign-in too.
+ */
+export async function callDigest(call: Pick<ToolCall, "name" | "arguments">, binding?: string): Promise<string> {
+	const bytes = new TextEncoder().encode(JSON.stringify(binding === undefined ? [call.name, call.arguments ?? {}] : [call.name, call.arguments ?? {}, binding]));
 	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -131,6 +148,18 @@ export type Approval = {
 	readonly digest?: string;
 	/** Where a plain push's remotes send it, resolved on the machine when asked. */
 	readonly pushTo?: string;
+	/**
+	 * Server-owned, on an integration's write: its plugin, and the sign-in it was asked under (`PluginCall.binding`),
+	 * which is all an approval covers: a sign-out or another sign-in drops the card (`dropPlugin`), and the call is
+	 * refused if the sign-in changed before it is sent.
+	 */
+	readonly plugin?: string;
+	readonly binding?: string;
+	/**
+	 * Server-owned, on an integration's write whose tool gives one: what the card leads with (the post, what it answers,
+	 * its cost), built by its host after the precheck; `detail` is still every argument in full, the card's Exact request.
+	 */
+	readonly lead?: CardLead;
 	/** Server-owned: the dedicated agent that asked (its chat, or a helper working for it); none for Main's. */
 	readonly agentId?: string;
 	/** Server-owned: what "Always allow for <agent>" would grant; only on an agent's card, and only for a call it may be given for. */
@@ -142,17 +171,21 @@ export type Approval = {
 	 * its id and `at`, kept here so the decision outlives the parked card's record (pruned first, decided earlier).
 	 */
 	readonly resumedFrom?: { readonly id: string; readonly at: number };
+	/** Server-owned: asked in an untrusted run (`ApprovalDeps.untrusted`), so a late approval's rerun run is held so too. */
+	readonly untrusted?: true;
 };
 
 /**
  * What an agent may be always allowed (docs/threads.md §18.15, 1): a plain push, one connector tool (whatever its
- * arguments: the user trusts that tool to that agent), or comments on one repository. Browser clicks and typing, emails,
+ * arguments: the user trusts that tool to that agent), comments on one repository, or an integration's tool whose
+ * plugin says it may be (`plugin:<id>:<tool>`; none that posts in public does). Browser clicks and typing, emails,
  * requests, publishing and the rest have no lasting identity a grant could name, so they ask every time. In Main only
  * plain pushes can be always allowed, as before.
  */
-export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { readonly kind?: GrantKind }, scope: string): Grantable | undefined {
+export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { readonly kind?: GrantKind; readonly grant?: Grantable }, scope: string): Grantable | undefined {
 	if (outward.kind === "push") return { key: "push", label: "Plain pushes" };
 	if (scope === MAIN_SCOPE) return undefined;
+	if (outward.grant !== undefined) return outward.grant;
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "mcp" && args.action === "call" && typeof args.server === "string" && typeof args.tool === "string" && args.server && args.tool) {
 		return { key: `mcp:${args.server}:${args.tool}`, label: `Use ${args.server}: ${args.tool}` };
@@ -164,7 +197,80 @@ export function grantFor(call: Pick<ToolCall, "name" | "arguments">, outward: { 
 	return undefined;
 }
 
-/** Why a call needs the user's approval, or undefined when it doesn't. `skipsApproval` says which connector tools may run unasked. */
+/**
+ * The most a card may show. A call whose card would be longer is refused rather than asked: a card cut short is one
+ * the user could approve without seeing all of what is sent, and a note saying so would still offer Approve. The
+ * record is stored twice (the card, then the rerun a late approval allows) in rows of at most 2 MB, and every
+ * pending card goes to every open app, so this stays well under that; a GitHub comment (65,536 characters at most)
+ * fits.
+ */
+export const MAX_DETAIL_CHARS = 100_000;
+
+/** Anything a card's text box may show as a new line: a string holding one is shown as several lines. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+/** JSON on one line: JSON.stringify leaves these line breaks as they are, so they are escaped here. */
+const oneLineJson = (value: unknown): string | undefined => JSON.stringify(value)?.replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** A one-line text (a card's label): its line breaks as spaces, so it can't start a line of the card's own. */
+export const oneLine = (text: string): string => text.split(LINE_BREAK).join(" ");
+
+/**
+ * A call's arguments as its card shows them, a connector's or an integration's (src/plugins/host.ts): every one, each
+ * string whole and as written (a post's line breaks as line breaks, not \n), the rest as JSON on one line.
+ *
+ * Where one argument ends must be plain, or a message could pass for an argument of its own ("Hello\n\nto: someone"
+ * beside a real `to`): only an argument's name starts a line, a text of several lines is indented under it, and a
+ * name that isn't a plain word (a space, a colon, a line break) is shown quoted, so it can't pass for a warning or a
+ * note or for another name.
+ */
+export function argumentsDetail(args: unknown): string {
+	if (args === undefined || args === null) return "(no arguments)";
+	if (typeof args !== "object" || Array.isArray(args)) return oneLineJson(args) ?? String(args);
+	const entries = Object.entries(args);
+	if (entries.length === 0) return "(no arguments)";
+	const shown = entries.map(([key, value]) => {
+		const name = /^[\w.-]+$/.test(key) ? key : oneLineJson(key);
+		if (typeof value !== "string") return `${name}: ${oneLineJson(value) ?? String(value)}`;
+		if (!LINE_BREAK.test(value)) return `${name}: ${value}`;
+		return `${name}:\n${value
+			.split(LINE_BREAK)
+			.map((line) => (line === "" ? "" : `  ${line}`))
+			.join("\n")}`;
+	});
+	// A text of several lines gets a blank line either side too, so where it ends is plainer still.
+	return shown.join(shown.some((entry) => entry.includes("\n")) ? "\n\n" : "\n");
+}
+
+/**
+ * A connector call's arguments as its card shows them (`argumentsDetail`), after the server's own warning that the tool
+ * is destructive, so the folded card and the notification lead with it.
+ */
+export function connectorDetail(args: unknown, destructive = false): string {
+	return `${destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : ""}${argumentsDetail(args)}`;
+}
+
+/** An email's card: the whole message, as for a comment (its HTML version and attachments too), since approving sends all of it. */
+function emailCard(args: Record<string, unknown>, owner: string | undefined): { what: string; detail: string } {
+	const to = addressList(args.to, owner);
+	const cc = addressList(args.cc, owner);
+	const attach = Array.isArray(args.attach) ? args.attach.map(String) : [];
+	const lines = [
+		`To: ${to.join(", ") || "?"}`,
+		...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []),
+		`Subject: ${String(args.subject ?? "")}`,
+		...(attach.length > 0 ? [`Attached: ${attach.join(", ")}`] : []),
+		// One to the user only gets no Reply-To (src/email/recipients.ts `onlyOwner`).
+		...(onlyOwner([...to, ...cc], owner) ? [] : [owner === undefined ? "Replies are lost (your address isn't known, so there's no Reply-To)." : `Replies go to you (${owner}).`]),
+	];
+	const html = typeof args.html === "string" && args.html !== "" ? `\n\nHTML version:\n\n${args.html}` : "";
+	return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}${html}` };
+}
+
+/**
+ * Why a call needs the user's approval, or undefined when it doesn't; `refuse` when it may not run at all (an
+ * integration's tool turned off). `skipsApproval` says which connector tools may run unasked; `destructive`, which
+ * ones their server marks destructive.
+ */
 export function outwardCall(
 	call: Pick<ToolCall, "name" | "arguments">,
 	skipsApproval: (server: string, tool: string) => boolean = () => false,
@@ -172,7 +278,10 @@ export function outwardCall(
 	browserElement: (n: number) => { link: boolean; label: string; url?: string } | undefined = () => undefined,
 	/** The user's own address (src/email/recipients.ts): an email only to them needs no approval. */
 	ownerEmail: () => string | undefined = () => undefined,
-): { what: string; detail: string; kind?: GrantKind } | undefined {
+	destructive: (server: string, tool: string) => boolean = () => false,
+	/** An integration's tool of this name (src/plugins/host.ts), if one. */
+	plugin: (name: string) => PluginCall | undefined = () => undefined,
+): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -180,13 +289,14 @@ export function outwardCall(
 		const where = `${element ? JSON.stringify(element.label) : `element ${args.n}`}${element?.url ? ` on ${element.url}` : ""}`;
 		return args.action === "click"
 			? { what: "Click on a web page", detail: `Click ${where}` }
-			: { what: "Type into a web page", detail: `Type ${JSON.stringify(String(args.text ?? "").slice(0, 300))} into ${where}${args.submit ? ", then submit" : ""}` };
+			: { what: "Type into a web page", detail: `Type ${JSON.stringify(String(args.text ?? ""))} into ${where}${args.submit ? ", then submit" : ""}` };
 	}
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
 		const tool = String(args.tool ?? "");
 		if (skipsApproval(server, tool)) return undefined;
-		return { what: `Use ${server}: ${tool}`, detail: JSON.stringify(args.arguments ?? {}).slice(0, 600) };
+		// Every argument whole, not a prefix: approving sends all of it (a post, a message), so all of it is what the user approves.
+		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
 	}
 	if (call.name === "deploy" && args.action === "request") return { what: "Deploy pi-term", detail: `main at ${String(args.sha ?? "?").slice(0, 12)}` };
 	if (call.name === "artifact" && (args.action === "create" || args.action === "delete")) {
@@ -209,17 +319,7 @@ export function outwardCall(
 		// "me" with the user's address unknown: the tool refuses that call before sending anything (and says how to fix
 		// it), so there is nothing to approve, and a scheduled job gets that reason rather than a refused approval.
 		if ([...to, ...cc].includes(ME)) return undefined;
-		// The whole message, as for a comment: approving sends all of it.
-		const attach = Array.isArray(args.attach) ? args.attach.map(String) : [];
-		const lines = [
-			`To: ${to.join(", ") || "?"}`,
-			...(cc.length > 0 ? [`Cc: ${cc.join(", ")}`] : []),
-			`Subject: ${String(args.subject ?? "")}`,
-			...(attach.length > 0 ? [`Attached: ${attach.join(", ")}`] : []),
-			owner === undefined ? "Replies are lost (your address isn't known, so there's no Reply-To)." : `Replies go to you (${owner}).`,
-		];
-		const html = typeof args.html === "string" && args.html !== "" ? `\n\nHTML version:\n\n${args.html}` : "";
-		return { what: "Send an email", detail: `${lines.join("\n")}\n\n${String(args.text ?? "")}${html}` };
+		return emailCard(args, owner);
 	}
 	// A file tool writing git's own settings or hooks changes what a later push does, as `git config` would.
 	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
@@ -230,10 +330,109 @@ export function outwardCall(
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
-			return { what: matched[0]![1], detail: args.command.slice(0, 600), ...kind };
+			return { what: matched[0]![1], detail: args.command, ...kind };
 		}
 		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
-		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command.slice(0, 600) };
+		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command };
+	}
+	// An integration's tool: a write always asks, with the card its host builds (every argument in full); a read asks
+	// only when the user set it to, and one turned off is refused, in case a chat still has its schema.
+	const integration = plugin(call.name);
+	if (integration !== undefined) {
+		const card = () => integration.card(args);
+		if (integration.setting === "off") return { ...card(), refuse: `${call.name} is turned off in Settings.` };
+		// A write that can't run now (posting not allowed, not signed in to write) is refused before any card.
+		const refused = integration.effect === "write" ? integration.refused?.(args) : undefined;
+		if (refused !== undefined) return { ...card(), refuse: refused };
+		if (integration.effect === "write" || integration.setting === "ask") {
+			return { ...card(), ...(integration.grant === undefined ? {} : { grant: integration.grant }), plugin: integration.plugin, ...(integration.binding === undefined ? {} : { binding: integration.binding }) };
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Whether a file tool's path is the user's standing instructions (src/runner/protocol.ts `INSTRUCTIONS_FILE`), in every
+ * request of theirs from then on: by its name, whatever folder or spelling (`./`, `//`, `..`, any case, as a Mac's disk
+ * reads it), since a relative path's folder depends on where the tool runs.
+ */
+function isUserMd(path: string): boolean {
+	const parts: string[] = [];
+	for (const part of path.split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	return parts.at(-1)?.toLowerCase() === "user.md";
+}
+
+/** A command naming the standing instructions file: one that writes it, by its plain name. */
+const NAMES_USER_MD = /user\.md\b/i;
+
+/**
+ * A page an untrusted run would open (`web_fetch`, the browser's `open`): one with a query string, or on a host nothing
+ * an integration returned in this run linked to, asks, since what the address carries goes out to that site.
+ */
+function pageCall(what: string, raw: string, linked: () => readonly string[]): { what: string; detail: string } | undefined {
+	const url = URL.parse(raw);
+	if (url === null || (url.search === "" && linked().includes(url.hostname.toLowerCase()))) return undefined;
+	return { what, detail: `${raw}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
+}
+
+/**
+ * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
+ * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
+ * request, an app published, made private or deleted, an email to the user, an agent's brief replaced), a connector
+ * tool its server doesn't mark read-only (`readOnly`), whatever Settings says, and what could carry the run's private
+ * words out or keep an instruction for good: an edit of USER.md (or a command naming it), an integration's read that
+ * sends the model's own words out (`PluginCall.sendsText`: a search's query), and a web page fetched or opened in the
+ * browser with a query string or from a host nothing an integration returned in this run linked to (`linked`). Other
+ * reads stay unasked.
+ */
+export function untrustedCall(
+	call: Pick<ToolCall, "name" | "arguments">,
+	readOnly: (server: string, tool: string) => boolean = () => false,
+	destructive: (server: string, tool: string) => boolean = () => false,
+	ownerEmail: () => string | undefined = () => undefined,
+	plugin: (name: string) => PluginCall | undefined = () => undefined,
+	linked: () => readonly string[] = () => [],
+): ReturnType<typeof outwardCall> {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	// What it says is in every request from then on: the one place words read here could make themselves lasting.
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
+		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
+	}
+	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
+		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
+	}
+	const integration = plugin(call.name);
+	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };
+	// What a query string carries is the model's to choose; a host nothing here linked to is too. A link the browser
+	// clicks is the page's own, not words the model chose.
+	if (call.name === "web_fetch" && typeof args.url === "string") return pageCall("Fetch a web page", args.url, linked);
+	if (call.name === "browser" && args.action === "open" && typeof args.url === "string") return pageCall("Open a web page in the browser", args.url, linked);
+	if (call.name === "github_pr") {
+		const base = typeof args.base === "string" && args.base ? args.base : "its default branch";
+		return { what: "Open a pull request", detail: `${String(args.repo ?? "?")}: ${String(args.head ?? "?")} into ${base}${args.draft === true ? " (draft)" : ""}\n\n${String(args.title ?? "")}\n\n${String(args.body ?? "")}` };
+	}
+	if (call.name === "app" && (args.action === "publish" || args.action === "delete" || args.action === "unshare")) {
+		const name = String(args.name ?? "?");
+		if (args.action === "delete") return { what: "Delete an app", detail: `${name}: every version, and its public link if it has one` };
+		if (args.action === "unshare") return { what: "Make an app private", detail: `${name}: its public link stops working` };
+		const files = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
+		return { what: "Publish an app", detail: `${name}: a new version replaces the current one (${files.length} files: ${files.join(", ")})` };
+	}
+	if (call.name === "send_email") return emailCard(args, ownerEmail());
+	// An agent's brief is in its prompt from then on, its own scheduled checks' too, which nothing here binds.
+	if (call.name === "agents" && args.action === "set_brief") {
+		return { what: "Replace an agent's brief", detail: `${String(args.agentId ?? "?")}:\n\n${String(args.brief ?? "")}` };
+	}
+	if (call.name === "mcp" && args.action === "call") {
+		const server = String(args.server ?? "");
+		const tool = String(args.tool ?? "");
+		if (readOnly(server, tool)) return undefined;
+		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
 	}
 	return undefined;
 }
@@ -249,6 +448,8 @@ export type ApprovalDeps = {
 	 * chosen in Settings. An agent never inherits Settings' "run without approval" (§18.15, 1): its own grant does that.
 	 */
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
+	/** Connector tools their server marks destructive, which their card says. */
+	readonly destructive?: (server: string, tool: string) => boolean;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
@@ -277,11 +478,102 @@ export type ApprovalDeps = {
 	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
 	/** The dedicated agent a conversation works for (its own chat, or a helper's for it); none for Main's (threads, jobs too). */
 	readonly agentOf?: (conversationId: string) => string | undefined;
+	/** An integration's tool of this name (src/plugins/host.ts), if one: its writes always ask. */
+	readonly plugin?: (name: string) => PluginCall | undefined;
+	/**
+	 * Whether the run going in a conversation answers an agent's scheduled check that an integration's watch woke, or is
+	 * a helper of one (decision 14): it asks nothing, so text the watch brought can't put a card in front of the user.
+	 */
+	readonly watchWoken?: (conversationId: string) => Promise<boolean>;
+	/**
+	 * Whether the run going in a conversation is untrusted: it read an integration's results, or was started by a scout's
+	 * words (its message or report to Main), or follows from either (a helper, a helper's report, a late approval's
+	 * rerun): everything outward asks there (`untrustedCall`), and no grant applies.
+	 */
+	readonly untrusted?: (conversationId: string) => Promise<boolean>;
+	/** The hosts what an integration returned in the run going in a conversation linked to: a page there may be fetched unasked. */
+	readonly linkedHosts?: (conversationId: string) => Promise<readonly string[]>;
+	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
+	readonly readOnly?: (server: string, tool: string) => boolean;
 	readonly now?: () => number;
 };
 
+/**
+ * An erase for cards (`forgetInPluginApprovals`): each forgotten string replaced by `forgotten` as written, and as a card
+ * shows it, since `argumentsDetail` indents a text of several lines under its argument's name and a label is one line.
+ */
+export function eraseOnCards(strings: readonly string[], forgotten: string): (text: string) => string {
+	const indented = (text: string) =>
+		text
+			.split(LINE_BREAK)
+			.map((line, i) => (i === 0 || line === "" ? line : `  ${line}`))
+			.join("\n");
+	const forms = [...new Set(strings.flatMap((each) => [indented(each), oneLine(each), each]))].filter((form) => form !== "");
+	return (text) => forms.reduce((out, form) => out.split(form).join(forgotten), text);
+}
+
+/**
+ * Forget (src/memory/erase.ts) reaching integrations' cards, which show what a write would send in full: a decided card
+ * keeps its record (a late approval's rerun is checked against it, `holds`) with `erase` applied to what it says; a
+ * card still answerable (parked too) and a late approval not yet acted on go, if they show forgotten text, so no
+ * approval can send it after all. Run at startup, so nobody waits on a card. The cards of the user's threads (`thread`,
+ * by conversation id) are left alone, as forget leaves threads; other cards (emails, comments) are not reached. How
+ * many changed.
+ */
+export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string) => string, thread: (conversationId: string) => boolean): number {
+	let changed = 0;
+	for (const [key, approval] of kv.list<Approval>({ prefix: PREFIX })) {
+		if (approval?.plugin === undefined || thread(approval.conversationId)) continue;
+		const what = erase(approval.what);
+		const detail = erase(approval.detail);
+		const lead = approval.lead === undefined ? undefined : eraseLead(approval.lead, erase);
+		if (what === approval.what && detail === approval.detail && JSON.stringify(lead) === JSON.stringify(approval.lead)) continue;
+		if (approval.decision === undefined) kv.delete(key);
+		else kv.put(key, { ...approval, what, detail, ...(lead === undefined ? {} : { lead }) } satisfies Approval);
+		changed++;
+	}
+	for (const [key, resume] of kv.list<Resume>({ prefix: RESUME_PREFIX })) {
+		// `approval-resume:<conversationId>:<id>`.
+		if (resume?.plugin === undefined || thread(key.slice(RESUME_PREFIX.length).split(":")[0]!)) continue;
+		if (erase(resume.what) === resume.what && erase(resume.detail) === resume.detail) continue;
+		kv.delete(key);
+		changed++;
+	}
+	return changed;
+}
+
+/**
+ * An approval's notification: what is asked, by which agent when one asked (§18.7), then the start of what it is
+ * about, which the app shows whole. A card that leads with the words going out (an integration's post) says what the
+ * agent wants in its own words ("Scout wants to reply to @alice") and shows those words, not its arguments. A wake is a
+ * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
+ */
+export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" | "lead">, agentName: string | undefined): { readonly title: string; readonly body: string } {
+	const wake = added.kind === "cloud-wake";
+	// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
+	const told = added.lead?.text ?? added.detail;
+	const shown = told.length > 500 ? `${told.slice(0, 500)}… (the app shows all of it)` : told;
+	const title = wake ? `☁ ${added.what}` : agentName === undefined ? `Approve? ${added.what}` : added.lead !== undefined ? `${agentName} wants to ${added.lead.short}` : `${agentName} wants to: ${added.what}`;
+	return { title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}` };
+}
+
+/** A card's lead with `erase` applied to every word of it: the post, what it quotes (other people's words), its lines. */
+function eraseLead(lead: CardLead, erase: (text: string) => string): CardLead {
+	const { quote, notes, cost, change } = lead;
+	return {
+		...lead,
+		text: erase(lead.text),
+		short: erase(lead.short),
+		// Its link names its author too (x.com/alice/status/…): one a forgotten word was in goes, rather than be left broken.
+		...(quote === undefined ? {} : { quote: { author: erase(quote.author), text: erase(quote.text), ...(quote.url === undefined || erase(quote.url) !== quote.url ? {} : { url: quote.url }) } }),
+		...(cost === undefined ? {} : { cost: erase(cost) }),
+		...(notes === undefined ? {} : { notes: notes.map(erase) }),
+		...(change === undefined ? {} : { change: erase(change) }),
+	};
+}
+
 /** What a call is, for matching it to a late approval. */
-type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string };
+type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string; readonly plugin?: string; readonly binding?: string };
 
 /** An approved push command that started and hasn't been seen to end. */
 /** An approved push still running: its scope and machine (none from before scopes: Main's, on any machine). */
@@ -357,6 +649,17 @@ export class Approvals {
 	 */
 	cancelFor(scope: string, obsolete: (approval: Approval) => boolean): void {
 		this.cancelWhere((approval) => this.ownerOf(approval) === scope && obsolete(this.owned(approval)));
+	}
+
+	/**
+	 * An integration was signed out, or into a new sign-in (another account, maybe): its cards still unanswered, parked
+	 * ones too, go at once, as do late approvals not yet acted on and what agents were always allowed of it. Each covered
+	 * only the sign-in it was asked under.
+	 */
+	dropPlugin(id: string): void {
+		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.plugin === id) this.deps.kv.delete(key);
+		for (const [key, grant] of this.deps.kv.list<Grant>({ prefix: GRANT_PREFIX })) if (grant?.kind?.startsWith(`plugin:${id}:`) === true) this.deps.kv.delete(key);
+		this.cancelWhere((approval) => approval.plugin === id);
 	}
 
 	private cancelWhere(cancels: (approval: Approval) => boolean): void {
@@ -534,7 +837,7 @@ export class Approvals {
 		this.waiters.delete(id);
 		// Nobody waits on a parked approval any more: approving it starts the task again, and its rerun goes through.
 		if (found.parkedAt !== undefined && !waiting?.size && approve) {
-			const { what, detail, conversationId, kind, runnerId, digest, pushTo } = found;
+			const { what, detail, conversationId, kind, runnerId, digest, pushTo, plugin, binding } = found;
 			const resume: Resume = {
 				id,
 				at: found.at,
@@ -544,6 +847,8 @@ export class Approvals {
 				...(kind ? { kind } : {}),
 				...(runnerId ? { runnerId } : {}),
 				...(pushTo ? { pushTo } : {}),
+				...(plugin ? { plugin } : {}),
+				...(binding ? { binding } : {}),
 				until: this.now() + RESUME_WINDOW_MS,
 			};
 			this.deps.kv.put(`${RESUME_PREFIX}${conversationId}:${id}`, resume);
@@ -558,6 +863,14 @@ export class Approvals {
 	 * machine both times, from another folder (the agent may have moved the work somewhere that survives a stop).
 	 */
 	private resumed(conversationId: string, call: Asked): Resume | undefined {
+		const found = this.resumeOf(conversationId, call);
+		if (found === undefined) return undefined;
+		this.deps.kv.delete(found[0]);
+		return found[1];
+	}
+
+	/** The late approval `resumed` would take for this call, and its key, left in place. */
+	private resumeOf(conversationId: string, call: Asked): [string, Resume] | undefined {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
 			if (resume.until <= this.now() || resume.runnerId !== call.runnerId) continue;
 			const same = resume.digest !== undefined && resume.digest === call.digest;
@@ -568,8 +881,7 @@ export class Approvals {
 				resume.pushTo === call.pushTo &&
 				plainPushTarget(resume.detail) === plainPushTarget(call.detail);
 			if (!same && !samePush) continue;
-			this.deps.kv.delete(key);
-			return resume;
+			return [key, resume];
 		}
 		return undefined;
 	}
@@ -581,17 +893,18 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"] } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead } = call;
+			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
-				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at } } satisfies Approval);
+				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at }, ...bound } satisfies Approval);
 				return "approved";
 			}
 			record = {
@@ -607,6 +920,9 @@ export class Approvals {
 				...(agentId ? { agentId } : {}),
 				...(grant ? { grant } : {}),
 				...(wake ? { wake } : {}),
+				...bound,
+				...(untrusted ? { untrusted } : {}),
+				...(lead ? { lead } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
@@ -662,24 +978,51 @@ export class Approvals {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: RESUME_PREFIX })) if (resume.until <= this.now()) this.deps.kv.delete(key);
 	}
 
+	/** What else asks in an untrusted run (`untrustedCall`), with this deployment's connectors, integrations and the run's links. */
+	private async strictCall(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<ReturnType<typeof outwardCall>> {
+		// Looked up for a page fetch only, so everyday work doesn't read the run.
+		const linked = call.name === "web_fetch" || call.name === "browser" ? ((await this.deps.linkedHosts?.(conversationId)) ?? []) : [];
+		return untrustedCall(call, this.deps.readOnly, this.deps.destructive, this.deps.ownerEmail, this.deps.plugin, () => linked);
+	}
+
+	/**
+	 * What a codemode script's call would ask for in this conversation's run beyond `outwardCall` (src/codemode/): in an
+	 * untrusted run, what `untrustedCall` adds, so a script is refused it rather than left waiting on a card. Its label.
+	 */
+	async strictWhat(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<string | undefined> {
+		const strict = await this.strictCall(call, conversationId);
+		return strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true ? strict.what : undefined;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
-		const outward = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail);
+		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
+		// In an untrusted run, what would otherwise run unasked asks too. Only a call that would is looked
+		// up, so everyday work doesn't read the run's inputs.
+		const strict = asked ?? (await this.strictCall(call, conversationId));
+		const told = (asked !== undefined || strict !== undefined) && (await this.deps.untrusted?.(conversationId)) === true;
+		const outward = told ? strict : asked;
 		if (outward === undefined) return undefined;
+		if (outward.refuse !== undefined) return { block: outward.refuse };
+		// Before a push's probe or a grant: what an integration's watch brought decides nothing that would ask.
+		if ((await this.deps.watchWoken?.(conversationId)) === true) {
+			return { block: `${outward.what} needs the user's approval, and this run was started by a scheduled check that an integration's watch woke, so it can't ask: what the watch brought is other people's words. Say in your answer what you would do; the user does it, or asks you to, when they open this chat.` };
+		}
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
 		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: it runs unasked, a scheduled
-		// job's too. It opens no Artifacts write window.
-		if (probed?.github === true) return undefined;
+		// job's too (not in an untrusted run). It opens no Artifacts write window.
+		if (probed?.github === true && !told) return undefined;
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		const grant = grantFor(call, outward, scope);
+		// No grant in an untrusted run: neither one given before, nor "Always" on its card.
+		const grant = told ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
@@ -687,15 +1030,51 @@ export class Approvals {
 			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
 			return undefined;
 		}
-		const asked = {
-			...(outward.kind ? { kind: outward.kind } : {}),
+		// Too long to show whole: refused, not asked with a card cut short (MAX_DETAIL_CHARS).
+		if (outward.detail.length > MAX_DETAIL_CHARS) {
+			return {
+				block: `This can't be asked for (${outward.what.toLowerCase()}): the user would have to approve ${outward.detail.length.toLocaleString("en-US")} characters, more than the ${MAX_DETAIL_CHARS.toLocaleString("en-US")} an approval shows, so it didn't run. Shorten it or send it in parts, each asked on its own.`,
+			};
+		}
+		// An integration's write covers the sign-in it is asked under, and only that (a rerun after a late approval too).
+		const digest = await callDigest(call, outward.binding);
+		let lead = outward.lead;
+		// An integration's write is checked before its card is shown (its daily spend stop, the provider's own rules): one it
+		// would refuse gets no card, and the agent is told why, with the link to do it by hand. Once per call: not again
+		// for a card already asked (a restart) nor a late approval's rerun.
+		const integration = outward.plugin === undefined ? undefined : this.deps.plugin?.(call.name);
+		if (integration?.precheck !== undefined && this.find(String(api.taskId)) === undefined && this.resumeOf(conversationId, { detail: outward.detail, digest, ...(runnerId ? { runnerId } : {}) }) === undefined) {
+			const args = (call.arguments ?? {}) as Record<string, unknown>;
+			const checked = await awaitWithContext(integration.precheck(args, context.abortSignal, conversationId), context);
+			if (checked.refused !== undefined) return { block: checked.refused };
+			// Signed out, or in again, while it was checked: its cards were dropped then, so none is shown now for the old
+			// sign-in (nor what it read). Nor once posting was turned off meanwhile.
+			const now = this.deps.plugin?.(call.name);
+			if (now?.binding !== outward.binding) {
+				return { block: `Not asked: the integration was signed out or signed in again while this was checked (${outward.what.toLowerCase()}), and an approval covers only the sign-in it is asked under. Tell the user; ask again only if they still want it.` };
+			}
+			const off = now?.effect === "write" ? now.refused?.(args) : undefined;
+			if (off !== undefined) return { block: off };
+			lead = integration.card(args, checked).lead;
+		}
+		const options = {
+			// A plain push's kind offers "Always", which a scout's run doesn't.
+			...(outward.kind && !told ? { kind: outward.kind } : {}),
 			...(runnerId ? { runnerId } : {}),
 			...(pushTo ? { pushTo } : {}),
-			digest: await callDigest(call),
+			digest,
+			...(outward.plugin ? { plugin: outward.plugin } : {}),
+			...(outward.binding ? { binding: outward.binding } : {}),
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
+			...(told ? { untrusted: true as const } : {}),
+			...(lead ? { lead } : {}),
 		};
-		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, asked);
+		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, options);
+		// Signed out, or in again, while the card waited: what was approved was another sign-in's.
+		if (answer === "approved" && outward.binding !== undefined && this.deps.plugin?.(call.name)?.binding !== outward.binding) {
+			return { block: `Approved, but not run: the integration was signed out or signed in again while the card waited, and an approval covers only the sign-in it was given under (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
+		}
 		if (answer === "approved") {
 			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken since): the
 			// window opens where it really runs, which the pin decides from now on.
@@ -720,8 +1099,12 @@ export class Approvals {
 			sections: [
 				section(
 					"approvals",
-					() =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.",
+					// The line on a scout's words only in a run they started (`untrusted`): no other chat pays for it.
+					async ({ conversationId }) =>
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
+						((await this.deps.untrusted?.(String(conversationId))) === true
+							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
+							: ""),
 				),
 			],
 			hooks: [

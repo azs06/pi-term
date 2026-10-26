@@ -101,6 +101,9 @@ export type ModelChoice = {
 	readonly signIn?: SignIn;
 };
 
+/** An integration as the app names it: an agent's chip for it says its name. */
+export type PluginChoice = { readonly id: string; readonly label: string };
+
 export type ServerToClient =
 	| {
 			readonly type: "snapshot";
@@ -109,6 +112,8 @@ export type ServerToClient =
 			readonly truncated: number;
 			readonly runners: readonly RunnerStatus[];
 			readonly choices: readonly ModelChoice[];
+			/** The integrations this build has (src/plugins/), by id and name, for the chips of an agent that has one. */
+			readonly plugins: readonly PluginChoice[];
 	  }
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
@@ -312,6 +317,9 @@ export class ClientHub {
 		const usd = this.memorySpend();
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "memory_spend", usd });
 	}
+
+	/** Set by the AgentDO: the integrations this build has, for a client's snapshot. */
+	plugins: () => readonly PluginChoice[] = () => [];
 
 	/** Set by the AgentDO: the live ticker cards pinned in a conversation (each chat shows its own), for a client that attaches. */
 	tickers: (conversationId: ConversationId) => readonly unknown[] = () => [];
@@ -617,7 +625,7 @@ export class ClientHub {
 			this.onWatched(conversation.id);
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices() });
+			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
 			if (this.owesGlobals.delete(socket)) {
@@ -636,7 +644,7 @@ export class ClientHub {
 				const restart = events.findLastIndex((event) => event.type === "snapshot");
 				if (restart >= 0) {
 					const fitted = fitSnapshot(events[restart] as AgentEvent & { type: "snapshot" });
-					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices() });
+					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 				}
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0) send(socket, { type: "events", conversationId, events: rest });

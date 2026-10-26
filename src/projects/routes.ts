@@ -38,6 +38,34 @@ async function jsonBody(request: Request): Promise<Record<string, unknown> | und
 	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
 }
 
+/**
+ * Add a GitHub project for a repo the pi-term App can reach, under GitHub's own spelling of its name: the app's Add
+ * (POST /projects) and Main's coding_session (src/sessions/extension.ts) both come here. The project, or why not.
+ */
+export async function addGitHubProject(projects: Projects, github: GitHubApp | undefined, repo: unknown): Promise<{ project: Project } | { error: string; status: number }> {
+	const refuse = (error: string, status = 400) => ({ error, status });
+	if (projects.list().length >= MAX_PROJECTS) return refuse(`At most ${MAX_PROJECTS} projects: remove one first.`, 409);
+	if (github === undefined) return refuse("GitHub access is not set up on this deployment.", 503);
+	const key = repoKey(repo);
+	if (key === undefined) return refuse("repo must be owner/name.");
+	const taken = (each: string) => projects.list().some((p) => p.repo !== undefined && repoKey(p.repo) === each);
+	const owner = (each: string) => each.split("/")[0] === "projects";
+	if (owner(key)) return refuse(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
+	if (taken(key)) return refuse(`${repo} is already a project.`, 409);
+	let found: { repo: string } | undefined;
+	try {
+		found = await fetchRepo(github, String(repo));
+	} catch (error) {
+		return refuse(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
+	}
+	if (found === undefined) return refuse(`The pi-term App can't reach ${repo}: add it at https://github.com/settings/installations`, 404);
+	// GitHub's own spelling, which may differ in case (or a renamed owner's).
+	const spelled = repoKey(found.repo) ?? key;
+	if (owner(spelled)) return refuse(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
+	if (spelled !== key && taken(spelled)) return refuse(`${found.repo} is already a project.`, 409);
+	return { project: projects.create({ kind: "github", repo: found.repo, name: found.repo.split("/")[1] }) };
+}
+
 export async function projectsRoute(request: Request, url: URL, deps: ProjectsRouteDeps): Promise<Response> {
 	const { projects, bucket, github } = deps;
 	const [, , id, part, sub] = url.pathname.split("/");
@@ -65,29 +93,13 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
 		const body = await jsonBody(request);
 		if (body === undefined) return fail("Send a JSON object.");
-		if (projects.list().length >= MAX_PROJECTS) return fail(`At most ${MAX_PROJECTS} projects: remove one first.`, 409);
 		let project: Project;
 		if (body.kind === "github") {
-			if (github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
-			const repo = repoKey(body.repo);
-			if (repo === undefined) return fail("repo must be owner/name.");
-			const taken = (key: string) => projects.list().some((p) => p.repo !== undefined && repoKey(p.repo) === key);
-			const owner = (key: string) => key.split("/")[0] === "projects";
-			if (owner(repo)) return fail(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
-			if (taken(repo)) return fail(`${body.repo} is already a project.`, 409);
-			let found: { repo: string } | undefined;
-			try {
-				found = await fetchRepo(github, String(body.repo));
-			} catch (error) {
-				return fail(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
-			}
-			if (found === undefined) return fail(`The pi-term App can't reach ${body.repo}: add it at https://github.com/settings/installations`, 404);
-			// GitHub's own spelling, which may differ in case (or a renamed owner's).
-			const key = repoKey(found.repo) ?? repo;
-			if (owner(key)) return fail(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);
-			if (key !== repo && taken(key)) return fail(`${found.repo} is already a project.`, 409);
-			project = projects.create({ kind: "github", repo: found.repo, name: found.repo.split("/")[1] });
+			const added = await addGitHubProject(projects, github, body.repo);
+			if ("error" in added) return fail(added.error, added.status);
+			project = added.project;
 		} else if (body.kind === "folder") {
+			if (projects.list().length >= MAX_PROJECTS) return fail(`At most ${MAX_PROJECTS} projects: remove one first.`, 409);
 			if (bucket === undefined) return fail("File storage is not set up on this deployment.", 503);
 			const name = projectName(body.name);
 			if (typeof name !== "string") return fail(name.error);

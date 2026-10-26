@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, chatRoute, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, threadHeader, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, threadHeader, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -40,7 +40,6 @@ describe("project pages", () => {
 		// A mangled project link is the main chat, and says so, so the app takes it out of the URL.
 		for (const hash of ["#p/", "#p/short", `#p/${id}x`, `#p/${id}/x`, "#p/AbCdEfGh.-012345"]) {
 			expect(parseRoute(hash, known)).toEqual({ kind: "main", fallback: true });
-			expect(chatRoute(parseRoute(hash, known), true)).toEqual({ kind: "main", fallback: true });
 		}
 		expect(parseRoute(`#P/${id}`, known).kind).toBe("unknown");
 	});
@@ -343,28 +342,6 @@ describe("threadsFlag", () => {
 				},
 			}),
 		).toBe(false);
-	});
-});
-
-describe("chatRoute", () => {
-	it("follows a thread's link with the thread UI on", () => {
-		expect(chatRoute(parseRoute("#c/12", known), true)).toEqual({ kind: "thread", id: 12 });
-	});
-
-	it("falls back to the main chat with it off, and says so", () => {
-		expect(chatRoute(parseRoute("#c/12", known), false)).toEqual({ kind: "main", fallback: true });
-	});
-
-	it("opens a coding session's link whatever the thread UI says", () => {
-		expect(chatRoute(parseRoute("#s/12", known), false)).toEqual({ kind: "session", id: 12 });
-	});
-
-	it("leaves the main chat, views and pages as they are either way", () => {
-		for (const on of [true, false]) {
-			expect(chatRoute(parseRoute("", known), on)).toEqual({ kind: "main" });
-			expect(chatRoute(parseRoute("#files", known), on)).toEqual({ kind: "view", name: "files" });
-			expect(chatRoute(parseRoute("#settings", known), on).kind).toBe("page");
-		}
 	});
 });
 

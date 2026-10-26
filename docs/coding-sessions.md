@@ -105,9 +105,27 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
     - Otherwise: a new session on `pi/<title>`, the title being the task's first line unless one is given.
   - `continue {session, message}`: sends a message into a live session.
   - `list {project?}`: the sessions, with branch, PR and state.
+  - `decline {project}`: the user said not to add this repo as a project (below).
 
-  The description says when to use it: coding work in one of the user's GitHub projects, not this chat. It also says to tell
-  the user in a line and not do the work in Main.
+  The description says when to use it: coding work in a GitHub repo, not this chat. It also says to tell the user in a
+  line and not do the work in Main.
+- **A repo that isn't a stored project (§5.1).** Main coded the header fix for azs06/pi-term in its own chat: the repo was
+  under Projects in the sidebar (a clone on the Mac), but that list comes from GET /git, not from the stored projects, so
+  `coding_session` refused it, and nothing told Main to ask. Now:
+  - **The sidebar's repos count as projects.** `start` adds the stored GitHub project first, the way the app's Add does
+    (`addGitHubProject` in src/projects/routes.ts, with the same checks that the pi-term App can reach the repo), then
+    starts the session. The result ends "(owner/name is now one of the user's projects.)". These repos are the machine's
+    clones with a GitHub remote, as the sidebar's last GET /git listed them (kept per machine in KV `project-seen-repos`,
+    written only when they change), and the repos of the agent's PRs. A name part ("pi-term") picks one when only one
+    matches.
+  - **Any other repo is asked about.** `start` with `project: "owner/name"` returns, not as an error, a line telling Main
+    to ask the user in one line whether to add it. Yes: `start` again with `add_project: true`. No: `decline {project}`,
+    which keeps the repo in KV `project-declined`. A declined repo's `start` says to work in the chat, and Main isn't
+    asked about it again.
+  - **Main's prompt names them.** A short section in the main chat lists the stored GitHub projects and the sidebar's
+    repos (at most 20), says to call `start` with owner/name first for any other repo Main would code in (one the user
+    names, one it would clone, a checkout's remote), and lists the declined repos. It is built from what is kept: no
+    machine is started and no command runs for it.
 - **What the session receives.** The task (or message) goes in as the session's user input, after one line, "(Passed on by
   Main from the user's chat.)". Each call is keyed by its tool call id (`coding_session:<callId>`), so a rerun after a
   restart starts no second session and sends nothing twice.

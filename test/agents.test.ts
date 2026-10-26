@@ -6,7 +6,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { AgentDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { DEFAULT_RUNNER, setAgentDepsFactory } from "../src/agent-do.ts";
-import { AGENT_EXTENSIONS, AGENT_REQUESTS_KEY } from "../src/agents/agents.ts";
+import { AGENT_EXTENSIONS, AGENT_REQUESTS_KEY, agentExtensionNames } from "../src/agents/agents.ts";
+import { PLUGINS } from "../src/plugins/registry.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
 import { REMINDERS_KEY } from "../src/reminders/reminders.ts";
@@ -773,8 +774,8 @@ describe("what the web app's form needs (PR 7)", () => {
 		const stub = agent("agents-form");
 		const listed = (await call(stub, "/agents")).body;
 		expect(listed.agents).toEqual([]);
-		// AGENT_EXTENSIONS' order, only what is installed here.
-		expect(listed.offered).toEqual(AGENT_EXTENSIONS.filter((name) => listed.offered.includes(name)));
+		// AGENT_EXTENSIONS' order, then integrations', only what is installed here.
+		expect(listed.offered).toEqual(agentExtensionNames(PLUGINS.map((plugin) => plugin.id)).filter((name) => listed.offered.includes(name)));
 		expect(listed.offered).toEqual(expect.arrayContaining(["web", "reminders"]));
 
 		expect((await call(stub, "/agents", "POST", { ...scout, color: "pink" })).body.error).toMatch(/color must be one of/);

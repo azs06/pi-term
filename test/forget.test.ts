@@ -6,6 +6,9 @@ import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { openRunnerSocket } from "./helpers.ts";
 import { FORGOTTEN } from "../src/memory/erase.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { messageHeader } from "../src/agents/messages.ts";
+import { AGENT_REPORT_KIND } from "../src/agents/reports.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
 let compactorCount = 0;
@@ -193,6 +196,26 @@ it("forgets the user's reactions to a forgotten reply, though they quote it cut 
 	await applied(stub, 1);
 	expect(await everything(stub)).not.toContain("vault code");
 	expect(await settledView(stub)).not.toContain("reacted");
+});
+
+it("forgets the card data beside a forgotten agent's message, whose chips name what it cited by short titles", async () => {
+	const stub = agent("forget-report");
+	main.setResponses([fauxAssistantMessage("Worth a look.")]);
+	const ref = "5:call1";
+	await (runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<void>) => Promise<void>)(real(stub), async (instance) => {
+		await instance.root.submit({ type: "input", content: `${messageHeader("Scout", "a1abc", ref)}\n\nOne to read: https://news.ycombinator.com/item?id=121003, ${SECRET}.`, requestId: `agent-msg:${ref}` }, BACKGROUND_CONTEXT);
+		await instance.root.submit({ type: "write", entry: { kind: AGENT_REPORT_KIND, data: { ref, agentId: "a1abc", answers: true, hosts: ["news.ycombinator.com"], sources: [{ source: "Hacker News", title: "Arc Effect", url: "https://news.ycombinator.com/item?id=121003" }], at: 1 } }, requestId: `agent-report:${ref}` }, BACKGROUND_CONTEXT);
+		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+	});
+	expect(await settledView(stub)).toContain("message from the user's agent Scout");
+	expect(await everything(stub)).toContain("Arc Effect");
+
+	const forgot = await post(stub, "/memory/forget", { id: 0, n: 1 });
+	expect(forgot.body).toMatchObject({ scheduled: true, repeating: 1 });
+	await applied(stub, 1);
+	expect(await everything(stub)).not.toContain("Arc Effect");
+	expect(await everything(stub)).not.toContain("vault code");
+	expect(await settledView(stub)).toContain("talk: Worth a look.");
 });
 
 it("forgets a recall result that showed a forgotten message, though it shows it respaced", async () => {
@@ -389,4 +412,29 @@ it("forgets the gate's excerpt a scheduled check kept: the next change's Before 
 	expect(tick).toContain("All green");
 	expect(tick).not.toContain(SECRET);
 	expect(tick).toContain(FORGOTTEN);
+});
+
+it("deletes what integrations cached and the record of their writes, and erases the words from their cards, keeping their sign-ins and settings", async () => {
+	const stub = agent("forget-plugins");
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	main.setResponses([fauxAssistantMessage("Noted.")]);
+	await ask(stub, SECRET);
+	await settledView(stub);
+	const kept = { v: SECRET, at: Date.now(), expiresAt: Date.now() + 3_600_000 };
+	await inside(real(stub), (_instance, state) => {
+		const kv = state.storage.kv;
+		kv.put("plugin:hn:c:top", kept);
+		kv.put("plugin:x:audit:000000000000001:abcd1234", kept);
+		kv.put("plugin:gone:c:anything", kept);
+		kv.put("plugin:x:settings", { posting: true });
+		kv.put("plugin:x:grant", { generation: 2 });
+		kv.put("approval:plugin-card", { id: "plugin-card", what: "Post on X as @me", detail: `text: ${SECRET}`, conversationId: "1", at: Date.now(), decision: "approved", decidedAt: Date.now(), plugin: "x", binding: "42:2" });
+	});
+
+	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
+	await applied(stub, 1);
+	const after = await inside(real(stub), (_instance, state) => Object.fromEntries([...state.storage.kv.list({ prefix: "plugin:" }), ...state.storage.kv.list({ prefix: "approval:" })]));
+	expect(Object.keys(after).filter((key) => key.startsWith("plugin:")).sort()).toEqual(["plugin:x:grant", "plugin:x:settings"]);
+	expect(after["approval:plugin-card"]).toMatchObject({ id: "plugin-card", decision: "approved", detail: `text: ${FORGOTTEN}` });
+	expect(JSON.stringify(after)).not.toContain(SECRET);
 });

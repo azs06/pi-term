@@ -35,7 +35,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -141,6 +141,8 @@ export function reduce(state, message) {
 		next.usage = s.usage ?? next.usage;
 		next.runners = message.runners ?? [];
 		next.choices = message.choices ?? state.choices;
+		next.plugins = message.plugins ?? state.plugins ?? [];
+		learnPluginLabels(next.plugins);
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
 		next.tickers = state.tickers ?? [];
@@ -332,10 +334,16 @@ export function transcript(state) {
 	const items = [];
 	const toolItems = new Map();
 	const answering = { key: undefined };
+	// What the host wrote beside each agent's message to Main (src/agents/reports.ts), by the message's ref: its card's.
+	const reports = new Map(state.entries.filter((entry) => entry.kind === "pt.agent-report" && typeof entry.data?.ref === "string").map((entry) => [entry.data.ref, entry.data]));
+	const main = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION;
 	for (const entry of state.entries) {
 		const message = entry.model?.[0];
 		const sent = entry.kind === "pi.user" ? agentMessageFor(userText(message)) : undefined;
-		if (sent !== undefined) {
+		if (sent !== undefined && main && sent.id !== "main") {
+			// An agent's message to Main, its answer as often as not: a card with its tile, its words and its chips.
+			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)) });
+		} else if (sent !== undefined) {
 			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
 			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
@@ -350,6 +358,10 @@ export function transcript(state) {
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
 			if (item) Object.assign(item, { result: toolResultText(message), isError: message.isError, status: "done" });
+			// Main's message to an agent: the agent it went to (src/agents/extension.ts), none when it wasn't sent. One sent
+			// by id before results named it is that id's.
+			if (item?.kind === "agent-ask" && typeof message.details?.agentId === "string") Object.assign(item, { agentId: message.details.agentId, name: String(message.details.agentName ?? "") });
+			else if (item?.kind === "agent-ask" && !message.isError && message.details === undefined && typeof item.args.agentId === "string") item.agentId = item.args.agentId;
 		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
@@ -362,14 +374,137 @@ export function transcript(state) {
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
+		// A notice from an integration (src/plugins/types.ts): other people's words, folded like a GitHub card.
+		else if (entry.kind === "pt.plugin-event")
+			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
 	for (const tool of state.tools.values()) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
 	}
+	followAgents(items, state.summaries ?? []);
 	attachReactions(items, reactions(state));
 	return items;
+}
+
+/**
+ * A report card's item: the agent's name, id and words, and what the host wrote beside them (none for a message from
+ * before it did): whether it answers Main's request, its integrations' hosts, and its chips.
+ * @param {{ name: string, id: string, text: string }} sent
+ * @param {any} report
+ */
+function reportOf(sent, report) {
+	const hosts = Array.isArray(report?.hosts) ? report.hosts.filter((host) => typeof host === "string") : [];
+	const sources = (Array.isArray(report?.sources) ? report.sources : [])
+		.filter((each) => typeof each?.title === "string" && typeof each.url === "string" && linkTo(each.url, hosts) !== undefined)
+		.slice(0, 5)
+		.map((each) => ({ source: String(each.source ?? ""), title: each.title, ...(typeof each.figure === "string" && { figure: each.figure }), url: linkTo(each.url, hosts) }));
+	return { name: sent.name, agentId: sent.id, text: sent.text, answers: report?.answers === true, hosts, sources };
+}
+
+/**
+ * Main's messages to agents and their reports, as the agent is now (the sidebar's row): named as it is called now, with
+ * its tile and its chat (none once it is deleted). A message, once sent, is answered when a message from that agent
+ * comes in after it, else working while its chat has a run going.
+ * @param {any[]} items
+ * @param {Summary[]} summaries
+ */
+function followAgents(items, summaries) {
+	items.forEach((item, index) => {
+		if ((item.kind !== "agent-ask" && item.kind !== "report") || item.agentId === undefined) return;
+		const row = summaries.find((each) => each.agent?.id === item.agentId);
+		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }) } });
+		if (item.kind !== "agent-ask") return;
+		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
+		item.working = !item.answered && row?.busy === true;
+	});
+}
+
+/**
+ * Where a link in an agent's report may go: an HTTPS URL on its default port, with no user in it, to one of `hosts`
+ * (its integrations' own); its href, or undefined.
+ * @param {string} url
+ * @param {readonly string[]} hosts
+ */
+export function linkTo(url, hosts) {
+	let parsed;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return undefined;
+	}
+	return parsed.protocol === "https:" && parsed.port === "" && parsed.username === "" && parsed.password === "" && hosts.includes(parsed.hostname) ? parsed.href : undefined;
+}
+
+/**
+ * A report's words as the card shows them, plain text in pieces: a URL to one of `hosts` is a link (`href`), anything
+ * else stays text, a URL to any other host included. A sentence's closing mark after a URL isn't part of it.
+ * @param {string} text
+ * @param {readonly string[]} hosts
+ * @returns {({ text: string } | { text: string, href: string })[]}
+ */
+export function reportPieces(text, hosts) {
+	const pieces = [];
+	let from = 0;
+	for (const match of String(text).matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+		const url = match[0].replace(/[.,;:!?)\]}*_]+$/, "");
+		const href = linkTo(url, hosts);
+		if (href === undefined) continue;
+		if (match.index > from) pieces.push({ text: text.slice(from, match.index) });
+		pieces.push({ text: url, href });
+		from = match.index + url.length;
+	}
+	if (from < text.length) pieces.push({ text: text.slice(from) });
+	return pieces;
+}
+
+/**
+ * Whether Main's message to an agent wasn't sent: refused, or for an integration not set up. Not just one with no agent
+ * named, which a result from before results named it has too.
+ * @param {{ status?: string, isError?: boolean, result?: string, agentId?: string }} item
+ */
+export function askNotSent(item) {
+	return item.status === "done" && (item.isError === true || (item.agentId === undefined && /nothing was sent/.test(item.result ?? "")));
+}
+
+/**
+ * Why Main's message to an agent wasn't sent, as its opened step says it: for an integration not set up, that in the
+ * user's words with its setup chip, not the tool's result (Main's instruction); for a refusal, the result as it is.
+ * @param {{ args?: any, isError?: boolean, result?: string }} item
+ * @returns {{ text: string, setup?: { id: string, label: string } }}
+ */
+export function askNotSentBody(item) {
+	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
+	if (item.isError !== true && integration !== undefined && /isn't set up/.test(item.result ?? "")) {
+		const setup = setupChip(`#settings/connectors/${integration}`);
+		return { text: `Nothing was sent: ${extensionLabel(integration)} isn't set up.`, ...(setup && { setup }) };
+	}
+	return { text: item.result ?? "" };
+}
+
+/**
+ * The step of Main's message to an agent: "Asked Scout: Find posts about…" with its state, "Scout is working…" while it
+ * works on it, or the words it wasn't sent with. `who` before it is sent: the agent by its id, or the integration's.
+ * @param {{ args?: any, status?: string, isError?: boolean, result?: string, agentId?: string, name?: string, answered?: boolean, working?: boolean }} item
+ * @param {Map<string, string>} [names]
+ * @returns {{ line: string, state: string }}
+ */
+export function agentAskView(item, names) {
+	const text = typeof item.args?.text === "string" ? item.args.text.trim() : "";
+	const first = text.split("\n")[0];
+	// Its first words, cut at a word's end.
+	const cut = first.slice(0, 60);
+	const words = first.length > 60 ? `${(cut.lastIndexOf(" ") > 40 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).replace(/[\s,.;:]+$/, "")}…` : first;
+	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
+	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
+	if (item.status !== "done") return { line: `Asking ${who}: ${words}`, state: "" };
+	if (askNotSent(item)) return { line: `Asked ${who}: ${words}`, state: "not sent" };
+	if (item.working) return { line: `${who} is working…`, state: "" };
+	if (item.answered) return { line: `Asked ${who}: ${words}`, state: "answered" };
+	// Held for the Mac, or in its chat for its next turn while it is paused or over its limit (src/agent-do.ts sendMessage).
+	const result = item.result ?? "";
+	return { line: `Asked ${who}: ${words}`, state: /waits for the Mac/.test(result) ? "waiting for the Mac" : /couldn't take it now/.test(result) ? "waits for its next turn" : "" };
 }
 
 /**
@@ -423,15 +558,15 @@ export function briefRequestFor(text) {
 
 /**
  * A message from another agent or Main (src/agents/messages.ts `messageHeader`: "[Message from agent <name> (<id>), not
- * from the user · ref <ref>]" and its words): who sent it, and the words without the header. Undefined for any other
- * text, and for a header cut short.
+ * from the user · ref <ref>]" and its words): who sent it, its ref, and the words without the header. Undefined for any
+ * other text, and for a header cut short.
  * @param {string} text
- * @returns {{ name: string, id: string, text: string } | undefined}
+ * @returns {{ name: string, id: string, ref: string, text: string } | undefined}
  */
 export function agentMessageFor(text) {
 	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
-	return { name: match[1], id: match[2], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
+	return { name: match[1], id: match[2], ref: match[3], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
 }
 
 /** How a scheduled check's input starts: src/jobs/jobs.ts TICK_INPUT_PREFIX, which this must match. */
@@ -516,10 +651,10 @@ export function agentBriefHead(record) {
 }
 
 /**
- * Whether settings folds a brief to a few lines (with "Show all"): a long one, by length or lines.
+ * Whether settings folds an agent's brief or notes (with "Show all"): a long one, by length or lines.
  * @param {string | undefined} brief
  */
-export function agentBriefFolds(brief) {
+export function agentTextFolds(brief) {
 	const text = String(brief ?? "");
 	return text.length > 360 || text.split("\n").length > 6;
 }
@@ -679,6 +814,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		// An agent's question to Main's memory (src/agents/profile.ts): a card of its own, "Asked Main: …", not a burst of work.
 		else if (block.type === "toolCall" && block.name === "ask_main") {
 			const item = { kind: "ask", id: key, callId: block.id, question: String(block.arguments?.question ?? ""), status: live ? "pending" : "running", output: "" };
+			items.push(item);
+			if (block.id) toolItems.set(block.id, item);
+		}
+		// Main's message to an agent (src/agents/extension.ts): a step of its own, "Asked Scout: …", not a burst of work.
+		else if (block.type === "toolCall" && block.name === "agents" && block.arguments?.action === "message") {
+			const item = { kind: "agent-ask", id: key, callId: block.id, args: block.arguments ?? {}, status: live ? "pending" : "running" };
 			items.push(item);
 			if (block.id) toolItems.set(block.id, item);
 		}
@@ -1095,28 +1236,14 @@ export function threadsFlag(storage) {
 }
 
 /**
- * A route as the app follows it: with the thread UI off, a thread's link (`#c/<id>`) shows the main chat instead. A
- * coding session's link (`#s/<id>`) is never a thread's: no experimental setting turns it into the main chat.
- * @param {ReturnType<typeof parseRoute>} route
+ * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread
+ * while the thread UI is off. `#c/<id>` is always opened, as it may be an agent's chat (its push, a link); only the
+ * `opened` frame says which it was.
+ * @param {{ kind?: string }} message an `opened` frame
  * @param {boolean} threads whether the thread UI is on
  */
-export function chatRoute(route, threads, agents = false) {
-	// With dedicated agents on, `#c/<id>` may be an agent's chat (its push, a link): opened, and an `opened` that names
-	// a thread while the thread UI is off goes to the main chat then (openedFallsBack).
-	return route.kind === "thread" && !threads && !agents ? { kind: "main", fallback: true } : route;
-}
-
-/**
- * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread let
- * through by dedicated agents' `#c/<id>` (chatRoute) while the thread UI is off, or an agent's chat (its push, a link,
- * let through by the thread UI's `#c/<id>`) while dedicated agents are off. A coding session's chat is never one of
- * these: `#s/<id>` opens it whatever the settings say.
- * @param {{ kind?: string }} message an `opened` frame
- * @param {{ threads: boolean, agents: boolean }} flags
- */
-export function openedFallsBack(message, flags) {
-	if (message.kind === "agent") return !flags.agents;
-	return flags.agents && !flags.threads && message.kind === "thread";
+export function openedFallsBack(message, threads) {
+	return !threads && message.kind === "thread";
 }
 
 /**
@@ -1469,27 +1596,23 @@ export function leavesTemp(route) {
  * unread when its last message is the agent's and newer than the one the user saw; each such reply that comes adds
  * one. The conversation in sight (`inSight`: on screen, the tab visible) is read up to its last message, and so is one
  * met for the first time (what the page opens with counts as read). A message the user sent (here or on another
- * device) reads it too. Conversations no longer listed are dropped. With `seen` (dedicated agents on), each row's
- * server marker (`Summary.seen`, the newest entry any device showed) counts too, an agent's absent one as nothing seen.
- * Without it, agents' rows aren't shown, and aren't tracked: a mark made then would read replies nobody has seen once
- * they show, so theirs are dropped and the server's marker decides.
+ * device) reads it too. Conversations no longer listed are dropped. Each row's server marker (`Summary.seen`, the
+ * newest entry any device showed) counts too, an agent's absent one as nothing seen.
  * @param {Record<string, Mark>} marks
  * @param {Summary[]} list
  * @param {number | undefined} inSight
- * @param {{ seen?: boolean }} [options]
  * @returns {Record<string, Mark>}
  */
-export function markUnread(marks, list, inSight, options = {}) {
+export function markUnread(marks, list, inSight) {
 	/** @type {Record<string, Mark>} */
 	const next = {};
 	for (const row of list) {
-		if (!options.seen && row.kind === "agent") continue;
 		const last = row.last;
 		const newest = last?.entryId ?? 0;
-		// The server's seen marker (with dedicated agents on): what any device showed is read here too, and a row met for
-		// the first time is unread from it, not read in full. An agent's row without one was never shown on any device, so
-		// it counts from zero; a thread's (made before markers) is still read in full when first met.
-		const shared = !options.seen ? undefined : Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
+		// The server's seen marker: what any device showed is read here too, and a row met for the first time is unread
+		// from it, not read in full. An agent's row without one was never shown on any device, so it counts from zero; a
+		// thread's (made before markers) is still read in full when first met.
+		const shared = Number.isSafeInteger(row.seen) ? row.seen : row.kind === "agent" ? 0 : undefined;
 		let mark = marks[row.id];
 		// A mark past the last message (one kept from a server marker before they were checked) would hide every reply
 		// to come; at the last message it reads the same.
@@ -1502,7 +1625,7 @@ export function markUnread(marks, list, inSight, options = {}) {
 			else mark = { seen: shared, n: Math.min(mark.n, 1), counted: mark.counted };
 		}
 		// "Mark as unread" on any device (the server's reset): this device's mark comes down to it, once per reset.
-		const reset = options.seen ? row.unreadMark : undefined;
+		const reset = row.unreadMark;
 		if (reset && mark?.resetAt !== reset.at && (mark === undefined || mark.seen > reset.seen)) mark = { seen: reset.seen, n: 1, counted: newest, resetAt: reset.at };
 		if (row.id === inSight || mark === undefined) next[row.id] = { seen: Math.max(mark?.seen ?? 0, newest), n: 0 };
 		else if (!last || last.entryId <= mark.seen) next[row.id] = mark;
@@ -1560,23 +1683,7 @@ export function previewText(last) {
 	return last.from === "user" ? `You: ${last.text}` : last.text;
 }
 
-/* ---------- Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents ---------- */
-
-/** Where this device keeps Settings → Experimental → Dedicated agents ("off", or nothing; "on" from before it was on by default). */
-export const AGENTS_FLAG_KEY = "pi-term.flag.agents";
-
-/**
- * Whether dedicated agents show on this device: on unless turned off here (docs/threads.md §18.14, PR 10), and on where
- * storage can't be read.
- * @param {{ getItem(key: string): string | null } | undefined} storage
- */
-export function agentsFlag(storage) {
-	try {
-		return storage?.getItem(AGENTS_FLAG_KEY) !== "off";
-	} catch {
-		return true;
-	}
-}
+/* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */
 
 /**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
@@ -1615,20 +1722,27 @@ export function dollars(usd) {
 }
 
 /**
- * The line under an agent's name in the bar: "Paused", else the day's spend against its limit ("$0.12 of $0.50
- * today"), or with none ("$0.12 today · no limit"); on a schedule, then its next check ("· next 14:00", "· checking").
+ * The line under an agent's name in the bar, kept short for a phone: "Paused", else today's spend against its limit
+ * ("$0.12 of $0.50"), or just the spend with none ("$0.12"). Its next check is a line in the chat (agentNextLine).
  * @param {SummaryAgent | undefined} agent
- * @param {number} [now]
  */
-export function agentStatusLine(agent, now = Date.now()) {
+export function agentStatusLine(agent) {
 	if (!agent) return "";
 	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
-	const day = agent.dailyUsd === null || agent.dailyUsd === undefined ? `${spent} today · no limit` : `${spent} of ${dollars(agent.dailyUsd)} today`;
-	// A scheduled agent's next check (or the one underway), after the day.
-	if (agent.schedule && agent.checking) return `${day} · checking`;
-	if (agent.schedule && Number.isFinite(agent.nextAt)) return `${day} · next ${nearTime(agent.nextAt, now)}`;
-	return day;
+	return agent.dailyUsd === null || agent.dailyUsd === undefined ? spent : `${spent} of ${dollars(agent.dailyUsd)}`;
+}
+
+/**
+ * A scheduled agent's next check, muted at the end of its chat: "Next check tomorrow 8:00", or "Checking now…" while
+ * one runs; nothing when it has no schedule, is paused, or has no next time.
+ * @param {SummaryAgent | undefined} agent
+ * @param {number} [now]
+ */
+export function agentNextLine(agent, now = Date.now()) {
+	if (!agent?.schedule || agent.paused) return "";
+	if (agent.checking) return "Checking now…";
+	return Number.isFinite(agent.nextAt) ? `Next check ${nearTime(agent.nextAt, now)}` : "";
 }
 
 /** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */
@@ -1680,8 +1794,80 @@ export const EXTENSION_LABELS = {
 	ticker: "Live tickers",
 };
 
+/** Integrations' names by id (src/plugins/), as the last snapshot listed them: they have no entry above. */
+const pluginLabels = new Map();
+
+/** Learn the integrations' names from a snapshot's `plugins`, or GET /agents' (the New agent form's chips). */
+export function learnPluginLabels(plugins) {
+	for (const plugin of plugins ?? []) if (typeof plugin?.id === "string" && typeof plugin.label === "string") pluginLabels.set(plugin.id, plugin.label);
+}
+
 export function extensionLabel(name) {
-	return EXTENSION_LABELS[name] ?? name;
+	return EXTENSION_LABELS[name] ?? pluginLabels.get(name) ?? name;
+}
+
+/**
+ * Settings → Connectors' built-in group as GET /plugins left it (`integrations`, undefined until it answers; `failure`,
+ * why the last one failed): an integration's page's line while there is no list, "Loading…" or why it couldn't load;
+ * whether the group's intro shows, only over integrations there are; and whether the group shows at all.
+ * @param {{ plugins: unknown[] } | undefined} integrations
+ * @param {string | undefined} failure
+ */
+export function integrationsView(integrations, failure) {
+	return {
+		wait: failure === undefined ? "Loading…" : `Could not load the built-in connectors: ${failure}`,
+		intro: failure === undefined && (integrations?.plugins.length ?? 0) > 0,
+		// The Built in group: shown once the list names one, or to say why it couldn't load; a build with none has none.
+		group: failure !== undefined || (integrations?.plugins.length ?? 0) > 0,
+	};
+}
+
+/** Settings' Used by for an integration (src/agents/scouts.ts): Main itself, the default, or a scout. */
+export const INTEGRATION_USES = [
+	["main", "Main"],
+	["shared", "Scout (shared)"],
+	["own", "Its own agent"],
+];
+
+/**
+ * The line under Used by: what Main does with it, or who gets Main's requests for it (`agent`, pi-term's agent for it
+ * if there is one now, which it makes the first time Main asks).
+ * @param {string} label
+ * @param {{ use: string, agent: { name: string } | null }} usedBy
+ */
+export function integrationUseLine(label, { use, agent }) {
+	if (use === "main") return "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.";
+	const named = agent?.name ?? (use === "own" ? `${label} scout` : "Scout");
+	return agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`;
+}
+
+/**
+ * An integration's add button, a + as the sidebar's are: its name for screen readers and on hover, and its icon.
+ * @param {string} label
+ */
+export function integrationAddButton(label) {
+	return { label: `Add ${label}`, icon: "M10 4.5v11M4.5 10h11" };
+}
+
+/**
+ * The integration a link to its setup names, `#settings/connectors/<id>` exactly (as Main writes it, src/agents/extension.ts
+ * `setupLink`), or `#settings/integrations/<id>` from before Integrations moved into Connectors; undefined for any
+ * other link.
+ * @param {unknown} href
+ */
+export function setupTarget(href) {
+	return /^#settings\/(?:connectors|integrations)\/([a-z][a-z0-9]{0,15})$/.exec(String(href ?? ""))?.[1];
+}
+
+/**
+ * A link to an integration's setup this build has, drawn as a chip: its id and "Set up <name>". Undefined for any other
+ * link, one to an integration the snapshot didn't list included.
+ * @param {unknown} href
+ */
+export function setupChip(href) {
+	// Main writes only Connectors' form: an older link opens the page but stays a plain link.
+	const id = String(href ?? "").startsWith("#settings/connectors/") ? setupTarget(href) : undefined;
+	return id !== undefined && pluginLabels.has(id) ? { id, label: `Set up ${pluginLabels.get(id)}` } : undefined;
 }
 
 /** A `{provider, modelId}` as the picker names it ("Claude Sonnet 5.5"), else its id (modelLabel). */
@@ -1909,7 +2095,7 @@ function gateOf(text) {
  */
 function schedulePayload(form, errors) {
 	if (form.runs !== "every" && form.runs !== "daily") return { schedule: null, gate: null };
-	const gate = gateOf(form.watch);
+	const gate = gateOf(form.watch) ?? form.watchPlugin ?? null;
 	if (gate?.url !== undefined && !/^https?:\/\/[^\s/]+/i.test(gate.url)) errors.gate = "A page's address (https://…) or a GitHub API path (/repos/owner/repo/issues).";
 	else if (gate?.github !== undefined && gate.github.startsWith("//")) errors.gate = "A GitHub API path starts with a single /.";
 	if (form.runs === "every") {
@@ -1945,6 +2131,9 @@ function scheduleFields(schedule, gate) {
 		dailyAt: schedule?.daily === undefined ? "08:00" : String(schedule.daily).replace(/^(\d):/, "0$1:"),
 		days: schedule?.daily !== undefined && schedule.days !== undefined ? [...schedule.days].sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6],
 		watch: gate?.url ?? gate?.github ?? "",
+		// An integration's watch (set through the API or Main), which the field can't show as text: kept as it is while
+		// the field is left empty, so a save of other settings doesn't drop it.
+		watchPlugin: gate?.plugin === undefined ? null : gate,
 	};
 }
 
@@ -1979,7 +2168,7 @@ export function agentNotesConflict(error) {
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
  * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
- *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string }} form
+ *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
  * never sends it.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
@@ -2148,12 +2337,13 @@ export function agentErrorText(message) {
 /**
  * What a dedicated agent's approval card says (docs/threads.md §18.7, Main.dc.html and Phone.dc.html): the agent by
  * name (as it is called now, from the summaries) and what it wants to do, and its buttons: Allow once, "Always allow
- * for <name>" when the server offers a grant for this call (`approval.grant`), and Deny. A repository review (`ci`)
- * has no "always": allowing it already lasts until the workflows change. Undefined for Main's cards, which stay as they
+ * for <name>" when the server offers a grant for this call (`approval.grant`), Change it when the card leads with words
+ * the user may want changed (`approval.lead.change`, an integration's post), and Deny. A repository review (`ci`) has
+ * no "always": allowing it already lasts until the workflows change. Undefined for Main's cards, which stay as they
  * were.
  * @param {any} approval a card from the `approvals` frame
  * @param {Summary[]} [summaries]
- * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "deny", label: string, title?: string }[] } | undefined}
+ * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
@@ -2166,8 +2356,34 @@ export function approvalView(approval, summaries = []) {
 	const wants = approval.ci ? `push to ${approval.ci.repo}` : lower;
 	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Allow once" }];
 	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
+	if (approvalLead(approval)?.change) buttons.push({ action: "change", label: "Change it", title: `Deny this, and say what to change in ${agent.name}'s chat` });
 	buttons.push({ action: "deny", label: "Deny" });
 	return { agent, wants, buttons };
+}
+
+/**
+ * What an integration's write card leads with (src/plugins/types.ts `CardLead`), as the card shows it, all plain text:
+ * the words going out (their first line, quoted and cut, after the question while the card is folded), then what they
+ * answer ("Replying to @alice:", their words, a link to them), the cost (`warn`: a post with a link, in amber), notes
+ * (what checking cost), and what Change it puts in the composer of which chat (the agent's, or the one that asked).
+ * Undefined for a card without one.
+ * @param {any} approval a card from the `approvals` frame
+ * @returns {{ text: string, peek: string, quote?: { label: string, text: string, url?: string }, cost?: { text: string, warn: boolean }, notes: string[], change?: { text: string, conversationId: number } } | undefined}
+ */
+export function approvalLead(approval) {
+	const lead = approval?.lead;
+	if (typeof lead?.text !== "string" || lead.text.trim() === "") return undefined;
+	const first = (lead.text.split("\n").find((line) => line.trim()) ?? "").trim();
+	const quote = lead.quote && typeof lead.quote.text === "string" ? lead.quote : undefined;
+	const conversationId = approval.agent?.conversationId ?? Number(approval.conversationId);
+	return {
+		text: lead.text,
+		peek: `“${first.length > 200 ? `${first.slice(0, 200)}…` : first}”`,
+		...(quote ? { quote: { label: `Replying to ${quote.author}:`, text: quote.text, ...(/^https:\/\//.test(quote.url ?? "") ? { url: quote.url } : {}) } } : {}),
+		...(typeof lead.cost === "string" && lead.cost ? { cost: { text: lead.cost, warn: lead.warn === true } } : {}),
+		notes: Array.isArray(lead.notes) ? lead.notes.filter((note) => typeof note === "string" && note) : [],
+		...(typeof lead.change === "string" && lead.change.trim() && Number.isFinite(conversationId) ? { change: { text: lead.change, conversationId } } : {}),
+	};
 }
 
 /**

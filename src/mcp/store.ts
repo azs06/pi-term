@@ -1,9 +1,11 @@
 /**
  * Connectors the user adds in the app's Settings (beside the ones in the MCP_SERVERS var): each server's name and URL,
- * and its credential encrypted (AES-GCM, keyed by the CONNECTORS_KEY Worker secret and bound to the server's name), so
- * the object's storage alone never holds a usable token. Only the app's routes change this list, never the agent: a
+ * and its credential encrypted (AES-GCM, keyed by the CONNECTORS_KEY Worker secret and bound to the server's name:
+ * src/plugins/vault.ts), so the object's storage alone never holds a usable token. Only the app's routes change this list, never the agent: a
  * connector is a URL the agent may send data to.
  */
+
+import { OneTime, type Sealed, Vault } from "../plugins/vault.ts";
 
 /** A server's credential: a token the user pasted, or (from signing in) OAuth tokens and how to renew them. */
 export type ConnectorSecret =
@@ -33,15 +35,12 @@ export type StoredConnector = {
 	readonly addedAt: number;
 	/** Counts changes of URL or credential, so a cached client of an older revision is not reused. */
 	readonly revision: number;
-	readonly secret?: { readonly iv: string; readonly data: string };
+	readonly secret?: Sealed;
 	/** What `secret` holds, so the app can show it without decrypting. */
 	readonly credential?: ConnectorSecret["kind"];
 	/** Its sign-in ran out (the refresh token was refused): the user must sign in again. */
 	readonly signInNeeded?: boolean;
 };
-
-/** A sign-in the user started and hasn't finished: what the callback needs, sealed, under its one-time `state`. */
-type Pending = { readonly state: string; readonly at: number; readonly sealed: { readonly iv: string; readonly data: string } };
 
 const LIST_KEY = "connectors";
 const PENDING_KEY = "connector-sign-ins";
@@ -50,30 +49,23 @@ export const SIGN_IN_MS = 15 * 60_000;
 export const MAX_CONNECTORS = 20;
 export const MAX_TOKEN_CHARS = 8_000;
 
-const encoder = new TextEncoder();
-
-function toBase64(bytes: Uint8Array): string {
-	let text = "";
-	for (const byte of bytes) text += String.fromCharCode(byte);
-	return btoa(text);
-}
-
-function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-	return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-}
-
 export class Connectors {
-	private key: Promise<CryptoKey> | undefined;
+	private readonly vault: Vault;
+	/** Sign-ins the user started and hasn't finished: what the callback needs, under its one-time `state`. */
+	private readonly pending: OneTime;
 
 	constructor(
 		private readonly kv: SyncKvStorage,
 		/** The CONNECTORS_KEY secret: any long random string. Unset, servers can be added only without a credential. */
-		private readonly keyMaterial: string | undefined,
-	) {}
+		keyMaterial: string | undefined,
+	) {
+		this.vault = new Vault("pi-term connectors", keyMaterial);
+		this.pending = new OneTime(kv, PENDING_KEY, this.vault, SIGN_IN_MS);
+	}
 
 	/** Whether credentials can be stored (the CONNECTORS_KEY secret is set). */
 	get canStoreSecrets(): boolean {
-		return Boolean(this.keyMaterial);
+		return this.vault.canSeal;
 	}
 
 	list(): StoredConnector[] {
@@ -143,22 +135,13 @@ export class Connectors {
 	}
 
 	/** Keep a started sign-in under its `state` (sealed: it may hold a client secret) until the user comes back. */
-	async putPending(state: string, data: unknown, now = Date.now()): Promise<void> {
-		const kept = (this.kv.get<Pending[]>(PENDING_KEY) ?? []).filter((p) => now - p.at < SIGN_IN_MS).slice(-9);
-		this.kv.put(PENDING_KEY, [...kept, { state, at: now, sealed: await this.sealWith(`sign-in ${state}`, data) }]);
+	putPending(state: string, data: unknown, now = Date.now()): Promise<void> {
+		return this.pending.put(state, data, now);
 	}
 
 	/** Take a started sign-in by its `state`: once only, and only while it is fresh. */
-	async takePending<T>(state: string, now = Date.now()): Promise<T | undefined> {
-		const all = this.kv.get<Pending[]>(PENDING_KEY) ?? [];
-		const found = all.find((p) => p.state === state);
-		if (found === undefined) return undefined;
-		this.kv.put(
-			PENDING_KEY,
-			all.filter((p) => p !== found && now - p.at < SIGN_IN_MS),
-		);
-		if (now - found.at >= SIGN_IN_MS) return undefined;
-		return (await this.openWith(`sign-in ${state}`, found.sealed)) as T | undefined;
+	takePending<T>(state: string, now = Date.now()): Promise<T | undefined> {
+		return this.pending.take<T>(state, now);
 	}
 
 	remove(name: string): boolean {
@@ -172,35 +155,10 @@ export class Connectors {
 	/** The connector's credential, decrypted; undefined when it has none (or the key is gone or changed). */
 	async secret(name: string): Promise<ConnectorSecret | undefined> {
 		const sealed = this.get(name)?.secret;
-		return sealed === undefined ? undefined : ((await this.openWith(name, sealed)) as ConnectorSecret | undefined);
+		return sealed === undefined ? undefined : ((await this.vault.open(name, sealed)) as ConnectorSecret | undefined);
 	}
 
-	private seal(name: string, secret: ConnectorSecret): Promise<{ iv: string; data: string }> {
-		return this.sealWith(name, secret);
-	}
-
-	/** Encrypt `value`, bound to `label` (a connector's name): it opens only under the same label. */
-	private async sealWith(label: string, value: unknown): Promise<{ iv: string; data: string }> {
-		if (!this.keyMaterial) throw new Error("credentials need the CONNECTORS_KEY secret");
-		const iv = crypto.getRandomValues(new Uint8Array(12));
-		const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(label) }, await this.cryptoKey(), encoder.encode(JSON.stringify(value)));
-		return { iv: toBase64(iv), data: toBase64(new Uint8Array(data)) };
-	}
-
-	private async openWith(label: string, sealed: { iv: string; data: string }): Promise<unknown> {
-		if (!this.keyMaterial) return undefined;
-		try {
-			const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(sealed.iv), additionalData: encoder.encode(label) }, await this.cryptoKey(), fromBase64(sealed.data));
-			return JSON.parse(new TextDecoder().decode(plain));
-		} catch {
-			return undefined;
-		}
-	}
-
-	private cryptoKey(): Promise<CryptoKey> {
-		this.key ??= crypto.subtle
-			.digest("SHA-256", encoder.encode(`pi-term connectors\n${this.keyMaterial}`))
-			.then((raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]));
-		return this.key;
+	private seal(name: string, secret: ConnectorSecret): Promise<Sealed> {
+		return this.vault.seal(name, secret);
 	}
 }

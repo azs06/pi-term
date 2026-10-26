@@ -1,0 +1,65 @@
+import { useQuery } from "@tanstack/react-query";
+import { type KeyboardEvent, useEffect } from "react";
+import { agentStatusLine, type SummaryAgent } from "../../state.js";
+import { useConnected, useShownAgent, useTab } from "../../store/hooks.ts";
+import { agentsQuery } from "../../store/queries.ts";
+import { Avatar } from "../common/Icon.tsx";
+import { openAgentMenu } from "./AgentMenu.tsx";
+
+/**
+ * #bar-agent: the bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its
+ * sidebar row's ⋯ is the other way in); Main's otherwise. On an agent's chat its name is a button; Main's is a plain name.
+ */
+export function BarAgent() {
+	const tab = useTab();
+	const shown = useShownAgent();
+	useAgentsAfterSignIn();
+	const agent = tab === "agent" ? shown : undefined;
+	const details = agent?.agent as SummaryAgent | undefined;
+	const line = agent ? agentStatusLine(details) : "";
+	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
+	const open = (bar: HTMLElement) => {
+		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect());
+	};
+	const keys = (event: KeyboardEvent<HTMLSpanElement>) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		if (!shown?.agent) return;
+		event.preventDefault();
+		open(event.currentTarget);
+	};
+	return (
+		<span
+			id="bar-agent"
+			className="bar-agent"
+			data-agent={agent ? "" : undefined}
+			role={agent ? "button" : undefined}
+			tabIndex={agent ? 0 : undefined}
+			aria-haspopup={agent ? "menu" : undefined}
+			title={agent ? "Settings, pause, delete" : undefined}
+			onClick={(event) => open(event.currentTarget)}
+			onKeyDown={keys}
+		>
+			{agent ? <Avatar agent={details ?? { name: agent.title }} id="bar-agent-avatar" /> : <span id="bar-agent-avatar" className="agent-avatar" aria-hidden="true">M</span>}
+			<span className="bar-agent-text">
+				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : "Main"}</span>
+				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
+					{line}
+				</span>
+			</span>
+		</span>
+	);
+}
+
+/**
+ * The agents' records are read once at start; one refused for want of a token (or lost to a failed start) is read again
+ * once the socket opens, so a new agent's chat is named from its record before its row is listed. app.js asked again
+ * only on opening the sheet (which still does).
+ */
+function useAgentsAfterSignIn(): void {
+	const connected = useConnected();
+	const { data, isFetching, refetch } = useQuery(agentsQuery);
+	useEffect(() => {
+		if (connected && data === undefined && !isFetching) void refetch();
+		// Only on connecting: a list that fails again waits for the next connection, or the sheet.
+	}, [connected]);
+}

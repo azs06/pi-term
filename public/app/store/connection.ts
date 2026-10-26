@@ -1,0 +1,181 @@
+/*
+ * The socket to the agent (/client) and the steps each frame takes before and after the reducer. The socket, its
+ * backoff and its timers stay here, never in the store; `session.connected` and `session.unsent` are what the UI sees.
+ */
+import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, settleEnd, urlFocus } from "../state.js";
+import { app, patch } from "./app.ts";
+import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
+import { commit, current, receive } from "./conversation.ts";
+import { PENDING_CHAT, protocol } from "./protocol.ts";
+import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
+import { token, writeToken } from "./token.ts";
+import type { Frame, Outgoing } from "./types.ts";
+
+let socket: WebSocket | undefined;
+let connected = false;
+let backoff = 500;
+
+/** Whether the socket is open now (imperative code; components read session.connected). */
+export function isConnected(): boolean {
+	return connected;
+}
+
+/** Send on the socket if it is open; false if it isn't (the caller keeps what it must say again). */
+export function sendRaw(message: object): boolean {
+	if (!connected || !socket) return false;
+	socket.send(JSON.stringify(message));
+	return true;
+}
+
+/** The connection chip counts what is waiting to go. */
+export function publishOutbox(): void {
+	if (app.getState().session.unsent !== protocol.outbox.size) patch("session", { unsent: protocol.outbox.size });
+}
+
+/** Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon. */
+export async function start(): Promise<void> {
+	const bearer = token();
+	const response = await fetch("/whoami", { headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, redirect: "manual" }).catch(() => undefined);
+	if (response?.status === 401) return patch("session", { tokenAsk: { refused: Boolean(bearer) } });
+	if (response === undefined || response.type === "opaqueredirect") {
+		// Offline: try again soon. Online but redirected: the Access session expired; a reload goes to its login.
+		if (navigator.onLine && response?.type === "opaqueredirect") return location.reload();
+		setTimeout(start, 3000);
+		return;
+	}
+	const who = (await response.json().catch(() => ({}))) as { appsUrl?: string; formerUrls?: Record<string, string> };
+	// What was refused before the token was entered (GET /agents at load, a list opened meanwhile) is asked again with it.
+	void queryClient.resetQueries({ predicate: (query) => query.state.status === "error" && (query.state.error as ApiError | null)?.status === 401 });
+	// Set only when they changed: new addresses draw every reply's HTML again (lib/markdown.ts), and start() runs again
+	// on each reconnect that rechecks the credential.
+	const { appsUrl, formerUrls } = app.getState().session;
+	const urls = who.formerUrls ?? {};
+	const sameUrls = Object.keys(urls).length === Object.keys(formerUrls).length && Object.entries(urls).every(([from, to]) => formerUrls[from] === to);
+	if (appsUrl !== (who.appsUrl ?? undefined) || !sameUrls) patch("session", { appsUrl: who.appsUrl ?? undefined, formerUrls: sameUrls ? formerUrls : urls });
+	connect();
+}
+
+/** The token dialog's answer: kept in this browser, and tried. */
+export function submitToken(value: string): void {
+	writeToken(value.trim());
+	patch("session", { tokenAsk: undefined });
+	void start();
+}
+
+function connect(): void {
+	// The chat shown, so the server streams it from the start (docs/threads.md §4.1), not the main chat first.
+	const inUrl = urlFocus(current().focusId);
+	const focus = inUrl > MAIN_CONVERSATION ? `?c=${inUrl}` : "";
+	const url = `${location.origin.replace(/^http/, "ws")}/client${focus}`;
+	const bearer = token();
+	const ws = new WebSocket(url, bearer ? ["pi-term", `bearer.${bearer}`] : ["pi-term"]);
+	socket = ws;
+	ws.addEventListener("open", () => {
+		connected = true;
+		backoff = 500;
+		// A chat picked while offline is in the URL above; one picked during the handshake (after the URL was built), or a
+		// new chat asked for and not yet made, is asked for again.
+		if (resendOnOpen(protocol.pendingOpen, inUrl, { sentAt: protocol.pendingOpenAt })) ws.send(JSON.stringify(protocol.pendingOpen));
+		else protocol.pendingOpen = undefined;
+		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
+		for (const requestId of [...protocol.heldForChat.keys()]) if (requestId !== protocol.pendingOpen?.requestId) returnHeld(requestId);
+		for (const message of protocol.outbox.values()) ws.send(JSON.stringify(message));
+		// Temporary chats ended while offline (in this tab, or in one since reloaded or closed), or whose end went with the
+		// old socket: asked again until answered.
+		recallEnds();
+		for (const end of protocol.pendingEnds.values()) ws.send(JSON.stringify(end));
+		// What this page showed is said again on the new socket (one sent as the old one closed may be lost).
+		protocol.seenSent.clear();
+		patch("session", { connected: true });
+		refreshSideLists();
+	});
+	ws.addEventListener("message", (event) => onFrame(JSON.parse(event.data as string) as Frame));
+	ws.addEventListener("close", () => {
+		const wasConnected = connected;
+		connected = false;
+		keepCutOff();
+		patch("session", { connected: false });
+		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
+		const retry = !wasConnected && backoff >= 4000 ? start : connect;
+		setTimeout(retry, backoff);
+		backoff = Math.min(backoff * 2, 15000);
+	});
+}
+
+/** One frame: the protocol's own steps, then the reducer, then what it may have changed elsewhere. */
+function onFrame(message: Frame): void {
+	if (message.type === "opened") {
+		// An `opened` for an `open` since overtaken by another, or the URL's chat announced while a later `open` is
+		// unanswered: its snapshot is dropped too (not the focus).
+		const accepted = acceptOpened(message, { lastOpen: protocol.lastOpen, pending: protocol.pendingOpen });
+		// What was sent to a new chat goes to it once made, even if another chat is shown by now.
+		if (protocol.heldForChat.has(message.requestId)) releaseHeld(message);
+		// The server shows another chat than the one asked for (a new chat not made, a deleted one): its draft, not this
+		// one's. A new chat made keeps what is being typed. A thread gone takes nothing with it: what was typed there comes
+		// along. A temporary chat over takes its draft with it, never into Main (state.js draftOnOpened).
+		const draft = accepted ? draftOnOpened(current(), message, PENDING_CHAT) : "keep";
+		const to = message.conversationId ?? MAIN_CONVERSATION;
+		if (draft === "swap") swapDraft(to);
+		else if (draft === "carry") carryDraft(to);
+		else if (draft === "discard") discardTempDraft(to);
+		// A new chat left before this came: its draft is the thread's now.
+		if (!accepted) adoptPendingDraft(protocol.drafts, message, PENDING_CHAT);
+		// A temporary chat made for an `open` since overtaken (it was left before it came): ended now, not after the
+		// server's grace period.
+		if (!accepted && message.kind === "temp" && message.conversationId !== undefined && message.conversationId !== protocol.temp?.id) sendRaw(askEnd(message.conversationId));
+		if (!accepted) return;
+	}
+	if (message.type === "snapshot" && inFocus(current(), message)) patch("session", { loadedFocus: current().focusId });
+	if (message.type === "ack" && message.requestId) {
+		protocol.outbox.delete(message.requestId);
+		publishOutbox();
+	}
+	// An end answered, or refused as there is nothing left to end (already gone, or kept): no news to show.
+	const settled = settleEnd(protocol.pendingEnds, message);
+	if (settled !== undefined) return settledEnd(settled);
+	// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
+	const kept = keepAnswer(protocol.keeping, message);
+	if (kept !== undefined) return keepAnswered(kept, message);
+	// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
+	if (message.type === "error") patch("session", { pickerReset: app.getState().session.pickerReset + 1 });
+	if (message.type === "error" && message.requestId) {
+		protocol.outbox.delete(message.requestId);
+		publishOutbox();
+		// A refused reaction comes off the message again.
+		const key = message.requestId;
+		commit((s) => dropReaction(s, key));
+	}
+	receive(message);
+	if (message.type === "opened") opened(message);
+	invalidateFor(message);
+}
+
+/** Messages that act on one conversation: each names the one shown when it was sent, so a replay goes there too. */
+const TARGETED = new Set(["submit", "abort", "react", "configure"]);
+
+/** Send a message, kept until acknowledged when it has a requestId (app.js send). */
+export function send(message: Outgoing): void {
+	const focusId = current().focusId;
+	// A new chat not made yet has no id to name: what is sent to it waits for its `opened`.
+	if (TARGETED.has(message.type) && message.conversationId === undefined && focusId === PENDING_CHAT) {
+		const held = protocol.heldForChat.get(protocol.lastOpen) ?? [];
+		protocol.heldForChat.set(protocol.lastOpen, [...held, message]);
+		return;
+	}
+	const sent = TARGETED.has(message.type) && message.conversationId === undefined ? { ...message, conversationId: focusId } : message;
+	if (sent.requestId) protocol.outbox.set(sent.requestId, sent);
+	sendRaw(sent);
+	publishOutbox();
+}
+
+/* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
+function refreshStatus(): void {
+	if (document.visibilityState === "visible") sendRaw({ type: "status" });
+}
+
+/** The timers and listeners the connection keeps for the page's life (main.tsx, once). */
+export function installConnection(): void {
+	setInterval(refreshStatus, 30000);
+	document.addEventListener("visibilitychange", refreshStatus);
+	document.addEventListener("visibilitychange", refreshSideLists);
+}

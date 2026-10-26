@@ -376,8 +376,9 @@ body {
    right (ChatGPT's and Claude's apps). On Files and Today: back to the chat, the view's name in the picker's place. */
 .bar {
 	display: grid;
-	/* Equal sides, so the middle stays centred whatever each side holds. */
-	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	/* Equal sides, so the middle stays centred whatever each side holds; when the middle is too wide for that, the sides
+	   still keep their buttons and the middle gives way (an agent's name, its day and the model grew over the menu). */
+	grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
 	align-items: center;
 	gap: 8px;
 	padding: calc(8px + env(safe-area-inset-top)) var(--gutter) 6px;
@@ -405,6 +406,7 @@ body {
 	text-overflow: ellipsis;
 }
 .bar .view-back,
+.bar .chat-back,
 .bar .tree-refresh,
 body[data-tab="files"] .model,
 body[data-tab="today"] .model,
@@ -547,10 +549,15 @@ body[data-tab="project"] {
 	flex-shrink: 1;
 	overflow: hidden;
 	padding: 4px 10px;
+	/* Its name's column may be 0 wide, so the least the bar's side keeps for it is the folder (.bar's min-content
+	   sides): the name gives way to the picker, and shows whole (up to 10em) when there is room. */
+	display: inline-grid;
+	grid-template-columns: auto minmax(0, max-content);
 }
 @media (max-width: 480px) {
 	.project-chip {
 		padding: 4px 8px;
+		grid-template-columns: auto;
 	}
 	.project-chip span {
 		display: none;
@@ -576,6 +583,8 @@ body[data-tab="project"] {
 	position: relative;
 	display: flex;
 	min-width: 0;
+	/* Before the agent's name beside it: the name is what the chat is with. */
+	flex-shrink: 100;
 }
 .model select {
 	font: 600 16px/1.2 var(--body);
@@ -1152,23 +1161,28 @@ a.side-row.session-link[aria-current="page"] {
 .project-card .project-more {
 	margin: 2px 0 4px 6px;
 }
-/* The agent's notes, read as a reply is, cut when long (Show all). */
-.project-notes {
+/* The agent's notes (a project's, an agent's) and an agent's brief, read as a reply is, cut when long (Show all). */
+.project-notes,
+.agent-markdown {
 	font: var(--type-text);
 	font-family: var(--reading);
 }
-.project-notes > :first-child {
+.project-notes > :first-child,
+.agent-markdown > :first-child {
 	margin-top: 0;
 }
-.project-notes > :last-child {
+.project-notes > :last-child,
+.agent-markdown > :last-child {
 	margin-bottom: 0;
 }
-.project-notes :is(h1, h2, h3, h4) {
+.project-notes :is(h1, h2, h3, h4),
+.agent-markdown :is(h1, h2, h3, h4) {
 	font: var(--type-label);
 	font-weight: 600;
 	margin: 12px 0 4px;
 }
-.project-notes.clamped {
+.project-notes.clamped,
+.agent-markdown.clamped {
 	max-height: 360px;
 	overflow: hidden;
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
@@ -1211,24 +1225,74 @@ a.side-row.session-link[aria-current="page"] {
 .project-trash-row {
 	grid-column: 1 / -1;
 }
-/* Recently deleted: a bottom sheet on a phone, a dialog in the middle of a wide screen. */
+/* Recently deleted: a modal (the whole screen on a phone, a dialog in the middle of a wide screen). */
 .project-trash-error {
 	display: block;
 	margin-top: 6px;
 	color: var(--danger);
 }
-.sheet.project-trash > :not(.panel-head) {
+.project-trash > .modal-body {
 	padding-inline: 8px;
+}
+/* The line over the files, in line with the cards' text. */
+.project-trash #project-trash-note {
+	font: var(--type-hint);
+	padding: 2px 14px 10px;
+}
+/* Each file a card of its own (Settings' surface and corner), with room between them. */
+.trash-cards {
+	display: grid;
+	gap: 10px;
+}
+.trash-cards > .project-file {
+	padding: 10px 10px 10px 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.trash-cards > li + li {
+	border-top: 0;
+}
+@media (min-width: 720px) {
+	/* On the dialog's own surface, as its other cards: flat, on a rule. */
+	.trash-cards > .project-file {
+		background: transparent;
+		border: 1px solid var(--rule);
+	}
+}
+/* A modal with nothing to list: an icon, a title and a line, in the middle of what it has. */
+.modal-empty {
+	display: grid;
+	justify-items: center;
+	gap: 6px;
+	padding: 48px 16px;
+	text-align: center;
+	color: var(--muted);
+	font: var(--type-text);
+}
+.modal-empty p {
+	margin: 0;
+	max-width: 320px;
+}
+.modal-empty .icon {
+	width: 32px;
+	height: 32px;
+	margin-bottom: 6px;
+	stroke-width: 1.4;
+}
+.modal-empty-title {
+	font: var(--type-label);
+	color: var(--text);
+}
+@media (max-width: 719px) {
+	/* The whole screen: the empty state in its middle. */
+	.project-trash .modal-empty {
+		padding-top: 22vh;
+	}
 }
 @media (min-width: 720px) {
 	/* The page has the name as its heading: the bar doesn't repeat it. */
 	body[data-tab="project"] .view-title {
 		display: none;
-	}
-	.sheet.project-trash {
-		width: min(560px, calc(100vw - 2 * var(--gutter)));
-		margin: auto;
-		border-radius: var(--radius-lg);
 	}
 }
 /*
@@ -1353,15 +1417,151 @@ button.project-add .git-name {
 button.project-add:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
+/*
+ * Add project: a modal, not a bottom sheet. The whole screen on a phone, a dialog in the middle of a wide one. Its
+ * title bar and search stay put; only the repos scroll.
+ */
+.sheet.project-sheet {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	padding-bottom: 0;
+}
+.sheet.project-sheet[open] {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+.project-sheet .panel-head {
+	flex: none;
+	padding-top: calc(8px + env(safe-area-inset-top));
+}
+.project-sheet > #project-sheet-pick,
+.project-sheet > #project-folder-form {
+	flex: none;
+}
+.project-sheet-github {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+@media (min-width: 720px) {
+	/* The repos at one height whatever the search leaves, so the dialog doesn't jump while typing. */
+	.project-sheet:has(> .project-sheet-github:not([hidden])) {
+		--modal-height: min(640px, calc(100dvh - 48px));
+	}
+	.project-sheet > :not(.panel-head) {
+		margin: 14px 20px 20px;
+	}
+	/* Over the phone's margin under the repos (later in the file): the pane's own is enough here. */
+	.project-sheet > .project-sheet-github > .project-repos {
+		margin-bottom: 0;
+	}
+}
+/* The search: a magnifier inside a roomy field. */
+.repo-search {
+	position: relative;
+	flex: none;
+	margin: 4px 0 2px;
+}
+.repo-search .icon {
+	position: absolute;
+	left: 12px;
+	top: 50%;
+	translate: 0 -50%;
+	width: 18px;
+	height: 18px;
+	color: var(--muted);
+	pointer-events: none;
+}
+.repo-search .sheet-filter {
+	margin: 0;
+	padding: 11px 12px 11px 38px;
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	font-size: 15px;
+}
+.repo-search .sheet-filter:focus {
+	outline: none;
+	border-color: var(--text);
+}
+.project-sheet-github > .sheet-note {
+	flex: none;
+	font: var(--type-hint);
+	padding: 8px 4px 6px;
+}
+/* As tall as its rows, and no taller than the room left: then it scrolls. (Over .settings-card's margin: 0.) */
+.project-sheet-github > .project-repos {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	margin-bottom: calc(12px + env(safe-area-inset-bottom));
+}
 .project-repos li {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 12px;
+	min-height: 60px;
+	padding: 10px 12px 10px 16px;
 }
-.project-repos button {
+.project-repos li:hover {
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.project-repos .setting-text {
+	gap: 3px;
+}
+.repo-name {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.repo-owner {
+	font-weight: 400;
+	color: var(--muted);
+}
+.repo-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 6px;
+}
+.repo-badge {
+	font: var(--type-eyebrow);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	padding: 2px 6px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+}
+/* Add: an outlined pill in the text color (a list's text buttons are muted), filled when pointed at; Added is quiet. */
+.project-repos button.repo-add {
 	flex: none;
-	min-height: 0;
-	padding: 6px 12px;
+	min-width: 64px;
+	min-height: 32px;
+	padding: 6px 14px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	background: var(--bg);
+	color: var(--text);
+	font: var(--type-control);
+}
+.project-repos button.repo-add:hover:not(:disabled) {
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--bg);
+}
+.project-repos button.repo-added:disabled {
+	opacity: 1;
+	border-color: transparent;
+	background: transparent;
+	color: var(--muted);
 }
 /* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {
@@ -1542,6 +1742,9 @@ button.project-add:hover {
 	font: var(--type-text);
 	color: var(--muted);
 }
+.approval-open .approval-peek-post {
+	display: none;
+}
 .approval-body {
 	display: grid;
 	gap: 6px;
@@ -1582,6 +1785,52 @@ button.project-add:hover {
 .approval-ci .approval-detail {
 	margin-top: 6px;
 	max-height: 12em;
+}
+/* An integration's post (state.js approvalLead): the post as it will read, what it answers quoted under a rule, its
+   cost (amber when a link makes it dear), then the exact request folded. */
+.approval-lead {
+	font: var(--type-text);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 12em;
+	overflow-y: auto;
+}
+.approval-quote {
+	display: grid;
+	gap: 2px;
+	padding-left: 10px;
+	border-left: 2px solid var(--rule);
+}
+.approval-quote-head {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+}
+.approval-quote-head a {
+	color: var(--live);
+	text-decoration: none;
+}
+.approval-quote blockquote {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 7.5em;
+	overflow-y: auto;
+}
+.approval-warn {
+	font: var(--type-hint);
+	color: var(--waiting);
+}
+.approval-exact summary {
+	font: var(--type-hint);
+	color: var(--muted);
+	cursor: pointer;
+}
+.approval-exact .approval-detail {
+	margin-top: 6px;
 }
 .approval-actions {
 	display: flex;
@@ -1676,9 +1925,6 @@ button.project-add:hover {
 	overflow-wrap: anywhere;
 	max-height: 14em;
 	overflow-y: auto;
-}
-.agent-proposal-note {
-	margin: 0;
 }
 .agent-proposal-actions {
 	display: flex;
@@ -2126,6 +2372,101 @@ button.project-add:hover {
 	.item.agent-message .body {
 		max-width: none;
 	}
+}
+
+/*
+ * An agent's message to Main: a card, its tile, "Scout answered" and Open chat over its words, then its chips (the
+ * Apps SDK's app name over its result). Its words are plain text; only links to its integrations' hosts are links.
+ */
+.item.report {
+	padding-top: 16px;
+}
+.report-card {
+	max-width: min(100%, 600px);
+	box-sizing: border-box;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	padding: 12px 14px;
+}
+.report-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.report-tile {
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	font-size: 12px;
+}
+.report-title {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-label);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-open {
+	flex: none;
+	font: var(--type-hint);
+	font-weight: 600;
+	color: var(--mine);
+	text-decoration: none;
+}
+.report-body {
+	margin-top: 8px;
+	font: var(--type-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.report-body a {
+	color: var(--mine);
+}
+.report-sources {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+.report-source {
+	max-width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	font: var(--type-hint);
+	color: var(--muted);
+	text-decoration: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.report-source:hover {
+	color: var(--text);
+	border-color: var(--muted);
+}
+/* On a phone it fills the column, as an agent's message did. */
+@media (max-width: 640px) {
+	.report-card {
+		max-width: none;
+	}
+}
+/* Main's message to an agent, opened: what it sent, as written, then Open chat. */
+.item.agent-ask .body {
+	white-space: pre-wrap;
+}
+.item.agent-ask .ask-state:empty {
+	display: none;
+}
+.item.agent-ask[data-error="true"] .ask-state {
+	color: var(--danger);
+}
+.item.agent-ask .session-open {
+	padding-left: 0;
+	white-space: nowrap;
 }
 
 .item.assistant .body {
@@ -3081,6 +3422,62 @@ button:disabled {
 .sheet-filter::placeholder {
 	color: var(--muted);
 }
+/*
+ * A modal: Settings, an agent's sheet, Add project and Recently deleted. The whole screen on a phone (.page's, or Add
+ * project's own); a dialog in the middle of a wide screen, in Settings' look: on the surface colour, its title bar
+ * fixed and only its body scrolling. Each sets its size in --modal-width and --modal-height.
+ */
+@media (min-width: 720px) {
+	/* [open]: a display of its own would show the dialog while it is closed. */
+	.sheet.modal[open] {
+		position: fixed;
+		inset: 0;
+		width: min(var(--modal-width, 560px), calc(100vw - 2 * var(--gutter)));
+		height: var(--modal-height, fit-content);
+		max-width: none;
+		max-height: min(760px, calc(100dvh - 48px));
+		margin: auto;
+		/* None on the dialog itself: a click on it, outside its content, is a click on the backdrop and closes it. */
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: var(--radius-lg);
+		box-shadow: 0 24px 60px rgb(0 0 0 / 0.4);
+	}
+	.sheet.modal > .panel-head {
+		flex: none;
+		margin: 0;
+		padding: 8px 8px 8px 20px;
+		background: var(--surface);
+	}
+	.sheet.modal > .modal-body {
+		flex: 1 1 auto;
+		min-height: 0;
+		max-width: none;
+		margin: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 14px 20px 20px;
+	}
+	/* Code in Markdown is on the surface colour, which is the dialog's here: the page's colour instead, so it shows. */
+	.modal .body :is(pre, code) {
+		background: var(--bg);
+	}
+	.modal .body pre code {
+		background: none;
+	}
+	/* On the dialog's own surface the cards go flat: their rows on rules. */
+	.modal .settings-card {
+		background: transparent;
+		border: 1px solid var(--rule);
+	}
+	.modal .settings-card > .setting {
+		padding-inline: 12px;
+	}
+}
 /* The memory's size, and the button that folds it now. */
 .memory-head {
 	display: flex;
@@ -3308,6 +3705,15 @@ button.primary.danger {
  */
 :root {
 	--sidebar-w: 300px;
+	/* The sidebar slides, docked or a drawer: fast, then easing in to rest (the curve iOS sheets settle on). */
+	--sidebar-slide: 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
+   inherited, so moving it restyles nothing inside. */
+@property --drawer-progress {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
 }
 .sidebar {
 	position: fixed;
@@ -3322,56 +3728,70 @@ button.primary.danger {
 	overflow: hidden;
 	background: var(--surface);
 	border: 0;
-	transform: translateX(-100%);
-	/* Hidden once it has slid away. */
-	visibility: hidden;
-	transition:
-		transform 0.2s ease,
-		visibility 0s 0.2s;
-}
-body[data-sidebar="open"] .sidebar {
-	transform: none;
-	visibility: visible;
-	transition: transform 0.2s ease;
+	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
+	   pulls it showed as a blank sheet for the frames it took to draw. */
+	--drawer-progress: 0;
+	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
+	transition: transform var(--sidebar-slide);
 }
 .sidebar-backdrop {
 	position: fixed;
 	z-index: 19;
 	inset: 0;
 	background: rgb(0 0 0 / 0.4);
-	/* Fades out with the drawer, taking no taps while it does. */
-	opacity: 0;
-	visibility: hidden;
+	/* Fades with the drawer, taking no taps until it covers the chat. */
+	--drawer-progress: 0;
+	opacity: var(--drawer-progress);
 	pointer-events: none;
-	transition:
-		opacity 0.2s ease,
-		visibility 0s 0.2s;
+	transition: opacity var(--sidebar-slide);
+	touch-action: none;
 }
-.sidebar-backdrop.shown {
-	opacity: 1;
-	visibility: visible;
-	pointer-events: auto;
-	transition: opacity 0.2s ease;
+body[data-sidebar="open"] .sidebar {
+	--drawer-progress: 1;
 }
-@media (max-width: 959px) {
-	/* Only the drawer a finger drags: its own compositing layer, repainted in step with its transform (iOS Safari). The
-	   docked column never moves under a finger, so it keeps no layer. */
+/* Under a finger the drawer goes where it is put; let go, it slides on from there. */
+body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
+	transition: none;
+}
+/* A drawer below 960px: the exact complement of MEDIA.wide, so no width between is neither. */
+@media not all and (min-width: 960px) {
+	/* Only the drawer a finger drags, and its backdrop: their own compositing layers, so a drag moves them without
+	   repainting. The docked column never moves under a finger, so it keeps no layer. */
 	.sidebar {
 		will-change: transform;
-		backface-visibility: hidden;
+	}
+	.sidebar-backdrop {
+		will-change: opacity;
+	}
+	body[data-sidebar="open"] .sidebar-backdrop {
+		--drawer-progress: 1;
+		pointer-events: auto;
+	}
+	/* The chat, the pages and the drawer's lists scroll up and down, and a swipe across them is the drawer's. On each
+	   scroller itself: what holds a scroller doesn't hold its pan back. So code blocks, tables, trays and the Files tab,
+	   which scroll sideways, keep a swipe across for themselves. Zoomed in, a finger pans the page every way. */
+	body:not([data-zoomed]) :is(.panels, .panels .scroller, .panels .page-view, .panels .tool-output, .sidebar, .sidebar-scroll) {
+		touch-action: pan-y pinch-zoom;
 	}
 }
 @media (min-width: 960px) {
 	body {
-		transition: padding-left 0.2s ease;
+		transition: padding-left var(--sidebar-slide);
 	}
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
 	}
-	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. */
+	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. Shut, no finger pulls it out, so
+	   it is hidden once it has slid away (Safari's Find on Page would match an inert one). */
 	.sidebar {
 		width: var(--sidebar-w);
 		border-right: 1px solid var(--rule);
+	}
+	body:not([data-sidebar="open"]) .sidebar {
+		visibility: hidden;
+		transition:
+			transform var(--sidebar-slide),
+			visibility 0s 0.25s;
 	}
 }
 
@@ -3649,13 +4069,54 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-.artifact-public {
-	flex: none;
+/* The card's public chip (a link of its own, over the preview's corner) and its muted private label. */
+.artifact-public,
+.artifact-private {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: calc(100% - 12px);
+	min-height: 24px;
+	padding: 0 8px;
 	font: var(--type-hint);
-	color: var(--text);
-	padding: 0 6px;
+	white-space: nowrap;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
+	background: var(--surface);
+}
+.artifact-public {
+	color: var(--text);
+	text-decoration: none;
+}
+.artifact-public:hover {
+	background: color-mix(in srgb, var(--text) 9%, var(--surface));
+}
+/* A touch-sized target: the chip's hit area reaches past its border, to 40px tall. */
+.artifact-public::after {
+	content: "";
+	position: absolute;
+	inset: -8px -6px;
+}
+/* A long label is cut short here, not on the chip: clipping the chip would clip its hit area too. */
+.artifact-chip-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-public .icon,
+.artifact-private .icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+}
+.artifact-private {
+	color: var(--muted);
+	border-color: transparent;
+	background: color-mix(in srgb, var(--surface) 70%, transparent);
+	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
 .artifact-filter {
@@ -3729,12 +4190,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-}
-.artifact-preview .artifact-public {
-	position: absolute;
-	top: 6px;
-	right: 6px;
-	background: var(--surface);
 }
 /* The ⋯ button at the card's foot, beside the name and its line. */
 .artifact-card .artifact-more {
@@ -3906,6 +4361,7 @@ a.side-row > * {
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
+.settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
 .settings[data-page="token"] .settings-body > :not([data-page~="token"]),
 .settings[data-page="general"] #setting-token,
 .settings[data-page="general"] .settings-back {
@@ -4008,27 +4464,10 @@ a.side-row > * {
 label.setting {
 	cursor: pointer;
 }
-@media (min-width: 760px) {
-	/* [open]: a display of its own would show the dialog while it is closed. */
-	.sheet.settings[open] {
-		inset: 0;
-		width: min(720px, 100vw - 2 * var(--gutter));
-		height: min(80vh, 620px);
-		margin: auto;
-		/* None on the dialog itself: a click on it, outside its content, is a click on the backdrop and closes it. */
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-lg);
-		box-shadow: 0 24px 60px rgb(0 0 0 / 0.4);
-	}
-	.sheet.settings .panel-head {
-		margin: 0;
-		padding: 8px 8px 8px 20px;
-		background: var(--surface);
+@media (min-width: 720px) {
+	.settings {
+		--modal-width: 720px;
+		--modal-height: min(80vh, 620px);
 	}
 	.sheet.settings > .settings-layout {
 		flex: 1;
@@ -4068,13 +4507,9 @@ label.setting {
 	.settings[data-page="general"] #setting-token:not([hidden]) {
 		display: block;
 	}
-	/* On the dialog's own surface the cards go flat: their rows on rules. */
-	.settings .settings-card {
-		background: transparent;
-		border: 1px solid var(--rule);
-	}
-	.settings .settings-card > .setting {
-		padding-inline: 12px;
+	/* An integration's page is a step below Connectors: Back returns there. */
+	.settings[data-page="integration"] .settings-back {
+		display: inline-flex;
 	}
 	/* Theme: the name on the left, the three choices on a tray at the far edge. */
 	.theme-setting {
@@ -4225,6 +4660,265 @@ label.setting {
 }
 .connector-form button[type="submit"] {
 	justify-self: start;
+}
+
+/*
+ * Settings → Connectors, built in: a row per integration (its tile, name, a line on what it does, where it stands),
+ * opening a page of its own: the setup checklist until it is signed in, then its cards.
+ */
+.integration-row {
+	gap: 12px;
+}
+.integration-row .setting-text small {
+	white-space: normal;
+}
+.integration-tile {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 8px;
+	font: 600 15px/1 var(--body);
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+}
+.integration-head .integration-tile {
+	width: 44px;
+	height: 44px;
+	border-radius: 11px;
+	font-size: 20px;
+}
+/* "Set up" at a row's end: a small outlined button inside the row's own. */
+.integration-setup {
+	font: var(--type-control);
+	flex: none;
+	padding: 3px 12px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	color: var(--text);
+}
+.setting-value.integration-fault {
+	color: var(--danger);
+}
+.integration-page {
+	display: grid;
+	gap: 14px;
+}
+.integration-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 0 4px;
+}
+.integration-head > p {
+	font: var(--type-text);
+	margin: 0;
+	color: var(--muted);
+}
+.integration .setting-text small {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.integration .setting > input:not(.switch),
+.integration .setting > select,
+.integration .connector-tool select {
+	font: var(--type-text);
+	flex: 0 1 200px;
+	min-width: 0;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	padding: 6px 8px;
+}
+.integration .setting > select,
+.integration .connector-tool select {
+	flex: none;
+}
+.settings-card > .connector-tools {
+	padding: 6px;
+}
+/* What its last sign-in came to: plain for a cancel, the accent for done, red only for a fault. */
+.integration-notice {
+	font: var(--type-text);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 14px;
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+.integration-notice.ok {
+	color: var(--live);
+}
+.integration-notice.fault {
+	color: var(--danger);
+}
+.integration-line .setting-text {
+	font: var(--type-hint);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.integration-line.fault .setting-text {
+	color: var(--danger);
+}
+.integration-line.warn .setting-text,
+.integration-warn {
+	color: var(--waiting);
+}
+.integration-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.settings-card > .integration-actions {
+	justify-content: flex-end;
+}
+.integration-hint {
+	color: var(--muted);
+}
+a.integration-out {
+	font: var(--type-label);
+	color: var(--live);
+	text-decoration: none;
+}
+.integration-warn a {
+	color: inherit;
+	font-weight: 600;
+}
+a.integration-out:hover {
+	text-decoration: underline;
+}
+/* The checklist: a numbered step a card, its mark a tick once the server says it is done. */
+.setup-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 10px;
+}
+.setup-step {
+	display: flex;
+	gap: 12px;
+	padding: 14px;
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+}
+.setup-mark {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	font: var(--type-label);
+	color: var(--muted);
+	border: 1px solid var(--rule);
+}
+.setup-step.done .setup-mark {
+	color: var(--on-live);
+	background: var(--live);
+	border-color: var(--live);
+}
+.setup-body {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+	min-width: 0;
+	flex: 1;
+}
+.setup-body > h4 {
+	font: var(--type-label);
+	margin: 2px 0 0;
+}
+.setup-step.done .setup-body > h4 {
+	color: var(--muted);
+}
+.setup-body > p {
+	font: var(--type-hint);
+	margin: 0;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.setup-body > p.integration-warn {
+	color: var(--waiting);
+}
+.copy-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	justify-self: stretch;
+	padding: 8px 10px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--bg);
+}
+.copy-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.copy-text small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.copy-text code {
+	font: 13px/1.45 var(--mono);
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+.copy-row > button {
+	flex: none;
+}
+.setup-keys {
+	display: grid;
+	gap: 10px;
+	justify-self: stretch;
+}
+.setup-keys label {
+	font: var(--type-label);
+	display: grid;
+	gap: 4px;
+}
+.setup-keys label small {
+	font: var(--type-hint);
+	color: var(--live);
+	margin-left: 8px;
+}
+.setup-keys input {
+	font: var(--type-text);
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	padding: 8px 10px;
+	min-width: 0;
+}
+.setup-keys input:disabled {
+	opacity: 0.45;
+}
+.setup-keys button {
+	justify-self: start;
+}
+.setup-check {
+	font: var(--type-text);
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	cursor: pointer;
+}
+.setup-check input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 1px 0 0;
+	accent-color: var(--live);
 }
 
 /* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
@@ -4603,6 +5297,10 @@ label.setting {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
+	/* Back to the main chat, beside the menu; a computer's docked sidebar has Main's row instead. */
+	.bar .chat-back {
+		display: inline-grid;
+	}
 	/* The agent and the model on one line, the thread's title centered under them. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;
@@ -4959,7 +5657,8 @@ body[data-thread] .model {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
 	padding-left: 4px;
 }
 .bar-agent .agent-avatar {
@@ -4971,6 +5670,8 @@ body[data-thread] .model {
 .bar-agent-name {
 	font: 600 16px/1.2 var(--body);
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 body:not([data-tab="agent"]) .bar-agent {
 	display: none;
@@ -5107,9 +5808,8 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 
 /*
- * Dedicated agents (docs/threads.md §18.8), behind Settings → Experimental → Dedicated agents. An agent's tile takes a
- * colour of its own (its record's `color`), each a token here, a shade that holds white text in light and dark alike;
- * the plain tile is ink on paper, as Main's.
+ * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), each a
+ * token here, a shade that holds white text in light and dark alike; the plain tile is ink on paper, as Main's.
  */
 :root {
 	--avatar-orange: #c2410c;
@@ -5188,7 +5888,7 @@ a.agent-row {
 	background: var(--waiting);
 }
 
-/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50 today"). */
+/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
 	display: grid;
 	min-width: 0;
@@ -5208,58 +5908,27 @@ a.agent-row {
 	.bar-agent[data-agent] .bar-agent-name {
 		font-size: 15px;
 		max-width: 40vw;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.agent-more {
-		min-width: 44px;
-		min-height: 44px;
 	}
 }
-body:not([data-tab="agent"]) .agent-more {
-	display: none;
+/* Over today's limit, the spend says so in the danger color. */
+.bar-agent-status[data-over] {
+	color: var(--danger);
 }
-/* A phone's bar on an agent's chat: the name, its day, the model and the ⋯ do not fit three equal columns (the middle
-   grew over the menu button). The sides keep their size, the middle takes the rest and its text gives way with an ellipsis. */
-@media (max-width: 959px) {
-	.bar:has(.bar-agent[data-agent]) {
-		display: flex;
-		gap: 4px;
-	}
-	.bar:has(.bar-agent[data-agent]) :is(.bar-start, .bar-end) {
-		flex: none;
-	}
-	.bar:has(.bar-agent[data-agent]) .bar-center {
-		flex: 1 1 0;
-		justify-content: flex-start;
-	}
-	.bar:has(.bar-agent[data-agent]) .bar-agent {
-		flex: 0 1 auto;
-		min-width: 0;
-		padding-left: 0;
-	}
-	.bar:has(.bar-agent[data-agent]) .bar-agent-text {
-		min-width: 0;
-	}
-	.bar:has(.bar-agent[data-agent]) .bar-agent-name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.bar:has(.bar-agent[data-agent]) .model {
-		flex: 0 1 auto;
-	}
-	.bar:has(.bar-agent[data-agent]) .model select {
-		max-width: 100%;
-	}
-}
-
-/* Full strength, not muted, with heavier dots: it is the agent's menu on the bar, far from its name on a wide screen. */
-.agent-more {
-	color: var(--text);
-}
-.agent-more svg,
+/* Heavier dots than other ⋯: it is the agent's menu, on its row. */
 .agent-row-more svg {
 	stroke-width: 2.5;
+}
+/* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
+.agent-next {
+	max-width: 720px;
+	margin: 0 auto;
+	font: var(--type-hint);
+	color: var(--muted);
+	text-align: center;
+	padding: 6px 0 12px;
+}
+body:not([data-tab="agent"]) .agent-next {
+	display: none;
 }
 
 /* Over today's limit or paused: what the composer says above the input. */
@@ -5278,9 +5947,12 @@ body:not([data-tab="agent"]) .agent-more {
 }
 
 /*
- * The agent sheet: the New agent form in the middle of a wide screen, an agent's settings at its side; a bottom sheet
- * on a phone (a .sheet's own). Fields in the Connectors form's look.
+ * The agent sheet, the New agent form and an agent's settings: a modal as Settings is (the whole screen on a phone, a
+ * dialog in the middle of a wide one). Fields in the Connectors form's look.
  */
+.agent-sheet {
+	--modal-width: 600px;
+}
 .agent-sheet .panel-head {
 	justify-content: flex-start;
 }
@@ -5293,6 +5965,8 @@ body:not([data-tab="agent"]) .agent-more {
 }
 .agent-form {
 	display: grid;
+	/* One column as wide as the sheet: no field or code block widens it. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 14px;
 	padding: 4px 8px 8px;
 }
@@ -5598,20 +6272,31 @@ body:not([data-tab="agent"]) .agent-more {
 	text-decoration: none;
 	cursor: default;
 }
-/* A long brief, folded to six lines until "Show all". */
-.agent-brief-text {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+/* As wide as the sheet, whatever a code block's longest line: that scrolls in its own box. */
+.agent-summary-purpose {
+	grid-template-columns: minmax(0, 1fr);
 }
-.agent-brief-text.folded {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 6;
-	line-clamp: 6;
-	overflow: hidden;
+.agent-markdown {
+	min-width: 0;
 }
-.agent-brief-more {
+/* Markdown's own paragraphs and lists, not the summary's pre-wrapped lines. */
+.agent-summary-purpose .agent-markdown p {
+	margin: 6px 0;
+	white-space: normal;
+}
+.agent-markdown :is(ul, ol) {
+	margin: 6px 0;
+	padding-left: 20px;
+}
+.agent-markdown li + li {
+	margin-top: 2px;
+}
+.agent-text-more {
 	justify-self: start;
+}
+/* The summary's tile: a tap edits its colour and letter (the pencil beside the close button edits the rest). */
+.agent-sheet[data-mode="settings"] #agent-sheet-avatar {
+	cursor: pointer;
 }
 .agent-notes-theirs {
 	white-space: pre-wrap;
@@ -5648,37 +6333,8 @@ body:not([data-tab="agent"]) .agent-more {
 	color: var(--danger);
 	border-color: var(--danger);
 }
-@media (min-width: 720px) {
-	.sheet.agent-sheet[data-mode="new"] {
-		width: min(600px, calc(100vw - 2 * var(--gutter)));
-		max-height: min(760px, calc(100dvh - 40px));
-		margin: auto;
-		border-radius: var(--radius-lg);
-		padding-bottom: 16px;
-	}
-	/* The side sheet is narrow: the two limits side by side, the Mac's setting under them. */
-	.agent-sheet[data-mode="settings"] .agent-limit-grid {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-	.agent-sheet[data-mode="settings"] .agent-limit-grid > :last-child {
-		grid-column: 1 / -1;
-	}
-	.sheet.agent-sheet[data-mode="settings"] {
-		position: fixed;
-		inset: 0 0 0 auto;
-		width: min(460px, 100vw);
-		height: 100dvh;
-		max-height: none;
-		margin: 0;
-		border-width: 0 0 0 1px;
-		border-radius: 0;
-	}
-}
 @media (max-width: 719px) {
-	/* A bottom sheet, as the ChatGPT and Claude apps' forms: room to type, and every target a thumb's size. */
-	.sheet.agent-sheet {
-		max-height: 92dvh;
-	}
+	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
 	.agent-limit-grid {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}
@@ -5770,4 +6426,69 @@ body:not([data-tab="agent"]) .agent-more {
 	.agent-grant button {
 		min-height: 44px;
 	}
+}
+
+/* An integration's "Used by": three choices side by side, the one in use filled. */
+.segmented {
+	display: inline-flex;
+	flex: none;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+}
+.segmented > button {
+	font: var(--type-control);
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	border-radius: 6px;
+	padding: 4px 10px;
+	min-height: 0;
+	white-space: nowrap;
+}
+.segmented > button[aria-pressed="true"] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+@media (max-width: 480px) {
+	/* On a phone the choices go under what they mean, the line at full width. */
+	.integration .setting:has(> .segmented) {
+		flex-wrap: wrap;
+	}
+	.integration .setting:has(> .segmented) > .setting-text {
+		flex-basis: 100%;
+	}
+}
+
+/* Main's link to an integration's setup, drawn as a chip that opens it in Settings. */
+a.setup-chip {
+	display: inline-flex;
+	align-items: center;
+	font: var(--type-control);
+	color: var(--text);
+	text-decoration: none;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	padding: 3px 12px;
+	margin: 2px 0;
+}
+a.setup-chip:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* A built-in connector not added: its row opens its page, and Add sits at its end, a button of its own. */
+.integrations-list > li.integration-unadded {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-right: 14px;
+}
+.integrations-list > li.integration-unadded > .integration-row {
+	flex: 1;
+	min-width: 0;
+}
+.integration-add {
+	min-width: 36px;
+	min-height: 36px;
 }

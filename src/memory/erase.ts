@@ -1,4 +1,5 @@
 import { parseMessage } from "../agents/messages.ts";
+import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { REACTION_KIND } from "../reactions.ts";
 import type { MemoryStore } from "./store.ts";
 import { splitUnbuilt } from "./view.ts";
@@ -318,6 +319,21 @@ export function planForget(storage: DurableObjectStorage, store: MemoryStore, fr
 		if (threads.has(row.conversation_id) || agents.has(row.conversation_id)) continue;
 		const record = JSON.parse(row.record) as { kind?: string; data?: { entry?: unknown } };
 		if (record.kind === REACTION_KIND && gone.has(record.data?.entry as number) && !gone.has(row.id)) repeating.add(row.id);
+	}
+	// So does the card data beside a forgotten agent's message (src/agents/reports.ts), by the ref in the message's
+	// header: its chips name what the message cited, by titles too short for the search above.
+	const refs = new Set([...gone].flatMap((id) => {
+		const content = (entryRecord(storage, id)?.model as { content?: unknown }[] | undefined)?.[0]?.content;
+		const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((block) => (block?.type === "text" ? String(block.text ?? "") : "")).join("") : "";
+		const ref = parseMessage(text)?.ref;
+		return ref === undefined ? [] : [ref];
+	}));
+	if (refs.size > 0) {
+		for (const row of storage.sql.exec<{ id: number; conversation_id: number; record: string }>("SELECT id, conversation_id, record FROM entries WHERE instr(record, ?) > 0", `"${AGENT_REPORT_KIND}"`)) {
+			if (threads.has(row.conversation_id) || agents.has(row.conversation_id)) continue;
+			const record = JSON.parse(row.record) as { kind?: string; data?: { ref?: unknown } };
+			if (record.kind === AGENT_REPORT_KIND && refs.has(record.data?.ref as string) && !gone.has(row.id)) repeating.add(row.id);
+		}
 	}
 	// So does a recall result that lists a forgotten message: it shows the text respaced and cut around a word, which the
 	// search for the whole text would miss. Each of its lines starts with the message's id. The call that found it goes

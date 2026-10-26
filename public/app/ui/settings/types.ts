@@ -1,0 +1,114 @@
+/*
+ * What Settings reads from the server: GET /connectors (src/agent-do.ts connectorView), GET /plugins
+ * (src/plugins/routes.ts pluginView), GET /approval-grants and GET /branch-rules; its queries over them, and what its
+ * forms make of what is typed.
+ */
+import { queryOptions } from "@tanstack/react-query";
+import { api, qk } from "../../store/queries.ts";
+
+export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean };
+
+export type Connector = {
+	name: string;
+	url: string;
+	source: "settings" | "config";
+	hasToken: boolean;
+	credential?: string | null;
+	signInNeeded?: boolean;
+	signedOut?: boolean;
+	tools: ConnectorTool[] | null;
+};
+
+export type ConnectorsAnswer = { enabled: boolean; canStoreTokens: boolean; servers: Connector[] };
+
+/** A line over the connectors' list: a sign-in's return (`ok` when it went well), a failure, or why they are off. */
+export type ConnectorNote = { text: string; ok?: boolean };
+
+export type ToolSetting = "auto" | "ask" | "off";
+
+export type PluginField = {
+	key: string;
+	type: "boolean" | "enum" | "secret" | "number" | "list" | "string" | string;
+	label: string;
+	help?: string;
+	options?: string[];
+	/** A secret: whether it is set; one the sign-in uses; one set as a Worker secret. */
+	set?: boolean;
+	signIn?: boolean;
+	fromEnv?: boolean;
+	value?: unknown;
+	chosen?: boolean;
+	/** A question asked once of the account signed in ("{handle}" in it), and whether it was answered for this one. */
+	ask?: string;
+	answered?: boolean;
+};
+
+export type PluginTool = { name: string; description?: string; effect: "read" | "write"; setting: ToolSetting; choices: ToolSetting[]; offered: boolean };
+
+export type Plugin = {
+	id: string;
+	label: string;
+	summary: string;
+	tagline: string | null;
+	draftOnly: boolean;
+	auth: "none" | "oauth2" | "api-key" | string;
+	supported: boolean;
+	added: boolean;
+	ready?: boolean;
+	usedBy: { use: string; agent: { name: string } | null } | null;
+	connected: boolean;
+	signInNeeded: boolean;
+	account: { id?: string; handle?: string } | null;
+	writes: boolean;
+	problem: { reason?: string; sunset?: string } | null;
+	writesNeedSignIn: boolean;
+	missing: string[];
+	setup: {
+		callback?: string;
+		website?: string;
+		keys?: string | null;
+		console?: string;
+		create?: string;
+		signIn?: string;
+		spendLimit?: string;
+	} | null;
+	spend?: { today?: number; limit?: number | null };
+	settings: PluginField[];
+	tools: PluginTool[];
+};
+
+export type PluginsAnswer = { approvals: boolean; canStoreSecrets: boolean; publicUrl: string | null; plugins: Plugin[] };
+
+/**
+ * What happened last on an integration's page, shown there until another page opens: kind "signed-in", "cancelled",
+ * "invalid-client" or "fault".
+ */
+export type IntegrationNotice = { plugin: string | undefined; kind: "signed-in" | "cancelled" | "invalid-client" | "fault"; text: string };
+
+export type Grant = { kind: string; at: number | string };
+export type BranchRules = { defaults: string[]; repos: { repo: string; protect: string[] }[] };
+
+// Each is asked while Settings is open, and again on each opening (staleTime 0), as app.js's openSettings did.
+export const connectorsQuery = (open: boolean) => queryOptions({ queryKey: qk.connectors, queryFn: () => api<ConnectorsAnswer>("/connectors"), enabled: open });
+export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugins, queryFn: () => api<PluginsAnswer>("/plugins"), enabled: open });
+// A failure lists none: the card says what pushes do.
+export const grantsQuery = (open: boolean) =>
+	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
+export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
+
+/** "a, b" → ["a", "b"]: a list typed with commas. */
+export const patternList = (text: string): string[] => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);
+
+/** A name from the server's host: mcp.linear.app → linear. */
+export function suggestedName(url: string): string {
+	try {
+		const parts = new URL(url).hostname.split(".").filter((part) => !["mcp", "www", "api", "app"].includes(part));
+		return (parts.length > 1 ? parts[parts.length - 2] : (parts[0] ?? ""))
+			.toLowerCase()
+			.replace(/[^a-z0-9_-]/g, "")
+			.replace(/^[^a-z]+/, "")
+			.slice(0, 32);
+	} catch {
+		return "";
+	}
+}

@@ -1,0 +1,51 @@
+/*
+ * A shared file opens in the app, over whatever was showing, with a close button: followed as a link, it would replace
+ * the app (an app added to the Home Screen has no back button). Pictures, video, audio, PDFs and text show here; other
+ * files download as before. The viewer itself (Viewer.tsx) loads with the projects' chunk; what opens it is here, so a
+ * link followed before that chunk is in still opens in the app.
+ */
+import { local } from "./data.ts";
+
+export const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain" };
+
+export type Kind = "image" | "video" | "audio" | "frame" | "text";
+
+/** How the viewer shows a type, or undefined for a file it leaves to the browser (a download). */
+export function viewerKind(type: string): Kind | undefined {
+	if (/^(image|video|audio)\//.test(type)) return type.split("/")[0] as Kind;
+	if (type === "application/pdf") return "frame";
+	if (type.startsWith("text/plain")) return "text";
+	return undefined;
+}
+
+let seq = 0;
+
+/** Show `url` in the viewer. `revoke`: a blob URL of this page's, let go of when the viewer closes. */
+export function openViewer(url: string, name: string, type: string, { revoke = false } = {}): void {
+	const was = local.getState().viewer;
+	if (was?.revoke && was.url !== url) URL.revokeObjectURL(was.url);
+	local.setState({ viewer: { url, name, type, seq: ++seq, revoke } });
+}
+
+/** Any link to a shared file, on the Artifacts page or in the chat (/files/<id>/<name>, or its public /s/ link). */
+export function installSharedLinks(): () => void {
+	const click = (event: MouseEvent) => {
+		const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+		if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute("download")) return;
+		const url = new URL(link.href, location.href);
+		const match = url.origin === location.origin && /^\/(?:files|s)\/[A-Za-z0-9_-]+\/([^/]+)$/.exec(url.pathname);
+		if (!match) return;
+		let name: string;
+		try {
+			name = decodeURIComponent(match[1] ?? "");
+		} catch {
+			return;
+		}
+		const type = link.dataset.type || FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] || "";
+		if (!viewerKind(type)) return;
+		event.preventDefault();
+		openViewer(url.href, name, type);
+	};
+	document.addEventListener("click", click);
+	return () => document.removeEventListener("click", click);
+}
