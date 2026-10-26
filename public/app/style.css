@@ -3734,11 +3734,6 @@ button.primary.danger {
 	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
 	transition: transform var(--sidebar-slide);
 }
-/* Its lists scroll up and down, and a swipe across is the drawer's (on the scroller too, as on the chat's below). */
-.sidebar,
-.sidebar-scroll {
-	touch-action: pan-y pinch-zoom;
-}
 .sidebar-backdrop {
 	position: fixed;
 	z-index: 19;
@@ -3758,7 +3753,8 @@ body[data-sidebar="open"] .sidebar {
 body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	transition: none;
 }
-@media (max-width: 959px) {
+/* A drawer below 960px: the exact complement of MEDIA.wide, so no width between is neither. */
+@media not all and (min-width: 960px) {
 	/* Only the drawer a finger drags, and its backdrop: their own compositing layers, so a drag moves them without
 	   repainting. The docked column never moves under a finger, so it keeps no layer. */
 	.sidebar {
@@ -3771,10 +3767,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 		--drawer-progress: 1;
 		pointer-events: auto;
 	}
-	/* The chat and the pages scroll up and down, and a swipe across them is the drawer's. On each scroller itself: what
-	   holds a scroller doesn't hold its pan back, which is also why code blocks and tables still scroll sideways. */
-	body > .panels,
-	.panels :is(.scroller, .page-view) {
+	/* The chat, the pages and the drawer's lists scroll up and down, and a swipe across them is the drawer's. On each
+	   scroller itself: what holds a scroller doesn't hold its pan back. So code blocks, tables, trays and the Files tab,
+	   which scroll sideways, keep a swipe across for themselves. Zoomed in, a finger pans the page every way. */
+	body:not([data-zoomed]) :is(.panels, .panels .scroller, .panels .page-view, .panels .tool-output, .sidebar, .sidebar-scroll) {
 		touch-action: pan-y pinch-zoom;
 	}
 }
@@ -3785,10 +3781,17 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
 	}
-	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. */
+	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. Shut, no finger pulls it out, so
+	   it is hidden once it has slid away (Safari's Find on Page would match an inert one). */
 	.sidebar {
 		width: var(--sidebar-w);
 		border-right: 1px solid var(--rule);
+	}
+	body:not([data-sidebar="open"]) .sidebar {
+		visibility: hidden;
+		transition:
+			transform var(--sidebar-slide),
+			visibility 0s 0.25s;
 	}
 }
 

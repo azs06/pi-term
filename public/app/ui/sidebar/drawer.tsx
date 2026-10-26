@@ -70,7 +70,10 @@ export function useDrawer(drawer: boolean): void {
 			applySidebar();
 		};
 		wide.addEventListener("change", widened);
-		const resized = () => void viewportHeight();
+		const resized = () => {
+			viewportHeight();
+			zoomed();
+		};
 		window.visualViewport?.addEventListener("resize", resized);
 		viewportHeight();
 		return () => {
@@ -130,6 +133,12 @@ function keyboardUp(): boolean {
 	return text && (tallest.get(window.innerWidth) ?? 0) - viewportHeight() > 120;
 }
 
+/** body[data-zoomed] while pinched in: the stylesheet gives a finger back to the browser to pan the page every way. */
+function zoomed(): void {
+	if ((window.visualViewport?.scale ?? 1) > 1.01) document.body.dataset.zoomed = "";
+	else delete document.body.dataset.zoomed;
+}
+
 /** Whether `el` or what holds it (up to the chat or the drawer) scrolls sideways: a swipe there scrolls it. */
 function scrollsSideways(el: Element): boolean {
 	for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) {
@@ -153,7 +162,7 @@ function show(progress: number | undefined): void {
 
 /** Whether a swipe that has just started is the drawer's: one way on the chat, the other on the drawer, off the edges. */
 function claims(event: PointerEvent, x: number, dx: number): boolean {
-	if (event.pointerType === "mouse" || mediaQuery(MEDIA.wide).matches || document.querySelector("dialog[open]")) return false;
+	if (event.pointerType === "mouse" || mediaQuery(MEDIA.wide).matches || "zoomed" in document.body.dataset || document.querySelector("dialog[open]")) return false;
 	const target = event.target instanceof Element ? event.target : null;
 	if (!target || scrollsSideways(target)) return false;
 	if (isOpen()) return dx < 0 && x < innerWidth - EDGE_PX && !!target.closest("#sidebar, #sidebar-backdrop");
@@ -231,6 +240,8 @@ export function DrawerSwipe() {
 function Recognizer() {
 	// On the window, not captured: a touch is the element's it started on already, and capturing a mouse's would take
 	// its clicks and text selection.
-	useDrag(onDrag, { target: window, axis: "x", threshold: 10, pointer: { capture: false } });
+	// Held to the x axis once the finger has gone 8px (by default a touch is held to whichever way its first move went,
+	// and a finger landing with a pixel's wobble down would never open the drawer).
+	useDrag(onDrag, { target: window, axis: "x", axisThreshold: { touch: 8, pen: 8 }, threshold: 10, pointer: { capture: false } });
 	return null;
 }
