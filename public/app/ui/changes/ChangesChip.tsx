@@ -26,7 +26,7 @@ export function ChangesChip() {
 		if (wasBusy.current && !busy && session !== undefined) refreshChanges(session);
 		wasBusy.current = busy;
 	}, [busy, session]);
-	if (tab !== "agent" || session === undefined || !data?.files.length) return null;
+	if (tab !== "agent" || session === undefined || !data?.files?.length) return null;
 	const { added, removed } = totals(data.files);
 	const files = `${data.files.length}${data.more ? "+" : ""} file${data.files.length === 1 && !data.more ? "" : "s"}`;
 	return (
