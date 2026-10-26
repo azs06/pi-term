@@ -1247,17 +1247,18 @@ export function openedFallsBack(message, threads) {
 }
 
 /**
- * What a chat's bar holds, for style.css. A thread shown gets a bare header — Back, its name, the model it answers on
- * and More — and none of what the main chat's bar has (the agent's tile and day, the project chip, the temporary
- * chat's toggle, the connection chip). A coding session's bar says its pull request instead of the model once that PR
- * is merged or closed: the work there is done, so nothing more is started or sent from it.
+ * What a chat's bar holds, for style.css. A thread (with the thread UI on) or a coding session gets a bare header, as
+ * Claude Code's mobile app has: Back, its name over a small line (the model it answers on; a session's branch and PR),
+ * and ⋯ for the rest. None of the main chat's bar comes with it (the agent's tile and day, the project chip, the
+ * temporary chat's toggle). A coding session's line says its pull request instead of the model once that PR is merged
+ * or closed: the work there is done, so nothing more is started or sent from it.
  * @param {{ kind?: string, title?: string, agentId?: string }} focus
  * @param {boolean} threads whether the thread UI is on
  * @param {{ pr?: number, prState?: string } | undefined} session the coding session shown, when one is
  * @returns {{ bare: boolean, model: boolean, status: string }}
  */
 export function threadHeader(focus, threads, session) {
-	const bare = threads && focus?.kind === "thread";
+	const bare = (threads && focus?.kind === "thread") || focus?.kind === "session";
 	const settled = session?.pr !== undefined && (session.prState === "merged" || session.prState === "closed");
 	const status = !settled ? "" : session.prState === "merged" ? `PR #${session.pr} merged` : `PR #${session.pr} closed`;
 	return { bare, model: !settled, status };

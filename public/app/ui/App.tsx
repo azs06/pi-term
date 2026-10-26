@@ -4,7 +4,7 @@
  * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac, data-thread) are set here; data-sidebar is the
  * drawer's (sidebar/drawer.tsx).
  */
-import { type ComponentType, useEffect, useSyncExternalStore } from "react";
+import { type ComponentType, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
@@ -22,7 +22,7 @@ import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { ChatBack, ChatTitle, ConnectionChip, SidebarToggle, ThreadMore, useBareThread, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
+import { ChatBack, ChatMore, ChatTitle, ConnectionChip, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -118,7 +118,7 @@ export function App() {
 					<ModelPicker />
 					{/* Experimental: the thread shown (its title), after the model; the main chat says nothing. */}
 					<ChatTitle />
-					{/* A coding session whose pull request is merged or closed: its bar says so in place of the model. */}
+					{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
 					<ChatStatus />
 					<ViewTitle />
 				</div>
@@ -132,8 +132,8 @@ export function App() {
 					<TreeRefresh />
 					{/* A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. */}
 					<TempToggle />
-					{/* A thread's ⋯ in its bare header: Pin, Mark as unread, Delete. */}
-					<ThreadMore />
+					{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}
+					<ChatMore />
 				</div>
 			</header>
 
@@ -185,7 +185,8 @@ function useBodyAttributes(): void {
 	useEffect(() => void (document.body.dataset.tab = tab), [tab]);
 	useEffect(() => void (document.body.dataset.busy = String(busy)), [busy]);
 	useEffect(() => void (document.body.dataset.mac = mac), [mac]);
-	// A thread's bare header (sidebar/Bar.tsx useBareThread): style.css hides the main chat's bar pieces under it.
-	const thread = useBareThread();
-	useEffect(() => void document.body.toggleAttribute("data-thread", thread), [thread]);
+	// A bare header (sidebar/Bar.tsx useBareHeader): style.css hides the main chat's bar pieces under it.
+	const thread = useBareHeader();
+	// Before paint and before the picker's effects, which measure its font under it (ModelPicker fitModel).
+	useLayoutEffect(() => void document.body.toggleAttribute("data-thread", thread), [thread]);
 }

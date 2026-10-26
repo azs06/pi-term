@@ -4,6 +4,7 @@ import { app, patch, type Style } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
 import { useApp, useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { useSettledSession } from "../projects/Bar.tsx";
+import { useBareHeader } from "../sidebar/Bar.tsx";
 
 type Choice = ReturnType<typeof pickerChoices>[number];
 type Path = ReturnType<typeof answerPath>;
@@ -30,7 +31,7 @@ function options(choices: Choice[], current: string, path: Path): Option[] {
 }
 
 /** The select's font and side padding, read once per style (getComputedStyle), not on every fit. */
-let measured: { style: Style; font: string; padding: number } | undefined;
+let measured: { style: Style; bare: boolean; font: string; padding: number } | undefined;
 let canvas: HTMLCanvasElement | undefined;
 
 /**
@@ -40,9 +41,11 @@ let canvas: HTMLCanvasElement | undefined;
 function fitModel(select: HTMLSelectElement | null): void {
 	if (!select) return;
 	const style = app.getState().prefs.style;
-	if (measured?.style !== style) {
+	// A bare header's picker is the small line under the chat's name: a font of its own (style.css body[data-thread]).
+	const bare = document.body.hasAttribute("data-thread");
+	if (measured?.style !== style || measured.bare !== bare) {
 		const computed = getComputedStyle(select);
-		measured = { style, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`, padding: parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight) };
+		measured = { style, bare, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`, padding: parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight) };
 	}
 	const context = (canvas ??= document.createElement("canvas")).getContext("2d");
 	if (!context) return;
@@ -61,6 +64,7 @@ export function ModelPicker() {
 	const reset = useApp((s) => s.session.pickerReset);
 	const style = useApp((s) => s.prefs.style);
 	const settled = useSettledSession().status !== "";
+	const bare = useBareHeader();
 	const ref = useRef<HTMLSelectElement>(null);
 
 	const model = agent?.model as { provider: string; modelId: string } | undefined;
@@ -84,6 +88,8 @@ export function ModelPicker() {
 		if (app.getState().composer.picked !== undefined) patch("composer", { picked: undefined });
 		fitModel(el);
 	}, [signature, reset]);
+	// In and out of a bare header the font changes (App.tsx sets body[data-thread] in a layout effect, before this runs).
+	useEffect(() => fitModel(ref.current), [bare]);
 	// A style's own font (Vercel's Geist) arrives after the first measure. The page's fonts load without holding up the
 	// first paint, so they may not even have started when `ready` settles: each font that finishes loading fits it again
 	// (app.js fitted on every render, which caught that by chance).

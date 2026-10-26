@@ -121,17 +121,35 @@ export function useSettledSession(): { status: string; url?: string } {
 	return { status, url: status && shown?.project.repo ? `https://github.com/${shown.project.repo}/pull/${shown.session.pr}` : undefined };
 }
 
-/** #chat-status: a coding session whose PR is merged or closed says so in place of the model; nothing more is sent from it. */
+/**
+ * #chat-status: a coding session's line under its name in the bare header: its branch and PR ("pi/x · #182"), and once
+ * that PR is merged or closed, "PR #182 merged" in place of the model picker, a link to the PR.
+ */
 export function ChatStatus() {
+	const tab = useTab();
+	const shown = useShownSession();
 	const { status, url } = useSettledSession();
-	if (!status) return null;
-	return url ? (
-		<a id="chat-status" className="chat-status" href={url} target="_blank" rel="noopener noreferrer" title="Open the pull request on GitHub">
-			{status}
-		</a>
-	) : (
-		<span id="chat-status" className="chat-status">
-			{status}
+	if (tab !== "agent" || !shown) return null;
+	const { branch, pr } = shown.session;
+	return (
+		<span id="chat-status" className="chat-status" title={`${shown.project.repo ?? shown.project.name}, on ${branch}`}>
+			<span className="chat-status-branch">{branch}</span>
+			{status ? (
+				<>
+					{" · "}
+					{url ? (
+						<a href={url} target="_blank" rel="noopener noreferrer" title="Open the pull request on GitHub">
+							{status}
+						</a>
+					) : (
+						status
+					)}
+				</>
+			) : pr ? (
+				` · #${pr}`
+			) : (
+				""
+			)}
 		</span>
 	);
 }

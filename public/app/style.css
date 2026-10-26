@@ -5323,78 +5323,92 @@ a.integration-out:hover {
 }
 
 /*
- * A thread's header (state.js threadHeader, sidebar/Bar.tsx useBareThread): Back, its name, the model it answers on and
- * ⋯, and nothing of the main chat's bar — the menu, Main's tile and day, the project chip, the temporary chat's toggle,
- * the connection chip, an agent's ⋯ — which a thread doesn't need and a phone has no room for. Its name goes first,
- * where the agent's tile and name were, the model after it, and the picker is a plain one (muted), not the pill. Back to
- * Main shows on a computer too; there the menu stays, to close or open the docked sidebar. On a phone Back takes the
- * menu's place, and a swipe still opens the drawer.
+ * The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader), as Claude
+ * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). The line is the
+ * model picker, plain and muted, and on a session its branch and PR (ChatStatus), which takes the picker's place once
+ * the PR is merged or closed. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
+ * project is in ⋯), the temporary chat's toggle. The connection chip stays: it says the page is off the line. On a
+ * computer the menu stays too, to close or open the docked sidebar; on a phone Back takes its place, and a swipe still
+ * opens the drawer.
  */
-.bar .thread-more {
+.bar .chat-more-bar,
+.chat-status {
 	display: none;
 }
 body[data-thread] .bar .chat-back,
-body[data-thread] .bar .thread-more {
+body[data-thread] .bar .chat-more-bar {
 	display: inline-grid;
 }
 body[data-thread] .bar .bar-agent,
 body[data-thread] .bar .project-chip,
 body[data-thread] .bar .temp-toggle,
-body[data-thread] .bar #connection,
 body[data-thread] .bar .agent-more,
-body[data-thread] .bar .bar-project-more {
+body[data-thread] .bar .bar-project-more,
+body[data-thread] .bar .view-title {
 	display: none;
 }
 body[data-thread] .bar {
 	grid-template-columns: auto minmax(0, 1fr) auto;
 }
-body[data-thread] .bar-center {
-	flex: 1 1 auto;
+/* The name on top, the line under it: from the left edge after Back on a computer; on a phone centred, as a thread's
+   title already is there (the rule on .bar-center:has(.chat-title) above). */
+body[data-thread][data-tab="agent"] .bar-center {
+	flex-wrap: wrap;
 	justify-content: flex-start;
-	gap: 2px;
+	column-gap: 6px;
+	row-gap: 0;
 }
-body[data-thread] .chat-title {
-	flex: 0 1 auto;
-	font: 400 14px/1.2 var(--body);
-	/* The name first, the model after it, as the agent's name stood before the picker. */
+body[data-thread][data-tab="agent"] .bar-center .chat-title {
+	/* First, over the line: the picker comes before it in the bar. */
 	order: -1;
+	flex: 1 0 100%;
+	max-width: 100%;
+	margin: 0;
+	text-align: left;
+	font: 600 15px/1.25 var(--body);
+	color: var(--text);
 }
-body[data-thread] .model {
+body[data-thread][data-tab="agent"] .bar-center .model {
+	flex: 0 1 auto;
+}
+body[data-thread] .model select {
+	font: var(--type-hint);
 	font-weight: 400;
 	color: var(--muted);
+	min-height: 22px;
+	padding: 0 20px 0 0;
 }
-/* A settled session (its PR merged or closed): the words in place of the picker, muted, a link to the PR. */
-.chat-status {
+body[data-thread] .model select:hover {
+	background: transparent;
+	color: var(--text);
+}
+body[data-thread] .model::after {
+	right: 2px;
+	width: 12px;
+	height: 12px;
+	top: calc(50% - 6px);
+}
+body[data-thread] .chat-status {
 	display: block;
+	/* What room the picker leaves, cut short with an ellipsis rather than wrapped to a third line. */
+	flex: 1 1 0;
+	min-width: 0;
 	font: var(--type-hint);
 	color: var(--muted);
 	white-space: nowrap;
-	text-decoration: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
-a.chat-status:hover {
-	text-decoration: underline;
+/* The model and a session's branch on one line, a dot between them. */
+body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
+	content: "· ";
 }
-body:not([data-tab="agent"]) .chat-status {
-	display: none;
+.chat-status a {
+	color: inherit;
 }
 @media (max-width: 959px) {
 	body[data-thread] .bar #sidebar-toggle {
 		display: none;
-	}
-	/* On a phone the thread's name and the picker share one line, the name giving way first. */
-	body[data-thread] .bar-center:has(.chat-title:not([hidden])) {
-		flex-wrap: nowrap;
-		justify-content: flex-start;
-	}
-	body[data-thread] .bar-center:has(.chat-title:not([hidden])) .chat-title {
-		flex: 0 1 auto;
-		max-width: 100%;
-		text-align: left;
-		flex-basis: auto;
-		margin-top: 0;
-	}
-	body[data-thread] .model {
-		flex: none;
 	}
 }
 
