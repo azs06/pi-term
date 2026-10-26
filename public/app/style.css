@@ -3705,6 +3705,15 @@ button.primary.danger {
  */
 :root {
 	--sidebar-w: 300px;
+	/* The sidebar slides, docked or a drawer: fast, then easing in to rest (the curve iOS sheets settle on). */
+	--sidebar-slide: 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
+   inherited, so moving it restyles nothing inside. */
+@property --drawer-progress {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
 }
 .sidebar {
 	position: fixed;
@@ -3719,48 +3728,59 @@ button.primary.danger {
 	overflow: hidden;
 	background: var(--surface);
 	border: 0;
-	transform: translateX(-100%);
-	/* Hidden once it has slid away. */
-	visibility: hidden;
-	transition:
-		transform 0.2s ease,
-		visibility 0s 0.2s;
+	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
+	   pulls it showed as a blank sheet for the frames it took to draw. */
+	--drawer-progress: 0;
+	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
+	transition: transform var(--sidebar-slide);
 }
-body[data-sidebar="open"] .sidebar {
-	transform: none;
-	visibility: visible;
-	transition: transform 0.2s ease;
+/* Its lists scroll up and down, and a swipe across is the drawer's (on the scroller too, as on the chat's below). */
+.sidebar,
+.sidebar-scroll {
+	touch-action: pan-y pinch-zoom;
 }
 .sidebar-backdrop {
 	position: fixed;
 	z-index: 19;
 	inset: 0;
 	background: rgb(0 0 0 / 0.4);
-	/* Fades out with the drawer, taking no taps while it does. */
-	opacity: 0;
-	visibility: hidden;
+	/* Fades with the drawer, taking no taps until it covers the chat. */
+	--drawer-progress: 0;
+	opacity: var(--drawer-progress);
 	pointer-events: none;
-	transition:
-		opacity 0.2s ease,
-		visibility 0s 0.2s;
+	transition: opacity var(--sidebar-slide);
+	touch-action: none;
 }
-.sidebar-backdrop.shown {
-	opacity: 1;
-	visibility: visible;
-	pointer-events: auto;
-	transition: opacity 0.2s ease;
+body[data-sidebar="open"] .sidebar {
+	--drawer-progress: 1;
+}
+/* Under a finger the drawer goes where it is put; let go, it slides on from there. */
+body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
+	transition: none;
 }
 @media (max-width: 959px) {
-	/* Only the drawer a finger drags: its own compositing layer, repainted in step with its transform (iOS Safari). The
-	   docked column never moves under a finger, so it keeps no layer. */
+	/* Only the drawer a finger drags, and its backdrop: their own compositing layers, so a drag moves them without
+	   repainting. The docked column never moves under a finger, so it keeps no layer. */
 	.sidebar {
 		will-change: transform;
-		backface-visibility: hidden;
+	}
+	.sidebar-backdrop {
+		will-change: opacity;
+	}
+	body[data-sidebar="open"] .sidebar-backdrop {
+		--drawer-progress: 1;
+		pointer-events: auto;
+	}
+	/* The chat and the pages scroll up and down, and a swipe across them is the drawer's. On each scroller itself: what
+	   holds a scroller doesn't hold its pan back, which is also why code blocks and tables still scroll sideways. */
+	body > .panels,
+	.panels :is(.scroller, .page-view) {
+		touch-action: pan-y pinch-zoom;
 	}
 }
 @media (min-width: 960px) {
 	body {
-		transition: padding-left 0.2s ease;
+		transition: padding-left var(--sidebar-slide);
 	}
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);

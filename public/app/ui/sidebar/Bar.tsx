@@ -3,7 +3,7 @@ import { MAIN_CONVERSATION } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import { backToMain, showTab } from "../../store/route.ts";
-import { drawerEls, toggleSidebar } from "./drawer.ts";
+import { drawerEls, toggleSidebar } from "./drawer.tsx";
 import { chatName } from "./chats.ts";
 
 /*

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useShallow, useTab } from "../../store/hooks.ts";
@@ -12,7 +12,7 @@ import { ProjectsSection } from "../projects/ProjectsSection.tsx";
 import { Threads } from "./ChatList.tsx";
 import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
-import { drawerEls, useDrawer } from "./drawer.ts";
+import { DrawerSwipe, drawerEls, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
 
 /**
@@ -23,12 +23,13 @@ import { MainRow } from "./MainRow.tsx";
 export function Sidebar() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
 	const wide = useMediaQuery(MEDIA.wide);
-	// A drawer covers the chat, so the backdrop takes the taps that would land on it; a docked panel sits beside it.
+	// A drawer, opening, takes focus; a docked panel sits beside the chat.
 	const drawer = open && !wide;
 	useDrawer(drawer);
 	return (
 		<>
-			<div id="sidebar-backdrop" className={drawer ? "sidebar-backdrop shown" : "sidebar-backdrop"} ref={(el) => void (drawerEls.backdrop = el)} onClick={closeDrawer}></div>
+			{/* Shown by the stylesheet, from body[data-sidebar], in step with the drawer. */}
+			<div id="sidebar-backdrop" className="sidebar-backdrop" ref={(el) => void (drawerEls.backdrop = el)} onClick={closeDrawer}></div>
 			{/* Shut, it is inert: neither focus nor a screen reader's cursor goes into what is off screen. */}
 			<aside id="sidebar" className="sidebar" aria-label="Sidebar" inert={!open} ref={(el) => void (drawerEls.aside = el)}>
 				<div className="sidebar-head">
@@ -37,18 +38,7 @@ export function Sidebar() {
 						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 					</button>
 				</div>
-				<div className="sidebar-scroll">
-					{/*
-						Agents (docs/threads.md §17): one row per agent, as a messenger lists conversations. Main is the first, and
-						the user's dedicated agents follow it. With Settings → Experimental → Multiple chats per agent on, Main's row opens onto its
-						threads (Main.dc.html's option A).
-					*/}
-					<Agents />
-					<Views />
-					<Devices />
-					<BackgroundRuns />
-					<ProjectsSection />
-				</div>
+				<SidebarLists />
 				<div className="sidebar-foot">
 					<button
 						type="button"
@@ -64,9 +54,28 @@ export function Sidebar() {
 				</div>
 			</aside>
 			<WindowTitle />
+			<DrawerSwipe />
 		</>
 	);
 }
+
+/** The sidebar's lists, each kept by its own part of the store: opening and closing it draws none of them again. */
+const SidebarLists = memo(function SidebarLists() {
+	return (
+		<div className="sidebar-scroll">
+			{/*
+				Agents (docs/threads.md §17): one row per agent, as a messenger lists conversations. Main is the first, and
+				the user's dedicated agents follow it. With Settings → Experimental → Multiple chats per agent on, Main's row opens onto its
+				threads (Main.dc.html's option A).
+			*/}
+			<Agents />
+			<Views />
+			<Devices />
+			<BackgroundRuns />
+			<ProjectsSection />
+		</div>
+	);
+});
 
 /** #agents: folded or not (kept on this device), Main's row, its threads with the thread UI on, then the agents'. */
 function Agents() {
