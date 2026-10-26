@@ -37,11 +37,14 @@ const Parameters = Type.Object({
  * The most one advisor reply may write, its thinking with its answer, so that the longest brief and that reply stay
  * within ADVISOR_CAP_USD at the model's prices (dollars per million tokens). Set as the model's own output limit
  * (src/claude-models.ts), since the advisor has one reply: a cap checked once it is written can stop nothing. A brief
- * is counted at 3 characters a token (code and diffs run denser than prose's 4), and the wrapping at 200 tokens, at the
- * cache write's price where that is dearer (pi-ai marks the last message for caching, so the brief is written to it).
+ * is counted at BRIEF_CHARS_PER_TOKEN (code, diffs and non-Latin text run well denser than prose's 4), and the wrapping
+ * at 200 tokens, at the cache write's price where that is dearer (pi-ai marks the last message for caching, so the brief
+ * is written to it).
  */
+export const BRIEF_CHARS_PER_TOKEN = 2;
+
 export function advisorMaxTokens(cost: { readonly input: number; readonly output: number; readonly cacheWrite: number }): number {
-	const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + QUESTION_CHARS + CONTEXT_CHARS) / 3) + 200;
+	const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + QUESTION_CHARS + CONTEXT_CHARS) / BRIEF_CHARS_PER_TOKEN) + 200;
 	const left = ADVISOR_CAP_USD - (briefTokens * Math.max(cost.input, cost.cacheWrite)) / 1e6;
 	return Math.max(1024, Math.floor(left / (cost.output / 1e6)));
 }
@@ -100,6 +103,7 @@ export function advisorExtension(deps: AdvisorDeps) {
 				runMs: advisorTiming.runMs,
 				attribute: deps.attribute,
 			});
+			// No `returned` as the helper has: the advisor has no tools, so it read nothing its parent hadn't already.
 			if (run === undefined) return text("The advisor's conversation is gone.", true);
 			const { usage, answer, stopped } = run;
 			const spent = `(advisor spent $${usage.cost.total.toFixed(4)})`;

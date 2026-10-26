@@ -6,7 +6,7 @@ import { claudeProvider } from "../src/claude-models.ts";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ADVISOR_MODEL, createAgentDeps, setAgentDepsFactory } from "../src/agent-do.ts";
-import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorMaxTokens, advisorTiming, briefOf } from "../src/advisor/extension.ts";
+import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorMaxTokens, BRIEF_CHARS_PER_TOKEN, advisorTiming, briefOf } from "../src/advisor/extension.ts";
 
 // The advisor (src/advisor/): a second opinion from Claude Opus 5.5 on one decision or plan, asked for explicitly.
 
@@ -306,8 +306,8 @@ describe("the advisor", () => {
 		const model = models.getModel(ADVISOR_MODEL.provider, ADVISOR_MODEL.modelId)!;
 		expect(model.name).toBe("Claude Opus 5.5");
 		expect(model.maxTokens).toBe(advisorMaxTokens(model.cost));
-		// The longest brief (3 characters a token, written to the cache) and a reply of that length together stay within the cap.
-		const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + 8000 + 60_000) / 3) + 200;
+		// The longest brief (BRIEF_CHARS_PER_TOKEN, written to the cache) and a reply of that length together stay within the cap.
+		const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + 8000 + 60_000) / BRIEF_CHARS_PER_TOKEN) + 200;
 		expect(model.cost.cacheWrite).toBeGreaterThan(model.cost.input);
 		expect((briefTokens * model.cost.cacheWrite + model.maxTokens * model.cost.output) / 1e6).toBeLessThanOrEqual(ADVISOR_CAP_USD);
 		expect(model.maxTokens).toBeGreaterThan(16_000);
