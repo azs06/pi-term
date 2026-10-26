@@ -59,17 +59,25 @@ function withSettledView<T extends { onPayload?: (payload: unknown, model: Model
 	};
 }
 
-/** pi-ai's Anthropic provider, with the models its catalog doesn't have yet. */
-export function claudeProvider(): Provider<Api> {
+/**
+ * pi-ai's Anthropic provider, with the models its catalog doesn't have yet. A model named in `outputLimits` writes at
+ * most what its function gives for the model's prices, in tokens (thinking and answer together): the advisor's
+ * (src/advisor/extension.ts `advisorMaxTokens`), whose one reply is how it keeps to its spend.
+ */
+export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Model<Api>["cost"]) => number>> = {}): Provider<Api> {
 	const base = anthropicProvider() as unknown as Provider<Api>;
 	const extra = [HAIKU_5_5].filter((model) => !base.getModels().some((known) => known.id === model.id));
+	const limited = (model: Model<Api>): Model<Api> => {
+		const limit = outputLimits[model.id];
+		return limit === undefined ? model : { ...model, maxTokens: Math.min(model.maxTokens, limit(model.cost)) };
+	};
 	return {
 		id: base.id,
 		name: base.name,
 		baseUrl: base.baseUrl,
 		headers: base.headers,
 		auth: base.auth,
-		getModels: () => [...base.getModels(), ...extra],
+		getModels: () => [...base.getModels(), ...extra].map(limited),
 		stream: (model, context, options) => base.stream(model, context, withSettledView(options)),
 		streamSimple: (model, context, options) => base.streamSimple(model, context, withSettledView(options)),
 	};

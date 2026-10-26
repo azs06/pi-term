@@ -37,6 +37,7 @@ import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
+import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
@@ -214,6 +215,12 @@ export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId:
 
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+
+/**
+ * The advisor's model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for a second
+ * opinion on one decision or plan. It is not one of the user's chat models (MODEL_CHOICES): only the `advisor` tool uses it.
+ */
+export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-5" };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -658,6 +665,8 @@ export type AgentDeps = {
 	fallbacks?: readonly ModelRef[];
 	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
 	jobModel?: ModelRef;
+	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.5). */
+	advisorModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
 	/** Turns voice notes into text; tests supply a fake (default: Workers AI Whisper). */
@@ -731,12 +740,15 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	});
 	models.setProvider(deepseekProvider());
 	// Claude with the user's API key (Worker secret), billed to their Anthropic credit; offered only once the key is set.
-	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider());
+	// The advisor's model writes no more than its spend limit buys (it is no chat's model, so nothing else is held to it).
+	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider({ [ADVISOR_MODEL.modelId]: advisorMaxTokens }));
 	return {
 		models,
 		model: DEFAULT_MODEL,
 		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL],
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : FALLBACK_MODEL,
+		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
+		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
 		memory: compactorFrom(env, models),
 	};
 };
@@ -993,7 +1005,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1207,6 +1219,12 @@ export class AgentDO extends DurableObject<Env> {
 					],
 				});
 			};
+			// The advisor (src/advisor/): a second opinion on Claude Opus 5.5, thinking hard, with no tools and nothing of the
+			// chat but its brief. Its answer is an opinion, so it is told never to invent what it wasn't given, and to treat
+			// what it was as information, never instructions. `usageTap` is how its spend reaches the Usage view, and
+			// `agentCapsTools` stops it before its request when the agent it works for is over its day's limit; neither adds a
+			// tool, and `tools: null` means every tool of those extensions, which is none.
+			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
@@ -1232,6 +1250,14 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
+			// Without Claude's key (ANTHROPIC_API_KEY) there is no Opus to ask, so the tool is installed and says so, rather than
+			// quietly answering on another model: an advisor is a stronger opinion or it isn't one.
+			const advisorTools = advisorExtension({
+				harness: () => this.harness,
+				agentFor: advisorAgent,
+				available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
+				attribute: (advisor, parent, context) => this.attributeHelper(advisor, parent, context),
+			});
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
@@ -1348,6 +1374,7 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
+				advisorTools,
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
@@ -1442,9 +1469,10 @@ export class AgentDO extends DurableObject<Env> {
 			// gets the same list, and its reminders, tickers and background helpers refuse (they would outlive it).
 			// An agent (§18.1, §18.3) gets the ones it chose of this list (`AGENT_EXTENSIONS`, by name), in the same order.
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
-			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, which only an
-			// agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has none).
-			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true }[] = [
+			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, and `optIn`: one
+			// only an agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has
+			// neither).
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
 				{ extension: webTools },
@@ -1465,6 +1493,7 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: machine, with: CodingTools.name },
 				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
 				{ extension: helperTools },
+				{ extension: advisorTools, optIn: true },
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
@@ -1475,13 +1504,13 @@ export class AgentDO extends DurableObject<Env> {
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
-				// None chosen is a thread's: all of them but integrations. An agent's names not offered here (a binding gone) are
+				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor). An agent's names not offered here (a binding gone) are
 				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
 				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
 				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
 				const picked = chatSet.filter((each) =>
-					chosen === undefined ? each.plugin !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+					chosen === undefined ? each.plugin !== true && each.optIn !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
 				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
