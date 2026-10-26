@@ -1,4 +1,4 @@
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, type ToolExecutionApi, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord";
 import { Type } from "typebox";
@@ -76,6 +76,70 @@ export async function answerOf(harness: Harness, id: ConversationId, context: Co
 	return "";
 }
 
+/** A child conversation's run for a tool call, and how it ended. */
+export type ChildRun = { readonly child: ConversationId; readonly answer: string; readonly usage: Usage; readonly stopped?: string };
+
+/**
+ * Run a child conversation for a tool call and wait for it (pi-durable's subagent pattern; the helper's and the
+ * advisor's): owned by the call's task, so aborting the call aborts it, and a rerun after a crash finds the same child
+ * and submission. It is stopped after `runMs`, and, when `capUsd` is given, after an answer that took its spend to it,
+ * or one after which `stopFor` says why it stops (an agent's daily limit). Undefined when the child is gone.
+ */
+export async function runChild(
+	api: ToolExecutionApi,
+	context: Context,
+	run: {
+		readonly harness: Harness;
+		/** The child's agent, set when it is made. */
+		readonly agent: () => AgentChange;
+		readonly content: string;
+		readonly requestId: string;
+		readonly runMs: number;
+		readonly capUsd?: number;
+		readonly attribute?: (child: ConversationId, parent: ConversationId, context: Context) => Promise<void>;
+		readonly stopFor?: (child: ConversationId) => Promise<string | undefined>;
+	},
+): Promise<ChildRun | undefined> {
+	const child = await api.commit(async (tx) => {
+		// The ownership index remembers the child, so a rerun after a crash reuses it.
+		const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+		if (existing !== undefined) return existing.id;
+		const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+		await configure(tx, created.id, run.agent());
+		return created.id;
+	}, context);
+	// Every run of the tool, so a rerun after a crash between the commit and this still records it.
+	await run.attribute?.(child, api.conversationId, context);
+	await api.details({ conversationId: child }, context);
+	const { harness } = run;
+	const handle = await api.conversation(child, context);
+	if (handle === undefined) return undefined;
+
+	let stopped: string | undefined;
+	const stop = (why: string) => {
+		if (stopped !== undefined) return;
+		stopped = why;
+		void handle.abort(context).catch(() => {});
+	};
+	const timer = setTimeout(() => stop(`it ran longer than ${Math.round(run.runMs / 1000)} s`), run.runMs);
+	const capUsd = run.capUsd;
+	const stream = capUsd === undefined && run.stopFor === undefined ? undefined : await watchEvents(harness, child, context);
+	stream?.start(async (events) => {
+		if (!events.some((event) => event.type === "message_end")) return;
+		if (capUsd !== undefined && (await spendOf(harness, child, context)).cost.total >= capUsd) stop(`it reached the $${capUsd.toFixed(2)} limit`);
+		const why = await run.stopFor?.(child).catch(() => undefined);
+		if (why !== undefined) stop(why);
+	});
+	try {
+		const submission = await handle.submit({ type: "input", content: run.content, requestId: run.requestId }, context);
+		await submission.wait(context);
+	} finally {
+		clearTimeout(timer);
+		await stream?.stop();
+	}
+	return { child, answer: await answerOf(harness, child, context), usage: await spendOf(harness, child, context), ...(stopped === undefined ? {} : { stopped }) };
+}
+
 export function helpersExtension(deps: HelperDeps) {
 	const helper = defineTool({
 		name: "helper",
@@ -98,45 +162,19 @@ export function helpersExtension(deps: HelperDeps) {
 					return text(error instanceof Error ? error.message : String(error), true);
 				}
 			}
-			const child = await api.commit(async (tx) => {
-				// The ownership index remembers the child, so a rerun after a crash reuses it.
-				const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
-				if (existing !== undefined) return existing.id;
-				const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
-				await configure(tx, created.id, deps.agentFor(machine, api.conversationId));
-				return created.id;
-			}, context);
-			// Every run of the tool, so a rerun after a crash between the commit and this still records it.
-			await deps.attribute?.(child, api.conversationId, context);
-			await api.details({ conversationId: child }, context);
-			const harness = deps.harness();
-			const handle = await api.conversation(child, context);
-			if (handle === undefined) return text("The helper's conversation is gone.", true);
-
-			let stopped: string | undefined;
-			const stop = (why: string) => {
-				if (stopped !== undefined) return;
-				stopped = why;
-				void handle.abort(context).catch(() => {});
-			};
-			const timer = setTimeout(() => stop(`it ran longer than ${Math.round(helperTiming.runMs / 1000)} s`), helperTiming.runMs);
-			const stream = await watchEvents(harness, child, context);
-			stream.start(async (events) => {
-				if (!events.some((event) => event.type === "message_end")) return;
-				if ((await spendOf(harness, child, context)).cost.total >= HELPER_CAP_USD) stop(`it reached the $${HELPER_CAP_USD.toFixed(2)} limit`);
-				const why = await deps.stopFor?.(child).catch(() => undefined);
-				if (why !== undefined) stop(why);
+			const run = await runChild(api, context, {
+				harness: deps.harness(),
+				agent: () => deps.agentFor(machine, api.conversationId),
+				content: args.task,
+				requestId: `helper:${api.taskId}`,
+				runMs: helperTiming.runMs,
+				capUsd: HELPER_CAP_USD,
+				attribute: deps.attribute,
+				stopFor: deps.stopFor,
 			});
-			try {
-				const submission = await handle.submit({ type: "input", content: args.task, requestId: `helper:${api.taskId}` }, context);
-				await submission.wait(context);
-			} finally {
-				clearTimeout(timer);
-				await stream.stop();
-			}
-			await deps.returned?.(child, api.conversationId);
-			const usage = await spendOf(harness, child, context);
-			const answer = await answerOf(harness, child, context);
+			if (run === undefined) return text("The helper's conversation is gone.", true);
+			await deps.returned?.(run.child, api.conversationId);
+			const { usage, answer, stopped } = run;
 			const spent = `(helper spent $${usage.cost.total.toFixed(4)})`;
 			if (stopped !== undefined) return { ...text(`The helper was stopped: ${stopped}.${answer ? ` Its last words:\n${answer}` : ""}\n${spent}`, true), usage };
 			if (!answer) return { ...text(`The helper finished without an answer. ${spent}`, true), usage };
