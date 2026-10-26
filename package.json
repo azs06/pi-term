@@ -4,6 +4,7 @@
   "description": "",
   "scripts": {
     "build": "node scripts/build.ts",
+    "image": "node scripts/runner-image.ts",
     "test": "vitest run && vitest run -c vitest.node.config.ts",
     "dev": "wrangler dev --local --enable-containers=false --var PI_TERM_TOKEN:dev",
     "typecheck": "tsc && tsc -p runner && tsc -p public",

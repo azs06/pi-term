@@ -1,5 +1,6 @@
 # The cloud machine: pi-term's own runner, connecting back to the Worker as runner "cloud" when the Mac is asleep.
-# Built by `wrangler deploy` with the repo root as context (see wrangler.jsonc).
+# Built with the repo root as context and pushed to Cloudflare's registry by `npm run image` (scripts/runner-image.ts),
+# which writes its digest into wrangler.jsonc.
 # One image for any project: native builds, Node, Python, Go, and the usual command-line tools. Heavy layers that
 # rarely change come first, so a change to the runner rebuilds only the last few.
 FROM node:24-bookworm-slim

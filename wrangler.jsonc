@@ -22,12 +22,14 @@
 		]
 	},
 	// The cloud machine: pi-term's runner in a container, used when the Mac is asleep (docs/cloud-sandbox.md).
-	// Deploying builds this image, so Docker must be running. Instance size ("lite") is chosen at start in src/cloud/box.ts.
+	// Its image (cloud/Dockerfile) is pushed ahead of deploying, so deploys need no Docker: after changing the
+	// Dockerfile, runner/, src/runner/protocol.ts, cloud/entrypoint.sh or the npm packages, `npm run image` pushes a new
+	// one and writes its digest here (scripts/runner-image.ts). Instance size is chosen at start in src/cloud/box.ts.
 	"containers": [
 		{
 			"class_name": "Box",
 			"scheduling_policy": "durable_object",
-			"images": { "runner": { "dockerfile": "./cloud/Dockerfile", "build_context": "." } }
+			"images": { "runner": { "image": "registry.cloudflare.com/7eb1725719fe2a0929ed794b456cb480/pi-term-box-runner@sha256:7812e32d014d7a89496bf52f81a4888b32cfdc58e65985adf9dfa5e31c848c52" } }
 		}
 	],
 	"vars": {
