@@ -4,8 +4,9 @@
  * no changes, or they can't be read.
  */
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
-import { changesQuery, closeChangesPanel, openChanges, totals } from "../../store/changes.ts";
+import { changesQuery, closeChangesPanel, openChanges, refreshChanges, totals } from "../../store/changes.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 
 /** The icon of a file's changes: a page with a plus over a minus. */
@@ -17,6 +18,14 @@ export function ChangesChip() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const open = useApp((s) => s.prefs.changesOpen) && wide;
 	const { data } = useQuery({ ...changesQuery(session ?? 0, "branch"), enabled: tab === "agent" && session !== undefined });
+	// The session's run ended: what it changed is asked for at once, for the chip and an open panel or page alike. This
+	// also tries again after a failure (no checkout or pushed branch yet), when asking every 15 seconds stops.
+	const busy = useConv((c) => session !== undefined && c.busy);
+	const wasBusy = useRef(busy);
+	useEffect(() => {
+		if (wasBusy.current && !busy && session !== undefined) refreshChanges(session);
+		wasBusy.current = busy;
+	}, [busy, session]);
 	if (tab !== "agent" || session === undefined || !data?.files.length) return null;
 	const { added, removed } = totals(data.files);
 	const files = `${data.files.length}${data.more ? "+" : ""} file${data.files.length === 1 && !data.more ? "" : "s"}`;

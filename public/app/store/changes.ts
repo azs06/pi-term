@@ -5,7 +5,7 @@
  */
 import { MEDIA, mediaQuery } from "../lib/media.ts";
 import { patch } from "./app.ts";
-import { authHeaders, qk } from "./queries.ts";
+import { authHeaders, qk, queryClient } from "./queries.ts";
 import { goTo } from "./route.ts";
 
 export type ChangeScope = "branch" | "uncommitted";
@@ -44,13 +44,26 @@ export const changesQuery = (session: number, scope: ChangeScope) => ({
 	retry: false,
 });
 
-/** One file's diff; keyed by its counts too, so a file that changed again is asked afresh. */
+/**
+ * One file's diff; keyed by its counts too, so a file that changed again is asked afresh. A change that keeps the
+ * counts (a line replaced, an untracked file, which has none) is caught by refreshPatches after each listing.
+ */
 export const patchQuery = (session: number, scope: ChangeScope, file: ChangedFile) => ({
 	queryKey: [...qk.changes(session), scope, file.path, file.added ?? -1, file.removed ?? -1] as const,
 	queryFn: () => ask<FilePatch>(session, scope, file.path),
 	staleTime: 30_000,
 	retry: false,
 });
+
+/** The diffs open in a session's list, asked again (the list was just read afresh: a file may have changed with the same counts). */
+export function refreshPatches(session: number, scope: ChangeScope): void {
+	void queryClient.invalidateQueries({ queryKey: [...qk.changes(session), scope], predicate: (query) => query.queryKey.length > 3 });
+}
+
+/** A session's run ended: its changes are asked for at once (the chip's too, which stops asking after a failure). */
+export function refreshChanges(session: number): void {
+	void queryClient.invalidateQueries({ queryKey: qk.changes(session) });
+}
 
 /** The changes page of a session (on a phone). */
 export const changesHash = (session: number) => `#changes?${new URLSearchParams({ session: String(session) })}`;

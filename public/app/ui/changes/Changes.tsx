@@ -3,12 +3,11 @@
  * the base ("Branch", as its pull request shows them) or against HEAD ("Uncommitted"). Docked beside the session's
  * chat on a wide screen (ChangesPanel, while prefs.changesOpen), a page over it on a phone (ChangesPage, #changes).
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
-import { baseName, type ChangedFile, type ChangeScope, changesQuery, closeChangesPanel, patchQuery, totals } from "../../store/changes.ts";
+import { baseName, type ChangedFile, type ChangeScope, changesQuery, closeChangesPanel, patchQuery, refreshPatches, totals } from "../../store/changes.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
-import { qk } from "../../store/queries.ts";
 import { closePage, useRoute } from "../../store/route.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { diffNote, drawPatch } from "../projects/patch.ts";
@@ -46,12 +45,10 @@ export function ChangesPage() {
 	const { name, params } = useRoute();
 	const session = Number(params.get("session"));
 	const open = name === "changes" && Number.isInteger(session) && session > 0;
-	/** The session shown, kept once closed so the page doesn't empty as it goes. */
-	const shown = useRef<number | undefined>(undefined);
-	if (open) shown.current = session;
+	// Its view only while open: a closed page's queries would go on asking every 15 seconds.
 	return (
 		<Dialog open={open} onClose={() => closePage("changes")} id="changes-page" className="diff changes-page" aria-label="Changes">
-			{shown.current !== undefined && <ChangesView key={shown.current} session={shown.current} back onClose={(event) => event.currentTarget.closest("dialog")?.close()} />}
+			{open && <ChangesView key={session} session={session} back onClose={(event) => event.currentTarget.closest("dialog")?.close()} />}
 		</Dialog>
 	);
 }
@@ -59,15 +56,12 @@ export function ChangesPage() {
 function ChangesView({ session, back = false, onClose }: { session: number; back?: boolean; onClose: (event: React.MouseEvent<HTMLButtonElement>) => void }) {
 	const [scope, setScope] = useState<ChangeScope>("branch");
 	const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-	const { data, error, isPending } = useQuery(changesQuery(session, scope));
-	const queryClient = useQueryClient();
-	// The session's run ended: what it changed is asked for at once, not at the next 15 seconds.
-	const busy = useConv((c) => c.focusId === session && c.busy);
-	const wasBusy = useRef(busy);
+	const { data, error, isPending, dataUpdatedAt } = useQuery(changesQuery(session, scope));
+	// Each listing read afresh asks the open diffs again: a file can change and keep its counts. (The run's end asks
+	// for the list itself: ChangesChip.)
 	useEffect(() => {
-		if (wasBusy.current && !busy) void queryClient.invalidateQueries({ queryKey: qk.changes(session) });
-		wasBusy.current = busy;
-	}, [busy, session, queryClient]);
+		if (dataUpdatedAt) refreshPatches(session, scope);
+	}, [dataUpdatedAt, session, scope]);
 
 	const files = data?.files ?? [];
 	const { added, removed } = totals(files);

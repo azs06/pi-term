@@ -5281,15 +5281,17 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A coding session's changes for the Changes panel, or one file's diff (`path`): from its checkout on the computer,
-	 * else on the cloud machine, whichever is on (neither is started for this); else, for the branch, from GitHub, which
-	 * has what was pushed. The answer says where it came from.
+	 * A coding session's changes for the Changes panel, or one file's diff (`path`): from its checkout on the machine its
+	 * work is on now (machineOf: a session that went to the cloud machine stays there), else on the other, whichever is
+	 * on (neither is started for this); else, for the branch, from GitHub, which has what was pushed. The answer says
+	 * where it came from.
 	 */
 	private async sessionChanges(id: number, scope: ChangeScope, path: string | undefined): Promise<{ status: number; body: unknown }> {
 		const session = Number.isInteger(id) ? this.sessions.get(id) : undefined;
 		if (session === undefined) return { status: 404, body: { error: "No such coding session." } };
 		const about = { branch: session.branch, base: session.base };
-		const runners = this.cloud === undefined ? [DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
+		const current = await this.machineOf(id as unknown as ConversationId);
+		const runners = this.cloud === undefined ? [DEFAULT_RUNNER] : current === CLOUD_RUNNER ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
 		for (const runnerId of runners) {
 			const link = this.link(runnerId);
 			const hello = link?.alive ? link.hello : undefined;

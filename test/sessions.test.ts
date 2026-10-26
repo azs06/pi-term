@@ -229,6 +229,14 @@ describe("coding sessions", () => {
 		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`cloud-task:${id}`), main: state.storage.kv.get("cloud-task") }));
 		expect(keys.session).toBeDefined();
 		expect(keys.main).toBeUndefined();
+
+		// The Mac is back, but the session's work stays on the cloud machine: its Changes are read there.
+		const back = await runner(stub, MAC);
+		const changes = await call(stub, `/git?session=${id}`);
+		expect(changes.body).toMatchObject({ source: "cloud", machine: "cloud machine" });
+		expect(back.calls.some((each) => String(each.args[0]).includes("--numstat"))).toBe(false);
+		const listing = cloud.calls.find((each) => String(each.args[0]).includes("--numstat"));
+		expect((listing?.args[1] as { cwd?: string }).cwd).toBe(dir);
 	});
 
 	it("links the pull request it opens from its branch, and lists its state", async () => {
