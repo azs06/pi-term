@@ -176,9 +176,34 @@ function appButton(action: string, label: string): HTMLButtonElement {
 }
 
 /**
+ * A link in Markdown (`[docs](https://…)`) opens in a new tab, so the chat stays where it was: `target="_blank"`, with
+ * `rel`, so the page it opens gets no handle on this one. The app's own addresses stay here: a fragment (`#today`,
+ * `#c/<id>`: a view, a chat, a setup chip) is this page's route, and a path on this site or on the apps host
+ * (`/files/<id>/<name>`, an app) stays in the tab's history. Anything else is another page.
+ */
+export function opensInNewTab(href: string): boolean {
+	if (href.startsWith("#")) return false;
+	let url: URL;
+	try {
+		url = new URL(href, location.href);
+	} catch {
+		return false;
+	}
+	// another site, or the same one at another address (http rather than https); never mailto:, tel: and the like.
+	if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+	if (url.origin === location.origin) return false;
+	try {
+		const appsUrl = app.getState().session.appsUrl;
+		if (appsUrl && url.origin === new URL(appsUrl).origin) return false;
+	} catch {}
+	return true;
+}
+
+/**
  * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
- * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones.
+ * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones,
+ * and a link to another site opens in a new tab (opensInNewTab).
  */
 export function enhance(html: string): string {
 	const template = document.createElement("template");
@@ -188,7 +213,13 @@ export function enhance(html: string): string {
 	if (images.length === 0 && links.length === 0) return html;
 	// Older messages point at pi-term's and the apps host's former addresses; draw them at the current ones.
 	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src") ?? ""));
-	for (const link of links) link.setAttribute("href", atCurrentAddress(link.getAttribute("href") ?? ""));
+	for (const link of links) {
+		const href = atCurrentAddress(link.getAttribute("href") ?? "");
+		link.setAttribute("href", href);
+		if (!opensInNewTab(href)) continue;
+		link.setAttribute("target", "_blank");
+		link.setAttribute("rel", "noopener noreferrer");
+	}
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
 		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));
