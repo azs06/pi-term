@@ -3767,12 +3767,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 		--drawer-progress: 1;
 		pointer-events: auto;
 	}
-	/* The chat, the pages and the drawer's lists scroll up and down, and a swipe across them is the drawer's. On each
-	   scroller itself: what holds a scroller doesn't hold its pan back. So code blocks, tables, trays and the Files tab,
-	   which scroll sideways, keep a swipe across for themselves. Zoomed in, a finger pans the page every way. */
-	body:not([data-zoomed]) :is(.panels, .panels .scroller, .panels .page-view, .panels .tool-output, .sidebar, .sidebar-scroll) {
-		touch-action: pan-y pinch-zoom;
-	}
 }
 @media (min-width: 960px) {
 	body {
