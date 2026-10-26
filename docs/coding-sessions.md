@@ -156,6 +156,15 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   - Folder projects keep open/close as they were (§0).
 - The instructions' hint says they go with every turn of the project's sessions, and the repo card says its context is
   read when the first session starts.
+- **Changes** (2026-10-27, `public/app/ui/changes/`). A session's chat has a chip above the composer with what its
+  branch changed (+added −removed, shown once there is something), and **Changes** in its ⋯ menu. Either shows the
+  changed files, each opening onto its diff in place: on a wide screen a panel docked beside the chat (the chat makes
+  room, as for the sidebar; open or closed is kept per device), on a phone a full-screen page over it
+  (`#changes?session=<id>`). **Branch** compares with where the branch left its base, so it reads as the PR will;
+  **Uncommitted** with HEAD. `GET /git?session=<id>&scope=branch|uncommitted[&path=]` reads the session's checkout on
+  the computer, else on the cloud machine, whichever is on (neither is started, and reading doesn't keep the cloud
+  machine up); else, for Branch, the pushed branch through GitHub's compare (300 files at most). The list is asked again
+  every 15 seconds while shown, and when the session's run ends.
 
 ## 7. PR split
 

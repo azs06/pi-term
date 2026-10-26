@@ -11,6 +11,8 @@ import { drawerEls, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
 import { useShownSession } from "../projects/Bar.tsx";
+import { openChanges } from "../../store/changes.ts";
+import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
 
 /*
  * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title and ⋯, the view's title and
@@ -111,8 +113,8 @@ export function useBareHeader(): boolean {
 }
 
 /**
- * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Open PR, Open
- * project. A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
+ * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Changes, Open PR,
+ * Open project. A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
  */
 export function ChatMore() {
 	const bare = useBareHeader();
@@ -126,7 +128,7 @@ export function ChatMore() {
 			className="icon-button chat-more-bar"
 			aria-label="Chat menu"
 			aria-haspopup="menu"
-			title={session ? "Pull request, project" : "Pin, mark as unread, delete"}
+			title={session ? "Changes, pull request, project" : "Pin, mark as unread, delete"}
 			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect())}
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={MORE_ICON} /></svg>
@@ -144,6 +146,8 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 	};
 	openMenu(
 		<>
+			{/* Its label alone: counts beside it would widen the menu past the screen's edge on a phone. */}
+			{session && <MenuRow icon={CHANGES_ICON} label="Changes" onClick={act(() => openChanges(session.session.conversationId))} />}
 			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
 			{chat && (

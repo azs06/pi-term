@@ -54,7 +54,7 @@ import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
 import { photoInput } from "./photos.ts";
 import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
-import { repoStatuses } from "./git-status.ts";
+import { branchChanges, branchDiff, type ChangeScope, repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { type EmailSender, emailExtension } from "./email/extension.ts";
@@ -76,6 +76,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/r
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { repoDiff } from "./git-status.ts";
+import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
@@ -1933,6 +1934,13 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
 			}
 			if (request.method === "GET" && url.pathname === "/git") {
+				// With session: a coding session's changes (the Changes panel), and with path, one file's diff.
+				const sessionId = url.searchParams.get("session");
+				if (sessionId !== null) {
+					const scope = url.searchParams.get("scope") === "uncommitted" ? "uncommitted" : "branch";
+					const answer = await this.sessionChanges(Number(sessionId), scope, url.searchParams.get("path") ?? undefined);
+					return Response.json(answer.body, { status: answer.status });
+				}
 				// The repos in the agent's folders on the machine it would use now; neither machine is started for this. The
 				// agent's PRs go with the repo they belong to; those in a repo not on the machine are projects of their own.
 				const runnerId = this.browsedRunner();
@@ -5270,6 +5278,41 @@ export class AgentDO extends DurableObject<Env> {
 			cloud: this.cloud === undefined ? undefined : checkoutPath(session, this.helloOf(CLOUD_RUNNER), true)?.dir,
 		};
 		return { project, header: sessionHeader(session, project, pr, paths) };
+	}
+
+	/**
+	 * A coding session's changes for the Changes panel, or one file's diff (`path`): from its checkout on the machine its
+	 * work is on now (machineOf: a session that went to the cloud machine stays there), else on the other, whichever is
+	 * on (neither is started for this); else, for the branch, from GitHub, which has what was pushed. The answer says
+	 * where it came from.
+	 */
+	private async sessionChanges(id: number, scope: ChangeScope, path: string | undefined): Promise<{ status: number; body: unknown }> {
+		const session = Number.isInteger(id) ? this.sessions.get(id) : undefined;
+		if (session === undefined) return { status: 404, body: { error: "No such coding session." } };
+		const about = { branch: session.branch, base: session.base };
+		const current = await this.machineOf(id as unknown as ConversationId);
+		const runners = this.cloud === undefined ? [DEFAULT_RUNNER] : current === CLOUD_RUNNER ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
+		for (const runnerId of runners) {
+			const link = this.link(runnerId);
+			const hello = link?.alive ? link.hello : undefined;
+			const dir = hello === undefined ? undefined : checkoutPath(session, hello, runnerId === CLOUD_RUNNER)?.dir;
+			if (hello === undefined || dir === undefined) continue;
+			const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
+			// A machine without the checkout (the session never ran there) can't answer: the next one may.
+			const found = path === undefined ? await branchChanges(env, dir, session.base, scope) : await branchDiff(env, dir, session.base, scope, path);
+			if (found === undefined) continue;
+			const source = runnerId === CLOUD_RUNNER ? "cloud" : "mac";
+			return { status: 200, body: { ...about, scope, source, machine: runnerId === CLOUD_RUNNER ? "cloud machine" : hello.hostname, ...found } };
+		}
+		if (scope === "uncommitted") return { status: 503, body: { ...about, error: "Uncommitted changes are on the machine the session works on, and neither is on now." } };
+		if (this.github === undefined) return { status: 503, body: { ...about, error: "Neither machine is on, and the GitHub App isn't set up to read the pushed branch." } };
+		try {
+			const found = path === undefined ? await compareChanges(this.github, session.repo, session.base, session.branch) : await compareDiff(this.github, session.repo, session.base, session.branch, path);
+			if (found === undefined) return { status: 404, body: { ...about, error: `${path} isn't among the pushed changes.` } };
+			return { status: 200, body: { ...about, scope, source: "github", ...found } };
+		} catch (error) {
+			return { status: 503, body: { ...about, error: error instanceof CompareError ? error.message : `GitHub: ${error instanceof Error ? error.message : String(error)}` } };
+		}
 	}
 
 	/** A runner's hello: the live one, else the last it sent. */

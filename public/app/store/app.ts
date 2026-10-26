@@ -80,6 +80,8 @@ export type PrefsSlice = {
 	agentsOpen: boolean;
 	/** Settings → Experimental → Multiple chats per agent, on this device. */
 	threadsOn: boolean;
+	/** A coding session's Changes panel is docked beside its chat (a wide screen): body[data-changes]. */
+	changesOpen: boolean;
 };
 
 /** What New agent, an agent's Settings, or a proposal's Change opens (agents region). */
@@ -156,7 +158,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 }
 
 /** Prefs as the page starts with them: filled from localStorage by store/persist.ts before the first render. */
-const startPrefs: PrefsSlice = { theme: "system", style: "pi-term", sidebarOpen: false, agentsOpen: true, threadsOn: false };
+const startPrefs: PrefsSlice = { theme: "system", style: "pi-term", sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
 
 export const app = createStore<AppState>()(
 	subscribeWithSelector((): AppState => ({

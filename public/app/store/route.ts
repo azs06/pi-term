@@ -1,6 +1,7 @@
 /*
  * The URL is the route's only home (never copied into the store). #files, #today, #artifacts, #memory and #usage name a
- * view in the chat's place, #p/<id> a project's page, #settings and #diff?repo=…&path=… a page over them, #c/<id> and
+ * view in the chat's place, #p/<id> a project's page, #settings, #diff?repo=…&path=… and #changes?session=<id> (a
+ * coding session's changes, on a phone) a page over them, #c/<id> and
  * #s/<id> a chat, #temp the temporary chat. A page opened here is pushed, so Back closes it; one the URL opened (a
  * reload) is replaced on closing, as there is nothing of this app to go back to.
  *
@@ -16,7 +17,7 @@ import type { Tab } from "./types.ts";
 
 /** The views a sidebar row picks (the chat's is "agent"), and the pages over them. */
 export const VIEWS = ["agent", "files", "today", "artifacts", "memory", "usage"] as const;
-export const PAGES = ["settings", "diff"] as const;
+export const PAGES = ["settings", "diff", "changes"] as const;
 export type Page = (typeof PAGES)[number];
 /** What parseRoute knows besides chats. Read it inside functions: store/chat.ts and this file import each other. */
 export const KNOWN = { views: [...VIEWS], pages: [...PAGES] };
