@@ -24,6 +24,7 @@ import {
 	tempHasMessages,
 	tempLeave,
 	dropSavedNote,
+	urlFollowsOpened,
 } from "../state.js";
 import { composerInput, focusComposer } from "../lib/focus.ts";
 import { toast } from "../lib/toast.ts";
@@ -254,7 +255,6 @@ export function composeIn(id: number, text: string): void {
 /** The server watches this chat for this page now: keep the URL on it (after reduce took the `opened`). */
 export function opened(message: Frame): void {
 	if (message.requestId === undefined || message.requestId === protocol.pendingOpen?.requestId) protocol.pendingOpen = undefined;
-	const id = message.conversationId;
 	trackTemp(message);
 	// A thread's link (`#c/<id>`, opened as it may be an agent's) while the thread UI is off: the main chat instead.
 	if (openedFallsBack(message, app.getState().prefs.threadsOn)) {
@@ -275,8 +275,9 @@ export function opened(message: Frame): void {
 		// One that wasn't made (the main chat is shown instead) gets none: the URL follows below, replaced.
 		if (onChat && message.kind === "thread") return pushUrl(here() + hash);
 	}
-	if (onChat && (named.kind === "main" ? MAIN_CONVERSATION : named.kind === "thread" || named.kind === "session" ? named.id : undefined) !== id) {
-		// The server showed another chat than the URL names (that one was deleted): the URL follows, replaced.
+	if (onChat && urlFollowsOpened(named, message)) {
+		// The server showed another chat than the URL names (that one was deleted), or a session the URL names as a
+		// thread: the URL follows, replaced.
 		replaceUrl(here() + hash);
 	}
 }
