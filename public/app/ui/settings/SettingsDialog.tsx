@@ -18,6 +18,7 @@ import { ExperimentalSection } from "../sidebar/Experimental.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
+import { DeploySection } from "./Deploys.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 
@@ -250,6 +251,7 @@ export function SettingsDialog() {
 								</button>
 							</div>
 						</section>
+						<DeploySection open={ready} />
 						{/* General on a wide screen; a page of its own on a phone. */}
 						<section id="setting-token" data-page="general token" aria-labelledby="browser-title" hidden={!hasToken}>
 							<h3 id="browser-title" className="settings-head">

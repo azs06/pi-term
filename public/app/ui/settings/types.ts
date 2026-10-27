@@ -1,7 +1,7 @@
 /*
  * What Settings reads from the server: GET /connectors (src/agent-do.ts connectorView), GET /plugins
- * (src/plugins/routes.ts pluginView), GET /approval-grants and GET /branch-rules; its queries over them, and what its
- * forms make of what is typed.
+ * (src/plugins/routes.ts pluginView), GET /approval-grants, GET /branch-rules and GET /deploys; its queries over them,
+ * and what its forms make of what is typed.
  */
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
@@ -89,6 +89,24 @@ export type Grant = { kind: string; at: number | string };
 export type BranchRules = { defaults: string[]; repos: { repo: string; protect: string[] }[] };
 
 // Each is asked while Settings is open, and again on each opening (staleTime 0), as app.js's openSettings did.
+/** One commit on main and its Workers Build (src/deploy/status.ts DeployBuild). */
+export type DeployBuild = {
+	sha: string;
+	title: string;
+	pr?: number;
+	committedAt: number;
+	state: "queued" | "in_progress" | "success" | "failed" | "cancelled" | "none";
+	finishedAt?: number;
+	versionId?: string;
+	url?: string;
+};
+
+/** GET /deploys: not set up, or the status (src/deploy/status.ts DeployStatus), or why it couldn't be read. */
+export type DeploysAnswer =
+	| { configured: false }
+	| { configured: true; error?: string; repo?: string; running?: { id: string }; live?: DeployBuild; guessed?: boolean; builds?: DeployBuild[]; checkedAt?: number };
+
+export const deploysQuery = (open: boolean) => queryOptions({ queryKey: qk.deploys, queryFn: () => api<DeploysAnswer>("/deploys"), enabled: open });
 export const connectorsQuery = (open: boolean) => queryOptions({ queryKey: qk.connectors, queryFn: () => api<ConnectorsAnswer>("/connectors"), enabled: open });
 export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugins, queryFn: () => api<PluginsAnswer>("/plugins"), enabled: open });
 // A failure lists none: the card says what pushes do.

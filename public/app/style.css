@@ -4665,6 +4665,48 @@ a.side-row > * {
 	flex: none;
 	color: var(--muted);
 }
+/* Deployment (Settings, General): a build's state, a dot before its word; the live row's check-again button. */
+.deploy-state {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+}
+.deploy-state::before {
+	width: 8px;
+	height: 8px;
+	content: "";
+	background: var(--muted);
+	border-radius: 50%;
+}
+.deploy-build[data-state="success"] .deploy-state::before {
+	background: var(--live);
+}
+.deploy-build[data-state="failed"] .deploy-state {
+	color: var(--danger);
+}
+.deploy-build[data-state="failed"] .deploy-state::before {
+	background: var(--danger);
+}
+.deploy-build[data-state="in_progress"] .deploy-state::before,
+.deploy-build[data-state="queued"] .deploy-state::before {
+	background: var(--signal);
+}
+.deploy-check {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	min-width: 40px;
+	min-height: 40px;
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	border-radius: 8px;
+}
+.deploy-check:hover:not(:disabled) {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 5%, transparent);
+}
 /* Theme: System, Light and Dark side by side, the chosen one tinted. */
 .theme-setting {
 	flex-direction: column;
