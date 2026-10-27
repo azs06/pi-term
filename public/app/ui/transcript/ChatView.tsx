@@ -30,7 +30,7 @@ export function ChatView() {
 					Show earlier messages ({tail.hidden})
 				</button>
 			)}
-			<ol id="log" className="log" aria-live="polite" aria-relevant="additions" {...logPressHandlers}>
+			<ol id="log" className="log" aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
 				{ids.map((id, i) => (
 					<Row key={keys[i]} id={id} />
 				))}
@@ -58,14 +58,26 @@ function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTML
 		el.scrollTop = before.current.top + (el.scrollHeight - before.current.height);
 		before.current = undefined;
 	}, [from, scroller]);
+	/**
+	 * The log is a live region: earlier rows drawn into it would be read out as new messages, all of them. It is quiet
+	 * while they come, and live again two frames on, once the browser has taken them in (the click's effects run in the
+	 * same task as its render, so restoring there would be no quiet at all).
+	 */
+	const [quiet, setQuiet] = useState(false);
+	useEffect(() => {
+		if (!quiet) return;
+		let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => setQuiet(false))));
+		return () => cancelAnimationFrame(frame);
+	}, [quiet, from]);
 	const showMore = () => {
 		const el = scroller.current;
 		if (el) before.current = { height: el.scrollHeight, top: el.scrollTop };
 		const to = Math.max(0, from - EARLIER_ROWS);
 		kept.current.anchor = to === 0 ? null : (all[to] ?? null);
+		setQuiet(true);
 		redraw((n) => n + 1);
 	};
-	return { ids, hidden: from, showMore };
+	return { ids, hidden: from, quiet, showMore };
 }
 
 /** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
