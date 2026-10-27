@@ -147,6 +147,8 @@ async function gather(app: GitHubApp, args: { repo: string; pr?: number; head?: 
 	const shas: string[] = [];
 	for (const ref of [head, base]) {
 		const commit = await get(app, `${repo}/commits/${encodeURIComponent(ref)}`, SHA, signal);
+		// GitHub answers 422 ("No commit found") for a name that is no branch, tag or commit: not the too-big diff's 422.
+		if (commit.status === 422) return { error: `${ref} isn't a branch, tag or commit of ${args.repo}. Push it first, or check its name.` };
 		if (!commit.ok) return { error: await refusal(commit, `${ref} on ${args.repo}`) };
 		shas.push((await commit.text()).trim());
 	}

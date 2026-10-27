@@ -32,6 +32,7 @@ const fakeGitHub = {
 		if (path === "/repos/me/app") return Response.json({ default_branch: "main" });
 		if (path === "/repos/me/app/commits/pi%2Fcache") return new Response(HEAD);
 		if (path === "/repos/me/app/commits/main") return new Response(BASE);
+		if (path.startsWith("/repos/me/app/commits/")) return Response.json({ message: "No commit found for SHA: pi/typo" }, { status: 422 });
 		if (path === "/repos/me/app/compare/main...pi%2Fcache" && diff) return new Response(DIFF);
 		if (path === `/repos/me/app/contents/src/cache.ts?ref=${HEAD}`) return new Response("export const ttl = 60;\nexport const max = 0;\n", { headers: { "content-type": "application/vnd.github.raw" } });
 		if (path === `/repos/me/app/contents/?ref=${HEAD}`) return Response.json([{ name: "src", type: "dir" }, { name: "README.md", type: "file", size: 12 }]);
@@ -179,6 +180,15 @@ describe("code review", () => {
 		// side "base" reads at the base branch's commit (not there: a new file).
 		expect(asked).toContainEqual({ path: `/repos/me/app/contents/src/cache.ts?ref=${BASE}`, accept: "application/vnd.github.raw" });
 		expect(textOf(reads[0])).toBe("src/cache.ts isn't in me/app at the base commit.");
+	});
+
+	it("says a branch that isn't there isn't there (GitHub's 422), not that its diff is too big", async () => {
+		const seen: { result?: Message } = {};
+		reviewing({ repo: "me/app", head: "pi/typo" }, seen);
+		await ask(agent("review-no-branch"), "review my branch");
+		expect(seen.result?.isError).toBe(true);
+		expect(textOf(seen.result)).toBe("pi/typo isn't a branch, tag or commit of me/app. Push it first, or check its name.");
+		expect(prompts).toEqual([]);
 	});
 
 	it("says so when GitHub won't give the diff, without asking the reviewer", async () => {
