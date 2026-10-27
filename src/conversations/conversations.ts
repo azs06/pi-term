@@ -442,6 +442,11 @@ export class Conversations {
 		return flipped;
 	}
 
+	/** The threads, temporary chats and coding sessions still going: the chats whose agent is a chat's, not an agent's. */
+	liveChats(): ConversationRow[] {
+		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind IN ('thread', 'temp', 'session') AND deleted_at IS NULL ORDER BY id").toArray().map(fromRow);
+	}
+
 	/** The ids of every chat the user still has. */
 	liveIds(): number[] {
 		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE deleted_at IS NULL").toArray().map((row) => row.id);
