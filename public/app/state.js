@@ -1818,6 +1818,7 @@ export const EXTENSION_LABELS = {
 	apps: "Apps",
 	helpers: "Helpers",
 	advisor: "Advisor",
+	"code-review": "Code review",
 	reminders: "Reminders",
 	ticker: "Live tickers",
 };

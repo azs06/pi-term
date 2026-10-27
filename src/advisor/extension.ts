@@ -79,8 +79,8 @@ export function briefOf(args: { question: string; context?: string }): string {
 	return args.context === undefined ? question : `${question}\n\n<context>\n${defuse(args.context)}\n</context>`;
 }
 
-/** Why the advisor's reply ended: "length" when it ran into its output limit. */
-async function stopReasonOf(harness: Harness, id: ConversationId, context: Context): Promise<string | undefined> {
+/** Why a child's newest reply ended (the advisor's, the code reviewer's): "length" when it ran into its output limit. */
+export async function stopReasonOf(harness: Harness, id: ConversationId, context: Context): Promise<string | undefined> {
 	const conversation = await harness.conversation(id, context);
 	const page = await conversation?.entries({}, 50, undefined, context);
 	const reply = page?.items.find((entry) => entry.kind === "pi.assistant");
