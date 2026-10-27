@@ -12,6 +12,9 @@ import { cutDiff, encodedPath, FOCUS_CHARS, repoPath, reviewBrief, type ReviewTa
  * gets the diff itself, through the GitHub App, and hands it to a child conversation (the advisor's pattern,
  * src/advisor/extension.ts, through `runChild`) whose only tools read the repo at that change's two commits: read_file
  * and list_files, bound to the change by the child's conversation, so a diff that asks for another repo gets nothing.
+ * The change is fixed to its two commits once, first thing, and kept in storage until the call ends: the diff is the
+ * compare of those commits, the reads are at them, and a rerun after a crash reviews the same ones however the branch
+ * has moved since.
  * It returns the reviewer's findings and posts nothing. Main and coding sessions have it, and a dedicated agent when its
  * record lists `code-review`; a thread or a temporary chat doesn't (docs/threads.md §20).
  */
@@ -56,13 +59,32 @@ const ListParameters = Type.Object({
 	side: Type.Optional(Type.Union([Type.Literal("head"), Type.Literal("base")], { description: "head (default) or base" })),
 });
 
+/** A review's change while its call runs, by the call's task: the commits, and the pull request's description. */
+export type Kept = { readonly target: ReviewTarget; readonly description?: string };
+
+export const taskKey = (taskId: string | number) => `review-task:${taskId}`;
+/** What a reviewer's conversation reviews: what its reads are held to. */
+export const readerKey = (conversationId: ConversationId) => `review-reader:${conversationId}`;
+
+/**
+ * The change a call reviews: the one kept for its task, when there is one (the call rerun after a crash, the branch
+ * moved on or not), else the one `resolveNow` finds, kept from then on.
+ */
+export async function keptChange(kv: SyncKvStorage, taskId: string | number, resolveNow: () => Promise<Kept | { error: string }>): Promise<Kept | { error: string }> {
+	const kept = kv.get<Kept>(taskKey(taskId));
+	if (kept !== undefined) return kept;
+	const resolved = await resolveNow();
+	if (!("error" in resolved)) kv.put(taskKey(taskId), resolved);
+	return resolved;
+}
+
 export type CodeReviewDeps = {
 	readonly github: () => GitHubApp | undefined;
 	readonly harness: () => Harness;
 	/** The reviewer's conversation's agent: Opus 5.5, its reads, its instructions, and an agent's limits' hook. */
 	readonly agentFor: () => AgentChange;
-	/** Which change each reviewer's conversation reviews: what its reads are held to (shared with reviewReadsExtension). */
-	readonly targets: Map<ConversationId, ReviewTarget>;
+	/** Where a review's change is kept while it runs (the Durable Object's), shared with reviewReadsExtension. */
+	readonly kv: SyncKvStorage;
 	/** Whether this deployment can review at all (Claude's key is set and the model resolves); undefined: yes. */
 	readonly available?: () => boolean;
 	/** The reviewer's conversation was made for this one: an agent's review counts against the agent (src/agents/caps.ts). */
@@ -112,27 +134,19 @@ async function whole(response: Response): Promise<string | undefined> {
 	return total === undefined || total > READ_LIMIT ? undefined : part;
 }
 
-type Gathered = { readonly target: ReviewTarget; readonly description?: string; readonly diff: string };
-
-/** The change the call names, its commits and its diff, from GitHub; or why not. */
-async function gather(app: GitHubApp, args: { repo: string; pr?: number; head?: string; base?: string }, signal?: AbortSignal): Promise<Gathered | { error: string }> {
+/** The change the call names, fixed to its two commits (and a pull request's description), from GitHub; or why not. */
+async function resolve(app: GitHubApp, args: { repo: string; pr?: number; head?: string; base?: string }, signal?: AbortSignal): Promise<Kept | { error: string }> {
 	if (!REPO.test(args.repo)) return { error: "repo must be owner/name, e.g. azs06/pi-term" };
 	if ((args.pr === undefined) === (args.head === undefined)) return { error: "Name the change with pr (a pull request's number), or head (a pushed branch, with base when it isn't the default branch): one of the two." };
 	if (args.pr !== undefined && args.base !== undefined) return { error: "base goes with head; a pull request has its own." };
 	const repo = `/repos/${args.repo}`;
 	if (args.pr !== undefined) {
-		const what = `Pull request #${args.pr} on ${args.repo}`;
 		const pr = await get(app, `${repo}/pulls/${args.pr}`, undefined, signal);
-		if (!pr.ok) return { error: await refusal(pr, what) };
+		if (!pr.ok) return { error: await refusal(pr, `Pull request #${args.pr} on ${args.repo}`) };
 		const body = (await pr.json()) as { title?: string; body?: string | null; head: { sha: string; ref: string }; base: { sha: string; ref: string } };
-		const diff = await get(app, `${repo}/pulls/${args.pr}`, DIFF, signal);
-		if (!diff.ok) return { error: await refusal(diff, `${what}'s diff`) };
-		const text = await whole(diff);
-		if (text === undefined) return { error: `${what}'s diff is over ${READ_LIMIT / 1_000_000}M characters: review it in parts, a branch against a nearer base.` };
 		return {
 			target: { repo: args.repo, head: body.head.sha, base: body.base.sha, label: `pull request #${args.pr} (${body.head.ref} into ${body.base.ref})`, ...(body.title ? { title: body.title } : {}) },
 			...(body.body ? { description: body.body } : {}),
-			diff: text,
 		};
 	}
 	let base = args.base;
@@ -142,8 +156,6 @@ async function gather(app: GitHubApp, args: { repo: string; pr?: number; head?: 
 		base = ((await info.json()) as { default_branch: string }).default_branch;
 	}
 	const head = args.head!;
-	const what = `${head} against ${base} on ${args.repo}`;
-	// Each side's commit, so every read of the review is of the same code, however the branches move meanwhile.
 	const shas: string[] = [];
 	for (const ref of [head, base]) {
 		const commit = await get(app, `${repo}/commits/${encodeURIComponent(ref)}`, SHA, signal);
@@ -152,11 +164,20 @@ async function gather(app: GitHubApp, args: { repo: string; pr?: number; head?: 
 		if (!commit.ok) return { error: await refusal(commit, `${ref} on ${args.repo}`) };
 		shas.push((await commit.text()).trim());
 	}
-	const diff = await get(app, `${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, DIFF, signal);
-	if (!diff.ok) return { error: await refusal(diff, `The diff of ${what}`) };
-	const text = await whole(diff);
-	if (text === undefined) return { error: `The diff of ${what} is over ${READ_LIMIT / 1_000_000}M characters: review it in parts, against a nearer base.` };
-	return { target: { repo: args.repo, head: shas[0], base: shas[1], label: `${head} against ${base}` }, diff: text };
+	return { target: { repo: args.repo, head: shas[0], base: shas[1], label: `${head} against ${base}` } };
+}
+
+/**
+ * The change's diff: the compare of its two commits (what a pull request's own diff is), so it is of the same code as
+ * every read, however the branch moves while the review runs.
+ */
+async function diffOf(app: GitHubApp, target: ReviewTarget, signal?: AbortSignal): Promise<{ diff: string } | { error: string }> {
+	const what = `The diff of ${target.label} on ${target.repo}`;
+	const response = await get(app, `/repos/${target.repo}/compare/${target.base}...${target.head}`, DIFF, signal);
+	if (!response.ok) return { error: await refusal(response, what) };
+	const diff = await whole(response);
+	if (diff === undefined) return { error: `${what} is over ${READ_LIMIT / 1_000_000}M characters: review it in parts, a branch against a nearer base.` };
+	return { diff };
 }
 
 export function codeReviewExtension(deps: CodeReviewDeps) {
@@ -169,24 +190,29 @@ export function codeReviewExtension(deps: CodeReviewDeps) {
 			if (deps.available?.() === false) return text("Code review isn't available here: it reviews on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY). Say so instead of reviewing it as if it had.", true);
 			const app = deps.github();
 			if (app === undefined) return text("GitHub access is not set up on this deployment.", true);
-			const gathered = await gather(app, args, context.abortSignal);
-			if ("error" in gathered) return text(gathered.error, true);
-			const { target } = gathered;
-			const { text: diff, left } = cutDiff(gathered.diff);
-			if (diff.trim() === "" && left.length === 0) return text(`${target.label} on ${target.repo} changes nothing: there is no diff to review.`, true);
+			// Fixed once: a rerun after a crash finds the commits the review started on, and its brief is of those.
+			const kept = await keptChange(deps.kv, api.taskId, () => resolve(app, args, context.abortSignal));
+			if ("error" in kept) return text(kept.error, true);
+			const key = taskKey(api.taskId);
+			const { target } = kept;
 			let reviewer: ConversationId | undefined;
 			try {
+				const fetched = await diffOf(app, target, context.abortSignal);
+				if ("error" in fetched) return text(fetched.error, true);
+				const { text: diff, left } = cutDiff(fetched.diff);
+				if (diff.trim() === "" && left.length === 0) return text(`${target.label} on ${target.repo} changes nothing: there is no diff to review.`, true);
 				const run = await runChild(api, context, {
 					harness: deps.harness(),
 					agent: deps.agentFor,
-					content: reviewBrief({ target, focus: args.focus, description: gathered.description, diff, left }),
+					content: reviewBrief({ target, focus: args.focus, description: kept.description, diff, left }),
 					requestId: `code_review:${api.taskId}`,
 					runMs: reviewTiming.runMs,
 					capUsd: REVIEW_CAP_USD,
-					// Bound on every run, before the reviewer is asked: a rerun after a crash binds it again.
+					// Bound before the reviewer is asked, on every run: kept in storage, so its reads replayed after a restart
+					// find it too.
 					attribute: async (child, parent, at) => {
 						reviewer = child;
-						deps.targets.set(child, target);
+						deps.kv.put(readerKey(child), target);
 						await deps.attribute?.(child, parent, at);
 					},
 					stopFor: deps.stopFor,
@@ -199,7 +225,9 @@ export function codeReviewExtension(deps: CodeReviewDeps) {
 				if (!answer) return { ...text(cut ? `The reviewer used its whole reply thinking, and wrote no findings. Ask again with a narrower focus. ${spent}` : `The reviewer finished without findings. ${spent}`, true), usage };
 				return { ...text(`${answer}${cut ? "\n(cut off at its output limit)" : ""}\n${spent}\n${UNTRUSTED_REVIEW}`), usage };
 			} finally {
-				if (reviewer !== undefined) deps.targets.delete(reviewer);
+				// The call is over (answered, refused or failed): nothing replays it, so nothing more reads at its commits.
+				deps.kv.delete(key);
+				if (reviewer !== undefined) deps.kv.delete(readerKey(reviewer));
 			}
 		},
 	});
@@ -208,10 +236,10 @@ export function codeReviewExtension(deps: CodeReviewDeps) {
 
 /**
  * The reviewer's reads: a file at the change's head or base commit, and a folder's entries, of the change its
- * conversation reviews (`targets`), and nothing else. Never a chat's: only the reviewer's conversation is configured
+ * conversation reviews (kept under `readerKey`), and nothing else. Never a chat's: only the reviewer's conversation is configured
  * with them.
  */
-export function reviewReadsExtension(github: () => GitHubApp | undefined, targets: Map<ConversationId, ReviewTarget>) {
+export function reviewReadsExtension(github: () => GitHubApp | undefined, kv: SyncKvStorage) {
 	const gone = text("This review's change is no longer known here (the review ended, or pi-term restarted): write your findings from what you have read.", true);
 	const sideOf = (target: ReviewTarget, side: "head" | "base" | undefined) => (side === "base" ? { name: "base", sha: target.base } : { name: "head", sha: target.head });
 
@@ -221,7 +249,7 @@ export function reviewReadsExtension(github: () => GitHubApp | undefined, target
 		parameters: ReadParameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			const target = targets.get(api.conversationId);
+			const target = kv.get<ReviewTarget>(readerKey(api.conversationId));
 			if (target === undefined) return gone;
 			const path = repoPath(args.path);
 			if (path === undefined || path === "") return text("path must be a file's path in the repo, from its root, e.g. src/index.ts", true);
@@ -257,7 +285,7 @@ export function reviewReadsExtension(github: () => GitHubApp | undefined, target
 		parameters: ListParameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			const target = targets.get(api.conversationId);
+			const target = kv.get<ReviewTarget>(readerKey(api.conversationId));
 			if (target === undefined) return gone;
 			const path = repoPath(args.path ?? "");
 			if (path === undefined) return text("path must be a folder's path in the repo, from its root, e.g. src", true);

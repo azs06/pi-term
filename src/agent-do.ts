@@ -38,7 +38,7 @@ import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_E
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
-import { REVIEWER_INSTRUCTIONS, type ReviewTarget } from "./review/brief.ts";
+import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
 import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
@@ -1262,18 +1262,18 @@ export class AgentDO extends DurableObject<Env> {
 				attribute: (advisor, parent, context) => this.attributeHelper(advisor, parent, context),
 			});
 			// Code review (src/review/): Opus 5.5 reviews a change on GitHub, reading the repo at its commits through its own two
-			// read-only tools, bound to that change (`reviewTargets`, by the reviewer's conversation). Thinking at medium: it
+			// read-only tools, bound to that change by the reviewer's conversation. Thinking at medium: it
 			// answers many times, each reply held to the advisor's output limit (the same model). Only with the App set up, so
-			// no prompt offers a review it can't fetch; without Claude's key it refuses, as the advisor does.
-			const reviewTargets = new Map<ConversationId, ReviewTarget>();
-			const reviewReads = this.github === undefined ? undefined : reviewReadsExtension(() => this.github, reviewTargets);
+			// no prompt offers a review it can't fetch; without Claude's key it refuses, as the advisor does. The change it
+			// reviews is kept in storage while the call runs, so a restart mid-review reviews the same commits.
+			const reviewReads = this.github === undefined ? undefined : reviewReadsExtension(() => this.github, ctx.storage.kv);
 			const reviewTools =
 				reviewReads === undefined
 					? undefined
 					: codeReviewExtension({
 							github: () => this.github,
 							harness: () => this.harness,
-							targets: reviewTargets,
+							kv: ctx.storage.kv,
 							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
 							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
