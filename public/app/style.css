@@ -6786,3 +6786,21 @@ a.setup-chip:hover {
 	min-width: 36px;
 	min-height: 36px;
 }
+
+/* A long chat opens on its newest rows; this brings in the earlier ones (ChatView's useTail). */
+.show-earlier {
+	display: block;
+	margin: 8px auto 4px;
+	padding: 8px 16px;
+	min-height: 40px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+}
+.show-earlier:hover {
+	color: var(--text);
+}

@@ -1,24 +1,35 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { app } from "../../store/app.ts";
+import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { Row } from "./Rows.tsx";
+import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
 /**
  * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
  * component (Rows.tsx), keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a
  * chat opened afresh starts its rows (and their folds) over.
+ *
+ * A long chat opens with its newest rows drawn (tail.ts, useTail); the older ones come on "Show earlier messages".
  */
 export function ChatView() {
 	const tab = useTab();
 	const epoch = useApp((s) => s.session.epoch);
-	const ids = useTranscriptIds();
-	const keys = useRowKeys(ids, epoch);
+	const all = useTranscriptIds();
 	const scroller = useStickToBottom(tab, epoch);
+	const tail = useTail(all, epoch, scroller.ref);
+	const ids = tail.ids;
+	const keys = useRowKeys(ids, epoch);
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
+			{tail.hidden > 0 && (
+				<button type="button" id="show-earlier" className="show-earlier" onClick={tail.showMore}>
+					Show earlier messages ({tail.hidden})
+				</button>
+			)}
 			<ol id="log" className="log" aria-live="polite" aria-relevant="additions" {...logPressHandlers}>
 				{ids.map((id, i) => (
 					<Row key={keys[i]} id={id} />
@@ -28,6 +39,33 @@ export function ChatView() {
 			<AgentNext />
 		</div>
 	);
+}
+
+function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>) {
+	const kept = useRef<{ epoch: number; anchor: string | null | undefined }>({ epoch, anchor: undefined });
+	const [, redraw] = useState(0);
+	// Another chat: decided afresh.
+	if (kept.current.epoch !== epoch) kept.current = { epoch, anchor: undefined };
+	// Nothing to decide on before its rows come (the snapshot).
+	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, kept.current.anchor);
+	kept.current.anchor = anchor;
+	const ids = useMemo(() => (from === 0 ? all : all.slice(from)), [all, from]);
+	/** The scroller's height and position when more was asked for: its new rows are above what the reader sees. */
+	const before = useRef<{ height: number; top: number } | undefined>(undefined);
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (!before.current || !el) return;
+		el.scrollTop = before.current.top + (el.scrollHeight - before.current.height);
+		before.current = undefined;
+	}, [from, scroller]);
+	const showMore = () => {
+		const el = scroller.current;
+		if (el) before.current = { height: el.scrollHeight, top: el.scrollTop };
+		const to = Math.max(0, from - EARLIER_ROWS);
+		kept.current.anchor = to === 0 ? null : (all[to] ?? null);
+		redraw((n) => n + 1);
+	};
+	return { ids, hidden: from, showMore };
 }
 
 /** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
@@ -65,11 +103,13 @@ function useRowKeys(ids: readonly string[], epoch: number): string[] {
 function Empty() {
 	const hasItems = useConv((c) => c.hasItems);
 	const busy = useConv((c) => c.busy);
+	// Not "nothing here" while the chat's snapshot is still on its way (a chat just opened has no rows until it comes).
+	const loading = useApp((s) => s.session.connected && s.conv.focusId !== PENDING_CHAT && s.session.loadedFocus !== s.conv.focusId);
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
 	// An agent's says its name.
 	const title = useConv((c) => c.focus.title);
 	return (
-		<section id="empty" className="empty" hidden={hasItems || busy} data-kind={kind === "agent" ? `agent:${title}` : kind}>
+		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			<p id="empty-title" className="empty-title">
 				{{ main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${title || "this agent"} help with?` }[kind]}
 			</p>
