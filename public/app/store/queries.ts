@@ -77,6 +77,8 @@ export const qk = {
 	usage: (days: number) => ["usage", days] as const,
 	memory: ["memory"] as const,
 	branchRules: ["branch-rules"] as const,
+	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
+	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,
 	connectors: ["connectors"] as const,
 	plugins: ["plugins"] as const,

@@ -81,6 +81,13 @@ export interface Env {
 	CONNECTORS_KEY?: string;
 	/** The repo (owner/name) the agent may deploy pi-term from with its deploy tool (.github/workflows/deploy.yml); unset, no tool. */
 	SELF_DEPLOY_REPO?: string;
+	/**
+	 * The repo (owner/name) pi-term is built from: its main's Workers Builds are the deploys deploy_status and Settings show
+	 * (src/deploy/status.ts). Read-only; unset, SELF_DEPLOY_REPO, else no deploy status.
+	 */
+	DEPLOY_REPO?: string;
+	/** The version this Worker runs (wrangler.jsonc `version_metadata`): which build is live. */
+	CF_VERSION_METADATA?: { readonly id: string; readonly tag?: string; readonly timestamp?: string };
 	/** "off" lets outward actions (pushes, PRs, deploys…) run without the user's approval; default: ask. */
 	APPROVALS?: string;
 	/** The user's time zone (IANA name): scheduled jobs' times and the day their spend cap resets. Default UTC. */
@@ -124,7 +131,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/deploys", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents"]);
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {

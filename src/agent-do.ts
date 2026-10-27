@@ -40,6 +40,11 @@ import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, 
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
 import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
+import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
+import { deployStatusExtension } from "./deploy/status-tool.ts";
+
+/** How long a deploy status read is served again (deploy_status, GET /deploys). */
+const DEPLOY_CACHE_MS = 30_000;
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
@@ -680,6 +685,10 @@ export type AgentDeps = {
 	mcpServers?: McpServerConfig[];
 	/** The repo the agent may deploy pi-term from (default: the SELF_DEPLOY_REPO var). */
 	selfDeployRepo?: string;
+	/** The repo whose main's Workers Builds are pi-term's deploys (default: the DEPLOY_REPO var, else SELF_DEPLOY_REPO). */
+	deployRepo?: string;
+	/** The version this Worker runs (default: the CF_VERSION_METADATA binding's); tests supply one. */
+	runningVersion?: Running;
 	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
 	browserConnector?: BrowserConnector;
 	mcpFetch?: typeof fetch;
@@ -900,6 +909,11 @@ export class AgentDO extends DurableObject<Env> {
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
 	private github: GitHubApp | undefined;
+	/** The repo whose main's Workers Builds are pi-term's deploys, when the App is set up and one is named. */
+	private deployRepo: string | undefined;
+	private runningVersion: Running | undefined;
+	/** The last deploy status read, for 30 s: deploy_status and Settings ask often, GitHub answers one request per commit. */
+	private deployCache: { at: number; status: Promise<DeployStatus> } | undefined;
 	/** A restart is scheduled to apply queued forgets. */
 	private restarting = false;
 	/** The model registry, for the app's model choices. */
@@ -1008,7 +1022,7 @@ export class AgentDO extends DurableObject<Env> {
 		ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1128,6 +1142,11 @@ export class AgentDO extends DurableObject<Env> {
 						});
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
+			// Where pi-term's own deploys stand (src/deploy/status.ts): read-only, from main's Workers Builds on GitHub, so only
+			// with the App and the repo named. Shared with Settings (GET /deploys) through one cache.
+			this.deployRepo = this.github === undefined || !deployRepo ? undefined : deployRepo;
+			this.runningVersion = runningVersion;
+			const deployStatusTools = this.deployRepo === undefined ? undefined : deployStatusExtension((fresh) => this.deploys(fresh));
 			// Connectors: the user's MCP servers (wrangler var MCP_SERVERS, and those added in Settings), only with approvals
 			// on, since they reach out. Installed even with none yet: Settings may add one while the object runs.
 			// The interactive browser: only with approvals on, since it acts on pages.
@@ -1394,6 +1413,7 @@ export class AgentDO extends DurableObject<Env> {
 				projectTools,
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
+				...(deployStatusTools === undefined ? [] : [deployStatusTools]),
 				helperTools,
 				advisorTools,
 				...(reviewTools === undefined ? [] : [reviewTools]),
@@ -1514,6 +1534,8 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: skills, with: "" },
 				{ extension: machine, with: CodingTools.name },
 				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
+				// Every chat with Main; no agent's (not in AGENT_EXTENSIONS).
+				...(deployStatusTools === undefined ? [] : [{ extension: deployStatusTools }]),
 				{ extension: helperTools },
 				{ extension: advisorTools, optIn: true },
 				// Every chat with Main (threads, temporary chats, sessions); an agent when it names it.
@@ -1958,6 +1980,15 @@ export class AgentDO extends DurableObject<Env> {
 				const days = Number(url.searchParams.get("days") ?? 30);
 				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
 			}
+			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
+			if (request.method === "GET" && url.pathname === "/deploys") {
+				if (this.deployRepo === undefined) return Response.json({ configured: false });
+				try {
+					return Response.json({ configured: true, ...(await this.deploys(url.searchParams.has("fresh"))) });
+				} catch (error) {
+					return Response.json({ configured: true, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
+				}
+			}
 			if (request.method === "GET" && url.pathname === "/git") {
 				// With session: a coding session's changes (the Changes panel), and with path, one file's diff.
 				const sessionId = url.searchParams.get("session");
@@ -2271,6 +2302,21 @@ export class AgentDO extends DurableObject<Env> {
 			checking: job !== undefined && this.jobs.running(job.id),
 			lastRun: job?.last ?? null,
 		};
+	}
+
+	/** Where pi-term's deploys stand, read again from GitHub when asked `fresh` or the last read is over 30 s old. */
+	private deploys(fresh: boolean): Promise<DeployStatus> {
+		const repo = this.deployRepo;
+		if (repo === undefined || this.github === undefined) return Promise.reject(new Error("deploy status isn't set up (the GitHub App and DEPLOY_REPO)"));
+		const cached = this.deployCache;
+		if (!fresh && cached !== undefined && Date.now() - cached.at < DEPLOY_CACHE_MS) return cached.status;
+		const status = deployStatus(this.github, repo, this.runningVersion);
+		this.deployCache = { at: Date.now(), status };
+		// A failed read isn't kept: the next ask tries again.
+		status.catch(() => {
+			if (this.deployCache?.status === status) this.deployCache = undefined;
+		});
+		return status;
 	}
 
 	/** What a conversation's agent is made of (docs/threads.md §18.1), once the extensions are built. */

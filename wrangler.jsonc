@@ -44,6 +44,9 @@
 		"FORMER_APPS_URLS": "https://pi-term-apps.atik-aiub.workers.dev",
 		// The agent's email comes from here (send_email, src/email/); it has no inbox, so replies go to the user.
 		"EMAIL_FROM": "pi@soikat.dev",
+		// Where pi-term is built from: its main's Workers Builds are the deploys deploy_status and Settings show
+		// (src/deploy/status.ts). Read-only, through the GitHub App; unlike SELF_DEPLOY_REPO it starts nothing.
+		"DEPLOY_REPO": "azs06/pi-term",
 		// Legacy pre-approved CI repos (owner/name, comma-separated). New repos use persistent approval in the app,
 		// with no config edit or deploy; these existing entries remain trusted without checking their workflow files.
 		// See docs/github-app.md, "Repos with GitHub Actions". Checked 2026-10-08: the first nine run no workflow on the
@@ -63,6 +66,8 @@
 	// web_search: Cloudflare's Web Search API through AI Gateway (or Brave, when BRAVE_API_KEY is set).
 	// web_fetch: Browser Run renders pages to Markdown (Kitesurf, else Chromium).
 	"ai": { "binding": "AI" },
+	// The version this Worker runs: which Workers Build is live (src/deploy/status.ts).
+	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	"browser": { "binding": "BROWSER" },
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["AgentDO", "StorageProbeDO"] },
