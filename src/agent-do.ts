@@ -1493,8 +1493,8 @@ export class AgentDO extends DurableObject<Env> {
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
 			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, and `optIn`: one
 			// only an agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has
-			// neither), unless `sessions`: a coding session has it too (code review).
-			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true; readonly sessions?: true }[] = [
+			// neither).
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
 				{ extension: webTools },
@@ -1516,7 +1516,8 @@ export class AgentDO extends DurableObject<Env> {
 				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
 				{ extension: helperTools },
 				{ extension: advisorTools, optIn: true },
-				...(reviewTools === undefined ? [] : [{ extension: reviewTools, optIn: true as const, sessions: true as const }]),
+				// Every chat with Main (threads, temporary chats, sessions); an agent when it names it.
+				...(reviewTools === undefined ? [] : [{ extension: reviewTools }]),
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
@@ -1527,13 +1528,13 @@ export class AgentDO extends DurableObject<Env> {
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
-				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor; a session keeps code review). An agent's names not offered here (a binding gone) are
+				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor). An agent's names not offered here (a binding gone) are
 				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
 				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
 				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
 				const picked = chatSet.filter((each) =>
-					chosen === undefined ? each.plugin !== true && (each.optIn !== true || (each.sessions === true && spec.session === true)) : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+					chosen === undefined ? each.plugin !== true && each.optIn !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
 				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
@@ -1806,10 +1807,10 @@ export class AgentDO extends DurableObject<Env> {
 			// Deleted chats' work left running (a crash between hiding one and stopping its run) is stopped first, so none
 			// of it resumes. Agents whose last edit wasn't configured onto their conversation, or whose extensions or model
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
-			// Coding sessions too, when this deploy changed a session's set (a new extension, code review).
+			// Threads, temporary chats and coding sessions too, when this deploy changed their set (a new extension, code review).
 			await this.stopDeleted();
 			await this.reapplyAgents();
-			await this.reapplySessions();
+			await this.reapplyChats();
 			await this.conversations.repairSeen();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
@@ -3141,23 +3142,25 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A coding session's extensions are written when it is made (`agentFor({ session: true })`), so one made before a
-	 * deploy that changed the session set (code review, docs/threads.md §20) would never have what came after. Each live
-	 * session whose stored set differs from what one would be made with now gets the new set; its model and thinking level
-	 * stay its own.
+	 * A thread's, a temporary chat's and a coding session's extensions are written when it is made (`agentFor`), so one
+	 * made before a deploy that changed their set (code review, docs/threads.md §20) would never have what came after. Each
+	 * live one whose stored set differs from what one of its kind would be made with now gets the new set; its model and
+	 * thinking level stay its own. A temporary chat being kept is left to its keep, which takes its notice off.
 	 */
-	private async reapplySessions(): Promise<void> {
-		for (const session of this.sessions.live()) {
+	private async reapplyChats(): Promise<void> {
+		const keeping = new Set(this.conversations.keepingIds());
+		for (const chat of this.conversations.liveChats()) {
+			if (keeping.has(chat.id)) continue;
 			try {
-				const id = session.conversationId as unknown as ConversationId;
+				const id = chat.id as unknown as ConversationId;
 				const stored = await this.harness.snapshot(AgentDoc, id, context);
 				if (stored?.model === undefined) continue;
-				const wanted = this.agentFor({ model: stored.model, session: true }).extensions as readonly Extension[];
+				const wanted = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session" }).extensions as readonly Extension[];
 				if (Array.isArray(stored.extensions) && stored.extensions.join("\n") === wanted.map((extension) => extension.name).join("\n")) continue;
 				const conversation = await this.harness.conversation(id, context);
 				await conversation?.configure({ extensions: wanted }, context);
 			} catch (error) {
-				console.error(`session ${session.conversationId} not configured: ${String(error)}`);
+				console.error(`chat ${chat.id} not configured: ${String(error)}`);
 			}
 		}
 	}

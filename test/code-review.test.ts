@@ -268,18 +268,22 @@ describe("code review", () => {
 		expect(asked).toEqual([]);
 	});
 
-	it("is Main's and a coding session's, not a thread's, and only an agent's that names it", async () => {
+	it("is in every chat with Main (main, thread, temporary, session), with its line in the prompt, and an agent's only when it names it", async () => {
 		const stub = agent("review-chats");
 		const offered: string[][] = [];
+		const prompts: string[] = [];
 		const listing = (context: { messages: unknown }) => {
 			offered.push(toolsOffered(context));
+			prompts.push(JSON.stringify((context.messages as any[]).filter((m) => m.role === "system")));
 			return fauxAssistantMessage("hi");
 		};
 		main.setResponses([listing]);
 		await ask(stub, "hello");
-		const thread = (await call(stub, "/conversations", "POST", {})).body.id as number;
-		main.setResponses([listing]);
-		await ask(stub, "hello", thread);
+		for (const body of [{}, { kind: "temp" }]) {
+			const id = (await call(stub, "/conversations", "POST", body)).body.id as number;
+			main.setResponses([listing]);
+			await ask(stub, "hello", id);
+		}
 		const record = (name: string, extensions: string[]) => ({ name, purpose: `${name}'s job`, model: { provider: "faux", modelId: "tools" }, extensions });
 		for (const extensions of [["web"], ["code-review"]]) {
 			const made = await call(stub, "/agents", "POST", record(`reviewer${extensions.length}${extensions[0]}`, extensions));
@@ -287,42 +291,48 @@ describe("code review", () => {
 			main.setResponses([listing]);
 			await ask(stub, "hello", made.body.conversationId);
 		}
-		expect(offered.map((tools) => tools.includes("code_review"))).toEqual([true, false, false, true]);
+		// Main, a thread, a temporary chat; an agent without it, one with it.
+		expect(offered.map((tools) => tools.includes("code_review"))).toEqual([true, true, true, false, true]);
+		expect(prompts[0]).toContain("Code review: code_review has Claude Opus 5.5 review a pull request");
 		// The reviewer's own reads are no chat's.
 		expect(offered.some((tools) => tools.includes("read_file"))).toBe(false);
-		// A coding session's extensions have it; a thread's don't.
-		const names = await inside(stub, (instance) => [true, false].map((session) => instance.agentSpec({ model: { provider: "faux", modelId: "tools" }, ...(session ? { session } : {}) }).extensions.map((each: { name: string }) => each.name)));
-		expect(names[0]).toContain("code-review");
-		expect(names[1]).not.toContain("code-review");
+		// A coding session's extensions have it too.
+		const names = await inside(stub, (instance) => instance.agentSpec({ model: { provider: "faux", modelId: "tools" }, session: true }).extensions.map((each: { name: string }) => each.name));
+		expect(names).toContain("code-review");
 	});
 
-	it("reaches a coding session made before it was deployed, which keeps its own model", async () => {
-		const stub = agent("review-old-session");
-		const before = await inside(stub, async (instance) => {
-			// A session as one made before code review: the session set without it, on its own model.
-			let id = 0;
+	it("reaches a thread and a coding session made before it was deployed, each keeping its own model", async () => {
+		const stub = agent("review-old-chats");
+		const found = await inside(stub, async (instance) => {
+			const agentOf = async (id: number) => (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT);
+			const names = async (id: number) => ((await agentOf(id)).extensions as { name: string }[]).map((each) => each.name);
+			// Chats as ones made before code review: their set without it.
+			const thread = (await instance.conversations.create("thread", { model: { provider: "advice", modelId: "opus" } })).id as number;
+			let session = 0;
 			await instance.conversations.createSession(
-				(model: unknown, thinkingLevel: unknown) => {
-					const change = instance.agentSpec({ model, thinkingLevel, session: true });
-					return { ...change, extensions: change.extensions.filter((each: { name: string }) => each.name !== "code-review") };
-				},
+				(model: unknown, thinkingLevel: unknown) => instance.agentSpec({ model, thinkingLevel, session: true }),
 				(made: number) => {
-					id = made;
+					session = made;
 					instance.sessions.add({ conversationId: made, projectId: "p1", repo: "me/app", branch: "pi/old", base: "main" });
 				},
-				{ title: "old session", model: { provider: "advice", modelId: "opus" } },
+				{ title: "old session", model: { provider: "faux", modelId: "tools" } },
 			);
-			const names = async () => ((await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).extensions as { name: string }[]).map((each) => each.name);
-			const was = await names();
-			await instance.reapplySessions();
-			const agent = await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT);
-			return { was, now: await names(), model: agent.model };
+			const was: Record<string, string[]> = {};
+			for (const [kind, id] of [["thread", thread], ["session", session]] as const) {
+				const current = await agentOf(id);
+				await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).configure({ extensions: current.extensions.filter((each: { name: string }) => each.name !== "code-review") }, BACKGROUND_CONTEXT);
+				was[kind] = await names(id);
+			}
+			await instance.reapplyChats();
+			return { was, now: { thread: await names(thread), session: await names(session) }, models: [(await agentOf(thread)).model, (await agentOf(session)).model] };
 		});
-		expect(before.was).not.toContain("code-review");
-		expect(before.now).toContain("code-review");
-		// Nothing it had is taken away.
-		expect(before.now).toEqual(expect.arrayContaining(before.was));
-		expect(before.model).toEqual({ provider: "advice", modelId: "opus" });
+		for (const kind of ["thread", "session"] as const) {
+			expect(found.was[kind]).not.toContain("code-review");
+			expect(found.now[kind]).toContain("code-review");
+			// Nothing it had is taken away.
+			expect(found.now[kind]).toEqual(expect.arrayContaining(found.was[kind]));
+		}
+		expect(found.models).toEqual([{ provider: "advice", modelId: "opus" }, { provider: "faux", modelId: "tools" }]);
 	});
 
 	it("isn't offered at all without the GitHub App", async () => {

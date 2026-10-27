@@ -92,7 +92,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
     rule, and the project's instructions, notes and cached context (`CLAUDE.md`/`AGENTS.md`/README), which used to be Main's `project` section;
   - `project_notes` for its project (it no longer needs the global open key);
   - `github_pr` and `github_comment`. A PR it opens is linked to the session.
-  - `code_review`: Claude Opus 5.5 reviews its PR or pushed branch, reading the repo at that change (docs/threads.md §20).
+  - `code_review`, as every chat with Main has: Claude Opus 5.5 reviews its PR or pushed branch, reading the repo at that change (docs/threads.md §20).
 - `stay_on_cloud` works in a session for that session's own cloud task.
 
 ## 5. Starting and resuming (PR 2)
