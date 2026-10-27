@@ -3,8 +3,8 @@
  * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
-import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, toolSummary } from "../../state.js";
+import { type MouseEvent, memo, useLayoutEffect, useMemo, useRef } from "react";
+import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
 import type {
@@ -174,7 +174,8 @@ function Report({ item }: { item: ReportItem }) {
 	return (
 		<li className="item report">
 			<article className="report-card">
-				<header className="report-head">
+				{/* Its head opens its chat while the agent is there, not only the small Open chat link in it. */}
+				<header className="report-head" data-openable={item.chat !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
 					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
 					<span className="report-title">{item.answers ? `${item.name} answered` : `From ${item.name}`}</span>
 					{/* Its chat, while the agent is there (transcript's followAgents). */}
@@ -205,6 +206,16 @@ function Report({ item }: { item: ReportItem }) {
 			</article>
 		</li>
 	);
+}
+
+/**
+ * A card's tap: the card opens what its Open link names (`link`, a class), wherever on the card it was tapped. The link
+ * stays the way in for a keyboard and a screen reader, and a link or button on the card keeps its own click.
+ */
+function openOnTap(event: MouseEvent<HTMLElement>, link: string): void {
+	const target = event.target instanceof Element ? event.target : null;
+	if (!tapOpensCard(event, Boolean(target?.closest("a, button, summary, input, textarea, select")), Boolean(getSelection()?.toString()))) return;
+	event.currentTarget.querySelector<HTMLAnchorElement>(`a.${link}:not([hidden])`)?.click();
 }
 
 /**
@@ -357,7 +368,7 @@ function Session({ item }: { item: SessionItem }) {
 	const card = sessionCard(item);
 	return (
 		<li className="item session" data-status={item.status} data-error={String(Boolean(item.isError))}>
-			<div className="ask-card session-card">
+			<div className="ask-card session-card" data-openable={card.sessionId !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "session-open")}>
 				<span className="ask-question">{`Coding session: ${card.title}`}</span>
 				{/* Where it went (repo · branch), or why it didn't: the card is the only place the user sees either. */}
 				<span className="ask-state">{` · ${card.state}${card.detail ? ` · ${card.detail}` : ""}`}</span>

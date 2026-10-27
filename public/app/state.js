@@ -630,6 +630,20 @@ export function sessionCard(item) {
 }
 
 /**
+ * Whether a click on a card in Main's chat that has an Open link (a coding session's, an agent's report) opens what the
+ * link names: a plain left click anywhere on the card, as a tap on a phone, where the small "Open" word is a hard target
+ * to hit. Not a click that is another control's (a link or button on the card, its own: `onControl`), one a handler already
+ * took, one that asks for a new tab or window (the browser's), nor the end of a drag that selected words (`selecting`).
+ * @param {{ button: number, defaultPrevented: boolean, metaKey: boolean, ctrlKey: boolean, shiftKey: boolean, altKey: boolean }} click
+ * @param {boolean} onControl
+ * @param {boolean} selecting
+ */
+export function tapOpensCard(click, onControl, selecting) {
+	if (onControl || selecting || click.defaultPrevented) return false;
+	return click.button === 0 && !click.metaKey && !click.ctrlKey && !click.shiftKey && !click.altKey;
+}
+
+/**
  * The "Asked Main" card's state words: answered, not answered (an error: a timeout, its limit), or still asking.
  * @param {{ status?: string, isError?: boolean }} item
  */
