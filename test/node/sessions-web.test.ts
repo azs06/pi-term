@@ -45,4 +45,17 @@ describe("a coding session's link", () => {
 		expect(focusHash({ focusId: 12, focus: { kind: "session" } })).toBe("#s/12");
 		expect(leavesTemp(route)).toBe(true);
 	});
+
+	it("is put back when the URL names the session as a thread (opened from a project's page or Files)", async () => {
+		// @ts-expect-error plain JS module shared with the browser
+		const { parseRoute, urlFollowsOpened } = await import("../../public/app/state.js");
+		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "session", conversationId: 12 })).toBe(true);
+		// Already right: left as it is.
+		expect(urlFollowsOpened(parseRoute("#s/12"), { kind: "session", conversationId: 12 })).toBe(false);
+		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "thread", conversationId: 12 })).toBe(false);
+		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "agent", conversationId: 12 })).toBe(false);
+		expect(urlFollowsOpened(parseRoute(""), { kind: "main", conversationId: 1 })).toBe(false);
+		// Another chat than the URL's (it was deleted): the URL follows, as before.
+		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "main", conversationId: 1 })).toBe(true);
+	});
 });

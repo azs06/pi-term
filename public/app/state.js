@@ -1247,6 +1247,18 @@ export function openedFallsBack(message, threads) {
 }
 
 /**
+ * Whether the URL, on a chat, is put back on the chat an `opened` names: another chat than the one it names (that one
+ * was deleted), or the same coding session named as a thread. A session opened from another view (a project's page,
+ * Files) has its view shown before its `opened` says it is a session, so the hash written then is `#c/<id>`.
+ * @param {{ kind: string, id?: number }} route parseRoute's answer for the URL
+ * @param {{ kind?: string, conversationId?: number }} message an `opened` frame
+ */
+export function urlFollowsOpened(route, message) {
+	const named = route.kind === "main" ? MAIN_CONVERSATION : route.kind === "thread" || route.kind === "session" ? route.id : undefined;
+	return named !== message.conversationId || (route.kind === "thread" && message.kind === "session");
+}
+
+/**
  * What a chat's bar holds, for style.css. A thread (with the thread UI on) or a coding session gets a bare header, as
  * Claude Code's mobile app has: Back, its name over a small line (the model it answers on; a session's branch and PR),
  * and ⋯ for the rest. None of the main chat's bar comes with it (the agent's tile and day, the project chip, the
