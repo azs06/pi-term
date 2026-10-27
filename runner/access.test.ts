@@ -2,18 +2,32 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
 
-/** This repo: under the home folder, so it is outside every grant these tests make. */
-const repo = resolve(import.meta.dirname, "..");
-const outsideFile = join(repo, "package.json");
+/**
+ * A folder outside every grant these tests make, with a file in it. Not this repo: the runner always lets the agent use
+ * the temp folders (its scratch), and a checkout there (a worktree under /tmp) would be inside them. Made under the home
+ * folder, which they never are.
+ */
+let outside: string;
+let outsideFile: string;
+
+beforeAll(async () => {
+	outside = await mkdtemp(join(homedir(), ".pi-term-access-test-"));
+	outsideFile = join(outside, "package.json");
+	await writeFile(outsideFile, "{}\n");
+});
+
+afterAll(async () => {
+	await rm(outside, { recursive: true, force: true });
+});
 
 let dir: string;
 
@@ -29,7 +43,7 @@ const policy = (config: unknown) => policyFrom(JSON.stringify(config), "/cfg/acc
 
 describe("policy", () => {
 	it("allows granted folders and denies everything else", () => {
-		const p = policy({ folders: [{ path: repo, access: "read" }] });
+		const p = policy({ folders: [{ path: outside, access: "read" }] });
 		expect(denial(p, outsideFile, "read", "cfg")).toBeUndefined();
 		expect(denial(p, outsideFile, "write", "cfg")).toContain("read-only");
 		expect(denial(p, "/etc/hosts", "read", "cfg")).toContain("outside the folders granted");
@@ -50,15 +64,15 @@ describe("policy", () => {
 	});
 
 	it("honors deny carve-outs inside a grant", () => {
-		const p = policy({ folders: [{ path: repo, access: "read-write" }], deny: [join(repo, "src")] });
-		expect(denial(p, join(repo, "src/index.ts"), "read", "cfg")).toContain("protected");
+		const p = policy({ folders: [{ path: outside, access: "read-write" }], deny: [join(outside, "src")] });
+		expect(denial(p, join(outside, "src/index.ts"), "read", "cfg")).toContain("protected");
 		expect(denial(p, outsideFile, "read", "cfg")).toBeUndefined();
 	});
 
 	it("passes a folder's note on to the agent, and refuses a note that is not short text", () => {
-		const p = policy({ folders: [{ path: repo, access: "read", note: "your own source code" }, { path: dir, access: "read" }] });
-		expect(p.summary.folders).toEqual([{ path: repo, access: "read", note: "your own source code" }, { path: dir, access: "read" }]);
-		expect(policy({ folders: [{ path: repo, access: "read", note: 7 }] }).summary.error).toContain('"note"');
+		const p = policy({ folders: [{ path: outside, access: "read", note: "your own source code" }, { path: dir, access: "read" }] });
+		expect(p.summary.folders).toEqual([{ path: outside, access: "read", note: "your own source code" }, { path: dir, access: "read" }]);
+		expect(policy({ folders: [{ path: outside, access: "read", note: 7 }] }).summary.error).toContain('"note"');
 	});
 
 	it("denies everything when the config is missing or malformed, and says why", () => {
@@ -66,22 +80,22 @@ describe("policy", () => {
 		const broken = policyFrom("{ folders: ", "/cfg/a.jsonc", dir);
 		expect(broken.grants).toEqual([]);
 		expect(denial(broken, outsideFile, "read", "cfg")).toContain("not valid JSON");
-		const wrong = policy({ folders: [{ path: repo, access: "all" }] });
+		const wrong = policy({ folders: [{ path: outside, access: "all" }] });
 		expect(wrong.grants).toEqual([]);
 		expect(wrong.summary.error).toContain('"read" or "read-write"');
 	});
 
 	it("finds protected paths a move or delete would carry along", () => {
-		const p = policy({ folders: [{ path: repo, access: "read-write" }], deny: [join(repo, "src/private")] });
-		expect(protectedInside(p, join(repo, "src"))).toBe(join(repo, "src/private"));
-		expect(protectedInside(p, repo)).toBe(join(repo, "src/private"));
-		expect(protectedInside(p, join(repo, "src/private"))).toBeUndefined(); // the rule itself covers that one
-		expect(protectedInside(p, join(repo, "runner"))).toBeUndefined();
+		const p = policy({ folders: [{ path: outside, access: "read-write" }], deny: [join(outside, "src/private")] });
+		expect(protectedInside(p, join(outside, "src"))).toBe(join(outside, "src/private"));
+		expect(protectedInside(p, outside)).toBe(join(outside, "src/private"));
+		expect(protectedInside(p, join(outside, "src/private"))).toBeUndefined(); // the rule itself covers that one
+		expect(protectedInside(p, join(outside, "runner"))).toBeUndefined();
 	});
 
 	it("opens agent CLIs' state to commands only, and never a protected path", () => {
 		const codex = canonical(join(homedir(), ".codex"));
-		const p = policy({ folders: [{ path: repo, access: "read" }], toolWritePaths: ["~/.codex"] });
+		const p = policy({ folders: [{ path: outside, access: "read" }], toolWritePaths: ["~/.codex"] });
 		expect(p.toolWritePaths).toEqual([codex]);
 		expect(seatbeltProfile(p)).toMatch(new RegExp(`\\(allow file-write\\* [^\\n]*\\(subpath "${codex}"\\)`));
 		// The file methods still refuse it: it is for the CLIs the agent runs.
@@ -142,9 +156,9 @@ describe("policy", () => {
 		expect(access.check(outsideFile, "read")).toContain("no access config");
 		const changes: unknown[] = [];
 		access.onChange = (summary) => changes.push(summary);
-		await writeFile(file, JSON.stringify({ folders: [{ path: repo, access: "read" }] }));
+		await writeFile(file, JSON.stringify({ folders: [{ path: outside, access: "read" }] }));
 		expect(access.check(outsideFile, "read")).toBeUndefined();
-		expect(changes).toEqual([{ folders: [{ path: repo, access: "read" }] }]);
+		expect(changes).toEqual([{ folders: [{ path: outside, access: "read" }] }]);
 	});
 });
 
@@ -181,7 +195,7 @@ describe("runner calls", () => {
 		expect(await call("readTextFile", granted, outsideFile)).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 		await symlink(outsideFile, join(granted, "escape.json"));
 		expect(await call("readTextFile", granted, "escape.json")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
-		expect(await call("writeFile", granted, join(repo, "pwned.txt"), "x")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+		expect(await call("writeFile", granted, join(outside, "pwned.txt"), "x")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 	});
 
 	it("refuses to move or delete a folder that holds a protected one", async () => {
@@ -213,7 +227,7 @@ describe("runner calls", () => {
 		await writeFile(join(dir, "state/runner-token"), "token\n");
 		await symlink(join(dir, "state/runner-token"), join(dir, "granted/swapped"));
 		expect(await read(join(dir, "granted/swapped"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
-		const write = await helper.call("writeFile", dir, encode([join(repo, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
+		const write = await helper.call("writeFile", dir, encode([join(outside, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
 		expect(write).toMatchObject({ ok: false });
 	});
 
@@ -246,9 +260,9 @@ describe("runner calls", () => {
 	});
 
 	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {
-		expect(await call("exec", repo, "true")).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
+		expect(await call("exec", outside, "true")).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
 		const granted = join(dir, "granted");
-		expect(await call("exec", granted, "true", { cwd: repo })).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
+		expect(await call("exec", granted, "true", { cwd: outside })).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
 	});
 
 	it.runIf(process.platform === "darwin")("sandboxes shell commands to the grants", async () => {
@@ -261,7 +275,7 @@ describe("runner calls", () => {
 		};
 		expect(await run("cat note.md && echo more >> note.md")).toMatchObject({ exitCode: 0, output: expect.stringContaining("hello") });
 		expect((await run(`cat ${JSON.stringify(outsideFile)}`)).output).toContain("Operation not permitted");
-		expect((await run(`touch ${JSON.stringify(join(repo, "pwned.txt"))}`)).output).toContain("Operation not permitted");
+		expect((await run(`touch ${JSON.stringify(join(outside, "pwned.txt"))}`)).output).toContain("Operation not permitted");
 		expect((await run(`ln -s ${JSON.stringify(outsideFile)} link && cat link`)).output).toContain("Operation not permitted");
 		expect((await run("cat ~/.ssh/known_hosts ~/.pi/agent/auth.json")).output).not.toMatch(/\S+\s+(ssh|ecdsa)|"refresh/);
 		expect((await run("/usr/bin/security list-keychains")).exitCode).not.toBe(0);
