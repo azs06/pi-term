@@ -296,6 +296,35 @@ describe("code review", () => {
 		expect(names[1]).not.toContain("code-review");
 	});
 
+	it("reaches a coding session made before it was deployed, which keeps its own model", async () => {
+		const stub = agent("review-old-session");
+		const before = await inside(stub, async (instance) => {
+			// A session as one made before code review: the session set without it, on its own model.
+			let id = 0;
+			await instance.conversations.createSession(
+				(model: unknown, thinkingLevel: unknown) => {
+					const change = instance.agentSpec({ model, thinkingLevel, session: true });
+					return { ...change, extensions: change.extensions.filter((each: { name: string }) => each.name !== "code-review") };
+				},
+				(made: number) => {
+					id = made;
+					instance.sessions.add({ conversationId: made, projectId: "p1", repo: "me/app", branch: "pi/old", base: "main" });
+				},
+				{ title: "old session", model: { provider: "advice", modelId: "opus" } },
+			);
+			const names = async () => ((await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).extensions as { name: string }[]).map((each) => each.name);
+			const was = await names();
+			await instance.reapplySessions();
+			const agent = await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT);
+			return { was, now: await names(), model: agent.model };
+		});
+		expect(before.was).not.toContain("code-review");
+		expect(before.now).toContain("code-review");
+		// Nothing it had is taken away.
+		expect(before.now).toEqual(expect.arrayContaining(before.was));
+		expect(before.model).toEqual({ provider: "advice", modelId: "opus" });
+	});
+
 	it("isn't offered at all without the GitHub App", async () => {
 		githubOn = false;
 		const offered: string[][] = [];

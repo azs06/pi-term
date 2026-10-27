@@ -95,6 +95,11 @@ export class Sessions {
 		return row === undefined ? undefined : fromRow(row);
 	}
 
+	/** Every live session, oldest first. */
+	live(): SessionRecord[] {
+		return this.sql<Row>(`SELECT s.* FROM pt_sessions s ${LIVE} ORDER BY s.conversation_id`).toArray().map(fromRow);
+	}
+
 	/** A project's live sessions, the most recently active first. */
 	forProject(projectId: string): SessionListing[] {
 		return this.sql<Row & { title: string; updated_at: number }>(`SELECT s.*, c.title, c.updated_at FROM pt_sessions s ${LIVE} WHERE s.project_id = ? ORDER BY c.updated_at DESC, s.conversation_id DESC`, projectId)

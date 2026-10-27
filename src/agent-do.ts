@@ -1806,8 +1806,10 @@ export class AgentDO extends DurableObject<Env> {
 			// Deleted chats' work left running (a crash between hiding one and stopping its run) is stopped first, so none
 			// of it resumes. Agents whose last edit wasn't configured onto their conversation, or whose extensions or model
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
+			// Coding sessions too, when this deploy changed a session's set (a new extension, code review).
 			await this.stopDeleted();
 			await this.reapplyAgents();
+			await this.reapplySessions();
 			await this.conversations.repairSeen();
 			await this.threads.restore();
 			await this.memory.startFreshIfNew();
@@ -3136,6 +3138,28 @@ export class AgentDO extends DurableObject<Env> {
 		const done = this.agentWrites.then(write);
 		this.agentWrites = done.catch(() => {});
 		return done;
+	}
+
+	/**
+	 * A coding session's extensions are written when it is made (`agentFor({ session: true })`), so one made before a
+	 * deploy that changed the session set (code review, docs/threads.md §20) would never have what came after. Each live
+	 * session whose stored set differs from what one would be made with now gets the new set; its model and thinking level
+	 * stay its own.
+	 */
+	private async reapplySessions(): Promise<void> {
+		for (const session of this.sessions.live()) {
+			try {
+				const id = session.conversationId as unknown as ConversationId;
+				const stored = await this.harness.snapshot(AgentDoc, id, context);
+				if (stored?.model === undefined) continue;
+				const wanted = this.agentFor({ model: stored.model, session: true }).extensions as readonly Extension[];
+				if (Array.isArray(stored.extensions) && stored.extensions.join("\n") === wanted.map((extension) => extension.name).join("\n")) continue;
+				const conversation = await this.harness.conversation(id, context);
+				await conversation?.configure({ extensions: wanted }, context);
+			} catch (error) {
+				console.error(`session ${session.conversationId} not configured: ${String(error)}`);
+			}
+		}
 	}
 
 	/** Configure a record onto its conversation; a restart before `applied` does it again (`reapplyAgents`). */
