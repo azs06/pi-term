@@ -3160,6 +3160,11 @@ button.project-add:hover {
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
+/* A card whose Open link is there opens when tapped anywhere on it (Rows.tsx openOnTap). */
+.session-card[data-openable],
+.report-head[data-openable] {
+	cursor: pointer;
+}
 .session-open {
 	flex: none;
 	margin-left: auto;
