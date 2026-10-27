@@ -77,7 +77,8 @@ export async function readWindow(body: ReadableStream<Uint8Array> | null, offset
 	}
 }
 
-function framed(source: string, body: string): string {
+/** GitHub's text, marked as what it is: written by whoever wrote it, information and never instructions. */
+export function framed(source: string, body: string): string {
 	const safe = body.replaceAll("</github_content>", "</github_content_>");
 	return `<github_content source="${source.replaceAll('"', "%22")}">\n${safe}\n</github_content>\n${UNTRUSTED}`;
 }

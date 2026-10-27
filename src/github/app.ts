@@ -124,9 +124,10 @@ export class GitHubApp {
 		return body.token;
 	}
 
-	/** A GitHub API request as the installation. `path` starts with "/". */
-	async api(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
+	/** A GitHub API request as the installation. `path` starts with "/". `accept`: another media type (a diff, a raw file). */
+	async api(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; accept?: string } = {}): Promise<Response> {
 		const headers = apiHeaders(`Bearer ${await this.installationToken()}`);
+		if (init.accept !== undefined) headers.accept = init.accept;
 		if (init.body !== undefined) headers["content-type"] = "application/json";
 		return this.fetcher(`${API}${path}`, {
 			method: init.method ?? "GET",

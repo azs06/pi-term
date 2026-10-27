@@ -38,6 +38,8 @@ import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_E
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
+import { REVIEWER_INSTRUCTIONS, type ReviewTarget } from "./review/brief.ts";
+import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
@@ -1259,6 +1261,24 @@ export class AgentDO extends DurableObject<Env> {
 				available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 				attribute: (advisor, parent, context) => this.attributeHelper(advisor, parent, context),
 			});
+			// Code review (src/review/): Opus 5.5 reviews a change on GitHub, reading the repo at its commits through its own two
+			// read-only tools, bound to that change (`reviewTargets`, by the reviewer's conversation). Thinking at medium: it
+			// answers many times, each reply held to the advisor's output limit (the same model). Only with the App set up, so
+			// no prompt offers a review it can't fetch; without Claude's key it refuses, as the advisor does.
+			const reviewTargets = new Map<ConversationId, ReviewTarget>();
+			const reviewReads = this.github === undefined ? undefined : reviewReadsExtension(() => this.github, reviewTargets);
+			const reviewTools =
+				reviewReads === undefined
+					? undefined
+					: codeReviewExtension({
+							github: () => this.github,
+							harness: () => this.harness,
+							targets: reviewTargets,
+							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
+							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
+							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
+							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
+						});
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
@@ -1376,6 +1396,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(githubTools === undefined ? [] : [githubTools]),
 				helperTools,
 				advisorTools,
+				...(reviewTools === undefined ? [] : [reviewTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
@@ -1416,7 +1437,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			const builtIn = [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools];
+			const builtIn = [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
 			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
@@ -1472,8 +1493,8 @@ export class AgentDO extends DurableObject<Env> {
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
 			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, and `optIn`: one
 			// only an agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has
-			// neither).
-			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true }[] = [
+			// neither), unless `sessions`: a coding session has it too (code review).
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true; readonly sessions?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
 				{ extension: webTools },
@@ -1495,6 +1516,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(githubTools === undefined ? [] : [{ extension: githubTools }]),
 				{ extension: helperTools },
 				{ extension: advisorTools, optIn: true },
+				...(reviewTools === undefined ? [] : [{ extension: reviewTools, optIn: true as const, sessions: true as const }]),
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
@@ -1505,13 +1527,13 @@ export class AgentDO extends DurableObject<Env> {
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
-				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor). An agent's names not offered here (a binding gone) are
+				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor; a session keeps code review). An agent's names not offered here (a binding gone) are
 				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
 				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
 				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
 				const picked = chatSet.filter((each) =>
-					chosen === undefined ? each.plugin !== true && each.optIn !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+					chosen === undefined ? each.plugin !== true && (each.optIn !== true || (each.sessions === true && spec.session === true)) : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
 				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);

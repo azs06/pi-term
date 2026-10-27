@@ -30,7 +30,7 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
  * `schedule`, `forget`, email (no path outside the main chat yet) and codemode are never offered. Integrations
  * (src/plugins/) are offered after these, by their ids (`agentExtensionNames`).
  */
-export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "advisor", "reminders", "ticker"] as const;
+export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "advisor", "code-review", "reminders", "ticker"] as const;
 export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
 
 /** Every extension an agent may name in this build: AGENT_EXTENSIONS, then the plugins' ids. */
@@ -51,11 +51,11 @@ export function isScout(extensions: readonly string[] | undefined, plugins: read
  * What a scout can't have, since its reads could carry what these reach out in a query: files and shell on a machine
  * (USER.md, the workspace, whatever is there) and what comes with them, Claude Code on the Mac, files shared from a
  * machine, Artifacts (the notes repo is the synced workspace), the browser (one session, signed in where the user
- * signed it in), connectors (email, documents), GitHub (private code) and hosted apps (it would list, read through a
+ * signed it in), connectors (email, documents), GitHub and code review (private code) and hosted apps (it would list, read through a
  * preview link that opens without sign-in, and overwrite or delete the user's own, none of it asked). The web, images,
  * helpers (a scout's have none of these either), reminders and tickers reach nothing private.
  */
-export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github", "apps"];
+export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github", "code-review", "apps"];
 
 /** Why these extensions can't be one agent's (an integration with what a scout can't have), or undefined. */
 export function scoutProblem(extensions: readonly string[], plugins: readonly string[]): string | undefined {
