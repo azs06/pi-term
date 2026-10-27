@@ -4679,8 +4679,12 @@ a.side-row > * {
 	background: var(--muted);
 	border-radius: 50%;
 }
+/* A build row is a link to it: not underlined, as the other rows aren't. Green as a diff's added lines, in every style. */
+.deploy-build {
+	text-decoration: none;
+}
 .deploy-build[data-state="success"] .deploy-state::before {
-	background: var(--live);
+	background: var(--added);
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
