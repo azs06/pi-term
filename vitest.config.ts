@@ -30,8 +30,8 @@ function testConfig(): string {
 }
 
 export default defineConfig({
-	// Tests never use the keys in .dev.vars: with ANTHROPIC_API_KEY set, a model fallback in a test would call Claude
-	// for real, on the user's credit.
-	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "" } } })],
+	// Tests never use the keys in .dev.vars: with ANTHROPIC_API_KEY or OPENAI_API_KEY set, a test could call Claude or
+	// OpenAI for real, on the user's credit.
+	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } } })],
 	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], testTimeout: 20_000 },
 });
