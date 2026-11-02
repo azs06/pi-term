@@ -3,7 +3,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
-import { MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
+import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
@@ -152,13 +152,13 @@ const MAX_SNAPSHOT_BYTES = 768 * 1024;
 const context = BACKGROUND_CONTEXT;
 
 /**
- * A submit's tagged agents: their ids, each once, at most `MAX_MENTIONED_AGENTS` (anything else is ignored), and how
+ * A submit's tagged agents: their ids (Main's `MAIN_MENTION`), each once, at most `MAX_MENTIONED_AGENTS` (anything else is ignored), and how
  * many past that didn't get it (the app offers no more, so only another client sends them; it is told).
  */
 export function mentionedAgents(mentions: unknown): { agents: string[]; over: number } {
 	const agents = (mentions as { agents?: unknown } | null | undefined)?.agents;
 	if (!Array.isArray(agents)) return { agents: [], over: 0 };
-	const ids = [...new Set(agents.filter((id): id is string => typeof id === "string" && /^a[a-z0-9]{1,40}$/.test(id)))];
+	const ids = [...new Set(agents.filter((id): id is string => typeof id === "string" && (id === MAIN_MENTION || /^a[a-z0-9]{1,40}$/.test(id))))];
 	return { agents: ids.slice(0, MAX_MENTIONED_AGENTS), over: Math.max(0, ids.length - MAX_MENTIONED_AGENTS) };
 }
 

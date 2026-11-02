@@ -78,6 +78,16 @@ const entries = (stub: DurableObjectStub, conversationId: number | undefined) =>
 const userTexts = (items: any[]) => items.filter((entry) => entry.kind === "pi.user").map((entry) => String(typeof entry.model[0].content === "string" ? entry.model[0].content : entry.model[0].content.map((b: any) => b.text ?? "").join("")));
 const answers = (items: any[]) => items.filter((entry) => entry.kind === MENTION_ANSWER_KIND);
 
+/** Pushes are kept on the instance instead of sent. */
+const capturePushes = (stub: DurableObjectStub) =>
+	inside(stub, (instance) => {
+		instance.pushes = [];
+		instance.push.notify = async (message: unknown) => {
+			instance.pushes.push(message);
+		};
+	});
+const pushes = (stub: DurableObjectStub) => inside(stub, (instance) => instance.pushes as { title: string; body: string; url: string; tag: string }[]);
+
 /** The user's message where it was sent (`/submit`), then its tags handed on as the client's submit does. */
 async function tag(stub: DurableObjectStub, origin: number | undefined, text: string, agentIds: string[], ref: string) {
 	const submitted = await call(stub, `/submit${origin === undefined ? "" : `?conversation=${origin}`}`, "POST", { text, requestId: ref });
@@ -135,6 +145,43 @@ describe("tagging an agent", () => {
 		const written = answers(await entries(stub, thread));
 		expect(written).toHaveLength(1);
 		expect(written[0].model[0].content).toContain("Writer answered.");
+		expect(answers(await entries(stub, undefined))).toEqual([]);
+	});
+
+	it("shows the answer as the thread's last thing said, unread, and its push opens the thread", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-row"));
+		const writer = await make(stub, "Writer");
+		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);
+		await capturePushes(stub);
+		await tag(stub, thread, "@Writer hi", [writer.id], "r7");
+		await settle(stub);
+		// Asked again after the thread's own run is over: nothing but the write could have set it.
+		const written = answers(await entries(stub, thread))[0];
+		const last = await inside(stub, (instance) => instance.conversations.last(thread));
+		expect(last).toEqual({ text: "Writer answered.", at: expect.any(Number), from: "assistant", entryId: written.id, agent: { id: writer.id, name: "Writer" } });
+		const pushed = (await pushes(stub)).filter((p) => p.title === "Writer");
+		expect(pushed.map((p) => p.url)).toEqual([`/#c/${thread}`]);
+	});
+
+	it("hands a thread's message to Main when Main is tagged, and writes Main's answer back", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-main-tagged"));
+		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);
+		await capturePushes(stub);
+		expect(await tag(stub, thread, "@Main what's on today?", ["main"], "r8")).toEqual([]);
+		await settle(stub);
+		// The thread's own run and Main's (a thread has no agent profile, so both read as Main's here).
+		expect(asked.filter((who) => who === "Main")).toHaveLength(2);
+		const said = userTexts(await entries(stub, undefined));
+		expect(said.map((text) => parseMention(text))).toEqual([{ from: expect.any(String), ref: "r8:main", body: "@Main what's on today?" }]);
+		const written = answers(await entries(stub, thread));
+		expect(written.map((entry) => entry.data)).toEqual([expect.objectContaining({ ref: "r8:main", agentId: "main", name: "Main", text: "Main answered." })]);
+		expect(answers(await entries(stub, undefined))).toEqual([]);
+		expect(await inside(stub, (instance) => instance.conversations.last(thread))).toMatchObject({ from: "assistant", agent: { id: "main", name: "Main" } });
+		// Main's push (its tag Main's own) opens the thread it was tagged from.
+		expect((await pushes(stub)).filter((p) => p.tag === "answer").map((p) => p.url)).toEqual([`/#c/${thread}`]);
+		// Tagged in its own chat, Main has it already.
+		expect(await tag(stub, undefined, "@Main hi", ["main"], "r9")).toEqual([]);
+		await settle(stub);
 		expect(answers(await entries(stub, undefined))).toEqual([]);
 	});
 

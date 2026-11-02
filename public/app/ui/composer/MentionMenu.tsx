@@ -12,7 +12,7 @@ import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, Icon } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
-import { type Candidate, fileQuery, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
+import { type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
 const ICONS: Record<Section, string> = {
 	Agents: "M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4.5 16.5a5.5 5.5 0 0 1 11 0",
@@ -47,7 +47,10 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		if (!open) return [];
 		const all: Candidate[] = [];
 		const shownAgent = summaries.find((row) => row.id === focusId)?.agent?.id;
-		for (const row of taggedAgents.length >= MAX_TAGGED_AGENTS ? [] : summaries) {
+		const more = taggedAgents.length < MAX_TAGGED_AGENTS;
+		// Main, from any other chat: it gets the message in its own chat, and its answer comes back here as an agent's.
+		if (more && focusId !== MAIN_CONVERSATION && !taggedAgents.includes(MAIN_TAG)) all.push({ key: `agent:${MAIN_TAG}`, section: "Agents", label: "Main", tile: { name: "Main" }, mention: { kind: "agent", id: MAIN_TAG, label: "Main" } });
+		for (const row of more ? summaries : []) {
 			const agent = row.agent;
 			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
 			all.push({ key: `agent:${agent.id}`, section: "Agents", label: agent.name, detail: agent.paused ? "paused" : undefined, tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }) }, mention: { kind: "agent", id: agent.id, label: agent.name } });

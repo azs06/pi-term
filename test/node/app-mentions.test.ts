@@ -5,8 +5,8 @@ import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import type { Mention } from "../../public/app/store/types.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
-import { type Candidate, fileQuery, insert, keptMentions, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
-import { MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
+import { type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
+import { MAIN_MENTION, MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
 // Tagging with "@" (src/agents/mentions.ts, public/app/ui/composer/mentions.ts): the picker's token, what a pick types,
 // the tags kept at send, the lines under the message, and how the transcript shows them.
@@ -74,8 +74,9 @@ describe("sending tags", () => {
 		expect(app.getState().composer.draft.mentions).toEqual([]);
 	});
 
-	it("offers as many agents as the server hands a message on to", () => {
+	it("offers as many agents as the server hands a message on to, and Main by the id it knows", () => {
 		expect(MAX_TAGGED_AGENTS).toBe(MAX_MENTIONED_AGENTS);
+		expect(MAIN_TAG).toBe(MAIN_MENTION);
 	});
 
 	it("sends no mentions field without an agent tagged", () => {

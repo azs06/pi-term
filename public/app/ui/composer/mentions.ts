@@ -22,7 +22,10 @@ export type Candidate = {
 export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";
 export const SECTIONS: readonly Section[] = ["Agents", "Chats", "Projects", "Artifacts", "Files"];
 
-/** Agents one message may tag (src/agents/mentions.ts `MAX_MENTIONED_AGENTS`, which this must match): the picker offers no more. */
+/** Main's id as a tagged agent (src/agents/mentions.ts `MAIN_MENTION`, which this must match): offered outside Main. */
+export const MAIN_TAG = "main";
+
+/** Agents one message may tag, Main counted (src/agents/mentions.ts `MAX_MENTIONED_AGENTS`, which this must match): the picker offers no more. */
 export const MAX_TAGGED_AGENTS = 3;
 
 /** Rows a section shows, at most: more while the "@" has nothing after it, the agents first. */

@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { type AgentChange, AgentDoc, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Harness, LiveDoc, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { parseMessage } from "../agents/messages.ts";
 
 /**
@@ -35,8 +36,9 @@ export type LastMessage = {
 	/** Its transcript entry: a client keeps the newest it has shown, and a reply past it is unread. */
 	readonly entryId: number;
 	/**
-	 * A message from another agent or Main (docs/threads.md §18.5): who sent it, its header left out of `text`. It came in
-	 * as an input, so `from` is "user"; the row shows "<name>: …", not "You: …".
+	 * Another agent's or Main's words, the row showing "<name>: …", not "You: …". A message from one (docs/threads.md
+	 * §18.5) came in as an input, so `from` is "user", its header left out of `text`; an answer of an agent the user
+	 * tagged here (`mentionAnswerLast`) is a reply, so `from` is "assistant" and it counts as unread.
 	 */
 	readonly agent?: { readonly id: string; readonly name: string };
 };
@@ -257,9 +259,13 @@ export function plainText(markdown: string): string {
 
 /**
  * What a user or assistant entry shows in the sidebar as the last thing said: the agent's words (not a failed reply's),
- * or the user's (photos alone say so). None for anything else.
+ * or the user's (photos alone say so); a tagged agent's answer written back is its words. None for anything else.
  */
 export function lastOf(entry: EntryRecord): LastMessage | undefined {
+	if (entry.kind === MENTION_ANSWER_KIND) {
+		const data = entry.data as Partial<MentionAnswerData> | undefined;
+		return typeof data?.text === "string" ? mentionAnswerLast(data as MentionAnswerData, entry.id as unknown as number) : undefined;
+	}
 	if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") return undefined;
 	const message = entry.model?.[0] as { content?: unknown; timestamp?: unknown; stopReason?: unknown } | undefined;
 	if (message === undefined) return undefined;
@@ -275,6 +281,15 @@ export function lastOf(entry: EntryRecord): LastMessage | undefined {
 	if (text !== "") return { text, at, from, entryId };
 	const photo = from === "user" && Array.isArray(message.content) && message.content.some((part) => part?.type === "image");
 	return photo ? { text: "Photo", at, from, entryId } : undefined;
+}
+
+/**
+ * An answer of an agent the user tagged in this chat (src/agents/mentions.ts), as its last thing said: the agent's reply,
+ * unread until shown, "<name>: …" in the row.
+ */
+export function mentionAnswerLast(data: MentionAnswerData, entryId: number): LastMessage | undefined {
+	const text = lastLine(plainText(data.text));
+	return text === "" ? undefined : { text, at: data.at || Date.now(), from: "assistant", entryId, agent: { id: data.agentId, name: data.name } };
 }
 
 /** A search hit's words: the match with some of what is around it, on one line. */

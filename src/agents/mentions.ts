@@ -8,15 +8,25 @@
  * - Only the submit frame's `mentions` field tags anyone: an "@Writer" typed without the picker, or a header typed into
  *   a chat, does nothing. The tag's record (KV `mention:<ref>`) is written by the server before the submit, and the
  *   answer is routed by it alone.
+ * - Main can be tagged too, from a thread or an agent's chat (`MAIN_MENTION`): it gets the message in its chat the same
+ *   way, and its answer goes back as an agent's does.
  * - The answer goes back as a `write` (`MENTION_ANSWER_KIND`), never an input: it starts no run there, so a tag can't
  *   set two chats answering each other. The chat's model reads it on its next turn (Main through its memory, others
  *   through the entry's model line), and the app shows it as the agent's.
  */
 
-/** Agents one message may tag. */
+/** Main's id among the agents tagged: Main can be tagged from a thread or an agent's chat, as an agent is. */
+export const MAIN_MENTION = "main";
+/** Agents one message may tag (Main counted). */
 export const MAX_MENTIONED_AGENTS = 3;
 /** A tag's requestId in the agent's chat, and its record's KV key: `mention:<ref>`. */
 export const MENTION_PREFIX = "mention:";
+/**
+ * The submission a tag became in the agent's chat (KV `mention-input:<submission id>`, its ref and when): a run's end
+ * names its inputs by submission id, so the refs it answered are found by them.
+ */
+export const MENTION_INPUT_PREFIX = "mention-input:";
+export type MentionInput = { readonly ref: string; readonly at: number };
 /** The entry kind of a tagged agent's answer, written into the chat it was tagged from. */
 export const MENTION_ANSWER_KIND = "pt.mention-answer";
 /** How long a tag's record is kept: an answer after that (a run held for days) isn't routed back. */
