@@ -588,7 +588,8 @@ export function tagLine(mention) {
 	const name = JSON.stringify(mention.label);
 	switch (mention.kind) {
 		case "agent":
-			return `[Tagged agent ${name} (id ${mention.id}): it got this message in its own chat, and its answer will show in this chat; leave its part to it]`;
+			// The agent's copy carries this line too (word for word, for a forget): it reads right in both chats.
+			return `[Tagged agent ${name} (id ${mention.id}): it gets this message in its own chat and does its part there; its answer is shown in this chat too]`;
 		case "chat":
 			return `[Tagged chat ${name} (chat id ${mention.id})]`;
 		case "project":

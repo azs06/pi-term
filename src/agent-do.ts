@@ -2695,13 +2695,8 @@ export class AgentDO extends DurableObject<Env> {
 			try {
 				const into = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
 				if (into === undefined) throw new Error("its chat isn't there");
-				// The line under the message naming this agent is for the chat it was sent in: the header says it here.
-				const text = mention.text
-					.split("\n")
-					.filter((line) => !(line.startsWith("[Tagged agent ") && line.includes(` (id ${agent.id}):`)))
-					.join("\n")
-					.trimEnd();
-				await into.submit({ type: "input", content: `${mentionHeader(from, ref, mention.photos)}\n\n${text}`, requestId, whenBusy: "followUp" }, context);
+				// Word for word under the header, its tag lines too: a forget of the message finds this copy by its words.
+				await into.submit({ type: "input", content: `${mentionHeader(from, ref, mention.photos)}\n\n${mention.text}`, requestId, whenBusy: "followUp" }, context);
 				await this.submitted(into.id);
 			} catch (error) {
 				kv.delete(requestId);

@@ -9,6 +9,7 @@ import { FORGOTTEN } from "../src/memory/erase.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { messageHeader } from "../src/agents/messages.ts";
 import { AGENT_REPORT_KIND } from "../src/agents/reports.ts";
+import { MENTION_ANSWER_KIND } from "../src/agents/mentions.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "main" }] });
 let compactorCount = 0;
@@ -216,6 +217,41 @@ it("forgets the card data beside a forgotten agent's message, whose chips name w
 	expect(await everything(stub)).not.toContain("Arc Effect");
 	expect(await everything(stub)).not.toContain("vault code");
 	expect(await settledView(stub)).toContain("talk: Worth a look.");
+});
+
+it("reaches a tagged agent's copy of a forgotten message, and forgets the agent's answer written back (src/agents/mentions.ts)", async () => {
+	const stub = agent("forget-mention");
+	main.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("Noted.")));
+	const made = await post(stub, "/agents", { name: "Writer", purpose: "Writes", model: { provider: "faux", modelId: "main" }, extensions: ["web"] });
+	const writer = made.body as { id: string; conversationId: number };
+	const text = `@Writer remember: ${SECRET}.\n[Tagged agent "Writer" (id ${writer.id}): it gets this message in its own chat and does its part there; its answer is shown in this chat too]`;
+	await ask(stub, text);
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any) => Promise<T>) => Promise<T>;
+	await inside(real(stub), async (instance) => {
+		await instance.clients.onMentions({ origin: instance.root.id, agentIds: [writer.id], text, ref: "r1", photos: false });
+		for (let i = 0; i < 6; i++) {
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			await instance.threads.settled();
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		}
+		// The agent's answer as written back, here quoting the message.
+		await instance.root.submit({ type: "write", entry: { kind: MENTION_ANSWER_KIND, data: { ref: "r2:x", agentId: writer.id, name: "Writer", text: `Kept: ${SECRET}.`, at: 1 } }, requestId: "mention-answer:r2:x" }, BACKGROUND_CONTEXT);
+		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+	});
+	expect(await everything(stub)).toContain("[The user tagged you in their chat Main");
+	const view = await settledView(stub);
+	expect(view).toContain("answer from the user's agent Writer");
+
+	// The message, then the answer's line in memory.
+	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
+	await applied(stub, 1);
+	// The agent's answer from its run went into Main too; the one quoting the message is the one written above.
+	const answerLine = /(\d+)\+1\|echo: [^\n]*Kept: /.exec(await settledView(stub))?.[1];
+	expect(answerLine).toBeDefined();
+	expect((await post(stub, "/memory/forget", { id: Number(answerLine), n: 1 })).status).toBe(200);
+	await applied(stub, 2);
+	const all = await everything(stub);
+	expect(all).not.toContain("vault code");
 });
 
 it("forgets a recall result that showed a forgotten message, though it shows it respaced", async () => {
