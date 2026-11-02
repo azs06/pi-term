@@ -151,12 +151,15 @@ const MAX_SNAPSHOT_BYTES = 768 * 1024;
 
 const context = BACKGROUND_CONTEXT;
 
-/** A submit's tagged agents: their ids, each once, at most `MAX_MENTIONED_AGENTS` (anything else is ignored). */
-export function mentionedAgents(mentions: unknown): string[] {
+/**
+ * A submit's tagged agents: their ids, each once, at most `MAX_MENTIONED_AGENTS` (anything else is ignored), and how
+ * many past that didn't get it (the app offers no more, so only another client sends them; it is told).
+ */
+export function mentionedAgents(mentions: unknown): { agents: string[]; over: number } {
 	const agents = (mentions as { agents?: unknown } | null | undefined)?.agents;
-	if (!Array.isArray(agents)) return [];
-	const ids = agents.filter((id): id is string => typeof id === "string" && /^a[a-z0-9]{1,40}$/.test(id));
-	return [...new Set(ids)].slice(0, MAX_MENTIONED_AGENTS);
+	if (!Array.isArray(agents)) return { agents: [], over: 0 };
+	const ids = [...new Set(agents.filter((id): id is string => typeof id === "string" && /^a[a-z0-9]{1,40}$/.test(id)))];
+	return { agents: ids.slice(0, MAX_MENTIONED_AGENTS), over: Math.max(0, ids.length - MAX_MENTIONED_AGENTS) };
 }
 
 /** What a client socket keeps across hibernation: the conversation it watches. None means the main chat. */
@@ -429,7 +432,8 @@ export class ClientHub {
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
 				await this.onSubmitted(into.id);
 				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
-				const tagged = mentionedAgents(message.mentions);
+				const { agents: tagged, over } = mentionedAgents(message.mentions);
+				if (over > 0) send(socket, { type: "error", message: `A message hands on to ${MAX_MENTIONED_AGENTS} tagged agents at most: the first ${MAX_MENTIONED_AGENTS} got it, ${over} more didn't.` });
 				if (tagged.length > 0) {
 					const ref = requestId ?? String(submission.id);
 					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0 }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);

@@ -5,8 +5,8 @@ import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import type { Mention } from "../../public/app/store/types.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
-import { type Candidate, fileQuery, insert, keptMentions, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
-import { mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
+import { type Candidate, fileQuery, insert, keptMentions, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
+import { MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
 // Tagging with "@" (src/agents/mentions.ts, public/app/ui/composer/mentions.ts): the picker's token, what a pick types,
 // the tags kept at send, the lines under the message, and how the transcript shows them.
@@ -46,6 +46,9 @@ describe("the token at the caret", () => {
 		expect(fileQuery("not", "~/workspace")).toEqual({ folder: "~/workspace", prefix: "not", base: "" });
 		expect(fileQuery("notes/to", "~/workspace/")).toEqual({ folder: "~/workspace/notes", prefix: "to", base: "notes/" });
 		expect(fileQuery("~/code/p", undefined)).toEqual({ folder: "~/code", prefix: "p", base: "~/code/" });
+		// At the root the slash stays, so a pick types "@/Users/", still a path on the machine.
+		expect(fileQuery("/Us", "~/workspace")).toEqual({ folder: "/", prefix: "Us", base: "/" });
+		expect(insert("@/Us", { start: 0, query: "/Us" }, 4, `${fileQuery("/Us", undefined)?.base}Users/`, true).text).toBe("@/Users/");
 		expect(fileQuery("x", undefined)).toBeUndefined();
 	});
 });
@@ -57,6 +60,9 @@ describe("sending tags", () => {
 	it("keeps the tags whose @name is still in the text, each once", () => {
 		expect(keptMentions("@Writer look at @notes/plan.md", [writer, plan, writer])).toEqual([writer, plan]);
 		expect(keptMentions("Writer, look", [writer])).toEqual([]);
+		// A tag typed over into a longer name is no longer that tag; punctuation after it is.
+		expect(keptMentions("@Writer2 look", [writer])).toEqual([]);
+		expect(keptMentions("ask @Writer, then @notes/plan.md.", [writer, plan])).toEqual([writer, plan]);
 	});
 
 	it("puts a line per tag under the message and names the agents in the frame", () => {
@@ -66,6 +72,10 @@ describe("sending tags", () => {
 		expect(sent).toMatchObject({ type: "submit", mentions: { agents: ["a1b2"] } });
 		expect(sent?.text).toBe(["@Writer draft from @notes/plan.md", tagLine(writer), tagLine(plan)].join("\n"));
 		expect(app.getState().composer.draft.mentions).toEqual([]);
+	});
+
+	it("offers as many agents as the server hands a message on to", () => {
+		expect(MAX_TAGGED_AGENTS).toBe(MAX_MENTIONED_AGENTS);
 	});
 
 	it("sends no mentions field without an agent tagged", () => {

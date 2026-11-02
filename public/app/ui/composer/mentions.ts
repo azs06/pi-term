@@ -22,6 +22,9 @@ export type Candidate = {
 export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";
 export const SECTIONS: readonly Section[] = ["Agents", "Chats", "Projects", "Artifacts", "Files"];
 
+/** Agents one message may tag (src/agents/mentions.ts `MAX_MENTIONED_AGENTS`, which this must match): the picker offers no more. */
+export const MAX_TAGGED_AGENTS = 3;
+
 /** Rows a section shows, at most: more while the "@" has nothing after it, the agents first. */
 export const PER_SECTION = 5;
 
@@ -36,13 +39,16 @@ export function tokenAt(text: string, caret: number): Token | undefined {
 	return { start: caret - query.length - 1, query };
 }
 
+/** Text matched as itself in a RegExp. */
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** How well a label fits what was typed: 3 its start, 2 a word's start, 1 anywhere, 0 not at all. */
 export function score(label: string, query: string): number {
 	if (query === "") return 1;
 	const l = label.toLowerCase();
 	const q = query.toLowerCase();
 	if (l.startsWith(q)) return 3;
-	if (new RegExp(`[\\s/._-]${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(l)) return 2;
+	if (new RegExp(`[\\s/._-]${literal(q)}`).test(l)) return 2;
 	return l.includes(q) ? 1 : 0;
 }
 
@@ -73,12 +79,17 @@ export function insert(text: string, token: Token, caret: number, label: string,
 	return { text: `${text.slice(0, token.start)}${typed}${after}`, caret: token.start + typed.length + skip };
 }
 
-/** The tags still in the text (one whose "@label" was deleted is dropped), each once. */
+/** Whether the text has "@label" as a whole tag: not run on into a longer name ("@Writer2" isn't "@Writer"). */
+export function hasTag(text: string, label: string): boolean {
+	return new RegExp(`@${literal(label)}(?![\\p{L}\\p{N}_])`, "u").test(text);
+}
+
+/** The tags still in the text (one whose "@label" was deleted or typed over is dropped), each once. */
 export function keptMentions(text: string, mentions: readonly Mention[] | undefined): Mention[] {
 	const seen = new Set<string>();
 	return (mentions ?? []).filter((m) => {
 		const key = `${m.kind}:${m.label}`;
-		if (seen.has(key) || !text.includes(`@${m.label}`)) return false;
+		if (seen.has(key) || !hasTag(text, m.label)) return false;
 		seen.add(key);
 		return true;
 	});
@@ -90,7 +101,8 @@ export function fileQuery(query: string, root: string | undefined): { folder: st
 	const dir = slash < 0 ? "" : query.slice(0, slash);
 	const prefix = slash < 0 ? query : query.slice(slash + 1);
 	// "~/…" or "/…" is a path on the machine; anything else is under the first folder (the workspace).
-	if (query.startsWith("~/") || query.startsWith("/")) return { folder: dir === "" ? "/" : dir, prefix, base: dir === "" ? "" : `${dir}/` };
+	// "/Us" lists "/" and keeps its slash: a pick types "@/Users/", not "@Users/" (which is under the workspace).
+	if (query.startsWith("~/") || query.startsWith("/")) return { folder: dir === "" ? "/" : dir, prefix, base: `${dir}/` };
 	if (root === undefined) return undefined;
 	return { folder: dir === "" ? root : `${root.replace(/\/$/, "")}/${dir}`, prefix, base: dir === "" ? "" : `${dir}/` };
 }

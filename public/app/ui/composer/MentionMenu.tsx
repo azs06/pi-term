@@ -12,7 +12,7 @@ import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, Icon } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
-import { type Candidate, fileQuery, rank, type Section, type Token } from "./mentions.ts";
+import { type Candidate, fileQuery, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
 const ICONS: Record<Section, string> = {
 	Agents: "M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4.5 16.5a5.5 5.5 0 0 1 11 0",
@@ -25,8 +25,12 @@ const FOLDER_ICON = ICONS.Projects;
 
 const BROWSE_STALE_MS = 30_000;
 
-/** What the picker offers for this token, ranked: none while it is closed (nothing is asked for then). */
-export function useCandidates(token: Token | undefined): Candidate[] {
+/**
+ * What the picker offers for this token, ranked: none while it is closed (nothing is asked for then). `taggedAgents`
+ * are the agents the message tags already: not offered again, and no agent at all once there are as many as one
+ * message may tag (more would be shown as tagged but never get it).
+ */
+export function useCandidates(token: Token | undefined, taggedAgents: readonly string[]): Candidate[] {
 	const open = token !== undefined;
 	const query = token?.query ?? "";
 	const { summaries, conversations, focusId } = useConv(useShallow((c) => ({ summaries: c.summaries, conversations: c.conversations, focusId: c.focusId })));
@@ -43,9 +47,9 @@ export function useCandidates(token: Token | undefined): Candidate[] {
 		if (!open) return [];
 		const all: Candidate[] = [];
 		const shownAgent = summaries.find((row) => row.id === focusId)?.agent?.id;
-		for (const row of summaries) {
+		for (const row of taggedAgents.length >= MAX_TAGGED_AGENTS ? [] : summaries) {
 			const agent = row.agent;
-			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent) continue;
+			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
 			all.push({ key: `agent:${agent.id}`, section: "Agents", label: agent.name, detail: agent.paused ? "paused" : undefined, tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }) }, mention: { kind: "agent", id: agent.id, label: agent.name } });
 		}
 		for (const chat of conversations) {
@@ -70,7 +74,7 @@ export function useCandidates(token: Token | undefined): Candidate[] {
 			}
 		}
 		return rank(all, query);
-	}, [open, query, summaries, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
+	}, [open, query, taggedAgents, summaries, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
 }
 
 /** The picker's id, and each row's, for the input's aria-controls and aria-activedescendant. */

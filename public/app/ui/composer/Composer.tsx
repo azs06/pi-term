@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
@@ -11,7 +11,7 @@ import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from
 import type { Tab } from "../../store/types.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
-import { type Candidate, insert, tokenAt } from "./mentions.ts";
+import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 
 /**
@@ -165,9 +165,17 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const [focused, setFocused] = useState(false);
 	const [closedAt, setClosedAt] = useState<number | null>(null);
 	const [active, setActive] = useState(0);
-	const token = caret === null || !focused ? undefined : tokenAt(text, caret);
+	const typing = caret === null ? undefined : tokenAt(text, caret);
+	const token = focused ? typing : undefined;
 	const open = token !== undefined && token.start !== closedAt;
-	const candidates = useCandidates(open ? token : undefined);
+	// Escape closes the token it was pressed on, not every "@" typed there later: once that token is gone (sent,
+	// deleted, another chat's draft), the next one opens.
+	useEffect(() => {
+		if (closedAt !== null && typing?.start !== closedAt) setClosedAt(null);
+	}, [closedAt, typing?.start]);
+	const mentions = useApp((s) => s.composer.draft.mentions);
+	const taggedAgents = useMemo(() => keptMentions(text, mentions).flatMap((m) => (m.kind === "agent" ? [m.id] : [])), [text, mentions]);
+	const candidates = useCandidates(open ? token : undefined, taggedAgents);
 	// A new query starts at the top.
 	useEffect(() => setActive(0), [token?.query, token?.start]);
 	// Grows with what is typed (or a draft brought back): measured when the text changes, never per frame. Not while
