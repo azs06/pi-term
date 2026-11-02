@@ -105,8 +105,8 @@ export function swapDraft(id: number): void {
 export function carryDraft(id: number): void {
 	const shown = draft();
 	if (shown.busy) return swapDraft(id);
-	const carried = { text: shown.text.trim(), photos: shown.photos, attachments: shown.attachments };
-	setDraft({ ...shown, text: "", photos: [], attachments: [] });
+	const carried = { text: shown.text.trim(), photos: shown.photos, attachments: shown.attachments, mentions: shown.mentions ?? [] };
+	setDraft({ ...shown, text: "", photos: [], attachments: [], mentions: [] });
 	swapDraft(id);
 	const next = draft();
 	setDraft({
@@ -114,6 +114,7 @@ export function carryDraft(id: number): void {
 		text: carried.text ? [next.text.trim(), carried.text].filter(Boolean).join("\n\n") : next.text,
 		photos: [...next.photos, ...carried.photos],
 		attachments: [...next.attachments, ...carried.attachments],
+		mentions: [...(next.mentions ?? []), ...carried.mentions],
 	});
 }
 

@@ -48,6 +48,7 @@ const DEPLOY_CACHE_MS = 30_000;
 import { agentsExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
+import { MAX_MENTIONED_AGENTS, MENTION_ANSWER_CHARS, MENTION_ANSWER_KIND, MENTION_KEEP_MS, MENTION_PREFIX, type MentionAnswerData, mentionAnswerLine, mentionHeader, type MentionRecord, mentionRefs } from "./agents/mentions.ts";
 import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
 import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
@@ -1011,6 +1012,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.conversations.isTemp(id)) this.conversations.refresh(id as unknown as number);
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
+		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.prepareInput = async (text, photos, conversation) =>
 			photoInput(text, photos, {
 				models: this.registry!,
@@ -1771,7 +1773,14 @@ export class AgentDO extends DurableObject<Env> {
 						if (event.type === "run_end") void this.reportsAnswered(event.inputs).catch((error: unknown) => console.warn(`watch-woken reports: ${String(error)}`));
 					}
 				},
-				onAnswer: (conversationId, text, run) => this.pushAnswer(conversationId, text, run),
+				onAnswer: async (conversationId, text, run) => {
+					// An answer to a tag shows in the chat it came from: no push while the user has that chat on screen.
+					const shown = await this.answerMentions(conversationId, text, run).catch((error: unknown) => {
+						console.warn(`tag answers from ${String(conversationId)}: ${String(error)}`);
+						return false;
+					});
+					await this.pushAnswer(conversationId, text, run, shown);
+				},
 				reconcile: (conversation) => this.reconcileUsage(conversation),
 				recordCall: (reply, conversationId) => {
 					const chat = this.chatSource(conversationId) ?? { source: "thread" as const };
@@ -2655,6 +2664,82 @@ export class AgentDO extends DurableObject<Env> {
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/**
+	 * A message the user sent tagging agents with "@" (src/agents/mentions.ts): each gets it in its own chat as the user's
+	 * message from that chat, as a follow-up, and runs as for the user's own turns (paused or over its limit too). An
+	 * agent tagged in its own chat already has it. The tag's record is written before the submit, keyed by its ref (the
+	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
+	 * Resolves with what couldn't be done, for the sender.
+	 */
+	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean }): Promise<string[]> {
+		const kv = this.ctx.storage.kv;
+		const now = Date.now();
+		for (const [key, record] of Array.from(kv.list<MentionRecord>({ prefix: MENTION_PREFIX }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
+		const origin = mention.origin === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(mention.origin as unknown as number);
+		if (mention.origin !== ROOT_CONVERSATION_ID && origin === undefined) return ["That chat is gone, so the tagged agents didn't get it."];
+		const own = origin?.kind === "agent" ? origin.agentId : undefined;
+		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.kind === "temp" ? "a temporary chat" : origin.title || "a new chat";
+		const refused: string[] = [];
+		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
+			if (agentId === own) continue;
+			const agent = this.agents.live(agentId);
+			if (agent === undefined) {
+				refused.push("A tagged agent is no longer there, so it didn't get the message.");
+				continue;
+			}
+			const ref = `${mention.ref}:${agent.id}`;
+			const requestId = `${MENTION_PREFIX}${ref}`;
+			if (kv.get(requestId) === undefined) kv.put(requestId, { origin: mention.origin as unknown as number, agentId: agent.id, at: now } satisfies MentionRecord);
+			try {
+				const into = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
+				if (into === undefined) throw new Error("its chat isn't there");
+				// The line under the message naming this agent is for the chat it was sent in: the header says it here.
+				const text = mention.text
+					.split("\n")
+					.filter((line) => !(line.startsWith("[Tagged agent ") && line.includes(` (id ${agent.id}):`)))
+					.join("\n")
+					.trimEnd();
+				await into.submit({ type: "input", content: `${mentionHeader(from, ref, mention.photos)}\n\n${text}`, requestId, whenBusy: "followUp" }, context);
+				await this.submitted(into.id);
+			} catch (error) {
+				kv.delete(requestId);
+				refused.push(`${agent.name} didn't get the message: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		return refused;
+	}
+
+	/**
+	 * An agent's run ended: if it answered tags (the user entries its end covers start with a tag's header, and the server
+	 * wrote that ref's record for this agent), its answer is written into each chat it was tagged from, as a `write` that
+	 * starts no run there (src/agents/mentions.ts). Keyed by the ref, so a run's end handled again writes it once. A chat
+	 * deleted or ended since gets nothing. Resolves whether one went to a chat the user has on screen.
+	 */
+	private async answerMentions(conversationId: ConversationId, answer: string, run: AnsweredRun): Promise<boolean> {
+		const id = conversationId as unknown as number;
+		const row = this.conversations.live(id);
+		if (row?.kind !== "agent" || row.agentId === undefined || answer.trim() === "") return false;
+		const agent = this.agents.live(row.agentId);
+		if (agent === undefined) return false;
+		const kv = this.ctx.storage.kv;
+		let shown = false;
+		for (const ref of new Set(mentionRefs(this.conversations.texts(id, "user", run.after, run.upTo)))) {
+			const record = kv.get<MentionRecord>(`${MENTION_PREFIX}${ref}`);
+			if (record === undefined || record.agentId !== agent.id) continue;
+			const root = record.origin === (ROOT_CONVERSATION_ID as unknown as number);
+			if (!root && this.conversations.live(record.origin) === undefined) continue;
+			const into = root ? this.root : await this.harness.conversation(record.origin as unknown as ConversationId, context);
+			if (into === undefined) continue;
+			const text = answer.length > MENTION_ANSWER_CHARS ? `${answer.slice(0, MENTION_ANSWER_CHARS - 1)}…` : answer;
+			const data: MentionAnswerData = { ref, agentId: agent.id, name: agent.name, text, at: Date.now() };
+			// Main reads it through its memory (src/memory/log.ts); another chat's model through the entry's own line.
+			const model = root ? {} : { model: [{ role: "user" as const, content: mentionAnswerLine(data), timestamp: data.at }] };
+			await into.submit({ type: "write", entry: { kind: MENTION_ANSWER_KIND, data, ...model }, requestId: `mention-answer:${ref}` }, context);
+			if (this.clients.viewing(into.id)) shown = true;
+		}
+		return shown;
 	}
 
 	/**
@@ -6397,11 +6482,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * was deleted. An agent's says who answered (docs/threads.md §18.10), and opens its chat. The chat and its agent are
 	 * read again after its answer is classified (which awaits submissions): one deleted meanwhile pushes nothing.
 	 */
-	private async pushAnswer(conversationId: ConversationId, answer: string, run?: AnsweredRun): Promise<void> {
+	private async pushAnswer(conversationId: ConversationId, answer: string, run?: AnsweredRun, seen = false): Promise<void> {
 		// An agent's answer to its scheduled checks alone is pushed only when it asked (`agent_report`, docs/threads.md §18.6).
 		const asked = this.conversations.live(conversationId as unknown as number)?.kind === "agent" && run !== undefined ? await this.pushesAnswer(conversationId, run) : undefined;
 		try {
-			if (asked?.push === false) return;
+			// `seen`: it went into the chat on the user's screen as an answer to their tag (`answerMentions`).
+			if (asked?.push === false || seen) return;
 			const row = this.conversations.live(conversationId as unknown as number);
 			if (row === undefined || this.clients.viewing(conversationId)) return;
 			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).

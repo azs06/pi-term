@@ -353,7 +353,17 @@ export function transcript(state) {
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
 			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
-		} else if (entry.kind === "pi.user") items.push({ kind: "user", id: entry.id, text: userText(message), images: userImages(message) });
+		} else if (entry.kind === "pi.user") {
+			// The user's words, the tags under them as chips; one tagging this agent from another chat says where from.
+			const tagged = mentionFor(userText(message));
+			const { text, tags } = splitTags(tagged?.text ?? userText(message));
+			items.push({ kind: "user", id: entry.id, text, images: userImages(message), ...(tags.length > 0 && { tags }), ...(tagged && { via: tagged.from }) });
+		} else if (entry.kind === "pt.mention-answer" && typeof entry.data?.text === "string") {
+			// An agent the user tagged here answered in its own chat (src/agents/mentions.ts): its words, shown as its.
+			const sent = { name: String(entry.data.name ?? "Agent"), id: String(entry.data.agentId ?? ""), text: entry.data.text };
+			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }) });
+			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+		}
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
 			const item = toolItems.get(message.toolCallId);
@@ -567,6 +577,65 @@ export function agentMessageFor(text) {
 	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
 	return { name: match[1], id: match[2], ref: match[3], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
+}
+
+/**
+ * The line under a message naming what it tagged with "@" (ui/composer/mentions.ts), for the model: an agent (which
+ * gets the message in its own chat: src/agents/mentions.ts), a chat, a project, an artifact or a file.
+ * @param {import("./store/types.ts").Mention} mention
+ */
+export function tagLine(mention) {
+	const name = JSON.stringify(mention.label);
+	switch (mention.kind) {
+		case "agent":
+			return `[Tagged agent ${name} (id ${mention.id}): it got this message in its own chat, and its answer will show in this chat; leave its part to it]`;
+		case "chat":
+			return `[Tagged chat ${name} (chat id ${mention.id})]`;
+		case "project":
+			return `[Tagged project ${name} (project id ${mention.id}${mention.repo ? `, GitHub ${mention.repo}` : ""})]`;
+		case "artifact":
+			return `[Tagged artifact ${name} (${mention.what}): ${mention.url}]`;
+		case "file":
+			return `[Tagged file ${name}: ${mention.path}${mention.machine ? ` on ${mention.machine}` : ""}]`;
+	}
+}
+
+const TAG_LINE = /^\[Tagged (agent|chat|project|artifact|file) ("(?:[^"\\]|\\.)*")[^\n]*\]$/;
+
+/**
+ * A user message's words and what it tagged: the tag lines at its end (`tagLine`) come off, as `{ kind, label }`.
+ * @param {string} text
+ * @returns {{ text: string, tags: { kind: string, label: string }[] }}
+ */
+export function splitTags(text) {
+	const lines = String(text ?? "").split("\n");
+	/** @type {{ kind: string, label: string }[]} */
+	const tags = [];
+	while (lines.length > 0) {
+		const match = TAG_LINE.exec(lines[lines.length - 1] ?? "");
+		if (!match) break;
+		try {
+			tags.unshift({ kind: match[1], label: String(JSON.parse(match[2])) });
+		} catch {
+			break;
+		}
+		lines.pop();
+	}
+	return { text: tags.length > 0 ? lines.join("\n").trimEnd() : String(text ?? ""), tags };
+}
+
+/** How a message tagging an agent starts in its chat: src/agents/mentions.ts `mentionHeader`, which this must match. */
+const MENTION_HEADER_PREFIX = "[The user tagged you in their chat ";
+
+/**
+ * A message the user tagged this agent in from another chat (src/agents/mentions.ts `mentionHeader`): the chat it came
+ * from and the words, or undefined for any other text.
+ * @param {string} text
+ */
+export function mentionFor(text) {
+	const match = /^\[The user tagged you in their chat (.+?), where your answer is shown too(?: \(photos sent with it stayed there\))? · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
+	if (!match) return undefined;
+	return { from: match[1], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
 }
 
 /** How a scheduled check's input starts: src/jobs/jobs.ts TICK_INPUT_PREFIX, which this must match. */
@@ -1707,6 +1776,11 @@ export function previewText(last) {
 	if (last.from === "user" && last.text.startsWith(BRIEF_REQUEST_PREFIX)) return briefRequestTitle(last.text);
 	// An agent's scheduled check is pi-term's input, not the user's.
 	if (last.from === "user" && last.text.startsWith(TICK_INPUT_PREFIX)) return tickDivider(last.text);
+	// A message the user tagged this agent in from another chat: their words, without the header (cut short or not).
+	if (last.from === "user" && last.text.startsWith(MENTION_HEADER_PREFIX)) {
+		const end = last.text.indexOf("]");
+		return `You: ${end >= 0 ? last.text.slice(end + 1).trim() : "…"}`;
+	}
 	return last.from === "user" ? `You: ${last.text}` : last.text;
 }
 

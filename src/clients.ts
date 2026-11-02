@@ -3,6 +3,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
+import { MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
@@ -29,7 +30,8 @@ import type { SignIn } from "./runner/protocol.ts";
  */
 
 export type ClientToServer =
-	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number }
+	/** `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat too. */
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] } }
 	| { readonly type: "abort"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
@@ -148,6 +150,14 @@ export const CLIENT_SUBPROTOCOL = "pi-term";
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
 
 const context = BACKGROUND_CONTEXT;
+
+/** A submit's tagged agents: their ids, each once, at most `MAX_MENTIONED_AGENTS` (anything else is ignored). */
+export function mentionedAgents(mentions: unknown): string[] {
+	const agents = (mentions as { agents?: unknown } | null | undefined)?.agents;
+	if (!Array.isArray(agents)) return [];
+	const ids = agents.filter((id): id is string => typeof id === "string" && /^a[a-z0-9]{1,40}$/.test(id));
+	return [...new Set(ids)].slice(0, MAX_MENTIONED_AGENTS);
+}
 
 /** What a client socket keeps across hibernation: the conversation it watches. None means the main chat. */
 type ClientAttachment = { readonly focus: ConversationId };
@@ -418,6 +428,13 @@ export class ClientHub {
 				if (photos.length > 0) into = await conversation();
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
 				await this.onSubmitted(into.id);
+				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
+				const tagged = mentionedAgents(message.mentions);
+				if (tagged.length > 0) {
+					const ref = requestId ?? String(submission.id);
+					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0 }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);
+					for (const why of refused) send(socket, { type: "error", message: why });
+				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
 				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
 				return send(socket, { type: "ack", conversationId, requestId, submissionId: submission.id as unknown as number });
@@ -472,6 +489,12 @@ export class ClientHub {
 		{ type: "text", text },
 		...photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType })),
 	];
+
+	/**
+	 * Set by the AgentDO: a message the user sent tagged these agents (src/agents/mentions.ts), once admitted where it was
+	 * sent. Resolves with what couldn't be done, for the sender.
+	 */
+	onMentions: (mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean }) => Promise<string[]> = async () => [];
 
 	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
 	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;

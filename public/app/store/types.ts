@@ -34,7 +34,8 @@ export type Reaction = { emoji: string; user: boolean; agent: boolean };
 export type Tile = { name: string; avatar?: string; color?: string };
 
 type Base = { id: string | number };
-export type UserItem = Base & { kind: "user"; text: string; images: string[]; reactions?: Reaction[] };
+/** `tags`: what the message tagged with "@" (state.js splitTags); `via`: the chat a message tagging this agent came from. */
+export type UserItem = Base & { kind: "user"; text: string; images: string[]; reactions?: Reaction[]; tags?: { kind: string; label: string }[]; via?: string };
 /** `entry` is set on a settled reply's last text (its reactions' target); a live one has none. */
 export type AssistantItem = Base & { kind: "assistant"; text: string; live: boolean; entry?: number; reactions?: Reaction[] };
 export type ThinkingItem = Base & { kind: "thinking"; text: string; live: boolean };
@@ -94,7 +95,18 @@ export type Attachment = { id: string; name: string; size: number; [field: strin
  * A chat's unsent draft. `key` is its identity: a file still uploading lands in the draft it was added to even after
  * another chat is shown (store/chat.ts addToDraft). `request`: a new chat's draft names the `open` making it.
  */
-export type Draft = { key: number; text: string; photos: Photo[]; attachments: Attachment[]; busy?: number; request?: string };
+/**
+ * Something tagged with "@" in the composer (ui/composer/mentions.ts): `label` is what follows the "@" in the text. An
+ * agent gets the message in its own chat too; the rest are named to the model by a line under the message.
+ */
+export type Mention =
+	| { kind: "agent"; id: string; label: string }
+	| { kind: "chat"; id: number; label: string }
+	| { kind: "project"; id: string; label: string; repo?: string }
+	| { kind: "artifact"; label: string; url: string; what: string }
+	| { kind: "file"; label: string; path: string; machine?: string };
+
+export type Draft = { key: number; text: string; photos: Photo[]; attachments: Attachment[]; mentions?: Mention[]; busy?: number; request?: string };
 
 /** The temporary chat (store/chat.ts): its `open`'s requestId, its id once made, the chat it was started from. */
 export type Temp = { request?: string; id?: number; from: number };

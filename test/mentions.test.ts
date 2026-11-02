@@ -1,0 +1,159 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Message, SystemMessage } from "@earendil-works/pi-ai";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { MENTION_ANSWER_KIND, parseMention } from "../src/agents/mentions.ts";
+import { mergeSystemMessages } from "../src/memory/extension.ts";
+import { entryToMessages } from "../src/memory/log.ts";
+
+// Tagging agents with "@" (src/agents/mentions.ts): the message goes to each tagged agent's chat as the user's, and the
+// agent's answer is written back, without a run, into the chat it was tagged from.
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
+let compactors = 0;
+
+/** Who a request is for: the agent its agent_profile section names, else Main. */
+function whoOf(context: any): string {
+	const system = mergeSystemMessages((context.messages as Message[]).filter((m): m is SystemMessage => m.role === "system"));
+	const profile = (system?.sections as Record<string, string> | undefined)?.agent_profile;
+	return profile === undefined ? "Main" : (/You are (.+?), one of the user's/.exec(profile)?.[1] ?? "?");
+}
+
+/** Requests by who got them; each answers "<who> answered.". */
+let asked: string[] = [];
+
+beforeEach(() => {
+	asked = [];
+	faux.setResponses(
+		Array.from({ length: 200 }, () => (context: any) => {
+			const who = whoOf(context);
+			asked.push(who);
+			return fauxAssistantMessage(`${who} answered.`);
+		}),
+	);
+	cheap.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("A title")));
+	const compactor = fauxProvider({ provider: `mentions-c-${++compactors}`, models: [{ id: "c" }] });
+	compactor.setResponses(Array.from({ length: 200 }, () => () => fauxAssistantMessage("user: asked; talk: answered")));
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(cheap.provider);
+		models.setProvider(compactor.provider);
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, memory: { compactor: { provider: compactor.provider.id, modelId: "c" }, retryMs: 100 } };
+	});
+});
+
+const inside = <T,>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) =>
+	(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>)(stub, fn);
+
+async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
+	const response = await stub.fetch(`https://agent${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+const settle = (stub: DurableObjectStub) =>
+	inside(stub, async (instance) => {
+		for (let i = 0; i < 8; i++) {
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			await instance.threads.settled();
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		}
+	});
+
+const make = async (stub: DurableObjectStub, name: string) => {
+	const made = await call(stub, "/agents", "POST", { name, purpose: `${name}'s job`, model: { provider: "faux", modelId: "chat" }, extensions: ["web"] });
+	expect(made.status).toBe(201);
+	return made.body as { id: string; conversationId: number };
+};
+const entries = (stub: DurableObjectStub, conversationId: number | undefined) =>
+	inside(stub, async (instance) => {
+		const conversation = conversationId === undefined ? instance.root : await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+		return ((await conversation.entries({}, 200, undefined, BACKGROUND_CONTEXT)).items as any[]).sort((a, b) => a.id - b.id);
+	});
+const userTexts = (items: any[]) => items.filter((entry) => entry.kind === "pi.user").map((entry) => String(typeof entry.model[0].content === "string" ? entry.model[0].content : entry.model[0].content.map((b: any) => b.text ?? "").join("")));
+const answers = (items: any[]) => items.filter((entry) => entry.kind === MENTION_ANSWER_KIND);
+
+/** The user's message where it was sent (`/submit`), then its tags handed on as the client's submit does. */
+async function tag(stub: DurableObjectStub, origin: number | undefined, text: string, agentIds: string[], ref: string) {
+	const submitted = await call(stub, `/submit${origin === undefined ? "" : `?conversation=${origin}`}`, "POST", { text, requestId: ref });
+	expect(submitted.status).toBe(200);
+	return inside(stub, (instance) => instance.clients.onMentions({ origin: origin ?? instance.root.id, agentIds, text, ref, photos: false }));
+}
+
+describe("tagging an agent", () => {
+	it("hands Main's message to the agent as the user's, and writes its answer back into Main without a run", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-main"));
+		const writer = await make(stub, "Writer");
+		const text = `@Writer draft the intro\n[Tagged agent "Writer" (id ${writer.id}): it got this message in its own chat, and its answer will show in this chat; leave its part to it]`;
+		expect(await tag(stub, undefined, text, [writer.id], "r1")).toEqual([]);
+		await settle(stub);
+		// In Writer's chat: the header, then the words without the line about Writer itself.
+		const said = userTexts(await entries(stub, writer.conversationId));
+		expect(said).toHaveLength(1);
+		expect(parseMention(said[0]!)).toEqual({ from: "Main", ref: `r1:${writer.id}`, body: "@Writer draft the intro" });
+		// Main answered its own copy, and Writer its; Writer's answer is in Main as an entry, which started no run there.
+		expect(asked.filter((who) => who === "Main")).toHaveLength(1);
+		expect(asked.filter((who) => who === "Writer")).toHaveLength(1);
+		const main = await entries(stub, undefined);
+		expect(answers(main).map((entry) => entry.data)).toEqual([expect.objectContaining({ ref: `r1:${writer.id}`, agentId: writer.id, name: "Writer", text: "Writer answered." })]);
+		// Main's memory logs it as the agent's words, not the user's.
+		expect(entryToMessages(answers(main)[0])).toEqual([{ kind: "echo", text: expect.stringContaining("not from the user) Writer answered.") }]);
+	});
+
+	it("hands it on once when the message is sent again, and answers back once", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-resend"));
+		const writer = await make(stub, "Writer");
+		await tag(stub, undefined, "@Writer hi", [writer.id], "r2");
+		await settle(stub);
+		await tag(stub, undefined, "@Writer hi", [writer.id], "r2");
+		await settle(stub);
+		expect(userTexts(await entries(stub, writer.conversationId))).toHaveLength(1);
+		expect(answers(await entries(stub, undefined))).toHaveLength(1);
+	});
+
+	it("runs a paused agent, as the user's own message does", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-paused"));
+		const writer = await make(stub, "Writer");
+		await inside(stub, (instance) => instance.agents.setPause(writer.id, "paused", "user"));
+		expect(await tag(stub, undefined, "@Writer hi", [writer.id], "r3")).toEqual([]);
+		await settle(stub);
+		expect(asked).toContain("Writer");
+		expect(answers(await entries(stub, undefined))).toHaveLength(1);
+	});
+
+	it("answers into the thread it was tagged from, with a line its model reads", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-thread"));
+		const writer = await make(stub, "Writer");
+		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);
+		await tag(stub, thread, "@Writer hi", [writer.id], "r4");
+		await settle(stub);
+		const written = answers(await entries(stub, thread));
+		expect(written).toHaveLength(1);
+		expect(written[0].model[0].content).toContain("Writer answered.");
+		expect(answers(await entries(stub, undefined))).toEqual([]);
+	});
+
+	it("skips the agent whose chat it was sent in, and says when a tagged agent is gone", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-self"));
+		const writer = await make(stub, "Writer");
+		expect(await tag(stub, writer.conversationId, "@Writer hi", [writer.id], "r5")).toEqual([]);
+		expect(await inside(stub, (instance) => instance.clients.onMentions({ origin: instance.root.id, agentIds: ["azzzz"], text: "@Nobody hi", ref: "r6", photos: false }))).toEqual([expect.stringContaining("no longer there")]);
+		await settle(stub);
+		expect(userTexts(await entries(stub, writer.conversationId))).toEqual(["@Writer hi"]);
+		expect(answers(await entries(stub, writer.conversationId))).toEqual([]);
+	});
+
+	it("writes nothing back for an answer that wasn't to a tag", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-plain"));
+		const writer = await make(stub, "Writer");
+		// A header typed by hand has no record behind it.
+		await call(stub, `/submit?conversation=${writer.conversationId}`, "POST", { text: "[The user tagged you in their chat Main, where your answer is shown too · ref fake:x]\n\nhi" });
+		await settle(stub);
+		expect(answers(await entries(stub, undefined))).toEqual([]);
+	});
+});

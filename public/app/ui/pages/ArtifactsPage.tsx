@@ -8,7 +8,7 @@ import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, openMenu, useArmed } from "../common/Menu.tsx";
 
 /** One of GET /gallery's items, newest first: an app (a page if it has no script or worker), or a shared file. */
-type GalleryItem =
+export type GalleryItem =
 	| { kind: "app" | "page"; name: string; version: number; url: string; publicUrl: string | null; publicVersion?: number | null; updatedAt: number }
 	| { kind: "file"; id: string; name: string; url: string; publicUrl: string | null; contentType: string; size: number; updatedAt: number };
 type Kind = "all" | GalleryItem["kind"];
@@ -17,7 +17,7 @@ type Kind = "all" | GalleryItem["kind"];
  * The artifacts, which the sidebar counts and the page shows: asked again when a frame says they may have changed
  * (refreshSideLists), when the page shows, and when the page comes back. A failed ask keeps the list last shown.
  */
-const galleryQuery = {
+export const galleryQuery = {
 	queryKey: qk.gallery,
 	queryFn: async () => (await api<{ items?: GalleryItem[] }>("/gallery")).items ?? [],
 	enabled: sideListsReady,

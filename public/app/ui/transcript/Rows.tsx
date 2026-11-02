@@ -138,7 +138,11 @@ function User({ item }: { item: UserItem }) {
 	return (
 		<li className="item user" {...pressHandlers(item)}>
 			<span className="item-label">You</span>
-			<div className="body">{item.text}</div>
+			{/* A message the user tagged this agent in, in another chat: said where, over it. */}
+			{item.via !== undefined && <span className="via-label">{`You tagged it in ${item.via}`}</span>}
+			<div className="body">
+				<Tagged text={item.text} tags={item.tags} />
+			</div>
 			{(item.images?.length ?? 0) > 0 && (
 				<div className="photos">
 					{item.images.map((src, i) => (
@@ -149,6 +153,41 @@ function User({ item }: { item: UserItem }) {
 			<Reactions item={item} />
 		</li>
 	);
+}
+
+/** A user message's words with each "@name" it tagged marked, as typed (the tags' own lines are not shown). */
+function Tagged({ text, tags }: { text: string; tags?: UserItem["tags"] }) {
+	const pieces = useMemo(() => tagPieces(text, tags), [text, tags]);
+	return pieces.map((piece, i) =>
+		typeof piece === "string" ? (
+			piece
+		) : (
+			<span key={i} className="mention" data-kind={piece.kind}>
+				{piece.text}
+			</span>
+		),
+	);
+}
+
+/** The words cut at each "@label" of `tags`, the longest label first where two start alike. */
+function tagPieces(text: string, tags: UserItem["tags"]): (string | { kind: string; text: string })[] {
+	if (!tags?.length) return [text];
+	const sorted = [...tags].sort((a, b) => b.label.length - a.label.length);
+	const out: (string | { kind: string; text: string })[] = [];
+	let rest = text;
+	while (rest !== "") {
+		let found: { at: number; tag: { kind: string; label: string } } | undefined;
+		for (const tag of sorted) {
+			const at = rest.indexOf(`@${tag.label}`);
+			if (at >= 0 && (found === undefined || at < found.at)) found = { at, tag };
+		}
+		if (found === undefined) break;
+		if (found.at > 0) out.push(rest.slice(0, found.at));
+		out.push({ kind: found.tag.kind, text: `@${found.tag.label}` });
+		rest = rest.slice(found.at + found.tag.label.length + 1);
+	}
+	if (rest !== "") out.push(rest);
+	return out;
 }
 
 /**
