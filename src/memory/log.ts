@@ -1,6 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { AGENT_ANSWER_KIND, type AgentAnswerData } from "../agents/drafts.ts";
 import { parseMessage } from "../agents/messages.ts";
+import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
@@ -78,6 +79,11 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 		// How the user answered Main's proposal for an agent (docs/threads.md §18.2), on its card.
 		const { text } = (entry.data ?? {}) as Partial<AgentAnswerData>;
 		return typeof text === "string" && text.trim() ? [{ kind: "user", text: `(the user answered your proposal on its card in the app; not a request) ${text.trim()}` }] : [];
+	}
+	if (entry.kind === MENTION_ANSWER_KIND) {
+		// An agent the user tagged in this chat answered in its own (src/agents/mentions.ts): its words, not the user's.
+		const { name, agentId, text } = (entry.data ?? {}) as Partial<MentionAnswerData>;
+		return typeof text === "string" && text.trim() ? [{ kind: "echo", text: `(answer from the user's agent ${name ?? ""} (${agentId ?? ""}), which they tagged in their message; not from the user) ${text.trim()}` }] : [];
 	}
 	// What the app's card for an agent's message needs (src/agents/reports.ts): the message is logged as itself, below,
 	// and its chips are what an integration read, which memory doesn't keep.

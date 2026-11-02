@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
@@ -10,6 +10,8 @@ import { current } from "../../store/conversation.ts";
 import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from "../../store/hooks.ts";
 import type { Tab } from "../../store/types.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
+import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
+import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 
 /**
@@ -158,6 +160,24 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const { busy, temporary, main } = useConv(useShallow((c) => ({ busy: c.busy, temporary: c.focus.kind === "temp", main: c.focusId === MAIN_CONVERSATION })));
 	const agent = useShownAgent();
 	const ref = useRef<HTMLTextAreaElement>(null);
+	// The "@" picker: open while a token is typed at the caret with the input focused, until Escape closes that token.
+	const [caret, setCaret] = useState<number | null>(null);
+	const [focused, setFocused] = useState(false);
+	const [closedAt, setClosedAt] = useState<number | null>(null);
+	const [active, setActive] = useState(0);
+	const typing = caret === null ? undefined : tokenAt(text, caret);
+	const token = focused ? typing : undefined;
+	const open = token !== undefined && token.start !== closedAt;
+	// Escape closes the token it was pressed on, not every "@" typed there later: once that token is gone (sent,
+	// deleted, another chat's draft), the next one opens.
+	useEffect(() => {
+		if (closedAt !== null && typing?.start !== closedAt) setClosedAt(null);
+	}, [closedAt, typing?.start]);
+	const mentions = useApp((s) => s.composer.draft.mentions);
+	const taggedAgents = useMemo(() => keptMentions(text, mentions).flatMap((m) => (m.kind === "agent" ? [m.id] : [])), [text, mentions]);
+	const candidates = useCandidates(open ? token : undefined, taggedAgents);
+	// A new query starts at the top.
+	useEffect(() => setActive(0), [token?.query, token?.start]);
 	// Grows with what is typed (or a draft brought back): measured when the text changes, never per frame. Not while
 	// the composer is hidden, where it measures nothing; again when the chat is back.
 	useLayoutEffect(() => {
@@ -166,29 +186,84 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 		el.style.height = "auto";
 		el.style.height = `${el.scrollHeight}px`;
 	}, [text, tab]);
+	// Where the caret goes after a pick, set as the picked text is committed (a controlled value puts it at the end).
+	const placeCaret = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const at = placeCaret.current;
+		if (at === null) return;
+		placeCaret.current = null;
+		ref.current?.focus();
+		ref.current?.setSelectionRange(at, at);
+	}, [text]);
 	const placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : main ? "Message Main" : "Ask anything";
+	const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+	const pick = (candidate: Candidate) => {
+		if (token === undefined || caret === null) return;
+		// A folder types its path ("@notes/") and the picker lists what is in it; anything else is tagged.
+		const next = insert(text, token, caret, candidate.label, candidate.folder);
+		const draft = app.getState().composer.draft;
+		replaceDraft({ text: next.text, ...(candidate.mention && { mentions: [...(draft.mentions ?? []), candidate.mention] }) });
+		setCaret(next.caret);
+		// Put back once the new text is in the input (below), before the next key: typing on keeps its order.
+		placeCaret.current = next.caret;
+	};
 	// Enter sends, Shift+Enter breaks the line. A phone's keyboard has no Shift+Enter, so there Enter breaks the line and
-	// the button sends; a tablet counts as touch even with a keyboard attached, so it sends like a computer.
+	// the button sends; a tablet counts as touch even with a keyboard attached, so it sends like a computer. With the
+	// picker open, the arrows move in it, Enter and Tab pick, and Escape closes it.
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (open && candidates.length > 0 && !event.nativeEvent.isComposing) {
+			const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+			if (move !== 0) {
+				event.preventDefault();
+				return setActive((active + move + candidates.length) % candidates.length);
+			}
+			if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+				event.preventDefault();
+				const chosen = candidates[active];
+				return chosen && pick(chosen);
+			}
+			if (event.key === "Escape") {
+				event.preventDefault();
+				return setClosedAt(token.start);
+			}
+		}
 		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !mediaQuery(MEDIA.phone).matches) {
 			event.preventDefault();
 			event.currentTarget.form?.requestSubmit();
 		}
 	};
+	const shown = open && candidates.length > 0;
 	return (
-		<textarea
-			id="input"
-			rows={1}
-			placeholder={placeholder}
-			enterKeyHint="send"
-			value={text}
-			onChange={(event) => setDraftText(event.target.value)}
-			onKeyDown={onKeyDown}
-			ref={(el) => {
-				ref.current = el;
-				composerInput.current = el;
-			}}
-		/>
+		<>
+			{shown && <MentionMenu candidates={candidates} active={active} onPick={pick} onHover={setActive} />}
+			<textarea
+				id="input"
+				rows={1}
+				placeholder={placeholder}
+				enterKeyHint="send"
+				value={text}
+				role="combobox"
+				aria-autocomplete="list"
+				aria-expanded={shown}
+				aria-controls={shown ? MENU_ID : undefined}
+				aria-activedescendant={shown ? rowId(active) : undefined}
+				onChange={(event) => {
+					setDraftText(event.target.value);
+					track(event.target);
+				}}
+				onSelect={(event) => track(event.currentTarget)}
+				onFocus={(event) => {
+					setFocused(true);
+					track(event.currentTarget);
+				}}
+				onBlur={() => setFocused(false)}
+				onKeyDown={onKeyDown}
+				ref={(el) => {
+					ref.current = el;
+					composerInput.current = el;
+				}}
+			/>
+		</>
 	);
 });
 

@@ -3,7 +3,7 @@
  * draft from the store when it runs (a file uploading lands in the draft it was added to, by key), and the + button
  * and the file pickers through refs the components set.
  */
-import { sizeLabel } from "../../state.js";
+import { sizeLabel, tagLine } from "../../state.js";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
@@ -12,7 +12,8 @@ import { addToDraft, draftByKey, dropNoteFrom, replaceDraft, setDraftText } from
 import { send } from "../../store/connection.ts";
 import { current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
-import type { Attachment, Draft, Photo } from "../../store/types.ts";
+import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
+import { keptMentions } from "./mentions.ts";
 
 /* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
 export const MAX_PHOTOS = 4;
@@ -40,10 +41,13 @@ export function hasSomething(draft: Pick<Draft, "text" | "photos" | "attachments
 	return !isEmpty(draft);
 }
 
-/** The message's text: what was typed, then a line naming each attached file for the agent's attachment tool. */
-export function submitText(typed: string, attachments: readonly Attachment[]): string {
+/**
+ * The message's text: what was typed, then a line naming each attached file for the agent's attachment tool, then one
+ * for each thing tagged with "@" (last, so the app shows them as chips: state.js `splitTags`).
+ */
+export function submitText(typed: string, attachments: readonly Attachment[], mentions: readonly Mention[] = []): string {
 	const named = attachments.map((f) => `[Attached file "${f.name}" (${sizeLabel(f.size)}), id ${f.id}: save it to the machine with the attachment tool to use it]`);
-	return [typed, ...named].filter(Boolean).join("\n");
+	return [typed, ...named, ...mentions.map(tagLine)].filter(Boolean).join("\n");
 }
 
 /** Send the draft: `steer` adds it to the current task after its next step; otherwise it is queued or starts one. */
@@ -52,8 +56,11 @@ export function submit(steer: boolean): void {
 	const typed = draft.text.trim();
 	if (isEmpty(draft)) return;
 	const images = draft.photos.map(({ data, mimeType }) => ({ data, mimeType }));
-	send({ type: "submit", text: submitText(typed, draft.attachments), steer, requestId: crypto.randomUUID(), ...(images.length > 0 && { images }) });
-	replaceDraft({ text: "", photos: [], attachments: [] });
+	// Tags whose "@name" is still in the text; the agents among them get it in their own chats too.
+	const mentions = keptMentions(typed, draft.mentions);
+	const agents = mentions.flatMap((m) => (m.kind === "agent" ? [m.id] : []));
+	send({ type: "submit", text: submitText(typed, draft.attachments, mentions), steer, requestId: crypto.randomUUID(), ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	replaceDraft({ text: "", photos: [], attachments: [], mentions: [] });
 	pinToBottom();
 }
 
