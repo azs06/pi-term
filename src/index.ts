@@ -52,13 +52,16 @@ export interface Env {
 	DEEPSEEK_API_KEY?: string;
 	/**
 	 * Optional image-model keys for generate_image (src/images/), tried before Workers AI's models; each unset, that model is
-	 * off. Not the usual OPENAI_API_KEY/GEMINI_API_KEY/OPENROUTER_API_KEY names: pi-ai reads those as chat-model credentials.
+	 * off. Not the usual OPENAI_API_KEY/GEMINI_API_KEY/OPENROUTER_API_KEY names: pi-ai reads those as chat-model credentials
+	 * (OPENAI_API_KEY is one: the `openai-api` models below).
 	 */
 	IMAGES_OPENAI_API_KEY?: string;
 	IMAGES_GEMINI_API_KEY?: string;
 	IMAGES_OPENROUTER_API_KEY?: string;
 	/** The user's Anthropic API key: Claude models, and the fallback while the Mac sleeps (else DeepSeek Flash). */
 	ANTHROPIC_API_KEY?: string;
+	/** The user's OpenAI API key: GPT models on `openai-api` (src/openai-models.ts), apart from the Mac's ChatGPT login. */
+	OPENAI_API_KEY?: string;
 	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */
 	ACCESS_TEAM_DOMAIN?: string;
 	ACCESS_AUD?: string;
@@ -95,8 +98,8 @@ export interface Env {
 	/** What all scheduled jobs together may spend a day, in US dollars. Default 0.25. */
 	JOBS_DAILY_CAP_USD?: string;
 	/**
-	 * The model that writes memory's summary lines, `provider/modelId` (deepseek, or anthropic once ANTHROPIC_API_KEY is
-	 * set). Default deepseek/deepseek-flash. One the Worker can't serve is ignored, with a logged line.
+	 * The model that writes memory's summary lines, `provider/modelId` (deepseek, anthropic once ANTHROPIC_API_KEY is
+	 * set, or openai-api once OPENAI_API_KEY is). Default deepseek/deepseek-flash. One the Worker can't serve is ignored, with a logged line.
 	 */
 	COMPACTOR_MODEL?: string;
 	/**

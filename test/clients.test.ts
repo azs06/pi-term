@@ -182,24 +182,28 @@ it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or
 
 it("offers the short model list this deployment can serve, keeping the current model selectable", async () => {
 	const deepseek = fauxProvider({ provider: "deepseek", models: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }, { id: "deepseek-other" }] });
+	const openaiApi = fauxProvider({ provider: "openai-api", models: [{ id: "gpt-6-luna" }, { id: "gpt-4o" }] });
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		models.setProvider(deepseek.provider);
+		models.setProvider(openaiApi.provider);
 		return { models, model: { provider: "faux", modelId: "tools" } };
 	});
 	const stub = env.AGENT.get(env.AGENT.idFromName("clients-choices"));
 	const client = await openClient(stub);
 	const snapshot = (await client.next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
-	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude.
+	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude. OpenAI's API is
+	// the Worker's own key, not the Mac: no fallbacks, no sign-in.
 	expect(snapshot.choices).toEqual([
 		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
 		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai-api/gpt-6-luna", label: "GPT-6 Luna (API)", viaMac: false },
 		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", viaMac: false },
 		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", viaMac: false },
 	]);
 	const state = reduce(emptyState(), snapshot);
-	expect(state.choices).toHaveLength(4);
+	expect(state.choices).toHaveLength(5);
 });
 
 it("puts the Mac's last reported sign-ins on its relayed choices, updated by its re-checks and kept while it is away", async () => {

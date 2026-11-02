@@ -53,6 +53,7 @@ import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_A
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
+import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
@@ -754,6 +755,8 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	// Claude with the user's API key (Worker secret), billed to their Anthropic credit; offered only once the key is set.
 	// The advisor's model writes no more than its spend limit buys (it is no chat's model, so nothing else is held to it).
 	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider({ [ADVISOR_MODEL.modelId]: advisorMaxTokens }));
+	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
+	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	return {
 		models,
 		model: DEFAULT_MODEL,
@@ -798,11 +801,13 @@ function workInFlight(storage: DurableObjectStorage): boolean {
 
 /**
  * The models the app offers, in order: a short list rather than every model a provider lists. One that needs a key
- * the deployment lacks (Claude without ANTHROPIC_API_KEY) is left out.
+ * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY) is left out.
  */
 export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] = [
 	{ provider: "openai", modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
 	{ provider: "openai", modelId: "gpt-6-luna", label: "GPT-6 Luna" },
+	{ provider: OPENAI_API_PROVIDER, modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol (API)" },
+	{ provider: OPENAI_API_PROVIDER, modelId: "gpt-6-luna", label: "GPT-6 Luna (API)" },
 	{ provider: "anthropic", modelId: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
 	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
 	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
