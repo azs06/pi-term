@@ -118,6 +118,8 @@ export type JobsDeps = {
 	readonly root: () => Conversation;
 	/** The agent a job's conversation runs with: model and extensions for its machine. */
 	readonly agentFor: (job: Job) => AgentChange;
+	/** A job's conversation was reset for a run: what an earlier run read is gone from it. */
+	readonly reset?: (conversationId: ConversationId, job: Job) => void;
 	readonly macOnline: () => boolean;
 	readonly gate: GateDeps;
 	readonly timeZone: string;
@@ -657,6 +659,7 @@ export class Jobs {
 		}
 		// Every run starts from nothing: the run's input carries what it needs, and the context never grows.
 		await conversation.reset(undefined, context);
+		this.deps.reset?.(conversation.id, job);
 		const usageAtStart = await this.spentBy(conversation.id);
 		const current = this.still(job);
 		if (current === undefined) return;
