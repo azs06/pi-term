@@ -7172,8 +7172,9 @@ a.setup-chip:hover {
 	border-radius: 16px;
 	box-shadow: var(--shadow-sm);
 }
+/* The edge takes --focus, not shadcn's --ring: #a1a1a1 on white is 2.6:1, under the 3:1 a focus mark needs. */
 :where(:root[data-palette="shadcn"]) .composer:focus-within {
-	border-color: var(--ring);
+	border-color: var(--focus);
 	box-shadow: var(--shadow-sm), 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
 }
 :where(:root[data-palette="shadcn"]) .approval:not(.approval-gone) {
