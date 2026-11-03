@@ -320,6 +320,124 @@
 	color-scheme: light;
 }
 
+/*
+ * shadcn, the default style: shadcn/ui's neutral theme (ui.shadcn.com/docs/theming). Grays with no hue, a white or
+ * near-black page, visible 1px edges, Tailwind's shadow scale on what is raised, and a primary filled with the text's
+ * color. Its treatments beyond color (the composer as a card, tabs, switches, the bubble) are at the end of this file,
+ * under [data-palette="shadcn"]; what differs between dark and light is a token here, so System mode (no data-theme)
+ * gets them too.
+ */
+[data-palette="shadcn"] {
+	--body: Geist, ui-sans-serif, system-ui, sans-serif;
+	--mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+	--reading: var(--body);
+	--radius: 8px;
+	--radius-lg: 12px;
+	--shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+	--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	--shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+	--bg: #0a0a0a;
+	--surface: #171717;
+	/* shadcn's muted: inset fills (code, tool output) and the tab tray. */
+	--surface-2: #262626;
+	--sidebar: #171717;
+	--sidebar-accent: #262626;
+	--text: #fafafa;
+	--muted: #a1a1a1;
+	/* shadcn's --input alpha rather than its --border (10%), which is too faint beside the page's many rules. */
+	--rule: rgb(255 255 255 / 0.15);
+	--line: var(--rule);
+	--border-strong: rgb(255 255 255 / 0.2);
+	--input: #333333;
+	--primary: #e5e5e5;
+	--on-primary: #171717;
+	--ring: #737373;
+	--focus: #a1a1a1;
+	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light. */
+	--bubble: var(--surface-2);
+	--on-bubble: var(--text);
+	--bubble-edge: var(--rule);
+	/* The pressed tab in a tray, and its edge. */
+	--pressed: color-mix(in srgb, var(--text) 10%, transparent);
+	--pressed-edge: var(--rule);
+	/* A switch's knob, off and on. */
+	--knob: var(--text);
+	--knob-on: var(--on-primary);
+	--live: #4ade80;
+	--on-live: #0a0a0a;
+	--danger: #ff6467;
+	--added: #7fcf9a;
+	--mine: #60a5fa;
+	--signal: #60a5fa;
+	color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme="dark"])[data-palette="shadcn"],
+	:root:not([data-theme="dark"]) [data-palette="shadcn"] {
+		--bg: #ffffff;
+		--surface: #ffffff;
+		--surface-2: #f5f5f5;
+		--sidebar: #fafafa;
+		--sidebar-accent: #efefef;
+		--text: #0a0a0a;
+		/* A step darker than shadcn's #737373, so it keeps 4.5:1 on the #f5f5f5 fills. */
+		--muted: #666666;
+		--rule: #e5e5e5;
+		--border-strong: #d4d4d4;
+		--input: #e5e5e5;
+		--primary: #171717;
+		--on-primary: #fafafa;
+		--ring: #a1a1a1;
+		--focus: #737373;
+		--bubble: var(--primary);
+		--on-bubble: var(--on-primary);
+		--bubble-edge: var(--primary);
+		--pressed: var(--bg);
+		--pressed-edge: transparent;
+		--knob: #ffffff;
+		--knob-on: #ffffff;
+		--live: #15803d;
+		--on-live: #ffffff;
+		--danger: #dc2626;
+		--added: #2f6f3a;
+		--mine: #1447e6;
+		--signal: #1447e6;
+		color-scheme: light;
+	}
+}
+:root[data-theme="light"][data-palette="shadcn"],
+:root[data-theme="light"] [data-palette="shadcn"] {
+	--bg: #ffffff;
+	--surface: #ffffff;
+	--surface-2: #f5f5f5;
+	--sidebar: #fafafa;
+	--sidebar-accent: #efefef;
+	--text: #0a0a0a;
+	--muted: #666666;
+	--rule: #e5e5e5;
+	--border-strong: #d4d4d4;
+	--input: #e5e5e5;
+	--primary: #171717;
+	--on-primary: #fafafa;
+	--ring: #a1a1a1;
+	--focus: #737373;
+	--bubble: var(--primary);
+	--on-bubble: var(--on-primary);
+	--bubble-edge: var(--primary);
+	--pressed: var(--bg);
+	--pressed-edge: transparent;
+	--knob: #ffffff;
+	--knob-on: #ffffff;
+	--live: #15803d;
+	--on-live: #ffffff;
+	--danger: #dc2626;
+	--added: #2f6f3a;
+	--mine: #1447e6;
+	--signal: #1447e6;
+	color-scheme: light;
+}
+
 * {
 	box-sizing: border-box;
 }
@@ -6930,4 +7048,217 @@ a.setup-chip:hover {
 }
 .show-earlier:hover {
 	color: var(--text);
+}
+
+/*
+ * shadcn's treatments beyond color (its palette is with the others at the top). Scoped to the style, so the others draw
+ * as they did; every dark/light difference is a token there.
+ */
+:root[data-palette="shadcn"] :focus-visible,
+:root[data-palette="shadcn"] .theme-option:has(:focus-visible),
+:root[data-palette="shadcn"] .style-option:has(:focus-visible) {
+	/* shadcn's ring at 50% is about 1.6:1 on white, under the 3:1 a focus mark needs: a solid one a step darker. */
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+:root[data-palette="shadcn"] .composer textarea:focus-visible {
+	outline: none;
+}
+
+/* The frame: a sidebar a step off the page, and a header ruled off from the chat. */
+:root[data-palette="shadcn"] .sidebar {
+	background: var(--sidebar);
+}
+@media (min-width: 960px) {
+	:root[data-palette="shadcn"] .sidebar {
+		border-right: 1px solid var(--rule);
+	}
+	:root[data-palette="shadcn"] .bar {
+		border-bottom: 1px solid var(--rule);
+	}
+}
+:root[data-palette="shadcn"] .nav-row:hover,
+:root[data-palette="shadcn"] .agent-item:hover {
+	background: color-mix(in srgb, var(--sidebar-accent) 70%, transparent);
+}
+:root[data-palette="shadcn"] .nav-row[aria-current="page"],
+:root[data-palette="shadcn"] .agent-item:has(.agent-row[aria-current="page"]) {
+	background: var(--sidebar-accent);
+	font-weight: 500;
+}
+:root[data-palette="shadcn"] .agent-avatar {
+	border-radius: var(--radius);
+}
+:root[data-palette="shadcn"] .agent-avatar:not([data-color]) {
+	background: var(--primary);
+	color: var(--on-primary);
+}
+
+/* Buttons: primary filled with --primary (green while working, as everywhere); outlined ones lifted by shadow-xs. */
+:root[data-palette="shadcn"] button.primary,
+:root[data-palette="shadcn"] #voice.primary {
+	background: var(--primary);
+	border-color: var(--primary);
+	color: var(--on-primary);
+}
+:root[data-palette="shadcn"] button.primary:hover:not(:disabled),
+:root[data-palette="shadcn"] #voice.primary:hover {
+	background: color-mix(in srgb, var(--primary) 80%, transparent);
+}
+:root[data-palette="shadcn"] body[data-busy="true"] button.primary,
+:root[data-palette="shadcn"] body[data-busy="true"] #voice.primary {
+	background: var(--live);
+	border-color: var(--live);
+	color: var(--on-live);
+}
+:root[data-palette="shadcn"] .project-chip,
+:root[data-palette="shadcn"] .temp-toggle,
+:root[data-palette="shadcn"] .round.add {
+	background: var(--bg);
+	border: 1px solid var(--border-strong);
+	box-shadow: var(--shadow-xs);
+}
+:root[data-palette="shadcn"] .project-chip:hover,
+:root[data-palette="shadcn"] .temp-toggle:hover,
+:root[data-palette="shadcn"] .round.add:hover {
+	background: var(--surface-2);
+}
+:root[data-palette="shadcn"] .temp-toggle[aria-pressed="true"] {
+	background: var(--primary);
+	border-color: var(--primary);
+	color: var(--on-primary);
+}
+
+/* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
+:root[data-palette="shadcn"] .item.user .body {
+	background: var(--bubble);
+	color: var(--on-bubble);
+	border: 1px solid var(--bubble-edge);
+	border-radius: 14px;
+}
+:root[data-palette="shadcn"] .item.user .body .mention {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+:root[data-palette="shadcn"] .item.agent-message .body {
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	box-shadow: var(--shadow-xs);
+}
+:root[data-palette="shadcn"] .body code,
+:root[data-palette="shadcn"] .body pre,
+:root[data-palette="shadcn"] .tool-output,
+:root[data-palette="shadcn"] .modal .body :is(pre, code) {
+	background: var(--surface-2);
+}
+:root[data-palette="shadcn"] .body pre {
+	border: 1px solid var(--rule);
+}
+:root[data-palette="shadcn"] .body pre code {
+	background: none;
+}
+:root[data-palette="shadcn"] .reaction {
+	background: var(--surface-2);
+	border-color: transparent;
+	border-radius: 999px;
+}
+
+/* The composer: a card with shadow-sm, ringed while focused. */
+:root[data-palette="shadcn"] .composer {
+	background: var(--surface);
+	border: 1px solid var(--border-strong);
+	border-radius: 16px;
+	box-shadow: var(--shadow-sm);
+}
+:root[data-palette="shadcn"] .composer:focus-within {
+	border-color: var(--ring);
+	box-shadow: var(--shadow-sm), 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
+}
+:root[data-palette="shadcn"] .approval {
+	border: 1px solid var(--rule);
+	box-shadow: var(--shadow-sm);
+}
+:root[data-palette="shadcn"] .mention-menu,
+:root[data-palette="shadcn"] .message-menu {
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	box-shadow: var(--shadow-lg);
+}
+
+/* Cards (Today, Memory, Settings) and the dialog. */
+:root[data-palette="shadcn"] .settings-card {
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	box-shadow: var(--shadow-xs);
+}
+:root[data-palette="shadcn"] .settings-head {
+	color: var(--text);
+	font-weight: 600;
+}
+@media (min-width: 720px) {
+	:root[data-palette="shadcn"] .sheet.modal[open] {
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 14px;
+		box-shadow: var(--shadow-xl);
+	}
+	:root[data-palette="shadcn"] .modal .settings-card {
+		background: transparent;
+		box-shadow: none;
+	}
+	:root[data-palette="shadcn"] .theme-picker {
+		background: var(--surface-2);
+		padding: 3px;
+		border-radius: 10px;
+	}
+}
+:root[data-palette="shadcn"] .sheet::backdrop,
+:root[data-palette="shadcn"] .token::backdrop {
+	background: rgb(0 0 0 / 0.5);
+}
+
+/* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
+:root[data-palette="shadcn"] .theme-option {
+	border-radius: var(--radius);
+	border: 1px solid transparent;
+}
+:root[data-palette="shadcn"] .theme-option:has(:checked) {
+	background: var(--pressed);
+	border-color: var(--pressed-edge);
+	color: var(--text);
+	box-shadow: var(--shadow-sm);
+}
+:root[data-palette="shadcn"] .segmented {
+	background: var(--surface-2);
+	border: 0;
+	padding: 3px;
+	border-radius: 10px;
+}
+:root[data-palette="shadcn"] .segmented > button[aria-pressed="true"] {
+	background: var(--pressed);
+	color: var(--text);
+	box-shadow: var(--shadow-sm);
+}
+:root[data-palette="shadcn"] .style-option {
+	border-radius: 10px;
+	box-shadow: var(--shadow-xs);
+}
+:root[data-palette="shadcn"] .style-option:has(:checked) {
+	box-shadow: 0 0 0 2px var(--primary);
+}
+
+/* Switch: the input fill while off, the primary while on. */
+:root[data-palette="shadcn"] .switch {
+	background: var(--input);
+}
+:root[data-palette="shadcn"] .switch::before {
+	background: var(--knob);
+	box-shadow: var(--shadow-sm);
+}
+:root[data-palette="shadcn"] .switch:checked {
+	background: var(--primary);
+}
+:root[data-palette="shadcn"] .switch:checked::before {
+	background: var(--knob-on);
 }

@@ -69,7 +69,9 @@ export type SessionSlice = {
 };
 
 export type Theme = "system" | "light" | "dark";
-export type Style = "pi-term" | "chatgpt" | "vercel" | "claude" | "macos";
+export type Style = "shadcn" | "pi-term" | "chatgpt" | "vercel" | "claude" | "macos";
+/** The style a device has until Settings picks another (and the one it stores no key for). */
+export const DEFAULT_STYLE: Style = "shadcn";
 
 export type PrefsSlice = {
 	theme: Theme;
@@ -158,7 +160,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 }
 
 /** Prefs as the page starts with them: filled from localStorage by store/persist.ts before the first render. */
-const startPrefs: PrefsSlice = { theme: "system", style: "pi-term", sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
+const startPrefs: PrefsSlice = { theme: "system", style: DEFAULT_STYLE, sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
 
 export const app = createStore<AppState>()(
 	subscribeWithSelector((): AppState => ({

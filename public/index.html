@@ -4,8 +4,8 @@
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 	<title>PiTerm</title>
-	<meta name="theme-color" content="#0b1424" media="(prefers-color-scheme: dark)" />
-	<meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
+	<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
 	<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
 	<link rel="apple-touch-icon" href="/icon.svg" />
@@ -15,14 +15,14 @@
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 	<!-- The fonts load without holding up the first paint: the system's stand in until they come (display=swap). -->
 	<link
-		href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
+		href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
 		rel="stylesheet"
 		media="print"
 		onload="this.media='all'"
 	/>
 	<noscript>
 		<link
-			href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
+			href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
 			rel="stylesheet"
 		/>
 	</noscript>
@@ -32,11 +32,12 @@
 <body data-tab="agent">
 	<!-- The docked sidebar's remembered state and the chosen theme and style, set before the first paint so none flickers. -->
 	<script>
+		document.documentElement.dataset.palette = "shadcn";
 		try {
 			const theme = localStorage.getItem("pi-term.theme");
 			if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 			const style = localStorage.getItem("pi-term.style");
-			if (["chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
+			if (["pi-term", "chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
 		} catch {}
 		try {
 			if (matchMedia("(min-width: 960px)").matches && localStorage.getItem("pi-term.sidebar") !== "closed") document.body.dataset.sidebar = "open";

@@ -7,7 +7,7 @@
 import { THREADS_FLAG_KEY, threadsFlag } from "../state.js";
 import { MEDIA, mediaQuery } from "../lib/media.ts";
 import { readKey, safeStorage, writeKey } from "../lib/storage.ts";
-import { app, patch, type Style, type Theme } from "./app.ts";
+import { app, DEFAULT_STYLE, patch, type Style, type Theme } from "./app.ts";
 import type { Mark } from "./types.ts";
 
 const THEME_KEY = "pi-term.theme";
@@ -20,22 +20,14 @@ const SEEN_KEY = "pi-term.seen";
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 export const STYLE_COLORS: Record<Style, { dark: string; light: string }> = {
+	shadcn: { dark: "#0a0a0a", light: "#ffffff" },
 	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
 	chatgpt: { dark: "#212121", light: "#ffffff" },
 	vercel: { dark: "#000000", light: "#ffffff" },
 	claude: { dark: "#262624", light: "#faf9f5" },
 	macos: { dark: "#1e1e1e", light: "#f5f5f7" },
 };
-/** Fonts a style needs beyond the page's own (the others use the system's). */
-export const STYLE_FONTS: Partial<Record<Style, string>> = { vercel: "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" };
-
 const isStyle = (style: string | undefined): style is Style => style !== undefined && style in STYLE_COLORS;
-
-/** Ask for a style's font (Settings shows every card in its own, so it asks for Geist on opening). */
-export function loadStyleFont(style: Style): void {
-	const href = STYLE_FONTS[style];
-	if (href && !document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
-}
 
 function applyTheme(theme: Theme, style: Style): void {
 	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -45,9 +37,7 @@ function applyTheme(theme: Theme, style: Style): void {
 }
 
 function applyStyle(style: Style): void {
-	if (style === "pi-term") delete document.documentElement.dataset.palette;
-	else document.documentElement.dataset.palette = style;
-	loadStyleFont(style);
+	document.documentElement.dataset.palette = style;
 }
 
 /** Choose the theme's mode (Settings). */
@@ -99,7 +89,7 @@ export function installPrefs(): void {
 	app.setState({
 		prefs: {
 			theme: THEMES.includes(theme as Theme) ? (theme as Theme) : "system",
-			style: isStyle(style) ? style : "pi-term",
+			style: isStyle(style) ? style : DEFAULT_STYLE,
 			// The page's pre-paint script opened it already, by the same rule (index.html).
 			sidebarOpen: mediaQuery(MEDIA.wide).matches && readKey(SIDEBAR_KEY) !== "closed",
 			agentsOpen: readKey(AGENTS_OPEN_KEY) !== "closed",
@@ -122,7 +112,7 @@ export function installPrefs(): void {
 	app.subscribe(
 		(s) => s.prefs.style,
 		(style) => {
-			writeKey(STYLE_KEY, style === "pi-term" ? undefined : style);
+			writeKey(STYLE_KEY, style === DEFAULT_STYLE ? undefined : style);
 			applyStyle(style);
 			applyTheme(app.getState().prefs.theme, style);
 		},

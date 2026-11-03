@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { app, patch, type Style, type Theme } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
-import { loadStyleFont, setStyle, setTheme } from "../../store/persist.ts";
+import { setStyle, setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
 import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
@@ -31,6 +31,7 @@ const THEME_OPTIONS: [Theme, string, string][] = [
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
 const STYLE_OPTIONS: [Style, string][] = [
+	["shadcn", "shadcn"],
 	["pi-term", "PiTerm"],
 	["chatgpt", "ChatGPT"],
 	["vercel", "Vercel"],
@@ -91,8 +92,6 @@ export function SettingsDialog() {
 			setPage(start as Page);
 			if (start !== "integration") setNotice(undefined);
 			else if (handed) setNotice(handed);
-			// The cards show their own fonts: Geist only arrives once asked for.
-			loadStyleFont("vercel");
 			setHasToken(Boolean(token()));
 			// Focus on the dialog itself, not its × (app.js's ended there: the URL's #settings took it, after showModal).
 			// What had it before still gets it back on closing.
