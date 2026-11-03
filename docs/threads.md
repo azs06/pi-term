@@ -708,7 +708,7 @@ Mobile follows the ChatGPT/Claude app conventions: sheets for settings and the f
 
 Main's section gains one line: "The user has dedicated agents (`agents list`). Ask them or brief them; don't do their job in this chat unless asked."
 
-A scheduled job's run (not an agent's check, and not a job an integration's watch wakes) gets its own `agents` tool with `list` and `read` only (`agentsReadExtension`), so a job can report on what an agent found; it sends nothing to an agent and changes none.
+A scheduled job's run (not an agent's check, and not a job an integration's watch wakes) gets its own `agents` tool with `list` and `read` only (`agentsReadExtension`), so a job can report on what an agent found; it sends nothing to an agent and changes none. Reading a scout's chat (an agent with an integration), with either tool, marks the run that reads it untrusted, as reading the integration does; a plain job's mark goes when its next run resets its conversation.
 
 ### 18.10 Privacy and forget
 

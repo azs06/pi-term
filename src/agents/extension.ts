@@ -46,6 +46,11 @@ export type AgentsExtensionDeps = {
 	readonly entries: (agent: AgentRecord, query: { readonly maxEntryId?: EntryId }, limit: number, cursor: Cursor | undefined) => Promise<Page<EntryRecord, Cursor>>;
 	/** The user's time zone, for the times `read` shows. */
 	readonly timeZone: () => string;
+	/**
+	 * An agent's chat is going back into a conversation (`read`): one a scout's (an agent with an integration) holds
+	 * other people's words, so the run reading it is marked untrusted, as one reading an integration's results is.
+	 */
+	readonly reading?: (conversationId: ConversationId, agent: AgentRecord) => Promise<void>;
 	/** Store a brief, dated now. */
 	readonly setBrief: (agentId: string, brief: string) => void;
 	/**
@@ -401,8 +406,11 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 				const agent = deps.live(args.agentId);
 				if (agent === undefined) return out(`There is no agent ${args.agentId}.`, true);
 				switch (args.action) {
-					case "read":
-						return out(await readChat(agent, deps.entries, { around: args.around, limit: args.limit }, deps.timeZone()));
+					case "read": {
+						const page = await readChat(agent, deps.entries, { around: args.around, limit: args.limit }, deps.timeZone());
+						await deps.reading?.(api.conversationId, agent);
+						return out(page);
+					}
 					case "message": {
 						const text = (args.text ?? "").trim();
 						if (text === "") return out("message needs text.", true);
@@ -458,7 +466,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 }
 
 /** What a job run's `agents` tool needs: the reads of `AgentsExtensionDeps`. */
-export type AgentsReadDeps = Pick<AgentsExtensionDeps, "live" | "list" | "entries" | "timeZone" | "integrations">;
+export type AgentsReadDeps = Pick<AgentsExtensionDeps, "live" | "list" | "entries" | "timeZone" | "integrations" | "reading">;
 
 const ReadParameters = Type.Object({
 	action: Type.Union([Type.Literal("list"), Type.Literal("read")], { description: "list: the user's agents; read: an agent's chat" }),
@@ -482,7 +490,7 @@ export function agentsReadExtension(deps: AgentsReadDeps) {
 		].join("\n"),
 		parameters: ReadParameters,
 		replay: "safe",
-		async execute(args) {
+		async execute(args, api) {
 			try {
 				if (args.action === "list") {
 					const all = deps.list();
@@ -492,7 +500,9 @@ export function agentsReadExtension(deps: AgentsReadDeps) {
 				if (args.agentId === undefined) return out("read needs agentId (see list).", true);
 				const agent = deps.live(args.agentId);
 				if (agent === undefined) return out(`There is no agent ${args.agentId}.`, true);
-				return out(await readChat(agent, deps.entries, { around: args.around, limit: args.limit }, deps.timeZone(), "job"));
+				const page = await readChat(agent, deps.entries, { around: args.around, limit: args.limit }, deps.timeZone(), "job");
+				await deps.reading?.(api.conversationId, agent);
+				return out(page);
 			} catch (error) {
 				return out(error instanceof Error ? error.message : String(error), true);
 			}

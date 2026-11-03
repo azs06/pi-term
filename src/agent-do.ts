@@ -1402,6 +1402,10 @@ export class AgentDO extends DurableObject<Env> {
 					return await conversation.entries(query, limit, cursor, context);
 				},
 				timeZone: () => this.reminders.timeZone,
+				// A scout's chat is other people's words: the run that reads it is marked as one reading an integration is.
+				reading: async (conversationId, agent) => {
+					if (this.agentScout(agent)) await this.readIn(String(conversationId), []);
+				},
 				// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
 				integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id), ...(this.integrationUse(plugin.id) === "main" ? {} : { scout: true as const }) })),
 			};
@@ -1737,6 +1741,13 @@ export class AgentDO extends DurableObject<Env> {
 				harness: () => this.harness,
 				root: () => this.root,
 				agentFor: jobAgent,
+				// A plain job's run starts from nothing (its conversation is reset), so a scout's chat an earlier run read
+				// (`reading`) doesn't mark this one. One an integration's watch wakes holds other people's words every run: kept.
+				reset: (conversationId, job) => {
+					if (isPluginGate(job.gate)) return;
+					this.ctx.storage.kv.delete(scoutToldKey(conversationId as unknown as number));
+					this.ctx.storage.kv.delete(untrustedRunKey(conversationId as unknown as number));
+				},
 				macOnline: () => this.link(DEFAULT_RUNNER)?.alive ?? false,
 				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github, plugins: () => this.plugins },
 				timeZone,

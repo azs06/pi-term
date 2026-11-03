@@ -385,3 +385,52 @@ describe("an agent with an integration", () => {
 		);
 	});
 });
+
+// An agent with an integration (a scout) holds other people's words in its chat: reading it with `agents read`, in
+// Main or in a scheduled job, marks that run untrusted, as reading the integration itself does.
+describe("reading a scout's chat", () => {
+	it("marks the run that reads it untrusted, in Main and in a job, and a job's next run starts clean", { timeout: 60_000 }, async () => {
+		const stub = agent("scout-read-untrusted");
+		await addPlugins(stub, "hn");
+		const make = async (name: string, extensions: string[]) => {
+			const made = await call(stub, "/agents", "POST", { name, purpose: "Find remote roles", model: { provider: "faux", modelId: "chat" }, extensions });
+			expect(made.status, JSON.stringify(made.body)).toBe(201);
+			return made.body.id as string;
+		};
+		const scout = await make("HN scout", ["hn"]);
+		const plain = await make("Notes", ["web"]);
+		// The object itself, so a model's turn can look at the run it is in.
+		const instance = await inside(stub, (found) => found);
+		const marks: Record<string, boolean> = {};
+		const look = (label: string, conversationId: () => string, then: ReturnType<typeof fauxAssistantMessage>) => async () => {
+			marks[label] = await instance.untrusted(conversationId());
+			return then;
+		};
+		const readCall = (agentId: string) => fauxAssistantMessage([fauxToolCall("agents", { action: "read", agentId })], { stopReason: "toolUse" });
+
+		// Main: the plain agent's chat leaves the run as it was; the scout's marks it.
+		const root = () => String(instance.root.id);
+		main.setResponses([readCall(plain), look("main after plain", root, readCall(scout)), look("main after scout", root, fauxAssistantMessage("Read both."))]);
+		const asked = await call(stub, "/submit", "POST", { text: "What did my agents find?" });
+		await call(stub, `/wait?submission=${asked.body.submissionId}`);
+		expect(marks).toMatchObject({ "main after plain": false, "main after scout": true });
+
+		// A job: the scout's chat marks its run; its next run, reset, is clean until it reads one again.
+		const jobConversation = () => String(instance.jobs.list()[0].conversationId);
+		cheap.setResponses([look("job before", jobConversation, readCall(scout)), look("job after scout", jobConversation, report(true, "Digest sent."))]);
+		const created = await call(stub, "/jobs", "POST", { title: "Digest", prompt: "Read my agents and report.", schedule: { every: 60 } });
+		expect(created.status, JSON.stringify(created.body)).toBe(200);
+		const id = created.body.id as string;
+		const job = async () => ((await call(stub, "/jobs")).body.jobs as any[]).find((each) => each.id === id);
+		let since = Date.now();
+		await call(stub, `/jobs/${id}/run`, "POST");
+		await until(job, (current) => current.last?.at >= since && !current.running);
+		expect(marks).toMatchObject({ "job before": false, "job after scout": true });
+
+		cheap.setResponses([look("next run", jobConversation, readCall(plain)), look("next run after plain", jobConversation, report(false, "Nothing new."))]);
+		since = Date.now();
+		await call(stub, `/jobs/${id}/run`, "POST");
+		await until(job, (current) => current.last?.at >= since && !current.running);
+		expect(marks).toMatchObject({ "next run": false, "next run after plain": false });
+	});
+});
