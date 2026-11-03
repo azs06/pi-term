@@ -486,7 +486,7 @@ body {
 }
 
 :focus-visible {
-	outline: 2px solid var(--live);
+	outline: 2px solid var(--focus, var(--live));
 	outline-offset: 2px;
 }
 
@@ -4937,7 +4937,7 @@ a.side-row > * {
 	background: color-mix(in srgb, var(--text) 10%, transparent);
 }
 .theme-option:has(:focus-visible) {
-	outline: 2px solid var(--live);
+	outline: 2px solid var(--focus, var(--live));
 	outline-offset: 2px;
 }
 .theme-option input {
@@ -7052,213 +7052,214 @@ a.setup-chip:hover {
 
 /*
  * shadcn's treatments beyond color (its palette is with the others at the top). Scoped to the style, so the others draw
- * as they did; every dark/light difference is a token there.
+ * as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
+ * element selector does: the sheet's states (recording, busy, a temporary chat's composer, a settled approval, your own
+ * reaction) are more specific and still win, as they do in every other style. Its focus ring is the --focus token.
  */
-:root[data-palette="shadcn"] :focus-visible,
-:root[data-palette="shadcn"] .theme-option:has(:focus-visible),
-:root[data-palette="shadcn"] .style-option:has(:focus-visible) {
-	/* shadcn's ring at 50% is about 1.6:1 on white, under the 3:1 a focus mark needs: a solid one a step darker. */
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-:root[data-palette="shadcn"] .composer textarea:focus-visible {
+:where(:root[data-palette="shadcn"]) .composer textarea:focus-visible {
 	outline: none;
 }
 
 /* The frame: a sidebar a step off the page, and a header ruled off from the chat. */
-:root[data-palette="shadcn"] .sidebar {
+:where(:root[data-palette="shadcn"]) .sidebar {
 	background: var(--sidebar);
 }
 @media (min-width: 960px) {
-	:root[data-palette="shadcn"] .sidebar {
+	:where(:root[data-palette="shadcn"]) .sidebar {
 		border-right: 1px solid var(--rule);
 	}
-	:root[data-palette="shadcn"] .bar {
+	:where(:root[data-palette="shadcn"]) .bar {
 		border-bottom: 1px solid var(--rule);
 	}
 }
-:root[data-palette="shadcn"] .nav-row:hover,
-:root[data-palette="shadcn"] .agent-item:hover {
+:where(:root[data-palette="shadcn"]) .nav-row:hover,
+:where(:root[data-palette="shadcn"]) .agent-item:hover {
 	background: color-mix(in srgb, var(--sidebar-accent) 70%, transparent);
 }
-:root[data-palette="shadcn"] .nav-row[aria-current="page"],
-:root[data-palette="shadcn"] .agent-item:has(.agent-row[aria-current="page"]) {
+:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
+:where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
 	background: var(--sidebar-accent);
 	font-weight: 500;
 }
-:root[data-palette="shadcn"] .agent-avatar {
+:where(:root[data-palette="shadcn"]) .agent-avatar {
 	border-radius: var(--radius);
 }
-:root[data-palette="shadcn"] .agent-avatar:not([data-color]) {
+:where(:root[data-palette="shadcn"]) .agent-avatar:not([data-color]) {
 	background: var(--primary);
 	color: var(--on-primary);
 }
 
-/* Buttons: primary filled with --primary (green while working, as everywhere); outlined ones lifted by shadow-xs. */
-:root[data-palette="shadcn"] button.primary,
-:root[data-palette="shadcn"] #voice.primary {
+/* Buttons: primary filled with --primary (green while working: the sheet's busy rule outweighs this one); outlined ones
+   lifted by shadow-xs. The mic keeps its danger outline while recording. */
+:where(:root[data-palette="shadcn"]) button.primary,
+:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording) {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
-:root[data-palette="shadcn"] button.primary:hover:not(:disabled),
-:root[data-palette="shadcn"] #voice.primary:hover {
+:where(:root[data-palette="shadcn"]) body:not([data-busy="true"]) button.primary:hover:not(:disabled),
+:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording):hover {
 	background: color-mix(in srgb, var(--primary) 80%, transparent);
 }
-:root[data-palette="shadcn"] body[data-busy="true"] button.primary,
-:root[data-palette="shadcn"] body[data-busy="true"] #voice.primary {
-	background: var(--live);
-	border-color: var(--live);
-	color: var(--on-live);
-}
-:root[data-palette="shadcn"] .project-chip,
-:root[data-palette="shadcn"] .temp-toggle,
-:root[data-palette="shadcn"] .round.add {
+:where(:root[data-palette="shadcn"]) .project-chip,
+:where(:root[data-palette="shadcn"]) .temp-toggle,
+:where(:root[data-palette="shadcn"]) .round.add {
 	background: var(--bg);
 	border: 1px solid var(--border-strong);
 	box-shadow: var(--shadow-xs);
 }
-:root[data-palette="shadcn"] .project-chip:hover,
-:root[data-palette="shadcn"] .temp-toggle:hover,
-:root[data-palette="shadcn"] .round.add:hover {
+:where(:root[data-palette="shadcn"]) .project-chip:hover,
+:where(:root[data-palette="shadcn"]) .temp-toggle:hover,
+:where(:root[data-palette="shadcn"]) .round.add:hover {
 	background: var(--surface-2);
 }
-:root[data-palette="shadcn"] .temp-toggle[aria-pressed="true"] {
+:where(:root[data-palette="shadcn"]) .temp-toggle[aria-pressed="true"] {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
+:where(:root[data-palette="shadcn"]) .round.add[aria-expanded="true"] {
+	background: var(--surface-2);
+}
+/* A phone's header keeps the temporary toggle a bare icon until it is on. */
+@media (max-width: 640px) {
+	:where(:root[data-palette="shadcn"]) .temp-toggle:not([aria-pressed="true"]) {
+		background: transparent;
+		border-color: transparent;
+		box-shadow: none;
+	}
+}
 
 /* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
-:root[data-palette="shadcn"] .item.user .body {
+:where(:root[data-palette="shadcn"]) .item.user .body {
 	background: var(--bubble);
 	color: var(--on-bubble);
 	border: 1px solid var(--bubble-edge);
 	border-radius: 14px;
 }
-:root[data-palette="shadcn"] .item.user .body .mention {
+:where(:root[data-palette="shadcn"]) .item.user .body .mention {
 	color: inherit;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
-:root[data-palette="shadcn"] .item.agent-message .body {
+:where(:root[data-palette="shadcn"]) .item.agent-message .body {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
-:root[data-palette="shadcn"] .body code,
-:root[data-palette="shadcn"] .body pre,
-:root[data-palette="shadcn"] .tool-output,
-:root[data-palette="shadcn"] .modal .body :is(pre, code) {
+:where(:root[data-palette="shadcn"]) .body code,
+:where(:root[data-palette="shadcn"]) .body pre,
+:where(:root[data-palette="shadcn"]) .tool-output,
+:where(:root[data-palette="shadcn"]) .modal .body :is(pre, code) {
 	background: var(--surface-2);
 }
-:root[data-palette="shadcn"] .body pre {
+:where(:root[data-palette="shadcn"]) .body pre {
 	border: 1px solid var(--rule);
 }
-:root[data-palette="shadcn"] .body pre code {
+:where(:root[data-palette="shadcn"]) .body pre code {
 	background: none;
 }
-:root[data-palette="shadcn"] .reaction {
+:where(:root[data-palette="shadcn"]) .reaction {
 	background: var(--surface-2);
 	border-color: transparent;
 	border-radius: 999px;
 }
 
 /* The composer: a card with shadow-sm, ringed while focused. */
-:root[data-palette="shadcn"] .composer {
+:where(:root[data-palette="shadcn"]) .composer {
 	background: var(--surface);
 	border: 1px solid var(--border-strong);
 	border-radius: 16px;
 	box-shadow: var(--shadow-sm);
 }
-:root[data-palette="shadcn"] .composer:focus-within {
+:where(:root[data-palette="shadcn"]) .composer:focus-within {
 	border-color: var(--ring);
 	box-shadow: var(--shadow-sm), 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
 }
-:root[data-palette="shadcn"] .approval {
+:where(:root[data-palette="shadcn"]) .approval:not(.approval-gone) {
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-sm);
 }
-:root[data-palette="shadcn"] .mention-menu,
-:root[data-palette="shadcn"] .message-menu {
+:where(:root[data-palette="shadcn"]) .mention-menu,
+:where(:root[data-palette="shadcn"]) .message-menu {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-lg);
 }
 
 /* Cards (Today, Memory, Settings) and the dialog. */
-:root[data-palette="shadcn"] .settings-card {
+:where(:root[data-palette="shadcn"]) .settings-card {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
-:root[data-palette="shadcn"] .settings-head {
+:where(:root[data-palette="shadcn"]) .settings-head {
 	color: var(--text);
 	font-weight: 600;
 }
 @media (min-width: 720px) {
-	:root[data-palette="shadcn"] .sheet.modal[open] {
+	:where(:root[data-palette="shadcn"]) .sheet.modal[open] {
 		background: var(--surface);
 		border: 1px solid var(--rule);
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	:root[data-palette="shadcn"] .modal .settings-card {
+	:where(:root[data-palette="shadcn"]) .modal .settings-card {
 		background: transparent;
 		box-shadow: none;
 	}
-	:root[data-palette="shadcn"] .theme-picker {
-		background: var(--surface-2);
-		padding: 3px;
-		border-radius: 10px;
-	}
 }
-:root[data-palette="shadcn"] .sheet::backdrop,
-:root[data-palette="shadcn"] .token::backdrop {
+:where(:root[data-palette="shadcn"]) .sheet::backdrop,
+:where(:root[data-palette="shadcn"]) .token::backdrop {
 	background: rgb(0 0 0 / 0.5);
 }
 
 /* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
-:root[data-palette="shadcn"] .theme-option {
+:where(:root[data-palette="shadcn"]) .theme-picker {
+	background: var(--surface-2);
+	padding: 3px;
+	border-radius: 10px;
+}
+:where(:root[data-palette="shadcn"]) .theme-option {
 	border-radius: var(--radius);
 	border: 1px solid transparent;
 }
-:root[data-palette="shadcn"] .theme-option:has(:checked) {
+:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) {
 	background: var(--pressed);
 	border-color: var(--pressed-edge);
 	color: var(--text);
 	box-shadow: var(--shadow-sm);
 }
-:root[data-palette="shadcn"] .segmented {
+:where(:root[data-palette="shadcn"]) .segmented {
 	background: var(--surface-2);
 	border: 0;
 	padding: 3px;
 	border-radius: 10px;
 }
-:root[data-palette="shadcn"] .segmented > button[aria-pressed="true"] {
+:where(:root[data-palette="shadcn"]) .segmented > button[aria-pressed="true"] {
 	background: var(--pressed);
 	color: var(--text);
 	box-shadow: var(--shadow-sm);
 }
-:root[data-palette="shadcn"] .style-option {
+:where(:root[data-palette="shadcn"]) .style-option {
 	border-radius: 10px;
 	box-shadow: var(--shadow-xs);
 }
-:root[data-palette="shadcn"] .style-option:has(:checked) {
+:where(:root[data-palette="shadcn"]) .style-option:has(:checked) {
 	box-shadow: 0 0 0 2px var(--primary);
 }
 
 /* Switch: the input fill while off, the primary while on. */
-:root[data-palette="shadcn"] .switch {
+:where(:root[data-palette="shadcn"]) .switch {
 	background: var(--input);
 }
-:root[data-palette="shadcn"] .switch::before {
+:where(:root[data-palette="shadcn"]) .switch::before {
 	background: var(--knob);
 	box-shadow: var(--shadow-sm);
 }
-:root[data-palette="shadcn"] .switch:checked {
+:where(:root[data-palette="shadcn"]) .switch:checked {
 	background: var(--primary);
 }
-:root[data-palette="shadcn"] .switch:checked::before {
+:where(:root[data-palette="shadcn"]) .switch:checked::before {
 	background: var(--knob-on);
 }
