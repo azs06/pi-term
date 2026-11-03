@@ -147,6 +147,8 @@ describe("a scheduled job woken by an integration's watch", () => {
 		// The integration's reads, and none of another's.
 		expect(runs[0]!.tools).toEqual(expect.arrayContaining(["hn_search", "hn_item", "job_report"]));
 		expect(runs[0]!.tools.filter((name) => name.startsWith("fake_"))).toEqual([]);
+		// The user's agents' chats are private: a run that holds outside words doesn't read them.
+		expect(runs[0]!.tools).not.toContain("agents");
 		const kept = await inside(stub, (instance) => instance.jobs.get(created.body.id));
 		expect(kept.gateCursor).toBe("1000|1");
 		// It reads other people's words and sends its searches out, as a scout does: no USER.md in its prompt.

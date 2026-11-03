@@ -708,6 +708,8 @@ Mobile follows the ChatGPT/Claude app conventions: sheets for settings and the f
 
 Main's section gains one line: "The user has dedicated agents (`agents list`). Ask them or brief them; don't do their job in this chat unless asked."
 
+A scheduled job's run (not an agent's check, and not a job an integration's watch wakes) gets its own `agents` tool with `list` and `read` only (`agentsReadExtension`), so a job can report on what an agent found; it sends nothing to an agent and changes none.
+
 ### 18.10 Privacy and forget
 
 | | Main | Agent | Agent's temp chat |

@@ -45,7 +45,7 @@ import { deployStatusExtension } from "./deploy/status-tool.ts";
 
 /** How long a deploy status read is served again (deploy_status, GET /deploys). */
 const DEPLOY_CACHE_MS = 30_000;
-import { agentsExtension, setupLink } from "./agents/extension.ts";
+import { type AgentsReadDeps, agentsExtension, agentsReadExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
 import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
@@ -1392,6 +1392,20 @@ export class AgentDO extends DurableObject<Env> {
 			// Whether an integration the user has added has a watch: without one, `schedule` and `agents` don't offer
 			// `watch_plugin`. Asked each turn: adding or removing one shows at the next.
 			const watches = () => (this.plugins?.addedIds() ?? []).some((id) => (this.plugins!.plugin(id)!.watches ?? []).length > 0);
+			// What reading the user's agents needs, for Main's `agents` tool and a job run's (list and read only).
+			const agentReads: AgentsReadDeps = {
+				live: (agentId) => this.agents.live(agentId),
+				list: () => this.agents.list().map((record) => this.withToday(record)),
+				entries: async (agent, query, limit, cursor) => {
+					const conversation = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
+					if (conversation === undefined) throw new Error(`${agent.name}'s chat isn't there`);
+					return await conversation.entries(query, limit, cursor, context);
+				},
+				timeZone: () => this.reminders.timeZone,
+				// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
+				integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id), ...(this.integrationUse(plugin.id) === "main" ? {} : { scout: true as const }) })),
+			};
+			const jobAgentReads = agentsReadExtension(agentReads);
 			// Install order is prompt order: MASTER (memory) first, then where tools run.
 			const mainChat = [
 				CodingTools,
@@ -1425,23 +1439,14 @@ export class AgentDO extends DurableObject<Env> {
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
 				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
+					...agentReads,
 					isRoot: (conversationId) => conversationId === this.root.id,
-					live: (agentId) => this.agents.live(agentId),
-					list: () => this.agents.list().map((record) => this.withToday(record)),
 					drafts: () => this.drafts.list(),
-					entries: async (agent, query, limit, cursor) => {
-						const conversation = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
-						if (conversation === undefined) throw new Error(`${agent.name}'s chat isn't there`);
-						return await conversation.entries(query, limit, cursor, context);
-					},
-					timeZone: () => this.reminders.timeZone,
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
 					message: (agent, text, ref) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref),
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
-					// Built after this list (below): read when Main's prompt and `list` are, so a sign-in shows at the next turn.
-					integrations: () => (this.plugins?.choices() ?? []).map((plugin) => ({ ...plugin, ready: this.plugins!.ready(plugin.id), ...(this.integrationUse(plugin.id) === "main" ? {} : { scout: true as const }) })),
 					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
 					watches,
 				}),
@@ -1462,7 +1467,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			const builtIn = [...mainChat, jobRun, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
+			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
 			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
@@ -1584,9 +1589,9 @@ export class AgentDO extends DurableObject<Env> {
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
 			};
-			// A job's run gets no memory or scheduling, hosted apps (never sharing them), and files and shell only when the job
-			// asked for a machine; one an integration's watch wakes gets that integration's reads, and, as a scout, no machine,
-			// GitHub or hosted apps (its jobs can't ask for a machine: src/jobs/jobs.ts).
+			// A job's run gets no memory or scheduling, hosted apps (never sharing them), the user's agents to list and read, and
+			// files and shell only when the job asked for a machine; one an integration's watch wakes gets that integration's
+			// reads, and, as a scout, no machine, GitHub, hosted apps or agents' chats (its jobs can't ask for a machine: src/jobs/jobs.ts).
 			const jobAgent = (job: { machine: string; gate?: Gate }): AgentChange => {
 				const scout = isPluginGate(job.gate);
 				const withMachine = job.machine !== "none" && !scout;
@@ -1604,6 +1609,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(emailTools === undefined ? [] : [emailTools]),
 						// Hosted apps neither: listing, previewing (a link that opens without sign-in), overwriting and deleting the user's own ask nothing.
 						...(appTools === undefined || scout ? [] : [appTools]),
+						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
 					],

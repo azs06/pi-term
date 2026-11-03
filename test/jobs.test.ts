@@ -329,6 +329,57 @@ describe("scheduled jobs", () => {
 		expect(starts).toHaveLength(0);
 	});
 
+	it("lists the user's agents and reads one's chat, but can't message one", async () => {
+		const stub = agent("jobs-agents-read");
+		const made = await call(stub, "/agents", { method: "POST", body: JSON.stringify({ name: "Remote jobs", purpose: "Find remote jobs", model: { provider: "faux", modelId: "tools" }, extensions: ["web"] }) });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const remote = made.body as { id: string; conversationId: number };
+		main.setResponses([fauxAssistantMessage("Found 3 remote roles today: Acme, Globex, Initech.")]);
+		const asked = await call(stub, `/submit?conversation=${remote.conversationId}`, { method: "POST", body: JSON.stringify({ text: "What did you find?" }) });
+		await call(stub, `/wait?submission=${asked.body.submissionId}`);
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+
+		const results: string[] = [];
+		let tools: string[] = [];
+		let system = "";
+		const toolResult = (context: any) => JSON.stringify((context.messages as any[]).findLast((m) => m.role === "toolResult")?.content);
+		cheap.setResponses([
+			(context) => {
+				const merged = mergeSystemMessages((context.messages as Message[]).filter((m): m is SystemMessage => m.role === "system"));
+				tools = (merged?.toolsAdded ?? []).map((t) => t.name);
+				system = Object.values(merged?.sections ?? {}).join("\n");
+				return fauxAssistantMessage([fauxToolCall("agents", { action: "list" })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				results.push(toolResult(context));
+				return fauxAssistantMessage([fauxToolCall("agents", { action: "read", agentId: remote.id })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				results.push(toolResult(context));
+				return fauxAssistantMessage([fauxToolCall("agents", { action: "message", agentId: remote.id, text: "Find more." })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				results.push(toolResult(context));
+				return report(true, "Remote jobs: Acme, Globex, Initech.");
+			},
+		]);
+		const since = Date.now();
+		const { id } = await createJob(stub, { title: "Remote jobs digest", prompt: "Read the Remote jobs agent and email me its report.", schedule: { every: 15 }, gate: { url: "https://status.example.com" } });
+		expect((await settle(stub, id, since)).last).toMatchObject({ outcome: "reported" });
+		expect(tools).toContain("agents");
+		expect(system).toContain("read their chats (agents), but not message or change them");
+		expect(results[0]).toContain(`Remote jobs (id ${remote.id})`);
+		expect(results[1]).toContain("Found 3 remote roles today");
+		expect(results[2]).toContain("Validation failed for tool \\\"agents\\\"");
+		expect(results[2]).not.toContain("Sent");
+		// Nothing reached the agent: its chat holds only the user's question and its answer.
+		const entries = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.conversation(remote.conversationId, BACKGROUND_CONTEXT);
+			return (await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items.filter((entry: any) => entry.kind === "pi.user").length;
+		});
+		expect(entries).toBe(1);
+	}, 30_000);
+
 	it("refuses drafts it can't run", async () => {
 		const stub = agent("jobs-refuse");
 		const bad = async (draft: Record<string, unknown>) => (await call(stub, "/jobs", { method: "POST", body: JSON.stringify(draft) })).body.error as string;
