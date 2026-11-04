@@ -143,7 +143,7 @@ export function manualClient(client: ManualClient): Client {
 
 /** Register pi-term at the authorization server, as a public client when it allows. */
 export async function register(plan: SignInPlan, redirectUri: string, fetcher: typeof fetch): Promise<Client> {
-	if (plan.registrationEndpoint === undefined) throw new SignInUnsupported("the server doesn't let apps register themselves for sign-in. If you can make an OAuth client there yourself, give its client ID and secret under the connector's advanced settings");
+	if (plan.registrationEndpoint === undefined) throw new SignInUnsupported("the server doesn't let apps register themselves for sign-in. If you can make an OAuth client there yourself, add the connector with its client ID and secret (Add connector → OAuth client), removing it first if it is already added");
 	const response = await fetcher(plan.registrationEndpoint, {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "application/json" },

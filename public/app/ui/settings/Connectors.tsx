@@ -23,6 +23,17 @@ export async function signIn(answer: Promise<{ signIn?: string }>): Promise<fals
 	return false;
 }
 
+/**
+ * Sign out of a connector. One that shares its sign-in with others (Google's, one client for each server) isn't revoked
+ * at the server, which would end theirs too: the note says so, over the list's reload.
+ */
+async function signOut(path: string, name: string): Promise<void> {
+	const { sharedWith } = await api<{ sharedWith?: string[] }>(`${path}/sign-out`, { method: "POST" });
+	if (sharedWith?.length) {
+		handoff.connectorNotice = { text: `Signed out of ${name}, but not revoked at the server: ${sharedWith.join(", ")} share${sharedWith.length === 1 ? "s" : ""} its sign-in. To end them all, remove pi-term's access in your account there.` };
+	}
+}
+
 export function ConnectorsSection({ open }: { open: boolean }) {
 	const { data, error, dataUpdatedAt, errorUpdateCount } = useQuery(connectorsQuery(open));
 	const [note, setNote] = useState<ConnectorNote>();
@@ -113,7 +124,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				) : (
 					<ConnectorButton label="Refresh" act={act} run={() => api(`${path}/refresh`, { method: "POST" })} />
 				)}
-				{signsIn && !server.signedOut && <ConfirmingButton label="Sign out" onConfirm={() => act(() => api(`${path}/sign-out`, { method: "POST" }))} />}
+				{signsIn && !server.signedOut && <ConfirmingButton label="Sign out" onConfirm={() => act(() => signOut(path, server.name))} />}
 				{server.source === "settings" && <ConfirmingButton label="Remove" className="danger" onConfirm={() => act(() => api(path, { method: "DELETE" }))} />}
 			</div>
 			{tools === null ? (
@@ -140,7 +151,7 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 			<label className="connector-tool">
 				<span className="setting-text">
 					<span>{tool.name}</span>
-					<small>{[tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
+					<small>{[tool.unavailable ? "unavailable: pi-term asks only for read access" : tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
 				</span>
 				<span className="connector-ask">Ask first</span>
 				<input
@@ -174,7 +185,6 @@ const GOOGLE_NEEDS_KEY = "Signing in needs an encryption key first. Run this onc
  * the user's own Google Cloud project; one sign-in page follows another for the servers ticked, each its own connector.
  */
 function GoogleAdd({ google, redirectUri, canStore, existing }: { google: GoogleServer[]; redirectUri?: string; canStore: boolean; existing: Set<string> }) {
-	const form = useRef<HTMLFormElement>(null);
 	const [submit, setSubmit] = useState<"Connect Google" | "Opening sign-in…">("Connect Google");
 	const [failure, setFailure] = useState<string>();
 	const send = async (event: FormEvent<HTMLFormElement>) => {
@@ -207,7 +217,7 @@ function GoogleAdd({ google, redirectUri, canStore, existing }: { google: Google
 	return (
 		<details id="google-add" className="connector-add settings-card">
 			<summary>Add Google (Gmail, Calendar, Drive)</summary>
-			<form id="google-form" className="connector-form" noValidate ref={form} onSubmit={send}>
+			<form id="google-form" className="connector-form" noValidate onSubmit={send}>
 				<ol className="google-steps">
 					<li>In your Google Cloud project, enable the Gmail, Calendar and Drive APIs and their MCP APIs (gmailmcp, calendarmcp, drivemcp: each name.googleapis.com). Google's Workspace MCP servers are a Developer Preview: the account may need enrolling.</li>
 					<li>Google Auth Platform → Audience: set the app to "In production". In "Testing" Google ends the sign-in after 7 days.</li>
@@ -231,7 +241,7 @@ function GoogleAdd({ google, redirectUri, canStore, existing }: { google: Google
 				<label>
 					OAuth client secret
 					<input name="clientSecret" type="password" autoComplete="off" disabled={!canStore} />
-					<small>{canStore ? "Encrypted before it is stored, and never shown again. Reading mail, events and files runs on its own; drafting or changing anything asks you first." : GOOGLE_NEEDS_KEY}</small>
+					<small>{canStore ? "Encrypted before it is stored, and never shown again. Reading mail, events and files runs on its own; a draft or a new Drive file asks you first, and nothing else changes." : GOOGLE_NEEDS_KEY}</small>
 				</label>
 				<p className="connector-error" role="alert" hidden={failure === undefined}>
 					{failure}

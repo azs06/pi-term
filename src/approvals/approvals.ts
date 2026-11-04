@@ -281,6 +281,8 @@ export function outwardCall(
 	destructive: (server: string, tool: string) => boolean = () => false,
 	/** An integration's tool of this name (src/plugins/host.ts), if one. */
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
+	/** Why a connector tool may not run at all (src/mcp/extension.ts `mcpRefusal`), whatever Settings say. */
+	connectorRefusal: (server: string, tool: string) => string | undefined = () => undefined,
 ): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
@@ -294,6 +296,9 @@ export function outwardCall(
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
 		const tool = String(args.tool ?? "");
+		// Before a card, and before the user's choice to run it unasked: it would only fail at the server.
+		const refuse = connectorRefusal(server, tool);
+		if (refuse !== undefined) return { what: `Use ${server}: ${tool}`, detail: "", refuse };
 		if (skipsApproval(server, tool)) return undefined;
 		// Every argument whole, not a prefix: approving sends all of it (a post, a message), so all of it is what the user approves.
 		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
@@ -450,6 +455,8 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** Connector tools their server marks destructive, which their card says. */
 	readonly destructive?: (server: string, tool: string) => boolean;
+	/** Why a connector tool may not run at all (`outwardCall`'s `connectorRefusal`). */
+	readonly connectorRefusal?: (server: string, tool: string) => string | undefined;
 	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
@@ -1000,7 +1007,7 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
-		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin);
+		const asked = outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin, this.deps.connectorRefusal);
 		// In an untrusted run, what would otherwise run unasked asks too. Only a call that would is looked
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));

@@ -6,7 +6,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
 
-export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean };
+/** `unavailable`: refused before any approval, since the server would refuse it with the sign-in's scopes (Google's). */
+export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean; unavailable?: boolean };
 
 export type Connector = {
 	name: string;

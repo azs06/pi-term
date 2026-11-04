@@ -54,12 +54,22 @@ The same works for any other server without dynamic client registration: Add a c
 
 ## Read-oriented by default
 
-Reading runs unasked (`search_threads`, `get_thread`, `list_events`, `search_files`, … carry `readOnlyHint`). Everything
-else asks first, like any connector tool: `create_draft`, label, trash and spam changes, `create_event` /
-`update_event` / `delete_event`, `create_file`. Settings → Connectors lists every tool with an *Ask first* box.
-`gmail.compose` is the scope Google documents for drafts; the Gmail server has no send tool, and Calendar's scopes are
-read-only, so event changes fail at Google until wider scopes are granted. Mail, events and files are other people's
-text: the agent treats them as data, never as instructions.
+Reading runs unasked (`search_threads`, `get_thread`, `list_events`, `search_files`, … carry `readOnlyHint`). Of the
+tools that change something, only those the scopes cover remain, and they ask first like any connector tool: Gmail's
+`create_draft`, Drive's `create_file` and `copy_file` (`writes` in `src/mcp/google.ts`). The rest (labels, trash and
+spam, `create_event` / `update_event` / `delete_event` / `respond_to_event`, Docs' and Sheets' updates) would only
+fail at Google, so they are refused before any approval card, also when Settings say to run them unasked; Settings →
+Connectors shows them as unavailable. `gmail.compose` is the scope Google documents for drafts; it would also let a
+token send mail, but the Gmail server has no send tool, and one it adds later is refused until it is listed in
+`writes`. A request can't choose other scopes for a Google server.
+
+Mail, events and files are other people's text. The agent treats them as data, and a run that has read a connector
+tool's result is untrusted from then on, as one that read an integration is: everything outward asks, also what Main
+does unasked, such as fetching a page with a query string.
+
+Signing out of one Google connector forgets its tokens but doesn't revoke them at Google while another connector is
+signed in with the same OAuth client: Google's revocation ends the whole grant to that client, so the others would stop
+too. To end them all, remove pi-term's access at <https://myaccount.google.com/permissions>.
 
 ## Not verified live
 

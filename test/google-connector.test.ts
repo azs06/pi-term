@@ -1,5 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -119,11 +121,42 @@ describe("Google's MCP servers", () => {
 		// Reading runs unasked; drafting, and anything else that changes mail, waits for approval.
 		const ask = Object.fromEntries(gmail.tools.map((t: { name: string; ask: boolean }) => [t.name, t.ask]));
 		expect(ask).toEqual({ search_threads: false, create_draft: true, trash_thread: true });
+		// Trashing needs a scope pi-term doesn't ask for: shown unavailable, and refused before any card.
+		expect(gmail.tools.filter((t: { unavailable?: boolean }) => t.unavailable).map((t: { name: string }) => t.name)).toEqual(["trash_thread"]);
 		// The client secret, like the tokens, is stored sealed.
 		await runInDurableObject(stub, async (_instance, state) => {
 			expect(JSON.stringify(state.storage.kv.get("connectors"))).not.toMatch(/g-secret|g-access|g-refresh|g-client/);
 			expect(JSON.stringify(state.storage.kv.get("connector-sign-ins"))).not.toMatch(/g-secret|g-client/);
 		});
+	});
+
+	it("refuses Google's tools its scopes don't cover before any approval, also when set to run unasked", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("google-refuse"));
+		const started = await call(stub, "/connectors", post({ name: "gmail", url: GOOGLE_SERVERS[0].url, oauth: client }));
+		await call(stub, `/connector-callback?state=${stateOf(started.body.signIn)}&code=g-code`);
+		expect((await call(stub, "/connectors/gmail/tools/trash_thread", { method: "PUT", body: JSON.stringify({ ask: false }) })).status).toBe(200);
+		const decide = (tool: string) =>
+			(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<{ block: string } | undefined>) => Promise<{ block: string } | undefined>)(stub, (instance) => instance.approvals.check({ name: "mcp", arguments: { action: "call", server: "gmail", tool, arguments: {} } }, { conversationId: 0 as ConversationId, taskId: 1 }, BACKGROUND_CONTEXT));
+		expect((await decide("trash_thread"))?.block).toContain("trash_thread isn't available");
+		expect(await decide("search_threads")).toBeUndefined();
+		const calls = seen.filter((s) => s.url.startsWith("https://gmailmcp.") && s.body.includes("tools/call"));
+		expect(calls).toEqual([]);
+	});
+
+	it("doesn't revoke a sign-in another connector shares, and says so", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("google-shared-sign-out"));
+		const started = await call(stub, "/connectors", post({ name: "gmail", url: GOOGLE_SERVERS[0].url, oauth: client, also: [{ name: "calendar", url: GOOGLE_SERVERS[1].url }] }));
+		const first = await call(stub, `/connector-callback?state=${stateOf(started.body.signIn)}&code=g-code`);
+		await call(stub, `/connector-callback?state=${new URL(first.location!).searchParams.get("state")}&code=g-code`);
+		const revokes = () => seen.filter((s) => s.url === "https://oauth2.googleapis.com/revoke").length;
+		const gmail = await call(stub, "/connectors/gmail/sign-out", { method: "POST" });
+		expect(gmail.body).toMatchObject({ revoked: false, sharedWith: ["calendar"], server: { signedOut: true } });
+		expect(revokes()).toBe(0);
+		// The last one signed in with that client is revoked as before.
+		const calendar = await call(stub, "/connectors/calendar/sign-out", { method: "POST" });
+		expect(calendar.body).toMatchObject({ revoked: true });
+		expect(calendar.body.sharedWith).toBeUndefined();
+		expect(revokes()).toBeGreaterThan(0);
 	});
 
 	it("signs out and in again with the client it kept, without asking for it again", async () => {
@@ -228,6 +261,9 @@ describe("Google's MCP servers", () => {
 		const clash = await call(stub, "/connectors", post({ name: "gmail", url, oauth: client, also: [{ name: "gmail", url: GOOGLE_SERVERS[1].url }] }));
 		expect(clash.status).toBe(400);
 		expect(clash.body.error).toContain("already exists");
+		// Google's scopes are pi-term's own; one scope can't go to several servers.
+		expect((await call(stub, "/connectors", post({ name: "gmail", url, oauth: { ...client, scope: "https://mail.google.com/" } }))).status).toBe(400);
+		expect((await call(stub, "/connectors", post({ name: "x", url: "https://mcp.example/x", oauth: { clientId: "c", scope: "read" }, also: [{ name: "y", url: "https://mcp.example/y" }] }))).status).toBe(400);
 		expect(seen.some((s) => s.url.startsWith("https://accounts.google.com"))).toBe(false);
 	});
 

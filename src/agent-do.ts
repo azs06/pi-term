@@ -109,7 +109,7 @@ import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, t
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
-import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpRefusal, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { GOOGLE_SERVERS, googleServer } from "./mcp/google.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, manualClient as clientFromUser, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported, withScope } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ManualClient } from "./mcp/store.ts";
@@ -1099,6 +1099,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
+				connectorRefusal: (server, tool) => mcpRefusal(ctx.storage.kv, this.mcpServers().find((s) => s.name === server), tool),
 				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
@@ -1214,6 +1215,10 @@ export class AgentDO extends DurableObject<Env> {
 							mcpFetch,
 							// As the approval check decides it: an agent's skips only what its server says is read-only.
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+							// What a connector returns is other people's words (mail, events, documents), as an integration's is:
+							// the run that reads it is untrusted from then on, so a page fetched with what it read, or anything else
+							// outward, asks first.
+							(conversationId) => this.readIn(String(conversationId), []),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			this.agentCaps = new AgentCaps({
@@ -4989,6 +4994,7 @@ export class AgentDO extends DurableObject<Env> {
 					...tool,
 					ask: !mcpSkipsApproval(kv, server.name, tool.name),
 					...(overrides[tool.name] !== undefined && { chosen: true }),
+					...(mcpRefusal(kv, server, tool.name) !== undefined && { unavailable: true }),
 				})) ?? null,
 		};
 	}
@@ -5034,6 +5040,10 @@ export class AgentDO extends DurableObject<Env> {
 				if (token) return fail("give a token or an OAuth client, not both");
 				const manual = manualClientOf(body.oauth);
 				if (typeof manual === "string") return fail(manual);
+				// Google's servers get pi-term's own read-oriented scopes, which its refusals of their other tools follow.
+				if (manual.scope !== undefined && googleServer(serverUrl) !== undefined) return fail(`${name} is one of Google's servers: pi-term chooses its scopes, so leave scope out`);
+				// One scope for different servers would ask each for the others' permissions.
+				if (manual.scope !== undefined && body.also !== undefined) return fail("scope can't be given with also: add those connectors one at a time");
 				const next = alsoOf(body.also, name, (other) => this.mcpServers().some((s) => s.name === other), MAX_CONNECTORS - this.connectors.list().length - 1);
 				if (typeof next === "string") return fail(next);
 				// Where the server says to sign in, if it says it with a 401 (Google's answer without one).
@@ -5103,8 +5113,18 @@ export class AgentDO extends DurableObject<Env> {
 			const secret = await this.connectors.secret(name);
 			// Forgotten here first, so a failed revocation can't leave the tokens usable by pi-term.
 			this.connectors.clearSecret(name);
-			const revoked = secret?.kind === "oauth" ? await revokeTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init))).catch(() => false) : false;
-			return Response.json({ server: this.connectorView(server), revoked });
+			// Others signed in with the same OAuth client (Google's, one client for Gmail, Calendar and Drive): revoking
+			// ends the user's whole grant to that client at Google, so theirs would stop too. Those tokens are only forgotten.
+			const sharing: string[] = [];
+			if (secret?.kind === "oauth") {
+				for (const other of this.connectors.list()) {
+					if (other.name === name || other.credential !== "oauth" || other.secret === undefined) continue;
+					const theirs = await this.connectors.secret(other.name);
+					if (theirs?.kind === "oauth" && theirs.clientId === secret.clientId && theirs.tokenEndpoint === secret.tokenEndpoint) sharing.push(other.name);
+				}
+			}
+			const revoked = secret?.kind === "oauth" && sharing.length === 0 ? await revokeTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init))).catch(() => false) : false;
+			return Response.json({ server: this.connectorView(server), revoked, ...(sharing.length > 0 && { sharedWith: sharing }) });
 		}
 		if (part === "sign-in" && rawTool === undefined && request.method === "POST") {
 			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: its token is a Worker secret`, 409);
@@ -5118,6 +5138,8 @@ export class AgentDO extends DurableObject<Env> {
 			try {
 				const stored = this.connectors.get(name);
 				const manual = await this.connectors.manualClient(name);
+				// Sealed under a CONNECTORS_KEY that has changed since: registering instead would only fail at such a server.
+				if (stored?.client !== undefined && manual === undefined) return fail(`${name}'s OAuth client can't be read (was CONNECTORS_KEY changed?): remove ${name} and add it again with the client ID and secret`, 409);
 				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url, stored && { addedAt: stored.addedAt, revision: stored.revision }, manual) });
 			} catch (error) {
 				return fail(error instanceof SignInUnsupported ? `${name} can't be signed in to here: ${error.message}` : `could not start signing in: ${failed(error)}`, 502);
