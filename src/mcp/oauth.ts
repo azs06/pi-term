@@ -3,11 +3,13 @@
  * metadata (RFC 9728), which names its authorization server (RFC 8414 metadata); pi-term registers itself there as a
  * public client (RFC 7591), sends the user to log in with PKCE (S256) and the server's resource indicator (RFC 8707),
  * and swaps the code for tokens, renewing them with the refresh token later. Every URL involved must be https. The
- * grants themselves are the generic ones in src/plugins/broker.ts.
+ * grants themselves are the generic ones in src/plugins/broker.ts. A server with no registration (Google's) signs in
+ * with an OAuth client the user made and pasted (`ManualClient`); Google's own quirks are in src/mcp/google.ts.
  */
 
 import { authorizeUrl as authorizeAt, exchangeCode as exchangeAt, GrantRefused, type OAuthClient, refreshTokens, revokeTokens, type Tokens } from "../plugins/broker.ts";
-import type { ConnectorSecret } from "./store.ts";
+import { googleScope, isGoogleEndpoint } from "./google.ts";
+import type { ConnectorSecret, ManualClient } from "./store.ts";
 
 export { challengeOf, GrantRefused, randomToken } from "../plugins/broker.ts";
 
@@ -90,13 +92,15 @@ export async function discover(serverUrl: string, challenge: string | null | und
 	if (typeof meta.issuer !== "string" || meta.issuer.replace(/\/$/, "") !== issuerUrl.replace(/\/$/, "")) throw new SignInUnsupported("the server's sign-in metadata names a different issuer");
 	const methods = meta.code_challenge_methods_supported;
 	if (Array.isArray(methods) && !methods.includes("S256")) throw new SignInUnsupported("the server's sign-in doesn't support PKCE (S256)");
-	const scopes = Array.isArray(resourceMeta?.scopes_supported) ? (resourceMeta.scopes_supported as unknown[]).map(String).join(" ") : undefined;
+	const authorizationEndpoint = https(meta.authorization_endpoint as string | undefined, "authorization endpoint");
+	// Google lists every scope its server knows, full access included: asking for all of them is never what's wanted.
+	const scopes = Array.isArray(resourceMeta?.scopes_supported) && !isGoogleEndpoint(authorizationEndpoint) ? (resourceMeta.scopes_supported as unknown[]).map(String).join(" ") : undefined;
 	const resource = typeof resourceMeta?.resource === "string" ? https(resourceMeta.resource, "resource") : canonicalResource(serverUrl);
 	// The tokens must be for this server (RFC 9728 §3.3): a server claiming another's resource would be sent its tokens.
 	if (!coversServer(resource, serverUrl)) throw new SignInUnsupported("the server's metadata is for a different resource");
 	return {
 		resource,
-		authorizationEndpoint: https(meta.authorization_endpoint as string | undefined, "authorization endpoint"),
+		authorizationEndpoint,
 		tokenEndpoint: https(meta.token_endpoint as string | undefined, "token endpoint"),
 		...(typeof meta.registration_endpoint === "string" && { registrationEndpoint: https(meta.registration_endpoint, "registration endpoint") }),
 		...(typeof meta.revocation_endpoint === "string" && { revocationEndpoint: https(meta.revocation_endpoint, "revocation endpoint") }),
@@ -120,9 +124,26 @@ export function canonicalResource(serverUrl: string): string {
 	return url.href;
 }
 
+/**
+ * `plan` with the scope a sign-in asks for: `requested` (the user's own), else for one of Google's servers the
+ * read-oriented set pi-term knows, else what the server advertises. Google's servers pi-term has no set for are refused
+ * rather than asked for everything.
+ */
+export function withScope(plan: SignInPlan, serverUrl: string, requested?: string): SignInPlan {
+	const scope = requested?.trim() || (isGoogleEndpoint(plan.authorizationEndpoint) ? googleScope(serverUrl) : undefined) || plan.scope;
+	if (!scope && isGoogleEndpoint(plan.authorizationEndpoint)) throw new SignInUnsupported("pi-term doesn't know which Google permissions that server needs");
+	const { scope: _advertised, ...rest } = plan;
+	return { ...rest, ...(scope && { scope }) };
+}
+
+/** The OAuth client the user made at the authorization server, for servers that don't register apps. */
+export function manualClient(client: ManualClient): Client {
+	return { clientId: client.clientId, ...(client.clientSecret && { clientSecret: client.clientSecret }), basicAuth: false };
+}
+
 /** Register pi-term at the authorization server, as a public client when it allows. */
 export async function register(plan: SignInPlan, redirectUri: string, fetcher: typeof fetch): Promise<Client> {
-	if (plan.registrationEndpoint === undefined) throw new SignInUnsupported("the server doesn't let apps register themselves for sign-in");
+	if (plan.registrationEndpoint === undefined) throw new SignInUnsupported("the server doesn't let apps register themselves for sign-in. If you can make an OAuth client there yourself, give its client ID and secret under the connector's advanced settings");
 	const response = await fetcher(plan.registrationEndpoint, {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "application/json" },
@@ -149,7 +170,13 @@ export async function register(plan: SignInPlan, redirectUri: string, fetcher: t
 }
 
 export function authorizeUrl(plan: SignInPlan, client: Client, redirectUri: string, state: string, verifier: string): Promise<string> {
-	return authorizeAt(plan.authorizationEndpoint, client.clientId, redirectUri, state, verifier, { resource: plan.resource, scope: plan.scope });
+	// Google: no resource indicator, and offline access with a consent screen every time, or no refresh token comes.
+	const google = isGoogleEndpoint(plan.authorizationEndpoint);
+	return authorizeAt(plan.authorizationEndpoint, client.clientId, redirectUri, state, verifier, {
+		...(!google && { resource: plan.resource }),
+		scope: plan.scope,
+		...(google && { access_type: "offline", prompt: "consent" }),
+	});
 }
 
 /** Tokens from a grant as a stored credential, with what renewing and revoking them needs. */
@@ -170,8 +197,13 @@ function clientOf(secret: OAuthSecret): Client {
 	return { clientId: secret.clientId, ...(secret.clientSecret && { clientSecret: secret.clientSecret }), basicAuth: secret.basicAuth === true };
 }
 
+/** The resource indicator on a token request (RFC 8707), which Google's token endpoint is not sent. */
+function resourceParams(tokenEndpoint: string, resource: string): Record<string, string> {
+	return isGoogleEndpoint(tokenEndpoint) ? {} : { resource };
+}
+
 export async function exchangeCode(plan: Pick<SignInPlan, "tokenEndpoint" | "revocationEndpoint" | "resource">, client: Client, code: string, verifier: string, redirectUri: string, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
-	const tokens = await exchangeAt(plan.tokenEndpoint, client, code, verifier, redirectUri, fetcher, now, { resource: plan.resource });
+	const tokens = await exchangeAt(plan.tokenEndpoint, client, code, verifier, redirectUri, fetcher, now, resourceParams(plan.tokenEndpoint, plan.resource));
 	return secretOf(tokens, plan.tokenEndpoint, plan.revocationEndpoint, client, plan.resource);
 }
 
@@ -179,7 +211,7 @@ export async function exchangeCode(plan: Pick<SignInPlan, "tokenEndpoint" | "rev
 export async function renew(secret: OAuthSecret, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
 	if (!secret.refresh) throw new GrantRefused("no refresh token: sign in again");
 	const client = clientOf(secret);
-	const tokens = await refreshTokens(secret.tokenEndpoint, client, secret.refresh, fetcher, now, { resource: secret.resource });
+	const tokens = await refreshTokens(secret.tokenEndpoint, client, secret.refresh, fetcher, now, resourceParams(secret.tokenEndpoint, secret.resource));
 	return secretOf(tokens, secret.tokenEndpoint, secret.revocationEndpoint, client, secret.resource);
 }
 
