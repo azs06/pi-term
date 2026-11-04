@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { ConfirmingButton } from "../common/ConfirmingButton.tsx";
 import { connectorsOpen, handoff } from "./boot.ts";
-import { type Connector, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
+import { type Connector, type ConnectorNote, type ConnectorTool, connectorsQuery, type GoogleServer, suggestedName } from "./types.ts";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
@@ -21,6 +21,17 @@ export async function signIn(answer: Promise<{ signIn?: string }>): Promise<fals
 	if (!page) return;
 	location.assign(page);
 	return false;
+}
+
+/**
+ * Sign out of a connector. One that shares its sign-in with others (Google's, one client for each server) isn't revoked
+ * at the server, which would end theirs too: the note says so, over the list's reload.
+ */
+async function signOut(path: string, name: string): Promise<void> {
+	const { sharedWith } = await api<{ sharedWith?: string[] }>(`${path}/sign-out`, { method: "POST" });
+	if (sharedWith?.length) {
+		handoff.connectorNotice = { text: `Signed out of ${name}, but not revoked at the server: ${sharedWith.join(", ")} share${sharedWith.length === 1 ? "s" : ""} its sign-in. To end them all, remove pi-term's access in your account there.` };
+	}
 }
 
 export function ConnectorsSection({ open }: { open: boolean }) {
@@ -61,7 +72,8 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 			<ul id="connectors-list" className="connectors-list settings-card">
 				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">None yet.</li>}
 			</ul>
-			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
+			{data?.google && data.google.length > 0 && <GoogleAdd google={data.google} redirectUri={data.redirectUri} canStore={data.canStoreTokens} existing={new Set(servers?.map((server) => server.name))} />}
+			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} redirectUri={data?.redirectUri} />
 		</section>
 	);
 }
@@ -112,7 +124,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				) : (
 					<ConnectorButton label="Refresh" act={act} run={() => api(`${path}/refresh`, { method: "POST" })} />
 				)}
-				{signsIn && !server.signedOut && <ConfirmingButton label="Sign out" onConfirm={() => act(() => api(`${path}/sign-out`, { method: "POST" }))} />}
+				{signsIn && !server.signedOut && <ConfirmingButton label="Sign out" onConfirm={() => act(() => signOut(path, server.name))} />}
 				{server.source === "settings" && <ConfirmingButton label="Remove" className="danger" onConfirm={() => act(() => api(path, { method: "DELETE" }))} />}
 			</div>
 			{tools === null ? (
@@ -139,7 +151,7 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 			<label className="connector-tool">
 				<span className="setting-text">
 					<span>{tool.name}</span>
-					<small>{[tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
+					<small>{[tool.unavailable ? "unavailable: pi-term asks only for read access" : tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
 				</span>
 				<span className="connector-ask">Ask first</span>
 				<input
@@ -166,8 +178,84 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 	);
 }
 
+const GOOGLE_NEEDS_KEY = "Signing in needs an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY.";
+
+/**
+ * Add Google's own MCP servers (Gmail, Calendar, Drive, …). Google registers no apps, so it takes an OAuth client from
+ * the user's own Google Cloud project; one sign-in page follows another for the servers ticked, each its own connector.
+ */
+function GoogleAdd({ google, redirectUri, canStore, existing }: { google: GoogleServer[]; redirectUri?: string; canStore: boolean; existing: Set<string> }) {
+	const [submit, setSubmit] = useState<"Connect Google" | "Opening sign-in…">("Connect Google");
+	const [failure, setFailure] = useState<string>();
+	const send = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const data = new FormData(event.currentTarget);
+		const picked = google.filter((server) => data.get(`pick-${server.name}`) === "on" && !existing.has(server.name));
+		const clientId = String(data.get("clientId") ?? "").trim();
+		const clientSecret = String(data.get("clientSecret") ?? "").trim();
+		if (picked.length === 0) return setFailure("Tick at least one Google server that isn't added yet.");
+		if (!clientId || !clientSecret) return setFailure("Paste the OAuth client's ID and secret.");
+		setSubmit("Opening sign-in…");
+		setFailure(undefined);
+		let leaving = false;
+		try {
+			const [first, ...rest] = picked;
+			const answer = await api<{ signIn?: string }>("/connectors", {
+				method: "POST",
+				body: JSON.stringify({ name: first.name, url: first.url, oauth: { clientId, clientSecret }, ...(rest.length > 0 && { also: rest.map(({ name, url }) => ({ name, url })) }) }),
+			});
+			if (answer.signIn) {
+				leaving = true;
+				location.assign(answer.signIn);
+			}
+		} catch (error) {
+			setFailure((error as Error).message);
+		} finally {
+			if (!leaving) setSubmit("Connect Google");
+		}
+	};
+	return (
+		<details id="google-add" className="connector-add settings-card">
+			<summary>Add Google (Gmail, Calendar, Drive)</summary>
+			<form id="google-form" className="connector-form" noValidate onSubmit={send}>
+				<ol className="google-steps">
+					<li>In your Google Cloud project, enable the Gmail, Calendar and Drive APIs and their MCP APIs (gmailmcp, calendarmcp, drivemcp: each name.googleapis.com). Google's Workspace MCP servers are a Developer Preview: the account may need enrolling.</li>
+					<li>Google Auth Platform → Audience: set the app to "In production". In "Testing" Google ends the sign-in after 7 days.</li>
+					<li>Clients → Create client → Web application. Tick "Use this client for an AI-powered agent" and add this redirect URI:</li>
+				</ol>
+				<input className="google-redirect" readOnly aria-label="Redirect URI" value={redirectUri ?? `${location.origin}/connector-callback`} onFocus={(event) => event.currentTarget.select()} />
+				<fieldset className="google-picks">
+					<legend>Servers</legend>
+					{google.map((server) => (
+						<label key={server.name} className="google-pick">
+							<input type="checkbox" name={`pick-${server.name}`} defaultChecked={server.default && !existing.has(server.name)} disabled={existing.has(server.name)} />
+							<span>{server.label}</span>
+							{existing.has(server.name) && <small>added</small>}
+						</label>
+					))}
+				</fieldset>
+				<label>
+					OAuth client ID
+					<input name="clientId" placeholder="….apps.googleusercontent.com" autoComplete="off" spellCheck={false} disabled={!canStore} />
+				</label>
+				<label>
+					OAuth client secret
+					<input name="clientSecret" type="password" autoComplete="off" disabled={!canStore} />
+					<small>{canStore ? "Encrypted before it is stored, and never shown again. Reading mail, events and files runs on its own; a draft or a new Drive file asks you first, and nothing else changes." : GOOGLE_NEEDS_KEY}</small>
+				</label>
+				<p className="connector-error" role="alert" hidden={failure === undefined}>
+					{failure}
+				</p>
+				<button type="submit" className="primary" disabled={submit !== "Connect Google" || !canStore}>
+					{submit}
+				</button>
+			</form>
+		</details>
+	);
+}
+
 /** Add a connector: a URL suggests its name until one is typed; a server that wants a sign-in goes to its page. */
-function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
+function ConnectorAdd({ canStoreTokens, redirectUri }: { canStoreTokens: boolean; redirectUri?: string }) {
 	const add = useRef<HTMLDetailsElement>(null);
 	const form = useRef<HTMLFormElement>(null);
 	/** Whether the user typed a name, so a URL no longer suggests one. */
@@ -182,9 +270,17 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 		setFailure(undefined);
 		try {
 			const token = field("token");
+			const clientId = field("clientId").value.trim();
+			const clientSecret = field("clientSecret").value.trim();
+			if (clientSecret && !clientId) throw new Error("Give the OAuth client's ID as well as its secret.");
 			const answer = await api<{ signIn?: string }>("/connectors", {
 				method: "POST",
-				body: JSON.stringify({ name: field("name").value.trim(), url: field("url").value.trim(), ...(token.disabled || !token.value ? {} : { token: token.value }) }),
+				body: JSON.stringify({
+					name: field("name").value.trim(),
+					url: field("url").value.trim(),
+					...(token.disabled || !token.value ? {} : { token: token.value }),
+					...(clientId && { oauth: { clientId, ...(clientSecret && { clientSecret }) } }),
+				}),
 			});
 			// The server wants a sign-in: its page, then back here.
 			if (answer.signIn) {
@@ -233,6 +329,18 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 						{canStoreTokens ? TOKEN_NOTE : "Tokens and sign-ins need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need neither work now."}
 					</small>
 				</label>
+				<details className="connector-oauth">
+					<summary>OAuth client (for servers that don't register apps)</summary>
+					<label>
+						Client ID
+						<input name="clientId" autoComplete="off" spellCheck={false} disabled={!canStoreTokens} />
+					</label>
+					<label>
+						Client secret
+						<input name="clientSecret" type="password" autoComplete="off" disabled={!canStoreTokens} />
+						<small>From an OAuth client you made at the service, with {redirectUri ?? `${location.origin}/connector-callback`} as its redirect URI. Used instead of a token.</small>
+					</label>
+				</details>
 				<p id="connector-error" className="connector-error" role="alert" hidden={failure === undefined}>
 					{failure}
 				</p>

@@ -29,6 +29,18 @@ export type ConnectorSecret =
 			readonly resource: string;
 	  };
 
+/**
+ * An OAuth client the user made themselves (Google gives apps no way to register): kept sealed with the connector, also
+ * while it is signed out, so signing in again needs no retyping. `scope` overrides what the sign-in asks for.
+ */
+export type ManualClient = {
+	readonly clientId: string;
+	readonly clientSecret?: string;
+	readonly scope?: string;
+	/** The token endpoint the client was first used at: its secret is never sent to another (set by the sign-in, not the user). */
+	readonly tokenEndpoint?: string;
+};
+
 export type StoredConnector = {
 	readonly name: string;
 	readonly url: string;
@@ -38,6 +50,8 @@ export type StoredConnector = {
 	readonly secret?: Sealed;
 	/** What `secret` holds, so the app can show it without decrypting. */
 	readonly credential?: ConnectorSecret["kind"];
+	/** The user's own OAuth client (a `ManualClient`), sealed under `client:<name>`. */
+	readonly client?: Sealed;
 	/** Its sign-in ran out (the refresh token was refused): the user must sign in again. */
 	readonly signInNeeded?: boolean;
 };
@@ -48,6 +62,8 @@ const PENDING_KEY = "connector-sign-ins";
 export const SIGN_IN_MS = 15 * 60_000;
 export const MAX_CONNECTORS = 20;
 export const MAX_TOKEN_CHARS = 8_000;
+
+const clientLabel = (name: string) => `client:${name}`;
 
 export class Connectors {
 	private readonly vault: Vault;
@@ -76,13 +92,14 @@ export class Connectors {
 		return this.list().find((c) => c.name === name);
 	}
 
-	async add(name: string, url: string, secret: ConnectorSecret | undefined, now = Date.now()): Promise<StoredConnector> {
+	async add(name: string, url: string, secret: ConnectorSecret | undefined, now = Date.now(), client?: ManualClient): Promise<StoredConnector> {
 		// Sealed first, then the list read and written with no wait between, so a change meanwhile isn't overwritten.
 		const sealed = secret && (await this.seal(name, secret));
+		const sealedClient = client && (await this.vault.seal(clientLabel(name), client));
 		const list = this.list();
 		if (list.some((c) => c.name === name)) throw new Error(`a connector named ${name} already exists`);
 		if (list.length >= MAX_CONNECTORS) throw new Error(`at most ${MAX_CONNECTORS} connectors`);
-		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && sealed && { secret: sealed, credential: secret.kind }) };
+		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && sealed && { secret: sealed, credential: secret.kind }), ...(sealedClient && { client: sealedClient }) };
 		this.kv.put(LIST_KEY, [...list, connector]);
 		return connector;
 	}
@@ -156,6 +173,12 @@ export class Connectors {
 	async secret(name: string): Promise<ConnectorSecret | undefined> {
 		const sealed = this.get(name)?.secret;
 		return sealed === undefined ? undefined : ((await this.vault.open(name, sealed)) as ConnectorSecret | undefined);
+	}
+
+	/** The user's own OAuth client for the connector, decrypted; undefined when it has none. */
+	async manualClient(name: string): Promise<ManualClient | undefined> {
+		const sealed = this.get(name)?.client;
+		return sealed === undefined ? undefined : ((await this.vault.open(clientLabel(name), sealed)) as ManualClient | undefined);
 	}
 
 	private seal(name: string, secret: ConnectorSecret): Promise<Sealed> {

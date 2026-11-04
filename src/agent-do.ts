@@ -109,9 +109,10 @@ import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, t
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
-import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
-import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
-import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
+import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpRefusal, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
+import { GOOGLE_SERVERS, googleServer } from "./mcp/google.ts";
+import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, manualClient as clientFromUser, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported, withScope } from "./mcp/oauth.ts";
+import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ManualClient } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
@@ -654,7 +655,42 @@ type PendingSignIn = {
 	redirectUri: string;
 	/** Signing in again to a connector: which one, as it was then (a sign-out or removal meanwhile cancels the sign-in). */
 	from?: { addedAt: number; revision: number };
+	/** The user's own OAuth client, kept with the connector once the sign-in finishes. */
+	manual?: ManualClient;
+	/** Connectors to sign in to next with the same client, straight from this one's return (Google's preset). */
+	then?: { name: string; url: string }[];
 };
+
+/** The OAuth client of a request's `oauth` field, or why it isn't one. */
+function manualClientOf(value: unknown): ManualClient | string {
+	if (value === null || typeof value !== "object") return "oauth must be {clientId, clientSecret?, scope?}";
+	const { clientId, clientSecret, scope } = value as Record<string, unknown>;
+	const id = typeof clientId === "string" ? clientId.trim() : "";
+	const secret = typeof clientSecret === "string" ? clientSecret.trim() : "";
+	const wanted = typeof scope === "string" ? scope.trim() : "";
+	if (!id) return "the OAuth client ID is empty";
+	if (id.length > 512 || secret.length > 512 || wanted.length > 2000) return "the OAuth client ID, secret or scope is too long";
+	return { clientId: id, ...(secret && { clientSecret: secret }), ...(wanted && { scope: wanted }) };
+}
+
+/** The other connectors a request's `also` asks to sign in to next, or why it isn't valid. */
+function alsoOf(value: unknown, first: string, taken: (name: string) => boolean, room: number): { name: string; url: string }[] | string {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) return "also must be a list of {name, url}";
+	if (value.length > room) return room > 0 ? `room for only ${room} more connector${room === 1 ? "" : "s"} (at most ${MAX_CONNECTORS})` : `at most ${MAX_CONNECTORS} connectors`;
+	const names = new Set([first]);
+	const list: { name: string; url: string }[] = [];
+	for (const item of value as { name?: unknown; url?: unknown }[]) {
+		const name = String(item?.name ?? "").trim();
+		const url = String(item?.url ?? "").trim();
+		const problem = serverProblem(name, url);
+		if (problem !== undefined) return `${name || "a connector"}: ${problem}`;
+		if (names.has(name) || taken(name)) return `a connector named ${name} already exists`;
+		names.add(name);
+		list.push({ name, url });
+	}
+	return list;
+}
 
 /** The bearer token a stored credential gives. */
 function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
@@ -1063,6 +1099,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
+				connectorRefusal: (server, tool) => mcpRefusal(ctx.storage.kv, this.mcpServers().find((s) => s.name === server), tool),
 				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
@@ -1178,6 +1215,10 @@ export class AgentDO extends DurableObject<Env> {
 							mcpFetch,
 							// As the approval check decides it: an agent's skips only what its server says is read-only.
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+							// What a connector returns is other people's words (mail, events, documents), as an integration's is:
+							// the run that reads it is untrusted from then on, so a page fetched with what it read, or anything else
+							// outward, asks first.
+							(conversationId) => this.readIn(String(conversationId), []),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			this.agentCaps = new AgentCaps({
@@ -4857,15 +4898,32 @@ export class AgentDO extends DurableObject<Env> {
 	 * Begin signing in to a server (src/mcp/oauth.ts): find its authorization server, register pi-term there, and keep
 	 * what the callback needs under a one-time state. Answers the page the user's browser should open.
 	 */
-	private async startSignIn(name: string, serverUrl: string, challenge: string | undefined, url: URL, from?: { addedAt: number; revision: number }): Promise<string> {
+	private async startSignIn(
+		name: string,
+		serverUrl: string,
+		challenge: string | undefined,
+		url: URL,
+		from?: { addedAt: number; revision: number },
+		/** The user's own OAuth client, for a server that registers no apps (Google's): used instead of registering. */
+		manual?: ManualClient,
+		/** Connectors to sign in to after this one, with the same client. */
+		then?: { name: string; url: string }[],
+	): Promise<string> {
 		if (!this.connectors.canStoreSecrets) throw new SignInUnsupported("signing in needs the CONNECTORS_KEY secret, to keep the tokens encrypted");
 		const fetcher = this.mcpFetch ?? ((input, init) => fetch(input, init));
-		const plan = await discoverSignIn(serverUrl, challenge, fetcher);
+		const plan = withScope(await discoverSignIn(serverUrl, challenge, fetcher), serverUrl, manual?.scope);
+		// The user's client secret goes to the one authorization server it was first used at, not to whichever a later
+		// discovery (or another server in the same chain) names.
+		if (manual?.tokenEndpoint !== undefined && manual.tokenEndpoint !== plan.tokenEndpoint) throw new SignInUnsupported(`${name} signs in at a different authorization server than the OAuth client was made for`);
+		const bound = manual && { ...manual, tokenEndpoint: plan.tokenEndpoint };
 		const redirectUri = this.signInRedirect(url);
-		const client = await registerClient(plan, redirectUri, fetcher);
+		const client = bound ? clientFromUser(bound) : await registerClient(plan, redirectUri, fetcher);
 		const state = randomToken();
 		const verifier = randomToken();
-		await this.connectors.putPending(state, { name, url: serverUrl, plan, client, verifier, redirectUri, ...(from && { from }) } satisfies PendingSignIn);
+		await this.connectors.putPending(
+			state,
+			{ name, url: serverUrl, plan, client, verifier, redirectUri, ...(from && { from }), ...(bound && { manual: bound }), ...(then?.length && { then }) } satisfies PendingSignIn,
+		);
 		return authorizeUrl(plan, client, redirectUri, state, verifier);
 	}
 
@@ -4878,10 +4936,12 @@ export class AgentDO extends DurableObject<Env> {
 		const state = url.searchParams.get("state");
 		const pending = state ? await this.connectors.takePending<PendingSignIn>(state) : undefined;
 		if (pending === undefined) return back({ "connector-error": "That sign-in has expired or was already used. Start it again in Settings." });
+		// A chain that stops here leaves the rest unadded: say which.
+		const left = (names: readonly { name: string }[]) => (names.length > 0 ? ` Not added: ${names.map((n) => n.name).join(", ")}.` : "");
 		const refused = url.searchParams.get("error");
-		if (refused !== null) return back({ connector: pending.name, "connector-error": `Sign-in was not completed (${(url.searchParams.get("error_description") ?? refused).slice(0, 200)}).` });
+		if (refused !== null) return back({ connector: pending.name, "connector-error": `Sign-in was not completed (${(url.searchParams.get("error_description") ?? refused).slice(0, 200)}).${left(pending.then ?? [])}` });
 		const code = url.searchParams.get("code");
-		if (!code) return back({ connector: pending.name, "connector-error": "The server sent no sign-in code." });
+		if (!code) return back({ connector: pending.name, "connector-error": `The server sent no sign-in code.${left(pending.then ?? [])}` });
 		const fetcher = this.mcpFetch ?? ((input, init) => fetch(input, init));
 		try {
 			const secret = await exchangeCode(pending.plan, pending.client, code, pending.verifier, pending.redirectUri, fetcher);
@@ -4894,13 +4954,23 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			} else {
 				if (this.connectors.get(pending.name) !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
-				await this.connectors.add(pending.name, pending.url, secret);
+				await this.connectors.add(pending.name, pending.url, secret, undefined, pending.manual);
 				forgetServer(this.ctx.storage.kv, pending.name);
 			}
 			cacheTools(this.ctx.storage.kv, pending.name, tools);
+			// Several connectors signed in to in a row (Google's preset): on to the next one's page, same client.
+			const [next, ...rest] = pending.then ?? [];
+			if (next !== undefined) {
+				try {
+					const page = await this.startSignIn(next.name, next.url, undefined, url, undefined, pending.manual, rest);
+					return new Response(null, { status: 302, headers: { location: page } });
+				} catch (error) {
+					return back({ connector: pending.name, "connector-error": `${pending.name} is connected, but ${next.name} could not be: ${error instanceof Error ? error.message : String(error)}.${left([next, ...rest])}` });
+				}
+			}
 			return back({ connector: pending.name });
 		} catch (error) {
-			return back({ connector: pending.name, "connector-error": error instanceof Error ? error.message : String(error) });
+			return back({ connector: pending.name, "connector-error": `${error instanceof Error ? error.message : String(error)}${left(pending.then ?? [])}` });
 		}
 	}
 
@@ -4924,6 +4994,7 @@ export class AgentDO extends DurableObject<Env> {
 					...tool,
 					ask: !mcpSkipsApproval(kv, server.name, tool.name),
 					...(overrides[tool.name] !== undefined && { chosen: true }),
+					...(mcpRefusal(kv, server, tool.name) !== undefined && { unavailable: true }),
 				})) ?? null,
 		};
 	}
@@ -4941,10 +5012,17 @@ export class AgentDO extends DurableObject<Env> {
 		const failed = (error: unknown) => (error instanceof Error ? error.message : String(error));
 		if (rawName === undefined) {
 			if (request.method === "GET") {
-				return Response.json({ enabled: this.connectorsEnabled, canStoreTokens: this.connectors.canStoreSecrets, servers: this.mcpServers().map((s) => this.connectorView(s)) });
+				return Response.json({
+					enabled: this.connectorsEnabled,
+					canStoreTokens: this.connectors.canStoreSecrets,
+					// For the Google form in Settings: what to put in the OAuth client, and the servers it can add.
+					redirectUri: this.signInRedirect(url),
+					google: GOOGLE_SERVERS.map(({ name, label, url, default: offered }) => ({ name, label, url, default: offered })),
+					servers: this.mcpServers().map((s) => this.connectorView(s)),
+				});
 			}
 			if (request.method !== "POST") return fail("not found", 404);
-			const body = (await request.json().catch(() => ({}))) as { name?: unknown; url?: unknown; token?: unknown };
+			const body = (await request.json().catch(() => ({}))) as { name?: unknown; url?: unknown; token?: unknown; oauth?: unknown; also?: unknown };
 			const name = String(body.name ?? "").trim();
 			const serverUrl = String(body.url ?? "").trim();
 			const token = typeof body.token === "string" ? body.token.trim() : "";
@@ -4954,6 +5032,31 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.connectors.list().length >= MAX_CONNECTORS) return fail(`at most ${MAX_CONNECTORS} connectors`, 409);
 			if (token.length > MAX_TOKEN_CHARS) return fail("the token is too long");
 			if (token && !this.connectors.canStoreSecrets) return fail("saving a token needs the CONNECTORS_KEY secret", 409);
+			if (body.also !== undefined && body.oauth === undefined) return fail("also needs an OAuth client");
+			// Google's servers answer without a token, so adding one plainly would save a connector that can never sign in.
+			if (body.oauth === undefined && !token && googleServer(serverUrl) !== undefined) return fail(`${name} is one of Google's servers: it needs an OAuth client of your own. Use Add Google in Settings, or give a client ID and secret.`);
+			if (body.oauth !== undefined) {
+				// The user's own OAuth client (Google): straight to the sign-in, since such servers answer without a token.
+				if (token) return fail("give a token or an OAuth client, not both");
+				const manual = manualClientOf(body.oauth);
+				if (typeof manual === "string") return fail(manual);
+				// Google's servers get pi-term's own read-oriented scopes, which its refusals of their other tools follow.
+				if (manual.scope !== undefined && googleServer(serverUrl) !== undefined) return fail(`${name} is one of Google's servers: pi-term chooses its scopes, so leave scope out`);
+				// One scope for different servers would ask each for the others' permissions.
+				if (manual.scope !== undefined && body.also !== undefined) return fail("scope can't be given with also: add those connectors one at a time");
+				const next = alsoOf(body.also, name, (other) => this.mcpServers().some((s) => s.name === other), MAX_CONNECTORS - this.connectors.list().length - 1);
+				if (typeof next === "string") return fail(next);
+				// Where the server says to sign in, if it says it with a 401 (Google's answer without one).
+				let challenge: string | undefined;
+				await new McpClient({ name, url: serverUrl }, async () => undefined, this.mcpFetch).listTools().catch((error: unknown) => {
+					if (error instanceof McpHttpError) challenge = error.challenge;
+				});
+				try {
+					return Response.json({ signIn: await this.startSignIn(name, serverUrl, challenge, url, undefined, manual, next) });
+				} catch (signInError) {
+					return fail(signInError instanceof SignInUnsupported ? `can't sign in to ${name} from here: ${signInError.message}` : `could not start signing in: ${failed(signInError)}`, 502);
+				}
+			}
 			let tools;
 			try {
 				tools = await new McpClient({ name, url: serverUrl }, async () => token || undefined, this.mcpFetch).listTools();
@@ -5010,8 +5113,18 @@ export class AgentDO extends DurableObject<Env> {
 			const secret = await this.connectors.secret(name);
 			// Forgotten here first, so a failed revocation can't leave the tokens usable by pi-term.
 			this.connectors.clearSecret(name);
-			const revoked = secret?.kind === "oauth" ? await revokeTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init))).catch(() => false) : false;
-			return Response.json({ server: this.connectorView(server), revoked });
+			// Others signed in with the same OAuth client (Google's, one client for Gmail, Calendar and Drive): revoking
+			// ends the user's whole grant to that client at Google, so theirs would stop too. Those tokens are only forgotten.
+			const sharing: string[] = [];
+			if (secret?.kind === "oauth") {
+				for (const other of this.connectors.list()) {
+					if (other.name === name || other.credential !== "oauth" || other.secret === undefined) continue;
+					const theirs = await this.connectors.secret(other.name);
+					if (theirs?.kind === "oauth" && theirs.clientId === secret.clientId && theirs.tokenEndpoint === secret.tokenEndpoint) sharing.push(other.name);
+				}
+			}
+			const revoked = secret?.kind === "oauth" && sharing.length === 0 ? await revokeTokens(secret, this.mcpFetch ?? ((input, init) => fetch(input, init))).catch(() => false) : false;
+			return Response.json({ server: this.connectorView(server), revoked, ...(sharing.length > 0 && { sharedWith: sharing }) });
 		}
 		if (part === "sign-in" && rawTool === undefined && request.method === "POST") {
 			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: its token is a Worker secret`, 409);
@@ -5024,7 +5137,10 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			try {
 				const stored = this.connectors.get(name);
-				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url, stored && { addedAt: stored.addedAt, revision: stored.revision }) });
+				const manual = await this.connectors.manualClient(name);
+				// Sealed under a CONNECTORS_KEY that has changed since: registering instead would only fail at such a server.
+				if (stored?.client !== undefined && manual === undefined) return fail(`${name}'s OAuth client can't be read (was CONNECTORS_KEY changed?): remove ${name} and add it again with the client ID and secret`, 409);
+				return Response.json({ signIn: await this.startSignIn(name, server.url, challenge, url, stored && { addedAt: stored.addedAt, revision: stored.revision }, manual) });
 			} catch (error) {
 				return fail(error instanceof SignInUnsupported ? `${name} can't be signed in to here: ${error.message}` : `could not start signing in: ${failed(error)}`, 502);
 			}

@@ -1,12 +1,14 @@
 import { type ConversationId, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { McpClient, McpHttpError, type McpServerConfig, type McpTool } from "./client.ts";
+import { googleRefusal } from "./google.ts";
 
 /**
  * Connectors: remote MCP servers the user listed (wrangler var MCP_SERVERS, or added in the app's Settings), such as
  * email or a calendar, reached through one `mcp` tool that lists a server's tools and calls them. What comes back is
- * the server's data, framed as untrusted. A call to a tool its server doesn't mark read-only waits for the user's
- * approval (src/approvals/), unless the user said otherwise for that tool in Settings.
+ * the server's data, framed as untrusted, and it marks the run that reads it untrusted as an integration's results do
+ * (`readIn`). A call to a tool its server doesn't mark read-only waits for the user's approval (src/approvals/), unless
+ * the user said otherwise for that tool in Settings.
  */
 
 const toolsKey = (server: string) => `mcp-tools:${server}`;
@@ -85,6 +87,15 @@ export function mcpReadOnly(kv: SyncKvStorage, server: string, tool: string): bo
 }
 
 /**
+ * Why a call to this connector tool is refused before any approval, or undefined: one of Google's servers' tools that
+ * pi-term's scopes don't cover (src/mcp/google.ts), which would only fail at Google once approved.
+ */
+export function mcpRefusal(kv: SyncKvStorage, server: McpServerConfig | undefined, tool: string): string | undefined {
+	if (server === undefined) return undefined;
+	return googleRefusal(server.url, tool, cachedTools(kv, server.name)?.find((t) => t.name === tool)?.readOnly === true);
+}
+
+/**
  * Whether the server marks this connector tool destructive, by its last listing. Only an explicit `destructiveHint`
  * counts: MCP takes an unmarked tool that writes as possibly destructive, which would mark nearly every one.
  */
@@ -97,9 +108,9 @@ function destructiveTool(tool: McpTool): boolean {
 	return tool.annotations?.destructiveHint === true && tool.annotations.readOnlyHint !== true;
 }
 
-function describeTool(tool: McpTool, skipsApproval: boolean): string {
+function describeTool(tool: McpTool, skipsApproval: boolean, refused: boolean): string {
 	const schema = JSON.stringify(tool.inputSchema ?? {});
-	const flag = skipsApproval ? (tool.annotations?.readOnlyHint === true ? " [read-only]" : " [runs without approval]") : " [needs the user's approval]";
+	const flag = refused ? " [unavailable]" : skipsApproval ? (tool.annotations?.readOnlyHint === true ? " [read-only]" : " [runs without approval]") : " [needs the user's approval]";
 	return `- ${tool.name}${flag}${destructiveTool(tool) ? " [destructive]" : ""}: ${(tool.description ?? "").replace(/\s+/g, " ").slice(0, 300)}\n  input: ${schema.length > 1500 ? `${schema.slice(0, 1500)}…` : schema}`;
 }
 
@@ -115,6 +126,8 @@ export function mcpExtension(
 	fetcher?: typeof fetch,
 	/** Whether a tool runs unasked in this conversation, for its listing's label (an agent's skips Settings' choice). */
 	skipsApproval: (server: string, tool: string, conversationId: ConversationId) => boolean = (server, tool) => mcpSkipsApproval(kv, server, tool),
+	/** A tool call's result is going back into the conversation: from here its run is untrusted (src/agent-do.ts). */
+	readIn: (conversationId: ConversationId) => Promise<void> = async () => {},
 ) {
 	const clients = new Map<string, McpClient>();
 	const client = (name: string, conversationId: ConversationId) => {
@@ -147,10 +160,15 @@ export function mcpExtension(
 				if (args.action === "list") {
 					const tools = await c.listTools();
 					cacheTools(kv, args.server, tools);
-					return text(tools.length ? `Tools of ${args.server}:\n${tools.map((t) => describeTool(t, skipsApproval(args.server, t.name, api.conversationId))).join("\n")}` : `${args.server} offers no tools.`);
+					return text(tools.length ? `Tools of ${args.server}:\n${tools.map((t) => describeTool(t, skipsApproval(args.server, t.name, api.conversationId), mcpRefusal(kv, c.config, t.name) !== undefined)).join("\n")}` : `${args.server} offers no tools.`);
 				}
 				if (!args.tool) return text("call needs tool", true);
+				// The approval check refuses it first; this is in case a call gets here some other way.
+				const refused = mcpRefusal(kv, c.config, args.tool);
+				if (refused !== undefined) return text(refused, true);
 				const result = await c.callTool(args.tool, (args.arguments ?? {}) as Record<string, unknown>);
+				// Other people's words (mail, events, documents) from here on: what else the run does outward asks.
+				await readIn(api.conversationId);
 				const parts = (result.content ?? []).map((part) => (part.type === "text" ? String(part.text ?? "") : `[${part.type}]`));
 				if (result.structuredContent !== undefined && parts.length === 0) parts.push(JSON.stringify(result.structuredContent));
 				let body = parts.join("\n");
