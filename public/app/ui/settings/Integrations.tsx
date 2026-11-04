@@ -274,7 +274,7 @@ function Intro({ plugin }: { plugin: Plugin }) {
 			<div className="setting">
 				<span className="setting-text">
 					<span>{`What it gives: ${plugin.summary}.`}</span>
-					<small>{`Not added. Nothing uses it, and Main doesn't hear of it, until you add it. Then Main can use it directly, or hand it to a scout.${posts ? " Anything it posts asks you first, every time." : ""}`}</small>
+					<small>{`Not added. Nothing uses it, and Main doesn't hear of it, until you add it. ${plugin.mainOnly ? " Then only Main uses it: it reads your own mail, so no scout or agent gets it." : " Then Main can use it directly, or hand it to a scout."}${posts ? (plugin.mainOnly ? " Anything it writes asks you first, every time." : " Anything it posts asks you first, every time.") : ""}`}</small>
 				</span>
 				<AddButton plugin={plugin} />
 			</div>
@@ -549,6 +549,16 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 			{plugin.usedBy && (
 				<div className="settings-card integration">
 					<UsedBy plugin={plugin} usedBy={plugin.usedBy} />
+				</div>
+			)}
+			{plugin.mainOnly && (
+				<div className="settings-card integration">
+					<div className="setting">
+						<span className="setting-text">
+							<span>Used by Main only</span>
+							<small>{`${plugin.label} reads your own mail, so no scout or agent gets it. After Main reads it, the rest of that turn asks you before anything goes out.`}</small>
+						</span>
+					</div>
 				</div>
 			)}
 			{fields.length > 0 && (

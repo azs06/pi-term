@@ -219,6 +219,8 @@ export type AgentChoices = {
 	readonly extensions: ReadonlySet<string>;
 	/** The plugins this build has, by id (src/plugins/registry.ts): known names, as AGENT_EXTENSIONS are. */
 	readonly plugins: readonly string[];
+	/** Plugins that read the user's own data (`Plugin.private`): Main's only, never an agent's. */
+	readonly privatePlugins?: readonly string[];
 	/**
 	 * Whether the agent edited is held as a scout (src/agent-do.ts `agentScout`): saved with an integration once, so what
 	 * it read is in its history whatever its extensions are now. It is refused `SCOUT_REFUSES` and USER.md for good.
@@ -320,6 +322,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		const names = list(input.extensions ?? fail("choose the agent's tools (extensions)"), "extensions");
 		for (const each of names) {
 			if (!agentExtensionNames(choices.plugins).includes(each)) fail(`unknown extension ${each}`);
+			if (choices.privatePlugins?.includes(each)) fail(`${each} reads your own data (your mail), so only Main uses it: an agent can't be given it`);
 			if (!choices.extensions.has(each)) fail(`${each} isn't set up on this deployment`);
 		}
 		const problem = scoutProblem(names, choices.plugins);

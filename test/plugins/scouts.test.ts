@@ -187,7 +187,7 @@ describe("asking by integration", () => {
 		const stub = agent("scouts-unset");
 		await addAllPlugins(stub, "shared");
 		const seen = await ask(stub, [{ action: "message", integration: "x", text: "Any new mentions?" }, { action: "message", integration: "nope", text: "?" }, { action: "message", integration: "hn", agentId: "a1234", text: "?" }]);
-		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
+		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit), Gmail (gmail, not set up).");
 		expect(seen.main[0]).toContain("[Set up <label>](#settings/connectors/<id>)");
 		expect(seen.results[0]).toContain("X isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: [Set up X](#settings/connectors/x)");
 		expect(seen.results[1]).toContain("There is no integration nope");
@@ -203,7 +203,7 @@ describe("which agent an integration's requests go to", () => {
 		expect(await usedBy(stub, "hn")).toEqual({ use: "main", agent: null });
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Top stories?" }]);
 		expect(seen.results[0]).toContain("Hacker News is yours to use directly: call its tools.");
-		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit). Use them through their tools.");
+		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit), Gmail (gmail, not set up). Use them through their tools.");
 		expect(seen.main[0]).not.toContain("agents message {integration");
 		expect(await agents(stub)).toEqual([]);
 	});
@@ -222,7 +222,7 @@ describe("which agent an integration's requests go to", () => {
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Second question" }]);
 		expect(seen.results[0]).toContain("Hacker News is yours to use directly");
 		expect(seen.main[0]).toContain("X and Reddit go to scouts, so you don't hold their tools: for a request that needs one, `agents message {integration, text}`");
-		expect(seen.main[0]).toContain("Use the other through its tools.");
+		expect(seen.main[0]).toContain("Use the others through their tools.");
 		expect(await chatOf(stub, scout.conversationId)).not.toContain("Second question");
 	});
 

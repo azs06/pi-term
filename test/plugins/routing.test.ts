@@ -84,7 +84,7 @@ describe("integrations, where they are", () => {
 		expect(integrationTools(main)).toEqual(expect.arrayContaining(["hn_top", "hn_search", "x_search", "x_mentions"]));
 		expect(main).toContain("agents");
 		// Right after where the web is, as an agent's come; everything else as it was.
-		expect(main.filter((name) => !integrationTools([name]).length && !name.startsWith("reddit_"))).toEqual(before);
+		expect(main.filter((name) => !integrationTools([name]).length && !name.startsWith("reddit_") && !name.startsWith("gmail_"))).toEqual(before);
 		expect(main.indexOf("hn_top")).toBeGreaterThan(main.indexOf("web_fetch"));
 		for (const conversation of [thread, temp, session]) {
 			const offered = await toolsOffered(stub, conversation);
@@ -169,7 +169,7 @@ describe("Main and integrations", () => {
 		);
 		await ask(stub, "what's on Hacker News about Rust?");
 		// Each, with whether it is set up: X isn't signed in here.
-		expect(sections[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
+		expect(sections[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit), Gmail (gmail, not set up).");
 		expect(results[0]).toContain("Proposed the agent HN scout.");
 		const [card] = (await inside(stub, (instance) => instance.pendingWithProposals() as any[])).filter((each) => each.kind === "agent");
 		expect(card.agent).toMatchObject({ name: "HN scout", extensions: ["hn", "web"], shareUserMd: false, brief });

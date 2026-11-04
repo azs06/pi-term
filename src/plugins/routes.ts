@@ -251,7 +251,9 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		supported,
 		added: host.added(plugin.id),
 		ready: host.ready(plugin.id),
-		usedBy: deps.usedBy?.get(plugin.id) ?? null,
+		// Main only for one that reads your own data (its mail): nothing to choose.
+		usedBy: plugin.private === true ? null : (deps.usedBy?.get(plugin.id) ?? null),
+		mainOnly: plugin.private === true,
 		connected: record.connected,
 		signInNeeded: record.connected && record.signInNeeded === true,
 		account: record.connected ? (record.account ?? null) : null,
@@ -317,6 +319,7 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 		if (part === "use" && rawTool === undefined && request.method === "PUT") {
 			if (deps.usedBy === undefined) fail("not found", 404);
 			const use = body.use === "main" || body.use === "shared" || body.use === "own" ? body.use : fail('use must be "main", "shared" or "own"');
+			if (plugin.private === true && use !== "main") fail(`${plugin.displayName} reads your own data, so only Main uses it: a scout's searches could send it out`, 409);
 			try {
 				await deps.usedBy!.set(plugin.id, use);
 			} catch (error) {

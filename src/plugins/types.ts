@@ -215,6 +215,12 @@ export interface Plugin {
 	readonly summary: string;
 	/** What it gives, for people: its row in Settings, one sentence. */
 	readonly tagline?: string;
+	/**
+	 * What it reads is the user's own (their mail), not what strangers post. Main only, where reading it marks the run
+	 * untrusted: never the shared Scout, its own agent, or a dedicated agent, since a scout's profile keeps private data
+	 * out of reach of what it reads, and its searches and page fetches go out unasked.
+	 */
+	readonly private?: boolean;
 	readonly endpoints: readonly Endpoint[];
 	/** Hosts whose links may be shown on cards. */
 	readonly links: readonly string[];
