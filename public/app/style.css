@@ -5170,6 +5170,57 @@ label.setting {
 	color: var(--muted);
 	overflow-wrap: anywhere;
 }
+/* The Google form: setup steps, the redirect URI to copy, a tick per server. */
+.google-steps {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+	padding-left: 20px;
+	display: grid;
+	gap: 6px;
+	overflow-wrap: anywhere;
+}
+.connector-form .google-redirect {
+	font: var(--type-hint);
+	font-family: var(--mono, monospace);
+}
+.google-picks {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 6px;
+}
+.google-picks legend {
+	font: var(--type-label);
+	padding: 0;
+	margin-bottom: 4px;
+}
+.connector-form .google-pick {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.connector-form .google-pick input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--live);
+}
+.connector-oauth {
+	display: grid;
+	gap: 12px;
+}
+.connector-oauth > summary {
+	font: var(--type-hint);
+	color: var(--muted);
+	cursor: pointer;
+}
+.connector-oauth[open] > summary {
+	margin-bottom: 12px;
+}
 .connector-error {
 	font: var(--type-text);
 	color: var(--danger);

@@ -19,7 +19,17 @@ export type Connector = {
 	tools: ConnectorTool[] | null;
 };
 
-export type ConnectorsAnswer = { enabled: boolean; canStoreTokens: boolean; servers: Connector[] };
+/** One of Google's MCP servers the Google form offers (src/mcp/google.ts). */
+export type GoogleServer = { name: string; label: string; url: string; default: boolean };
+
+export type ConnectorsAnswer = {
+	enabled: boolean;
+	canStoreTokens: boolean;
+	/** Where sign-ins come back to: what a Google OAuth client lists as its redirect URI. */
+	redirectUri?: string;
+	google?: GoogleServer[];
+	servers: Connector[];
+};
 
 /** A line over the connectors' list: a sign-in's return (`ok` when it went well), a failure, or why they are off. */
 export type ConnectorNote = { text: string; ok?: boolean };
