@@ -2452,8 +2452,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (kv.get<boolean>(scoutToldKey(id as unknown as number)) === true) return true;
 		// A job gated on the watch of one that reads the user's own data (Gmail's inbox): each run's prompt holds what the
 		// watch found, private and other people's words, with no tool result to mark it.
-		const gate = this.jobs.ofConversation(id)?.gate;
-		if (isPluginGate(gate) && this.plugins?.plugin(gate.plugin)?.private === true) return true;
+		if (this.jobs.gatesOf(id).some((gate) => isPluginGate(gate) && this.plugins?.plugin(gate.plugin)?.private === true)) return true;
 		if ((await this.untrustedRun(id)) !== undefined) return true;
 		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
 		for (const input of inputs) {

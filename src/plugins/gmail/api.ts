@@ -214,7 +214,8 @@ const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
  */
 export function addressList(list: string): string | undefined {
 	const out: string[] = [];
-	for (const raw of list.split(",")) {
+	// Commas outside quotes only: "Doe, Jane" <jane@example.com> is one recipient.
+	for (const raw of list.match(/(?:"[^"]*"|[^,"])+/g) ?? []) {
 		const each = raw.trim();
 		if (each === "") continue;
 		const named = /^(.*?)\s*<([^<>]+)>$/.exec(each);

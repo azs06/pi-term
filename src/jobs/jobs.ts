@@ -855,6 +855,17 @@ export class Jobs {
 		return { gateHash: run.reading.hash, gateCursor: undefined };
 	}
 
+	/**
+	 * The gates a job's conversation answers to: the job's own now, and the one its run going on was read through (a
+	 * gate changed meanwhile doesn't change what that run's prompt already holds).
+	 */
+	gatesOf(conversationId: ConversationId): Gate[] {
+		const job = this.ofConversation(conversationId);
+		if (job === undefined) return [];
+		const run = this.deps.kv.get<ActiveRun>(runKey(job.id));
+		return [job.gate, run?.conversationId === conversationId ? run.gate : undefined].filter((gate): gate is Gate => gate !== undefined);
+	}
+
 	/** Whether a submission (by its requestId) is an agent's scheduled check that an integration's watch woke. */
 	wokenByWatch(requestId: string | undefined): boolean {
 		return isPluginGate(this.tickRun(requestId)?.gate);

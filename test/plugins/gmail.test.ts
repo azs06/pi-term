@@ -279,6 +279,8 @@ describe("reading Gmail", () => {
 		expect(htmlText("<div>a<br>b</div><div>&#x1F600; &#8364; &nbsp;c</div>")).toBe("a\nb\n😀 € c");
 		expect(addressList("Sam <sam@example.com>, ann@example.com")).toBe('"Sam" <sam@example.com>, ann@example.com');
 		expect(addressList("Zoë <zoe@example.com>")).toBe(`=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode("Zoë")))}?= <zoe@example.com>`);
+		// A comma inside a quoted name doesn't split the recipient.
+		expect(addressList('"Doe, Jane" <jane@example.com>, bo@example.com')).toBe('"Doe, Jane" <jane@example.com>, bo@example.com');
 		expect(addressList("sam")).toBeUndefined();
 		expect(addressList("a@b.c, <evil>")).toBeUndefined();
 		expect(() => rawMessage({ to: "a@example.com", subject: "hi\r\nBcc: x@evil.example", body: "x" })).toThrow("line break");
