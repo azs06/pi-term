@@ -152,7 +152,8 @@ type Original = { readonly threadId?: string; readonly from?: string; readonly s
 
 /** The message a draft replies to, read once (`read`: now, not kept), or why it can't be. */
 async function original(id: string, ctx: ToolCtx): Promise<{ readonly found: Original; readonly read: boolean }> {
-	const key = `reply-to:${id}`;
+	// The account's own: another account signed in later never answers from it.
+	const key = `reply-to:${ctx.me ?? ""}:${id}`;
 	const kept = ctx.cache.get<Original>(key);
 	if (kept !== undefined) return { found: kept, read: false };
 	const params = new URLSearchParams([["format", "metadata"], ...["From", "Subject", "Message-ID", "References"].map((name) => ["metadataHeaders", name])]);

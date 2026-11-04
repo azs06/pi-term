@@ -32,6 +32,7 @@ It works for personal @gmail.com accounts and Workspace accounts alike. Google's
 - **Never sends.** The only write endpoint declared is `POST …/drafts`. `gmail.compose`, asked for only once drafts
   are allowed, would let a token send, but the host refuses any request the plugin didn't declare.
 - **Main only.** Your mail is private, so no scout or dedicated agent can be given Gmail: a scout's searches and page
-  fetches go out unasked. In Main, a run that has read mail asks before anything outward.
+  fetches go out unasked. In Main, a run that has read mail asks before anything outward. A scheduled job gated on the
+  `inbox` watch is untrusted from the start of each run, and can't ask, so nothing outward runs there.
 - **Scopes:** `gmail.readonly`, plus `gmail.compose` once drafts are allowed (sign in again after turning it on).
 - **Sign out** forgets the tokens, then asks Google to revoke them. That removes pi-term's access in your Google account.
