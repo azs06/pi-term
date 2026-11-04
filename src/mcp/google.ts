@@ -45,5 +45,17 @@ export function isGoogleEndpoint(url: string): boolean {
 
 /** The scopes (space-separated) pi-term asks for at one of Google's MCP servers, if it knows the server. */
 export function googleScope(serverUrl: string): string | undefined {
-	return GOOGLE_SERVERS.find((s) => s.url === serverUrl)?.scopes.join(" ");
+	return googleServer(serverUrl)?.scopes.join(" ");
+}
+
+/** One of Google's MCP servers by its URL, however the trailing slash or fragment was typed. */
+export function googleServer(serverUrl: string): GoogleServer | undefined {
+	try {
+		const url = new URL(serverUrl);
+		url.hash = "";
+		const wanted = url.href.replace(/\/$/, "");
+		return GOOGLE_SERVERS.find((s) => s.url === wanted);
+	} catch {
+		return undefined;
+	}
 }

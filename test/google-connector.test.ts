@@ -58,6 +58,12 @@ describe("Google's MCP servers", () => {
 			return json({ access_token: `g-access-${++issued}`, refresh_token: "g-refresh", expires_in: 3599, token_type: "Bearer" });
 		}
 		if (input === "https://oauth2.googleapis.com/revoke") return new Response(null, { status: 200 });
+		// Another service, with an authorization server of its own.
+		if (input === "https://mcp.example/x") return json({ jsonrpc: "2.0", id: JSON.parse(body).id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "x" }, tools: [] } });
+		if (input === "https://mcp.example/.well-known/oauth-protected-resource/x") return json({ resource: "https://mcp.example/x", authorization_servers: ["https://auth.example"] });
+		if (input === "https://auth.example/.well-known/oauth-authorization-server") {
+			return json({ issuer: "https://auth.example", authorization_endpoint: "https://auth.example/authorize", token_endpoint: "https://auth.example/token", code_challenge_methods_supported: ["S256"] });
+		}
 		return new Response("not found", { status: 404 });
 	}) as unknown as typeof fetch;
 
@@ -165,6 +171,46 @@ describe("Google's MCP servers", () => {
 		expect((await call(stub, "/connectors")).body.servers).toEqual([]);
 	});
 
+	it("says which servers were not added when the chain stops partway", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("google-chain-cancel"));
+		const also = [GOOGLE_SERVERS[1], GOOGLE_SERVERS[2]].map(({ name, url }) => ({ name, url }));
+		const started = await call(stub, "/connectors", post({ name: "gmail", url: GOOGLE_SERVERS[0].url, oauth: client, also }));
+		const second = await call(stub, `/connector-callback?state=${stateOf(started.body.signIn)}&code=g-code`);
+		// Cancelled at Google on the second: the third is named as not added, the first stays.
+		const cancelled = await call(stub, `/connector-callback?state=${new URL(second.location!).searchParams.get("state")}&error=access_denied`);
+		const message = new URL(cancelled.location!).searchParams.get("connector-error")!;
+		expect(message).toContain("access_denied");
+		expect(message).toContain("Not added: drive");
+		expect((await call(stub, "/connectors")).body.servers.map((s: { name: string }) => s.name)).toEqual(["gmail"]);
+		// A failed first sign-in names every other one.
+		const again = await call(stub, "/connectors", post({ name: "calendar", url: GOOGLE_SERVERS[1].url, oauth: client, also: [{ name: "drive", url: GOOGLE_SERVERS[2].url }] }));
+		const failed = await call(stub, `/connector-callback?state=${stateOf(again.body.signIn)}&code=bad`);
+		expect(new URL(failed.location!).searchParams.get("connector-error")).toContain("Not added: drive");
+	});
+
+	it("doesn't send the client's secret to another authorization server in the chain", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("google-chain-issuer"));
+		const started = await call(stub, "/connectors", post({ name: "gmail", url: GOOGLE_SERVERS[0].url, oauth: client, also: [{ name: "other", url: "https://mcp.example/x" }] }));
+		const back = await call(stub, `/connector-callback?state=${stateOf(started.body.signIn)}&code=g-code`);
+		const message = new URL(back.location!).searchParams.get("connector-error")!;
+		expect(message).toContain("gmail is connected, but other could not be");
+		expect(message).toContain("different authorization server");
+		expect(seen.some((s) => s.url.startsWith("https://auth.example/") && s.url.includes("token"))).toBe(false);
+		expect((await call(stub, "/connectors")).body.servers.map((s: { name: string }) => s.name)).toEqual(["gmail"]);
+	});
+
+	it("won't add a Google server plainly, since it would never sign in, and takes its URL with a trailing slash", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("google-plain"));
+		const plain = await call(stub, "/connectors", post({ name: "gmail", url: GOOGLE_SERVERS[0].url }));
+		expect(plain.status).toBe(400);
+		expect(plain.body.error).toContain("OAuth client");
+		expect((await call(stub, "/connectors")).body.servers).toEqual([]);
+		const slash = await call(stub, "/connectors", post({ name: "gmail", url: `${GOOGLE_SERVERS[0].url}/`, oauth: client }));
+		expect(slash.status).toBe(200);
+		expect(new URL(slash.body.signIn).searchParams.get("scope")).toBe(googleScope(GOOGLE_SERVERS[0].url));
+		expect((await call(stub, "/connectors", post({ name: "x", url: "https://mcp.example/x", also: [] }))).status).toBe(400);
+	});
+
 	it("lists the Google servers and the redirect URI for the form", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("google-list"));
 		const { body } = await call(stub, "/connectors");
@@ -188,8 +234,8 @@ describe("Google's MCP servers", () => {
 	it("refuses a Google server it has no scopes for, rather than asking for everything", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("google-unknown"));
 		const refused = await call(stub, "/connectors", post({ name: "slides", url: "https://slidesmcp.googleapis.com/mcp/v1", oauth: client }));
-		// (The fake knows no metadata for this product: either way no sign-in page is handed out.)
 		expect(refused.status).toBe(502);
+		expect(refused.body.error).toContain("doesn't know which Google permissions");
 		const plan = await discover("https://gmailmcp.googleapis.com/mcp/v1", null, web);
 		expect(plan.scope).toBeUndefined();
 		expect(() => withScope(plan, "https://slidesmcp.googleapis.com/mcp/v1")).toThrow(SignInUnsupported);

@@ -33,7 +33,13 @@ export type ConnectorSecret =
  * An OAuth client the user made themselves (Google gives apps no way to register): kept sealed with the connector, also
  * while it is signed out, so signing in again needs no retyping. `scope` overrides what the sign-in asks for.
  */
-export type ManualClient = { readonly clientId: string; readonly clientSecret?: string; readonly scope?: string };
+export type ManualClient = {
+	readonly clientId: string;
+	readonly clientSecret?: string;
+	readonly scope?: string;
+	/** The token endpoint the client was first used at: its secret is never sent to another (set by the sign-in, not the user). */
+	readonly tokenEndpoint?: string;
+};
 
 export type StoredConnector = {
 	readonly name: string;

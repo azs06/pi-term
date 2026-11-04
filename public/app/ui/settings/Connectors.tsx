@@ -62,7 +62,7 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">None yet.</li>}
 			</ul>
 			{data?.google && data.google.length > 0 && <GoogleAdd google={data.google} redirectUri={data.redirectUri} canStore={data.canStoreTokens} existing={new Set(servers?.map((server) => server.name))} />}
-			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
+			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} redirectUri={data?.redirectUri} />
 		</section>
 	);
 }
@@ -245,7 +245,7 @@ function GoogleAdd({ google, redirectUri, canStore, existing }: { google: Google
 }
 
 /** Add a connector: a URL suggests its name until one is typed; a server that wants a sign-in goes to its page. */
-function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
+function ConnectorAdd({ canStoreTokens, redirectUri }: { canStoreTokens: boolean; redirectUri?: string }) {
 	const add = useRef<HTMLDetailsElement>(null);
 	const form = useRef<HTMLFormElement>(null);
 	/** Whether the user typed a name, so a URL no longer suggests one. */
@@ -262,6 +262,7 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 			const token = field("token");
 			const clientId = field("clientId").value.trim();
 			const clientSecret = field("clientSecret").value.trim();
+			if (clientSecret && !clientId) throw new Error("Give the OAuth client's ID as well as its secret.");
 			const answer = await api<{ signIn?: string }>("/connectors", {
 				method: "POST",
 				body: JSON.stringify({
@@ -327,7 +328,7 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 					<label>
 						Client secret
 						<input name="clientSecret" type="password" autoComplete="off" disabled={!canStoreTokens} />
-						<small>From an OAuth client you made at the service, with {location.origin}/connector-callback as its redirect URI. Used instead of a token.</small>
+						<small>From an OAuth client you made at the service, with {redirectUri ?? `${location.origin}/connector-callback`} as its redirect URI. Used instead of a token.</small>
 					</label>
 				</details>
 				<p id="connector-error" className="connector-error" role="alert" hidden={failure === undefined}>
