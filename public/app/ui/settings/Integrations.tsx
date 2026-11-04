@@ -551,6 +551,16 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 					<UsedBy plugin={plugin} usedBy={plugin.usedBy} />
 				</div>
 			)}
+			{plugin.mainOnly && (
+				<div className="settings-card integration">
+					<div className="setting">
+						<span className="setting-text">
+							<span>Used by Main only</span>
+							<small>{`${plugin.label} reads your own mail, so no scout or agent gets it. After Main reads it, the rest of that turn asks you before anything goes out.`}</small>
+						</span>
+					</div>
+				</div>
+			)}
 			{fields.length > 0 && (
 				<div className="settings-card integration">
 					{fields.map((field) => (

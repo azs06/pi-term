@@ -2298,7 +2298,10 @@ export class AgentDO extends DurableObject<Env> {
 	private agentOffered(keep: readonly string[] = []): string[] {
 		const installed = this.agentOffer?.extensions ?? new Set<string>();
 		const plugins = this.plugins?.ids() ?? [];
-		return agentExtensionNames(plugins).filter((name) => installed.has(name) && (!plugins.includes(name) || (this.plugins!.added(name) && (keep.includes(name) || this.plugins!.ready(name)))));
+		// One that reads the user's own data (its mail) is Main's only: never offered to an agent (`Plugin.private`).
+		return agentExtensionNames(plugins).filter(
+			(name) => installed.has(name) && (!plugins.includes(name) || (this.plugins!.plugin(name)?.private !== true && this.plugins!.added(name) && (keep.includes(name) || this.plugins!.ready(name)))),
+		);
 	}
 
 	/**
@@ -2819,6 +2822,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Who uses an integration (src/agents/scouts.ts): Main, unless Settings gives it to the shared Scout or its own agent. */
 	private integrationUse(plugin: string): IntegrationUse {
+		// One that reads the user's own data is Main's, whatever was stored.
+		if (this.plugins?.plugin(plugin)?.private === true) return "main";
 		const use = this.ctx.storage.kv.get(integrationUseKey(plugin));
 		return use === "own" || use === "shared" ? use : "main";
 	}
@@ -3190,6 +3195,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Plugins not set up aren't offered anew, but an agent keeps one it has while it is signed out.
 			extensions: new Set(this.agentOffered(except === undefined ? [] : (this.agents.get(except)?.extensions ?? []))),
 			plugins: this.plugins?.ids() ?? [],
+			privatePlugins: (this.plugins?.ids() ?? []).filter((id) => this.plugins!.plugin(id)?.private === true),
 			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),

@@ -56,6 +56,8 @@ export type Plugin = {
 	added: boolean;
 	ready?: boolean;
 	usedBy: { use: string; agent: { name: string } | null } | null;
+	/** It reads your own data (your mail): only Main uses it, so there is no Used by to choose. */
+	mainOnly?: boolean;
 	connected: boolean;
 	signInNeeded: boolean;
 	account: { id?: string; handle?: string } | null;

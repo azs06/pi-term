@@ -134,10 +134,12 @@ export async function useBy(stub: DurableObjectStub, use: "main" | "shared" | "o
 	}
 }
 
-/** Add every integration Settings lists (GET /plugins), as the user would, one by one; with `use`, given to it too (`useBy`). */
+/**
+ * Add every integration Settings lists (GET /plugins), as the user would, one by one; with `use`, given to it too
+ * (`useBy`), all but those only Main may use (Gmail: `mainOnly`).
+ */
 export async function addAllPlugins(stub: DurableObjectStub, use?: "shared" | "own"): Promise<void> {
-	const listed = (await (await stub.fetch("https://pi.example/plugins")).json()) as { plugins: { id: string }[] };
-	const ids = listed.plugins.map((plugin) => plugin.id);
-	await addPlugins(stub, ...ids);
-	if (use !== undefined) await useBy(stub, use, ...ids);
+	const listed = (await (await stub.fetch("https://pi.example/plugins")).json()) as { plugins: { id: string; mainOnly?: boolean }[] };
+	await addPlugins(stub, ...listed.plugins.map((plugin) => plugin.id));
+	if (use !== undefined) await useBy(stub, use, ...listed.plugins.filter((plugin) => plugin.mainOnly !== true).map((plugin) => plugin.id));
 }
