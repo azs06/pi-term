@@ -2536,7 +2536,8 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A helper Main waited for answered (or stopped): one marked untrusted (it read an integration, or its parent was)
 	 * marks the main chat's run in turn, with the hosts its results linked to, as its answer goes in. The main chat's only:
-	 * only Main's helpers hold integrations, and another chat would keep the mark for good.
+	 * only Main's helpers hold integrations, and no helper holds connectors, so another chat's helper brings back nothing
+	 * its parent's run didn't already read (a thread's run is marked by what it read itself, `readIn`).
 	 */
 	private async helperReturned(helper: ConversationId, parent: ConversationId): Promise<void> {
 		if (parent !== this.root.id || this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) !== true) return;

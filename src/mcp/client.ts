@@ -103,12 +103,18 @@ export class McpHttpError extends Error {
 export class McpServerError extends Error {}
 
 /**
- * Whether a failure's message carries the server's words (which may quote what it read for the call, a document's
- * text), rather than pi-term's own (a redirect refused, an answer too big, a timeout): only those mark a run, as the
- * plugin host marks for a plugin's failure and not for its own refusals (`PluginRefused`).
+ * pi-term's own refusal, in its own words and quoting nothing the server sent: a redirect not followed, an answer
+ * too big or none, a timeout, the server not reached. The plugin host's `PluginRefused`, for connectors.
+ */
+export class McpRefused extends Error {}
+
+/**
+ * Whether a failure's message may carry the server's words (which may quote what it read for the call, a document's
+ * text). Fail-closed, as the plugin host marks for anything but its own refusals (`PluginRefused`): every failure
+ * counts but pi-term's own (`McpRefused`) and an HTTP error whose body wasn't kept (only its status is said).
  */
 export function quotesServer(error: unknown): boolean {
-	return error instanceof McpServerError || (error instanceof McpHttpError && error.quoted);
+	return !(error instanceof McpRefused) && !(error instanceof McpHttpError && !error.quoted);
 }
 
 export class McpClient {
@@ -145,18 +151,38 @@ export class McpClient {
 		const origin = new URL(this.config.url).origin;
 		let url = this.config.url;
 		for (let hops = 0; ; hops++) {
-			const response = await this.fetcher(url, { method: "POST", headers: this.headers(token), body, redirect: "manual", signal });
+			let response: Response;
+			try {
+				response = await this.fetcher(url, { method: "POST", headers: this.headers(token), body, redirect: "manual", signal });
+			} catch (error) {
+				throw this.unreached(error);
+			}
 			if (response.status < 300 || response.status > 399) return response;
 			await response.body?.cancel().catch(() => {});
 			const location = response.headers.get("location");
 			const target = location === null ? null : URL.parse(location, url);
-			if ((response.status === 307 || response.status === 308) && target !== null && target.origin === origin && hops < MAX_REDIRECTS) {
+			const same = target !== null && target.origin === origin;
+			if ((response.status === 307 || response.status === 308) && same && hops < MAX_REDIRECTS) {
 				url = target.href;
 				continue;
 			}
-			const where = target === null ? "" : target.origin === origin ? " (too many times)" : ` to another host (${target.host})`;
-			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}: the server redirected the request${where}, and pi-term follows a redirect only to the same server, so the connector's URL may need updating in Settings`, response.status);
+			throw new McpRefused(`${this.config.name}: HTTP ${response.status}: ${this.redirectRefused(response.status, target, same)}`);
 		}
+	}
+
+	/** Why a redirect wasn't followed, in pi-term's words (a target's host or URL, parsed, is all of the server's it keeps). */
+	private redirectRefused(status: number, target: URL | null, same: boolean): string {
+		if (target === null) return "the server redirected the request without a usable Location, and pi-term doesn't follow it";
+		if (!same) return `the server redirected the request to another host (${target.host}), and pi-term follows a redirect only to the same server, so the connector's URL may need updating in Settings`;
+		if (status === 307 || status === 308) return `the server redirected the request more than ${MAX_REDIRECTS} times, and pi-term stopped following it`;
+		if (status === 301 || status === 302 || status === 303) return `the server redirected the request to ${target.href}, and following an HTTP ${status} would turn the POST into a GET, so pi-term doesn't: set the connector's URL to ${target.href} in Settings`;
+		return `the server answered with a redirect pi-term doesn't follow; the connector's URL may need updating in Settings`;
+	}
+
+	/** The server not reached, or its answer not read whole: pi-term's words, with the runtime's reason's name only. */
+	private unreached(error: unknown): McpRefused {
+		const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+		return new McpRefused(`${this.config.name}: ${timeout ? `no answer within ${TIMEOUT_MS / 1000} s` : `couldn't reach the server (${error instanceof Error ? error.name : "error"})`}`);
 	}
 
 	private async rpc(method: string, params: unknown): Promise<unknown> {
@@ -175,8 +201,14 @@ export class McpClient {
 		}
 		const session = response.headers.get("mcp-session-id");
 		if (session) this.session = session;
-		const { bytes, cut } = await readCapped(response, MAX_BODY_BYTES);
-		if (cut) throw new McpHttpError(`${this.config.name}: the answer to ${method} was over ${MAX_BODY_BYTES / 1024 / 1024} MB, more than pi-term reads`, response.status);
+		let read: { bytes: Uint8Array; cut: boolean };
+		try {
+			read = await readCapped(response, MAX_BODY_BYTES);
+		} catch (error) {
+			throw this.unreached(error);
+		}
+		const { bytes, cut } = read;
+		if (cut) throw new McpRefused(`${this.config.name}: the answer to ${method} was over ${MAX_BODY_BYTES / 1024 / 1024} MB, more than pi-term reads`);
 		const body = new TextDecoder().decode(bytes);
 		// A web page's HTML says nothing useful in an error message.
 		if (!response.ok) {
@@ -184,7 +216,7 @@ export class McpClient {
 			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${quoted ? ` ${body.slice(0, 200)}` : ""}`, response.status, response.headers.get("www-authenticate") ?? undefined, quoted);
 		}
 		const answer = rpcAnswer(body, response.headers.get("content-type") ?? "", id);
-		if (answer === undefined) throw new Error(`${this.config.name}: no answer to ${method}`);
+		if (answer === undefined) throw new McpRefused(`${this.config.name}: no answer to ${method}`);
 		if (answer.error) throw new McpServerError(`${this.config.name}: ${String(answer.error.message ?? "error").slice(0, ERROR_CHARS)}`);
 		return answer.result;
 	}
