@@ -546,7 +546,8 @@ it("removes a lock file a killed git left, but never a fresh one", async () => {
 	writeFileSync(lock, "");
 	mac.write("b.md", "b\n");
 	expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("index.lock") });
-	const old = new Date(Date.now() - 10 * 60_000);
+	// Older than the longest a fetch may run (15 minutes) and its kill.
+	const old = new Date(Date.now() - 20 * 60_000);
 	utimesSync(lock, old, old);
 	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
 	expect(existsSync(lock)).toBe(false);
