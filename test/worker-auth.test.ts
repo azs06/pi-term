@@ -42,6 +42,15 @@ it("reaches no object for an agent name the runner paths don't know, before any 
 	expect(seen).toEqual(["known", "other", "root"]);
 });
 
+it("answers an authenticated Telegram update 200 even when the agent fails it, so Telegram doesn't resend it", async () => {
+	const update = (testEnv: Env) =>
+		worker.fetch(new Request("https://agent/telegram/webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": "s3cret" }, body: JSON.stringify({ update_id: 1 }) }), testEnv);
+	const failing = { idFromName: (name: string) => name, get: () => ({ telegramUpdate: async () => Promise.reject(new Error("storage hiccup")) }) };
+	expect((await update({ ...env, TELEGRAM_WEBHOOK_SECRET: "s3cret", AGENT: failing } as unknown as Env)).status).toBe(200);
+	// The real object (no bot set up, so it ignores the update) over RPC, too.
+	expect((await update({ ...env, TELEGRAM_WEBHOOK_SECRET: "s3cret" } as unknown as Env)).status).toBe(200);
+});
+
 it("passes a runner's WebSocket through to the AgentDO, without a client's claim to be the user", async () => {
 	const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 	setAgentDepsFactory(() => {
