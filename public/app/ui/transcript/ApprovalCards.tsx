@@ -47,10 +47,11 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
-	// server refuses a late answer and the card turns into this notice then).
+	// server refuses a late answer and the card turns into this notice then). Without its asking time (`at`), the time
+	// left by this device's clock, as the agent proposal's card does: never NaN, which would end the card at once.
 	useEffect(() => {
 		if (!a.expiresAt) return;
-		const timer = setTimeout(() => setGone(true), Math.max(0, a.expiresAt - (a.at as number)));
+		const timer = setTimeout(() => setGone(true), typeof a.at === "number" ? Math.max(0, a.expiresAt - a.at) : cardWait(a, Date.now()));
 		return () => clearTimeout(timer);
 	}, []);
 
