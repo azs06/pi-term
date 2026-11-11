@@ -219,8 +219,18 @@ export default {
 			if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET)) return new Response("unauthorized\n", { status: 401 });
 			const update = await request.json().catch(() => undefined);
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as TelegramListener;
-			// Always 200 once authenticated, a failure too (logged): Telegram retries anything else, the same update again and again.
-			if (update !== undefined) await stub.telegramUpdate(update).catch((error: unknown) => console.error(`telegram update: ${String(error)}`));
+			// 200 once handled, and for an update that isn't JSON (sending it again would not help). A failure is logged and
+			// answered 500, so Telegram sends the update again: most often the object was restarting (every deploy), and a
+			// resend is the same message (its update id is the submission's request id). Nothing in handling one fails for
+			// good (replies that don't go through are logged, not thrown), and Telegram stops resending after a while anyway.
+			if (update !== undefined) {
+				try {
+					await stub.telegramUpdate(update);
+				} catch (error) {
+					console.error(`telegram update: ${String(error)}`);
+					return new Response("pi-term: try again\n", { status: 500 });
+				}
+			}
 			return new Response("ok\n");
 		}
 

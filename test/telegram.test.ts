@@ -3,6 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import worker, { type Env } from "../src/index.ts";
 import { chunks, incomingText, secretMatches, Telegram } from "../src/telegram.ts";
 
 describe("telegram helpers", () => {
@@ -58,5 +59,17 @@ describe("talking through Telegram", () => {
 
 		await stub.telegramUpdate({ update_id: 10, message: { chat: { id: 42, type: "private" }, voice: {} } });
 		expect(sent.at(-1)?.text).toContain("Send the voice message from the pi-term app");
+	});
+
+	it("takes an update through the Worker's webhook into the user's own agent, and answers 200", async () => {
+		main.setResponses([fauxAssistantMessage("Hello back.")]);
+		const testEnv = { ...env, TELEGRAM_WEBHOOK_SECRET: "s3cret" } as Env;
+		const post = (secret: string, update: object) =>
+			worker.fetch(new Request("https://agent/telegram/webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(update) }), testEnv);
+		const update = { update_id: 77, message: { chat: { id: 42, type: "private" }, text: "Hello?" } };
+		expect((await post("wrong", update)).status).toBe(401);
+		expect((await post("s3cret", update)).status).toBe(200);
+		await until(() => sent.length > 0);
+		expect(sent).toEqual([{ chat_id: "42", text: "Hello back.", link_preview_options: { is_disabled: true } }]);
 	});
 });
