@@ -3,13 +3,14 @@ import { appRequest, SANITIZE_CONFIG, shareRequest } from "../../public/app/lib/
 
 // A reply's raw HTML is the model's, and the model writes what a mail or a page told it to. With DOMPurify's defaults a
 // reply could draw `<span class="file-share" data-file-id="../conversations/12"><button data-share-action="x">`, and one
-// click sent DELETE /conversations/12 with the user's token. No DOM here, so DOMPurify itself isn't run: these pin the
-// settings it is given (lib/markdown.ts) and the requests the controls may make.
+// click sent DELETE /conversations/12 with the user's token. These pin the settings DOMPurify is given (lib/purify.ts)
+// and the requests the controls may make; app-markdown-dom.test.ts runs the real pipeline over jsdom.
 
 describe("what a reply's HTML keeps", () => {
 	it("keeps nothing the app's controls or styles key on", () => {
 		expect(SANITIZE_CONFIG.ALLOW_DATA_ATTR).toBe(false);
-		for (const attribute of ["class", "id", "style", "name", "popover", "popovertarget", "commandfor", "form", "tabindex"]) {
+		expect(SANITIZE_CONFIG.ALLOW_ARIA_ATTR).toBe(false);
+		for (const attribute of ["class", "id", "style", "name", "popover", "popovertarget", "commandfor", "form", "tabindex", "inert", "role", "srcset", "sizes", "crossorigin", "background"]) {
 			expect(SANITIZE_CONFIG.FORBID_ATTR, attribute).toContain(attribute);
 		}
 	});

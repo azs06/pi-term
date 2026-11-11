@@ -1,6 +1,6 @@
 /*
- * What a reply's HTML may keep, and which requests the controls drawn into it may make (lib/markdown.ts). No imports and
- * no DOM, so the node tests load it as it is.
+ * What a reply's HTML may keep (lib/purify.ts applies it), and which requests the controls drawn into it may make
+ * (lib/markdown.ts). No imports and no DOM, so the Worker's tests load it too (its patterns against the server's).
  *
  * A reply's Markdown is the model's, and the model writes what it read: a mail, a web page or a scout's post can make it
  * write raw HTML, which marked passes through. Sanitized with DOMPurify's defaults, that HTML kept buttons, forms,
@@ -14,12 +14,14 @@
  * DOMPurify's settings for every reply, file and note: HTML only (no SVG or MathML, which marked never writes and where
  * most of DOMPurify's past bypasses lived), without:
  * - form controls, dialogs, templates and `<style>`: none is Markdown's, and each can pass for the app or restyle it
- *   (a task list's checkbox is let through by markdown.ts's hook alone, as a disabled box);
+ *   (a task list's checkbox is let through by purify.ts's hook alone, as a disabled box);
  * - media and image maps: `enhance` makes its own players from images, and an `<area>` is a link nobody can see;
  * - `class`, `id` and `style` (the app's styles and handlers key on classes and ids; marked writes only a code block's
  *   `language-…`, which nothing reads), `data-*`, and the attributes that act without a script (`popover…`,
- *   `command…`, form ones, `tabindex`, `autoplay`).
- * Table alignment is marked's `align`, which stays.
+ *   `command…`, form ones, `tabindex`, `autoplay`, `inert`);
+ * - `srcset` and `sizes` (an image's other sources, which `enhance`'s rewriting of `src` would miss), `crossorigin`,
+ *   `background`, and `role` and `aria-*` (a plain link announcing itself as one of the app's buttons).
+ * marked writes none of these. Table alignment is marked's `align`, which stays.
  */
 export const SANITIZE_CONFIG = {
 	USE_PROFILES: { html: true },
@@ -78,8 +80,15 @@ export const SANITIZE_CONFIG = {
 		"part",
 		"exportparts",
 		"nonce",
+		"inert",
+		"srcset",
+		"sizes",
+		"crossorigin",
+		"background",
+		"role",
 	],
 	ALLOW_DATA_ATTR: false,
+	ALLOW_ARIA_ATTR: false,
 };
 
 /** A shared file's id, as the server makes them (src/files/shares.ts FILE_ID). */

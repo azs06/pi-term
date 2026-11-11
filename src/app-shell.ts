@@ -4,7 +4,9 @@
  *
  * The policy is the second line behind the sanitizer (public/app/lib/sanitize.ts): a reply's HTML that got past it still
  * can't run a script, frame the app or post a form elsewhere. What the app needs and nothing more:
- * - scripts from this origin only, plus the page's one inline script by its hash (SHELL_SCRIPT_HASHES);
+ * - scripts only from the bundle, `/app/` (its entry and chunks; the build writes nothing script-like elsewhere), plus
+ *   the page's one inline script by its hash (SHELL_SCRIPT_HASHES). Not all of 'self': `/file?path=…` and `/files/…`
+ *   serve what the agent wrote from this same origin. The service worker (/sw.js) is worker-src's;
  * - styles from here, inline (React's and the diff view's shadow roots), and Google Fonts' stylesheet, whose font files
  *   come from fonts.gstatic.com;
  * - images and media from anywhere over HTTPS, as a reply embeds them (`![chart](https://…)`, a clip `enhance` plays),
@@ -25,7 +27,7 @@ export function shellPolicy(url: URL): string {
 	const socket = `${url.protocol === "http:" ? "ws:" : "wss:"}//${url.host}`;
 	return [
 		"default-src 'self'",
-		`script-src 'self' ${SHELL_SCRIPT_HASHES.map((hash) => `'${hash}'`).join(" ")}`,
+		`script-src ${url.origin}/app/ ${SHELL_SCRIPT_HASHES.map((hash) => `'${hash}'`).join(" ")}`,
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 		"font-src 'self' https://fonts.gstatic.com",
 		"img-src 'self' data: blob: https:",

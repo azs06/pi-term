@@ -20,6 +20,10 @@ it("the web app builds", async () => {
 		await access(join(outdir, script ?? ""));
 		await access(join(outdir, style ?? ""));
 		for (const [, preload] of page.matchAll(/<link rel="modulepreload" href="\/([^"]+)"/g)) await access(join(outdir, preload ?? ""));
+		// The page's policy runs scripts only from /app/ (src/app-shell.ts): every script and preload it names is there.
+		const loaded = [...page.matchAll(/<(?:script|link rel="modulepreload")\s[^>]*?\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
+		expect(loaded.length).toBeGreaterThan(1);
+		for (const url of loaded) expect(url).toMatch(/^\/app\//);
 	} finally {
 		await rm(outdir, { recursive: true, force: true });
 	}

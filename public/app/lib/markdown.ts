@@ -1,17 +1,17 @@
 /*
- * Markdown as the app draws it: marked (strikethrough only with double tildes), sanitized by DOMPurify (lib/sanitize.ts:
- * no form controls, classes, ids, styles or data attributes from the model), then `enhance`d (machine images through
+ * Markdown as the app draws it: marked (strikethrough only with double tildes), sanitized by DOMPurify (lib/purify.ts,
+ * lib/sanitize.ts: no form controls, classes, ids, styles or data attributes from the model), then `enhance`d (machine images through
  * /file, media players, share controls, setup chips, links at current addresses).
  * The HTML is set with dangerouslySetInnerHTML; the controls `enhance` adds are answered by the document-level
  * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
  */
-import DOMPurify, { type DOMPurify as Purifier } from "dompurify";
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
 import { setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders } from "../store/queries.ts";
 import { Lru } from "./lru.ts";
-import { appRequest, SANITIZE_CONFIG, shareRequest } from "./sanitize.ts";
+import { createSanitizer } from "./purify.ts";
+import { appRequest, shareRequest } from "./sanitize.ts";
 
 // Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
@@ -36,34 +36,13 @@ const notesMarked = new Marked(doubleTildes, {
 	},
 });
 
-/** DOMPurify of its own (its hook is this file's alone), set up on first use: it needs the page's window. */
-let purifier: Purifier | undefined;
+/** lib/purify.ts's sanitizer, made on first use: it needs the page's window. */
+let sanitizer: ((html: string) => string) | undefined;
 
 /** HTML as lib/sanitize.ts allows it. */
 function sanitize(html: string): string {
-	if (purifier === undefined) {
-		purifier = DOMPurify(window);
-		purifier.setConfig(SANITIZE_CONFIG);
-		purifier.addHook("afterSanitizeAttributes", taskBox);
-	}
-	return purifier.sanitize(html);
-}
-
-/**
- * A task list's box (`- [x] done`: marked writes `<input checked="" disabled="" type="checkbox">`) is the one input kept:
- * a disabled checkbox with nothing else on it. Any other input, the model's own, goes.
- */
-function taskBox(node: Element): void {
-	if (node.nodeName !== "INPUT") return;
-	if (node.getAttribute("type")?.toLowerCase() !== "checkbox") {
-		node.remove();
-		return;
-	}
-	const checked = node.hasAttribute("checked");
-	for (const name of node.getAttributeNames()) node.removeAttribute(name);
-	node.setAttribute("type", "checkbox");
-	node.setAttribute("disabled", "");
-	if (checked) node.setAttribute("checked", "");
+	sanitizer ??= createSanitizer(window);
+	return sanitizer(html);
 }
 
 /** Finished messages by their text (the same words draw the same HTML): the most recent 500. */

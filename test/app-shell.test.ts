@@ -15,8 +15,10 @@ it("serves the app's page with its policy", async () => {
 	const policy = response.headers.get("content-security-policy") ?? "";
 	const directives = new Map(policy.split("; ").map((directive) => [directive.split(" ")[0], directive.split(" ").slice(1)]));
 	expect(directives.get("default-src")).toEqual(["'self'"]);
-	// No 'unsafe-inline' or 'unsafe-eval' for scripts: only this origin and the page's own inline script, by its hash.
-	expect(directives.get("script-src")).toEqual(["'self'", ...SHELL_SCRIPT_HASHES.map((hash) => `'${hash}'`)]);
+	// No 'unsafe-inline' or 'unsafe-eval' for scripts, and not all of 'self' (/file and /files serve what the agent
+	// wrote): only the bundle under /app/ and the page's own inline script, by its hash. The service worker is worker-src's.
+	expect(directives.get("script-src")).toEqual(["https://pi.example.com/app/", ...SHELL_SCRIPT_HASHES.map((hash) => `'${hash}'`)]);
+	expect(directives.get("worker-src")).toEqual(["'self'"]);
 	expect(directives.get("connect-src")).toEqual(["'self'", "wss://pi.example.com", "blob:"]);
 	expect(directives.get("img-src")).toContain("https:");
 	expect(directives.get("font-src")).toContain("https://fonts.gstatic.com");
@@ -28,6 +30,7 @@ it("serves the app's page with its policy", async () => {
 it("names the socket by the page's own scheme", async () => {
 	const policy = shellResponse(new Response("<!doctype html>", { headers: { "content-type": "text/html; charset=utf-8" } }), new URL("http://localhost:8787/")).headers.get("content-security-policy");
 	expect(policy).toContain("connect-src 'self' ws://localhost:8787 blob:");
+	expect(policy).toContain("script-src http://localhost:8787/app/ ");
 });
 
 it("leaves other files without a policy, and caches only the bundle's hashed files for good", async () => {
