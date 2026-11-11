@@ -1204,7 +1204,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A record is pruned only once its receiver can't read it again: an agent's work held or in a run (its caps
 				// reservation lasts until the input settles), a helper yet to report, or an input queued or placed in Main's.
 				pending: async (requestId, record) => {
-					if (this.background.running().some((run) => `${REPORT_PREFIX}${run.id}` === requestId)) return true;
+					if (this.background.unreported().some((run) => `${REPORT_PREFIX}${run.id}` === requestId)) return true;
 					if (record.to !== "main") return this.agentCaps.pending(record.to, requestId);
 					const submission = await this.root.commit((tx) => tx.submissionByRequest(this.root.id, requestId), context);
 					return submission?.status === "queued" || submission?.status === "placed";
@@ -1742,6 +1742,14 @@ export class AgentDO extends DurableObject<Env> {
 				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
 				keepAlive: () => this.keepAlive(),
+				// Its report is kept and tried again (from the alarm, and at each start): the user hears so once, here.
+				undelivered: (run) => {
+					const chat = (run.deliverTo ?? ROOT_CONVERSATION_ID) as unknown as ConversationId;
+					const message = `Background helper "${run.title}" finished, but its answer could not be put into the chat yet; pi-term keeps trying.`;
+					this.clients.broadcastNotice(message);
+					void this.notify({ title: "Helper's answer delayed", body: message, tag: `helper-undelivered-${run.id}`, url: this.conversationUrl(chat) }).catch((error: unknown) => console.error(`helper push: ${String(error)}`));
+				},
+				alarmBy: (at) => this.alarmBy(at),
 			});
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,
@@ -6385,6 +6393,12 @@ export class AgentDO extends DurableObject<Env> {
 			console.error(`memory: ${String(error)}`);
 		}
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
+		// Background helpers' reports that could not be delivered yet (src/helpers/background.ts); not waited for.
+		try {
+			this.background.redeliverDue();
+		} catch (error) {
+			console.error(`background helpers: ${String(error)}`);
+		}
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
@@ -6452,7 +6466,7 @@ export class AgentDO extends DurableObject<Env> {
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 

@@ -126,43 +126,68 @@ it("asks the user before a helper's outward action", async () => {
 	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 });
 
-it("settles a background run whose report can't be delivered: tried a few times, then its place is freed", async () => {
+it("sets aside a background run whose report can't be delivered: its place is freed, its report kept and delivered later, once", async () => {
 	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => Promise<T>) => Promise<T>;
 	const retryMs = backgroundTiming.reportRetryMs;
 	backgroundTiming.reportRetryMs = 1;
 	cheap.setResponses([fauxAssistantMessage("answer one"), fauxAssistantMessage("answer two")]);
 	try {
 		const outcome = await inside(agent("helper-report-fails"), async (instance, state) => {
+			let down = true;
 			let failures = 2;
 			const tries: string[] = [];
+			const delivered: string[] = [];
+			const told: string[] = [];
 			const helpers = new BackgroundHelpers({
 				kv: state.storage.kv,
 				harness: () => instance.harness,
 				root: () => instance.root,
 				agentFor: () => ({ model: { provider: "cheap", modelId: "small" } }),
-				// "never" always fails; "once" fails its first try only (and the shared count with it).
+				// "never" fails while the chat is down; "once" fails its first try only.
 				report: async (_into, _deliverTo, report) => {
 					tries.push(report.requestId);
-					if (report.requestId.endsWith("never") || failures-- > 1) throw new Error("chat unavailable");
+					if (report.requestId.endsWith("never") ? down : failures-- > 1) throw new Error("chat unavailable");
+					delivered.push(report.content);
 					return true;
 				},
 				keepAlive: async () => {},
+				undelivered: (run) => told.push(run.title),
+				alarmBy: async () => {},
 			});
 			const settled = async () => {
 				for (let i = 0; i < 200 && helpers.busy; i++) await new Promise((resolve) => setTimeout(resolve, 20));
 			};
 			await helpers.start("never", "never", "task one", false);
 			await settled();
-			const afterNever = { tries: [...tries], running: helpers.running().length };
+			const kept = helpers.unreported()[0];
+			const afterNever = { tries: tries.length, running: helpers.running().length, kept: kept?.undelivered?.attempts, told: [...told], due: helpers.nextDue() === kept?.undelivered?.retryAt };
+			// Not due yet: the alarm leaves it be. Due and still failing: tried, and set further off, without telling again.
+			helpers.redeliverDue();
+			await settled();
+			const notDue = tries.length;
+			helpers.redeliverDue(kept!.undelivered!.retryAt);
+			await settled();
+			const later = helpers.unreported()[0].undelivered!;
+			const retried = { tries: tries.length, attempts: later.attempts, further: later.retryAt - kept!.undelivered!.retryAt > 0, told: told.length };
+			// Its place is free: another starts, and is delivered on its second try.
 			await helpers.start("once", "once", "task two", false);
 			await settled();
-			return { afterNever, tries, running: helpers.running().length };
+			const once = tries.filter((id) => id.endsWith("once")).length;
+			// Back up: a restart's reattach delivers the kept report, once.
+			down = false;
+			await helpers.reattach();
+			await settled();
+			await helpers.reattach();
+			await settled();
+			return { afterNever, notDue, retried, once, delivered, left: helpers.unreported().length };
 		});
-		// Given up after its last try, and no longer listed (or counted against the cap) as running.
-		expect(outcome.afterNever).toEqual({ tries: Array(backgroundTiming.reportAttempts).fill("background-report:never"), running: 0 });
-		// One that fails once is delivered on its retry.
-		expect(outcome.tries.slice(backgroundTiming.reportAttempts)).toEqual(["background-report:once", "background-report:once"]);
-		expect(outcome.running).toBe(0);
+		expect(outcome.afterNever).toEqual({ tries: backgroundTiming.reportAttempts, running: 0, kept: backgroundTiming.reportAttempts, told: ["never"], due: true });
+		expect(outcome.notDue).toBe(backgroundTiming.reportAttempts);
+		expect(outcome.retried).toEqual({ tries: backgroundTiming.reportAttempts + 1, attempts: backgroundTiming.reportAttempts + 1, further: true, told: 1 });
+		expect(outcome.once).toBe(2);
+		expect(outcome.delivered.filter((report) => report.includes('"never"'))).toHaveLength(1);
+		expect(outcome.delivered.filter((report) => report.includes('"never"'))[0]).toContain("answer one");
+		expect(outcome.left).toBe(0);
 	} finally {
 		backgroundTiming.reportRetryMs = retryMs;
 	}
