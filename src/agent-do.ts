@@ -161,10 +161,15 @@ import {
 const context = BACKGROUND_CONTEXT;
 
 /**
- * A message from Telegram is in the main chat's current run: its answer goes back there. Holds `TelegramReply`; a
- * plain `true` from before it named the conversation means the main chat too.
+ * Before each message's own mark (TELEGRAM_REPLY_PREFIX), one mark for the main chat's current run: a `TelegramReply`,
+ * or a plain `true` from before it named the conversation. Read only to finish what an earlier build left.
  */
 const TELEGRAM_REPLY_KEY = "telegram-reply";
+/**
+ * `telegram-reply:<requestId>`: a message from Telegram, taken into the main chat, awaits its answer there, which goes
+ * back to Telegram. Only the run whose inputs include that request answers it (`claimTelegramReply`). Holds when it came.
+ */
+const TELEGRAM_REPLY_PREFIX = "telegram-reply:";
 /** A helper started by a run an integration's watch woke (`watchWoken`): it asks the user nothing either. */
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
@@ -6393,11 +6398,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (files) this.sweepDaily("attachments-pruned", "attachments", () => pruneAttachments(files));
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
 		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
-		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), and saved
-		// ~/cloud tokens never fetched (src/cloud/workspace.ts).
+		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), saved
+		// ~/cloud tokens never fetched (src/cloud/workspace.ts), and Telegram messages' reply marks a week old (a run that
+		// never answered, aborted say).
 		this.sweepDaily("upkeep-done", "storage upkeep", () => {
+			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
-			sweepWorkspaceTokens(this.ctx.storage.kv, Date.now());
+			sweepWorkspaceTokens(kv, Date.now());
+			for (const [key, at] of kv.list<number>({ prefix: TELEGRAM_REPLY_PREFIX })) if (typeof at !== "number" || at < Date.now() - 7 * DAY_MS) kv.delete(key);
 		});
 		try {
 			this.memory.pump();
@@ -6573,6 +6581,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pushes: PushMessage[] = [];
 		const replies: string[] = [];
 		const tagged: { answer: string; inputs: string[] }[] = [];
+		const mainRuns: { answer: string; inputs: string[] }[] = [];
 		for (const event of events) {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
@@ -6590,16 +6599,17 @@ export class AgentDO extends DurableObject<Env> {
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
 				this.lastAnswer.delete(conversationId);
-				// Asked from Telegram: the answer goes back there, whoever else is watching. Only the main chat's run ends it.
-				const reply = this.ctx.storage.kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
-				const fromTelegram = main && (reply === true || reply?.conversationId === conversationId);
-				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
-				if (answer && fromTelegram) replies.push(answer);
+				// Asked from Telegram (one of its inputs came from there, below): the answer goes back there, whoever else is watching.
+				if (answer && main) mainRuns.push({ answer, inputs: event.inputs.map(String) });
 				// Main tagged from another chat (src/agents/mentions.ts): its answer goes there too, and the push opens that chat.
 				if (answer && main && this.mentionInputs(event.inputs).length > 0) tagged.push({ answer, inputs: event.inputs.map(String) });
 				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
 				else if (answer && main && !this.clients.viewing(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
+		}
+		for (const { answer, inputs } of mainRuns) {
+			const fromTelegram = await this.claimTelegramReply(inputs).catch((error: unknown) => (console.warn(`telegram reply: ${String(error)}`), false));
+			if (fromTelegram) replies.push(answer);
 		}
 		for (const message of messages) await this.notify(message);
 		for (const { answer, inputs } of tagged) {
@@ -6702,10 +6712,45 @@ export class AgentDO extends DurableObject<Env> {
 			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
 			return;
 		}
-		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, { conversationId: this.root.id, requestId: `telegram:${incoming.updateId}` } satisfies TelegramReply);
-		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
+		const requestId = `telegram:${incoming.updateId}`;
+		// Marked before it is submitted, so its run's end finds the mark. Not again for a resend (the Worker answers 500 for
+		// a failure, even one after the submit landed): its run may have ended already, and the mark would stay.
+		const known = await this.root.commit((tx) => tx.submissionByRequest(this.root.id, requestId), context);
+		if (known === undefined) this.ctx.storage.kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
+		await this.root.submit({ type: "input", content: incoming.text, requestId }, context);
 		await this.keepAlive();
-		await this.confirmProposals(incoming.text, `telegram:${incoming.updateId}`);
+		await this.confirmProposals(incoming.text, requestId);
+	}
+
+	/**
+	 * Whether a main-chat run with these inputs answers a message from Telegram: one of them is a Telegram request with
+	 * its mark still there (taken now, so its answer goes once). Matched by request id, so a mark never sends another
+	 * run's answer (one from the app, a job) to Telegram, and messages sent back to back each get their own answer.
+	 */
+	private async claimTelegramReply(inputs: readonly string[]): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const legacy = kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
+		// An earlier build's mark for "the current run", from before marks named their message: taken by this run, once.
+		if (legacy === true) {
+			kv.delete(TELEGRAM_REPLY_KEY);
+			return true;
+		}
+		const marked = kv.list({ prefix: TELEGRAM_REPLY_PREFIX, limit: 1 })[Symbol.iterator]().next().done === false;
+		if (!marked && legacy === undefined) return false;
+		let claimed = false;
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId === undefined || !requestId.startsWith("telegram:")) continue;
+			if (kv.get(`${TELEGRAM_REPLY_PREFIX}${requestId}`) !== undefined) {
+				kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
+				claimed = true;
+			}
+			if (legacy?.requestId === requestId) {
+				kv.delete(TELEGRAM_REPLY_KEY);
+				claimed = true;
+			}
+		}
+		return claimed;
 	}
 
 	private async keepAlive(): Promise<void> {

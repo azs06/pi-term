@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -59,6 +60,23 @@ describe("talking through Telegram", () => {
 
 		await stub.telegramUpdate({ update_id: 10, message: { chat: { id: 42, type: "private" }, voice: {} } });
 		expect(sent.at(-1)?.text).toContain("Send the voice message from the pi-term app");
+	});
+
+	it("sends only the answer to a Telegram message there: not, after a resend, the next answer to the app", async () => {
+		main.setResponses([fauxAssistantMessage("Answer for Telegram."), fauxAssistantMessage("Answer for the app.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("telegram-resend")) as unknown as Listener & DurableObjectStub;
+		const update = { update_id: 31, message: { chat: { id: 42, type: "private" }, text: "From Telegram" } };
+		await stub.telegramUpdate(update);
+		await until(() => sent.length > 0);
+		// Telegram sends it again after its run ended (the Worker answered 500 for a failure after the submit landed).
+		await stub.telegramUpdate(update);
+		// Then the user writes in the app: that answer stays out of Telegram.
+		const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "From the app" }) })).json()) as { submissionId: number };
+		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(sent.map((m) => m.text)).toEqual(["Answer for Telegram."]);
+		const marks = await runInDurableObject(stub, (_instance, state) => Array.from(state.storage.kv.list({ prefix: "telegram-reply" }), ([key]) => key));
+		expect(marks).toEqual([]);
 	});
 
 	it("takes an update through the Worker's webhook into the user's own agent, and answers 200", async () => {
