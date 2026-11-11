@@ -32,12 +32,35 @@ async function settled<T>(call: () => Promise<T>, fallback: T): Promise<T> {
 }
 
 /** What the Box asks of the AgentDO. */
-type AgentStub = {
+export type AgentStub = {
 	cloudBusy(): Promise<boolean>;
-	flushCloudNotes(): Promise<{ ok: boolean; error?: string }>;
-	cloudNotesUnsaved(reason: string): Promise<void>;
+	flushCloudNotes(last?: boolean): Promise<{ ok: boolean; error?: string; kept?: string }>;
+	cloudNotesUnsaved(reason: string, kept?: string): Promise<void>;
 	saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }>;
 };
+
+/**
+ * Stop an idle cloud machine, once its notes are pushed. Notes written there exist only there until pushed, so a flush
+ * that fails is tried again later ("retry") unless this is the `last` try. Then the machine copies what it could not
+ * push into ~/cloud (where ~/cloud is kept), the save of ~/cloud carries that to the next start, and the agent and the
+ * user are told where it is, or, if it was not kept or that save failed, that it may be lost. The container is
+ * destroyed after the save whatever the agent answered, or whether it answered at all.
+ */
+export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<void> }, last: boolean): Promise<"retry" | "stopped"> {
+	let unsaved: { reason: string; kept?: string } | undefined;
+	if (agent !== undefined) {
+		const flushed = await settled(() => agent.flushCloudNotes(last), { ok: false, error: "the agent did not answer" });
+		if (!flushed.ok) {
+			if (!last) return "retry";
+			unsaved = { reason: flushed.error ?? "unknown", kept: flushed.kept };
+		}
+	}
+	// Keep ~/cloud for the next start (clones, package caches, notes kept above); a failure leaves the last saved one.
+	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false });
+	if (agent !== undefined && unsaved !== undefined) await settled(() => agent.cloudNotesUnsaved(unsaved.reason, saved.saved ? unsaved.kept : undefined), undefined);
+	await container.destroy();
+	return "stopped";
+}
 
 /**
  * Without an inactivity timeout, Cloudflare stops a container shortly after its Durable Object goes idle, and the
@@ -70,7 +93,13 @@ export class Box extends DurableObject<Env> {
 		if (ctx.container?.running) ctx.blockConcurrencyWhile(() => ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
 	}
 
-	/** (Re)start the container: a running one holds the revoked credential, so it is replaced. */
+	/**
+	 * (Re)start the container: a running one holds the revoked credential, so it is replaced. No flush of its notes is
+	 * tried first, because none could reach it: the AgentDO starts the machine only when its runner is not connected (or
+	 * has gone silent: stopped responding, out of memory say), and by the time it calls this it has already minted the
+	 * new credential and cut the old connection off (bootCloud). Notes not yet pushed from such a machine are lost with
+	 * it, as the agent is told (restartCloud).
+	 */
 	async start(options: BoxStart): Promise<void> {
 		const container = this.ctx.container;
 		if (container === undefined) throw new Error("the Box binding has no container configured");
@@ -120,21 +149,12 @@ export class Box extends DurableObject<Env> {
 			return;
 		}
 		// Notes written on this machine exist only here until pushed: stop once they are, or after a few tries.
-		if (agent !== undefined) {
-			const flushed = await settled(() => agent.flushCloudNotes(), { ok: false, error: "the agent did not answer" });
-			if (!flushed.ok) {
-				const attempts = (this.ctx.storage.kv.get<number>("flush-attempts") ?? 0) + 1;
-				if (attempts < FLUSH_ATTEMPTS) {
-					this.ctx.storage.kv.put("flush-attempts", attempts);
-					await this.ctx.storage.setAlarm(Date.now() + FLUSH_RETRY_MS);
-					return;
-				}
-				await settled(() => agent.cloudNotesUnsaved(flushed.error ?? "unknown"), undefined);
-			}
+		const attempts = (this.ctx.storage.kv.get<number>("flush-attempts") ?? 0) + 1;
+		if ((await stopIdle(agent, container, attempts >= FLUSH_ATTEMPTS)) === "retry") {
+			this.ctx.storage.kv.put("flush-attempts", attempts);
+			await this.ctx.storage.setAlarm(Date.now() + FLUSH_RETRY_MS);
+			return;
 		}
 		this.ctx.storage.kv.delete("flush-attempts");
-		// Keep ~/cloud for the next start (clones, package caches); a failure leaves the last saved one.
-		if (agent !== undefined) await settled(() => agent.saveCloudWorkspace(), { saved: false });
-		await container.destroy();
 	}
 }

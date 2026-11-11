@@ -134,6 +134,11 @@ export type NotesFrame = {
 	readonly sync: boolean;
 	/** Sync now, then answer with a `notes-flushed` of this id saying whether every local note is pushed. */
 	readonly flush?: number;
+	/**
+	 * With `flush`, the last before the cloud machine is stopped: if it fails, copy what the repo does not have into this
+	 * folder (absolute, in ~/cloud, which is saved when the machine stops; the workspace is not), and answer with `kept`.
+	 */
+	readonly keep?: string;
 };
 
 export type NotesRequest = { readonly type: "notes-request" };
@@ -175,7 +180,15 @@ export type SkillSummary = { readonly name: string; readonly description: string
 export type SkillsFrame = { readonly type: "skills"; readonly skills: readonly SkillSummary[] };
 
 /** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
-export type NotesFlushed = { readonly type: "notes-flushed"; readonly id: number; readonly ok: boolean; readonly error?: string };
+export type NotesFlushed = {
+	readonly type: "notes-flushed";
+	readonly id: number;
+	readonly ok: boolean;
+	readonly error?: string;
+	/** The `keep` folder, once what the repo lacks is copied there; absent when nothing differed, or the copy failed (`keepError`). */
+	readonly kept?: string;
+	readonly keepError?: string;
+};
 
 export type NotesReport = {
 	readonly type: "notes-report";

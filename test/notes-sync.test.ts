@@ -1,8 +1,11 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { type AgentStub, stopIdle } from "../src/cloud/box.ts";
+import type { Env } from "../src/index.ts";
 import type { NotesFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
 
@@ -131,6 +134,115 @@ it("confirms the cloud machine's notes are pushed before it may be stopped", asy
 	const [, , again] = await cloud.until(3);
 	cloud.send({ type: "notes-flushed", id: again.flush, ok: false, error: "git push: rejected" });
 	expect(await failing).toEqual({ ok: false, error: "git push: rejected" });
+});
+
+type Keeper = Flusher & { flushCloudNotes(last?: boolean): Promise<{ ok: boolean; error?: string; kept?: string }>; cloudNotesUnsaved(reason: string, kept?: string): Promise<void> };
+
+it("the last flush before a stop asks the cloud machine to keep what it can't push in ~/cloud, and says where", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-keep")) as unknown as Keeper & DurableObjectStub;
+	const mac = await runner(stub, hello("mac", { git }));
+	const cloud = await runner(stub, hello("cloud", { platform: "linux" }));
+	await mac.until(1);
+	await cloud.until(1);
+
+	// Not the last try: nothing is kept.
+	const first = stub.flushCloudNotes();
+	const [, asked] = await cloud.until(2);
+	expect(asked.keep).toBeUndefined();
+	cloud.send({ type: "notes-flushed", id: asked.flush, ok: false, error: "git push: rejected" });
+	expect(await first).toEqual({ ok: false, error: "git push: rejected" });
+
+	const last = stub.flushCloudNotes(true);
+	const [, , final] = await cloud.until(3);
+	expect(final.keep).toMatch(/^\/Users\/test\/cloud\/recovered-notes\/\d{4}-\d\d-\d\dT[\d-]+Z$/);
+	cloud.send({ type: "notes-flushed", id: final.flush, ok: false, error: "git push: rejected", kept: final.keep });
+	expect(await last).toEqual({ ok: false, error: "git push: rejected", kept: final.keep });
+
+	// A folder other than the one asked for is not passed on (the notice would name it).
+	const odd = stub.flushCloudNotes(true);
+	const [, , , fourth] = await cloud.until(4);
+	cloud.send({ type: "notes-flushed", id: fourth.flush, ok: false, error: "git push: rejected", kept: "/etc" });
+	expect(await odd).toEqual({ ok: false, error: "git push: rejected" });
+});
+
+it("with CLOUD_WORKSPACE off there is nowhere to keep them: the last flush asks for nothing", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-keep-off")) as unknown as Keeper & DurableObjectStub;
+	await runInDurableObject(stub, (instance) => {
+		const self = instance as unknown as { env: Env };
+		self.env = { ...self.env, CLOUD_WORKSPACE: "off" };
+	});
+	const mac = await runner(stub, hello("mac", { git }));
+	const cloud = await runner(stub, hello("cloud", { platform: "linux" }));
+	await mac.until(1);
+	await cloud.until(1);
+	const last = stub.flushCloudNotes(true);
+	const [, asked] = await cloud.until(2);
+	expect(asked.keep).toBeUndefined();
+	cloud.send({ type: "notes-flushed", id: asked.flush, ok: false, error: "git push: rejected" });
+	expect(await last).toEqual({ ok: false, error: "git push: rejected" });
+});
+
+it("tells the agent where the unpushed workspace was kept, or that it may be lost", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-unsaved")) as unknown as Keeper & DurableObjectStub;
+	await runner(stub, hello("cloud", { platform: "linux" }));
+	await stub.cloudNotesUnsaved("git push: rejected", "/Users/test/cloud/recovered-notes/2026-11-11T10-00-00-000Z");
+	await stub.cloudNotesUnsaved("the cloud machine did not answer");
+	const notices = await runInDurableObject(stub, (_instance, state) => state.storage.kv.get<string[]>("notes-notices"));
+	expect(notices?.[0]).toContain("(git push: rejected)");
+	expect(notices?.[0]).toContain("were kept, saved with ~/cloud: they are in ~/cloud/recovered-notes/2026-11-11T10-00-00-000Z/ on the cloud machine");
+	expect(notices?.[0]).not.toContain("may be lost");
+	expect(notices?.[1]).toContain("(the cloud machine did not answer)");
+	expect(notices?.[1]).toContain("may be lost");
+});
+
+/** A fake AgentDO for the Box's stop, recording what it was asked in order. */
+function stopAgent(flush: { ok: boolean; error?: string; kept?: string }, saved: { saved: boolean; error?: string }) {
+	const calls: string[] = [];
+	const agent: AgentStub = {
+		cloudBusy: async () => false,
+		flushCloudNotes: async (last) => {
+			calls.push(`flush${last ? " last" : ""}`);
+			return flush;
+		},
+		saveCloudWorkspace: async () => {
+			calls.push("save");
+			return saved;
+		},
+		cloudNotesUnsaved: async (reason, kept) => void calls.push(`unsaved ${reason}${kept ? ` kept ${kept}` : ""}`),
+	};
+	const container = { destroy: async () => void calls.push("destroy") };
+	return { agent, container, calls };
+}
+
+it("the Box stops a machine whose notes are pushed after saving ~/cloud", async () => {
+	const { agent, container, calls } = stopAgent({ ok: true }, { saved: true });
+	expect(await stopIdle(agent, container, false)).toBe("stopped");
+	expect(calls).toEqual(["flush", "save", "destroy"]);
+});
+
+it("the Box tries a failed flush again later, until the last try", async () => {
+	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected" }, { saved: true });
+	expect(await stopIdle(agent, container, false)).toBe("retry");
+	expect(calls).toEqual(["flush"]);
+});
+
+it("the Box's last try keeps the unpushed notes, saves ~/cloud with them, says where, then destroys the machine", async () => {
+	const kept = "/Users/test/cloud/recovered-notes/x";
+	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept }, { saved: true });
+	expect(await stopIdle(agent, container, true)).toBe("stopped");
+	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${kept}`, "destroy"]);
+});
+
+it("the Box names no kept folder when ~/cloud could not be saved, and destroys the machine all the same", async () => {
+	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: "/Users/test/cloud/recovered-notes/x" }, { saved: false, error: "over 3 GB" });
+	expect(await stopIdle(agent, container, true)).toBe("stopped");
+	expect(calls).toEqual(["flush last", "save", "unsaved git push: rejected", "destroy"]);
+
+	// An agent that throws throughout still gets its machine destroyed.
+	const destroyed: string[] = [];
+	const broken = { cloudBusy: async () => false, flushCloudNotes: async () => Promise.reject(new Error("gone")), saveCloudWorkspace: async () => Promise.reject(new Error("gone")), cloudNotesUnsaved: async () => Promise.reject(new Error("gone")) } satisfies AgentStub;
+	expect(await stopIdle(broken, { destroy: async () => void destroyed.push("destroy") }, true)).toBe("stopped");
+	expect(destroyed).toEqual(["destroy"]);
 });
 
 it("does not confirm a flush without a connected cloud machine", async () => {

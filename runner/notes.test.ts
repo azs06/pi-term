@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
+import { copyNew, downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
-import { commitMessage, NotesSync } from "./notes.ts";
+import { commitMessage, gitTiming, keepTiming, NotesSync } from "./notes.ts";
 
 let root: string;
 let remote: string;
@@ -25,6 +26,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	gitTiming.networkMs = 120_000;
+	gitTiming.localMs = 60_000;
+	keepTiming.syncWaitMs = 30_000;
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -78,6 +82,10 @@ function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFi
 			writeFileSync(path, text);
 		},
 		remove: async (path) => rmSync(path, { force: true }),
+		copy: async (from, to) => {
+			const result = await copyNew(from, to);
+			if (!result.ok) throw result.error;
+		},
 	};
 	return { remote, files };
 }
@@ -89,7 +97,13 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const state = join(root, name, "state");
 	mkdirSync(state, { recursive: true });
 	const config = join(root, name, "access.jsonc");
-	writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: deny.map((path) => join(dir, path)) }));
+	// ~/cloud's stand-in: where a failed last flush keeps what was not pushed.
+	const cloud = join(root, name, "cloud");
+	const folders = [
+		{ path: dir, access: "read-write" },
+		{ path: cloud, access: "read-write" },
+	];
+	writeFileSync(config, JSON.stringify({ folders, deny: deny.map((path) => join(dir, path)) }));
 	const control = new AccessControl(config, state);
 	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
 	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
@@ -98,15 +112,16 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
-	}, () => {}, media);
-	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
+	}, () => {}, media, files);
+	let frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
 		dir,
+		cloud,
 		reports,
-		/** Ask for a flush, as the agent does before the cloud machine is stopped, and wait for the answer. */
-		flush: async (id: number) => {
-			sync.configure({ ...frame, sync: true, flush: id });
+		/** Ask for a flush, as the agent does before the cloud machine is stopped (the last with `keep`), and wait for the answer. */
+		flush: async (id: number, keep?: string) => {
+			sync.configure({ ...frame, sync: true, flush: id, ...(keep !== undefined && { keep }) });
 			for (let i = 0; i < 500 && !flushed.some((f) => f.id === id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
 			return flushed.find((f) => f.id === id);
 		},
@@ -117,7 +132,12 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		exists: (file: string) => existsSync(join(dir, file)),
 		remove: (file: string) => rmSync(join(dir, file), { force: true }),
 		/** Change this machine's protected paths (the access config is re-read on the next check). */
-		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: paths.map((path) => join(dir, path)) })),
+		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders, deny: paths.map((path) => join(dir, path)) })),
+		/** Sync with another remote from now on, as fresh credentials naming it would. */
+		useRemote: (url: string) => {
+			frame = { ...frame, remote: url };
+			sync.configure(frame);
+		},
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -482,6 +502,109 @@ it("answers a flush only once every local note is pushed", async () => {
 	execFileSync("rm", ["-rf", remote]);
 	cloud.write("b.md", "not pushed\n");
 	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
+});
+
+/** A git remote that accepts connections and never answers, as a stalled Artifacts endpoint does. */
+async function hangingRemote(): Promise<{ url: string; close: () => void }> {
+	const sockets: Socket[] = [];
+	const server = createServer((socket) => void sockets.push(socket));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return {
+		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/notes.git`,
+		close: () => {
+			for (const socket of sockets) socket.destroy();
+			server.close();
+		},
+	};
+}
+
+it("stops a git command that hangs, and the next sync runs (a stalled fetch no longer holds the sync)", async () => {
+	const hanging = await hangingRemote();
+	try {
+		gitTiming.networkMs = 500;
+		const mac = machine("mac");
+		mac.useRemote(hanging.url);
+		mac.write("a.md", "a\n");
+		const started = Date.now();
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.5 s") });
+		expect(Date.now() - started).toBeLessThan(10_000);
+		expect(existsSync(join(root, "mac", "state", "notes.git", "index.lock"))).toBe(false);
+
+		mac.useRemote(remote);
+		expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+		expect(show("a.md")).toBe("a\n");
+	} finally {
+		hanging.close();
+	}
+});
+
+it("removes a lock file a killed git left, but never a fresh one", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const lock = join(root, "mac", "state", "notes.git", "index.lock");
+	writeFileSync(lock, "");
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("index.lock") });
+	const old = new Date(Date.now() - 10 * 60_000);
+	utimesSync(lock, old, old);
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(existsSync(lock)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it("keeps what a failed last flush could not push in the folder it is given, never a protected file", async () => {
+	const cloud = machine("cloud", ["private"]);
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	cloud.write("a.md", "pushed\n");
+	cloud.write("gone.md", "pushed, then deleted\n");
+	// A flush that succeeds keeps nothing.
+	expect(await cloud.flush(1, into)).toEqual({ type: "notes-flushed", id: 1, ok: true });
+	expect(existsSync(into)).toBe(false);
+
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("a.md", "edited, not pushed\n");
+	cloud.write("plans/new.md", "new\n");
+	cloud.remove("gone.md");
+	cloud.write("private/diary.md", "secret\n");
+	expect(await cloud.flush(2, into)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch"), kept: into });
+	expect(readFileSync(join(into, "workspace", "a.md"), "utf8")).toBe("edited, not pushed\n");
+	expect(readFileSync(join(into, "workspace", "plans", "new.md"), "utf8")).toBe("new\n");
+	expect(existsSync(join(into, "workspace", "private"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain("git fetch");
+	expect(list).toMatch(/Deleted on the machine, not yet in the repo:\n {2}gone\.md/);
+	expect(list).not.toContain("diary");
+	// The workspace itself is as it was.
+	expect(cloud.read("a.md")).toBe("edited, not pushed\n");
+	expect(cloud.exists("KEPT.txt")).toBe(false);
+
+	// Never into a folder the agent may not write, nor into the workspace itself.
+	// (Not one in the temp dir: temp folders are always writable.)
+	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
+	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
+	expect(cloud.exists("kept")).toBe(false);
+});
+
+it("a last flush whose sync hangs keeps what is here without waiting for the sync", async () => {
+	const hanging = await hangingRemote();
+	gitTiming.networkMs = 3_000;
+	keepTiming.syncWaitMs = 200;
+	const cloud = machine("cloud");
+	try {
+		cloud.write("a.md", "a\n");
+		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+		cloud.useRemote(hanging.url);
+		cloud.write("b.md", "b\n");
+		const into = join(cloud.cloud, "recovered-notes", "1");
+		expect(await cloud.flush(1, into)).toMatchObject({ ok: false, error: expect.stringContaining("did not finish"), kept: into });
+		expect(readFileSync(join(into, "workspace", "b.md"), "utf8")).toBe("b\n");
+		expect(existsSync(join(into, "workspace", "a.md"))).toBe(false); // pushed already
+	} finally {
+		hanging.close();
+		// The sync it did not wait for ends now, before the folders go.
+		await cloud.sync();
+	}
 });
 
 it("writes plain commit messages", () => {

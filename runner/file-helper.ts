@@ -11,7 +11,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type CallFrame, type CancelFrame, decode, type ReaderHandle, type ResultFrame } from "../src/runner/protocol.ts";
 import { callArgs, toResultFrame } from "./results.ts";
 import type { HelperMethod } from "./confined-files.ts";
-import { type Destination, downloadFile, type HashedFile, hashFile, readPointerFiles } from "./media-files.ts";
+import { copyNew, type Destination, downloadFile, type HashedFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { readRange, uploadFile } from "./upload.ts";
 
 const MAX_CACHED_ENVS = 64;
@@ -69,6 +69,14 @@ async function serve(frame: CallFrame, context: Context): Promise<ResultFrame> {
 		if (own === "hashFile") return toResultFrame(frame.id, await hashFile(absolute.value));
 		if (own === "readPointerFiles") return toResultFrame(frame.id, await readPointerFiles(absolute.value));
 		return toResultFrame(frame.id, await downloadFile(url, absolute.value, expected, destination, context.abortSignal));
+	}
+	if (own === "copyFile") {
+		const [from, to] = args as [string, string];
+		const source = await env.absolutePath(from, context);
+		if (!source.ok) return toResultFrame(frame.id, source);
+		const target = await env.absolutePath(to, context);
+		if (!target.ok) return toResultFrame(frame.id, target);
+		return toResultFrame(frame.id, await copyNew(source.value, target.value));
 	}
 	if (frame.method === "uploadFile") {
 		const [path, url, partSize] = args as [string, string, number];

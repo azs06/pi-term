@@ -1,9 +1,9 @@
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
-import { isVideo, MAX_NOTE_BYTES, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
+import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -19,12 +19,41 @@ const SYNC_WAIT_MS = 30_000;
 const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
+/**
+ * How long one git command may run before it is stopped: a fetch or push that stalls (an Artifacts outage, a dropped
+ * connection) would otherwise hold the sync forever, since a sync asked for meanwhile waits on the one running, and so
+ * would every tool call (ready) and the flush before the cloud machine stops. Network commands get longer, and git ends
+ * a transfer that stalls sooner itself (LOW_SPEED). Tests shorten these.
+ */
+export const gitTiming = { networkMs: 120_000, localMs: 60_000 };
+const NETWORK_COMMANDS = new Set(["fetch", "push", "pull", "clone", "ls-remote"]);
+/** A transfer slower than this many bytes a second for this many seconds is ended by git (curl's low-speed limit). */
+const LOW_SPEED: [string, string][] = [
+	["http.lowSpeedLimit", "1000"],
+	["http.lowSpeedTime", "30"],
+];
+/** A git stopped at its timeout is asked to end (it removes its lock files then), and killed this much later. */
+const KILL_GRACE_MS = 5_000;
+/** A lock file in the git dir older than the longest a git command may run, plus this, belongs to no running git. */
+const STALE_LOCK_MARGIN_MS = 60_000;
+
+/**
+ * A failed last flush keeps at most this much of the workspace in ~/cloud (smallest files first; the rest is listed):
+ * ~/cloud is not saved at all past 3 GB, which would lose the kept notes with everything else.
+ */
+const KEEP_MAX_BYTES = 200 * 1024 ** 2;
+/** Inside the keep folder: the kept files, at their paths in the workspace, and the list of what else to know. */
+const KEEP_FILES = "workspace";
+const KEEP_LIST = "KEPT.txt";
+/** A last flush waits this long for the sync before keeping what is here: its answer must reach the agent while it waits. */
+export const keepTiming = { syncWaitMs: 30_000 };
+
 type Credentials = Omit<NotesFrame, "type" | "sync">;
 
 /** What the sync needs from the access policy: the same rules the agent's tools follow. */
 export type NotesAccess = Pick<AccessControl, "check" | "policy">;
 
-type Git = (args: string[], options?: { codes?: number[]; cwd?: string }) => Promise<string>;
+type Git = (args: string[], options?: { codes?: number[]; cwd?: string; env?: Record<string, string> }) => Promise<string>;
 
 /**
  * Keeps the notes folder in step with the notes repo (an Artifacts repo every machine syncs through): commits local
@@ -64,14 +93,25 @@ export class NotesSync {
 	private readonly access: NotesAccess;
 	/** Videos to and from R2; without it, videos are still kept out of the repo, and reported. */
 	private readonly media: MediaSync | undefined;
+	/** The confined file helper's copy and write, for keeping unpushed notes (keep); without it, nothing is kept. */
+	private readonly files: Pick<MediaFiles, "copy" | "write"> | undefined;
 
-	constructor(dir: string, gitDir: string, access: NotesAccess, send: (frame: FromRunner) => void, log: (message: string) => void, media?: MediaSync) {
+	constructor(
+		dir: string,
+		gitDir: string,
+		access: NotesAccess,
+		send: (frame: FromRunner) => void,
+		log: (message: string) => void,
+		media?: MediaSync,
+		files?: Pick<MediaFiles, "copy" | "write">,
+	) {
 		this.dir = dir;
 		this.gitDir = gitDir;
 		this.access = access;
 		this.send = send;
 		this.log = log;
 		this.media = media;
+		this.files = files;
 	}
 
 	/** While connected, also pull now and then. */
@@ -95,20 +135,38 @@ export class NotesSync {
 
 	/** Credentials from the agent. `sync` starts a sync at once, so a tool call right behind it waits for it. */
 	configure(frame: NotesFrame): void {
-		const { type: _type, sync, flush, ...credentials } = frame;
+		const { type: _type, sync, flush, keep, ...credentials } = frame;
 		this.credentials = credentials;
 		for (const wake of this.waiting.splice(0)) wake();
-		if (flush !== undefined) void this.flush(flush);
+		if (flush !== undefined) void this.flush(flush, keep);
 		else if (sync) void this.sync("remote");
 	}
 
-	/** Sync now, then tell the agent whether every local note is in the repo (the cloud machine is stopped only then). */
-	private async flush(id: number): Promise<void> {
-		await this.sync("remote");
-		let error = this.behind ? (this.lastError ?? "the last sync failed") : undefined;
+	/**
+	 * Sync now, then tell the agent whether every local note is in the repo (the cloud machine is stopped only then).
+	 * With `keep` (the last try before a stop), a failure first copies what the repo lacks there (keep); the sync is
+	 * waited for only so long then, since an answer that comes after the agent stopped waiting would keep nothing.
+	 */
+	private async flush(id: number, keep?: string): Promise<void> {
+		const synced = this.sync("remote").then(() => true);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const done = keep === undefined ? await synced : await Promise.race([synced, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), keepTiming.syncWaitMs)))]);
+		clearTimeout(timer);
+		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
 		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
-		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }) });
+		let kept: string | undefined;
+		let keepError: string | undefined;
+		if (error !== undefined && keep !== undefined) {
+			try {
+				kept = await this.keep(keep, error);
+				this.log(kept === undefined ? "workspace keep: nothing here differs from the repo" : `workspace keep: unpushed changes copied to ${kept}`);
+			} catch (thrown) {
+				keepError = (thrown instanceof Error ? thrown.message : String(thrown)).slice(0, 300);
+				this.log(`workspace keep failed: ${keepError}`);
+			}
+		}
+		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }), ...(kept !== undefined && { kept }), ...(keepError !== undefined && { keepError }) });
 	}
 
 	/** Something may have changed in the notes folder: commit and push it soon (no network if nothing changed). */
@@ -184,6 +242,7 @@ export class NotesSync {
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
+			this.clearStaleLocks();
 			const missing = !existsSync(this.dir);
 			// Before the folder is made again: from here until the restore finishes it must not pass for one in step,
 			// whatever stops the sync in between (or its files not restored yet would be committed as deleted).
@@ -265,6 +324,122 @@ export class NotesSync {
 		this.log(`workspace sync: ${this.dir} is ${missing ? "new" : synced ? `not ${synced}, the folder last synced` : "not yet recorded"}; restoring ${absent.length} files from the repo`);
 		for (let i = 0; i < absent.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...absent.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		this.media?.forget();
+	}
+
+	/**
+	 * A git killed outright (one that ignored the end of its timeout, or a machine that died mid-sync) leaves its lock
+	 * files, and every later sync would fail on them. Only this runner uses this git dir, and none of its commands runs
+	 * longer than gitTiming allows, so a lock older than that is nobody's; a newer one is left alone.
+	 */
+	private clearStaleLocks(): void {
+		const before = Date.now() - Math.max(gitTiming.networkMs, gitTiming.localMs) - KILL_GRACE_MS - STALE_LOCK_MARGIN_MS;
+		let refs: string[] = [];
+		try {
+			refs = readdirSync(join(this.gitDir, "refs"), { recursive: true, encoding: "utf8" }).map((rel) => join("refs", rel));
+		} catch {
+			// No refs yet.
+		}
+		for (const rel of ["index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", ...refs.filter((rel) => rel.endsWith(".lock"))]) {
+			const path = join(this.gitDir, rel);
+			try {
+				const stat = lstatSync(path);
+				if (!stat.isFile() || stat.mtimeMs > before) continue;
+				rmSync(path, { force: true });
+				this.log(`workspace sync: removed ${rel}, left by a git that was stopped`);
+			} catch {
+				// Not there.
+			}
+		}
+	}
+
+	/**
+	 * The cloud machine is about to stop with notes the repo does not have (its last flush failed), and the workspace is
+	 * not kept between starts: copy each file that differs from the last pushed workspace (refs/remotes/origin/main),
+	 * with the deletions and anything left out listed beside them, into `into` (in ~/cloud, which is saved). Local git
+	 * only, and no index writes, so a sync still running is not disturbed. Protected paths are neither copied nor named;
+	 * nor are ignored files, package caches, or files too large for the repo (the sync leaves those out too). Returns the
+	 * folder, or nothing when nothing differs.
+	 *
+	 * The confined file helper makes the copies, as the agent's user: the workspace and ~/cloud are both the agent's to
+	 * write, so a symlink planted in either must not turn the runner's own rights on another file.
+	 */
+	private async keep(into: string, why: string): Promise<string | undefined> {
+		if (this.files === undefined) throw new Error("this runner has no file helper to copy with");
+		if (!existsSync(this.gitDir)) throw new Error("the workspace was never synced on this machine");
+		const dir = canonical(this.dir);
+		if (!into.startsWith("/") || within(canonical(into), dir) || within(dir, canonical(into)) || this.access.check(into, "write") !== undefined) {
+			throw new Error(`${into} is not a folder the workspace can be kept in`);
+		}
+		const scan = await scanNotes(dir, this.protectedRoots());
+		const excluded = [...this.excluded(), ...scan.excludes];
+		const git = this.git(undefined);
+		const env = { GIT_OPTIONAL_LOCKS: "0" };
+		const base = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1], env })).trim();
+		// Every file here, tracked or not, from one read of the index: a sync still running may stage files between two
+		// reads, and a file read as untracked by neither would be missed.
+		const here = (await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ...excluded], { env })).split("\0").filter(Boolean);
+		const changed = new Set<string>();
+		const deleted: string[] = [];
+		if (base) {
+			// What the pushed workspace lacks, and what differs from it (or is gone) among the files it has.
+			const pushed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", base], { env })).split("\0"));
+			for (const path of here) if (!pushed.has(path)) changed.add(path);
+			const fields = (await git(["diff", "--name-status", "-z", "--no-renames", base, "--", ".", ...excluded], { env })).split("\0");
+			for (let i = 0; i + 1 < fields.length; i += 2) {
+				const [status, path] = [fields[i], fields[i + 1]];
+				if (status !== "D") changed.add(path);
+				else if (!isVideo(path) && !existsSync(join(dir, path))) deleted.push(path);
+			}
+		} else for (const path of here) changed.add(path);
+		// Videos are never in git: one is kept unless its pointer is in the pushed workspace (it is in R2 then).
+		const pointed = base ? new Set((await git(["ls-tree", "-r", "-z", "--name-only", base, "--", POINTERS], { env })).split("\0")) : new Set<string>();
+		for (const path of [...changed]) if (isVideo(path)) changed.delete(path);
+		for (const rel of scan.videos.keys()) if (!pointed.has(`${POINTERS}/${rel}.json`)) changed.add(rel);
+
+		const candidates: { rel: string; size: number }[] = [];
+		const left: string[] = [];
+		for (const rel of changed) {
+			const path = join(dir, rel);
+			if (this.access.check(path, "read") !== undefined) continue;
+			let stat;
+			try {
+				stat = lstatSync(path);
+			} catch {
+				continue; // gone since
+			}
+			if (stat.isFile()) candidates.push({ rel, size: stat.size });
+			else left.push(`${rel} (not a plain file)`);
+		}
+		candidates.sort((a, b) => a.size - b.size || a.rel.localeCompare(b.rel));
+		const copied: string[] = [];
+		let total = 0;
+		for (const { rel, size } of candidates) {
+			if (total + size > KEEP_MAX_BYTES) {
+				left.push(`${rel} (${Math.ceil(size / 1024 ** 2)} MB: past the ${KEEP_MAX_BYTES / 1024 ** 2} MB kept)`);
+				continue;
+			}
+			try {
+				await this.files.copy(join(dir, rel), join(into, KEEP_FILES, rel));
+				total += size;
+				copied.push(rel);
+			} catch (error) {
+				left.push(`${rel} (${(error instanceof Error ? error.message : String(error)).slice(0, 200)})`);
+			}
+		}
+		if (copied.length === 0 && deleted.length === 0 && left.length === 0) return undefined;
+		const list = (title: string, paths: string[]) => (paths.length === 0 ? [] : [title, ...paths.sort().slice(0, 1000).map((path) => `  ${path}`), ...(paths.length > 1000 ? [`  and ${paths.length - 1000} more`] : []), ""]);
+		await this.files.write(
+			join(into, KEEP_LIST),
+			[
+				`Kept by pi-term at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why}).`,
+				`${KEEP_FILES}/ holds each file that differed from the last pushed workspace, as it was on the machine. Compare them with ~/${basename(dir)}, copy back what is missing, then delete this folder.`,
+				"",
+				...list("Copied:", copied),
+				...list("Deleted on the machine, not yet in the repo:", deleted),
+				...list("Not kept:", left),
+			].join("\n"),
+		);
+		return into;
 	}
 
 	/** The protected paths inside the notes folder, absolute and canonical. */
@@ -404,6 +579,7 @@ export class NotesSync {
 			["commit.gpgSign", "false"],
 			["core.fsmonitor", "false"],
 			["http.extraHeader", credentials ? `Authorization: Bearer ${credentials.token}` : ""],
+			...LOW_SPEED,
 			...(this.excludesFile !== undefined ? [["core.excludesFile", this.excludesFile] as [string, string]] : []),
 		];
 		const env: NodeJS.ProcessEnv = {
@@ -424,12 +600,54 @@ export class NotesSync {
 		};
 		return (args, options) =>
 			new Promise((resolve, reject) => {
-				execFile("git", args, { cwd: options?.cwd ?? this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
-					if (error && !(typeof error.code === "number" && options?.codes?.includes(error.code))) {
-						reject(new Error(`git ${args[0]}: ${(token ? redact(stderr || error.message, token) : stderr || error.message).trim()}`));
-					} else resolve(stdout);
+				const limit = NETWORK_COMMANDS.has(args[0]) ? gitTiming.networkMs : gitTiming.localMs;
+				// A group of its own, so a timeout stops the helpers a fetch or push runs (git-remote-https) with it.
+				const child = spawn("git", args, { cwd: options?.cwd ?? this.dir, env: options?.env ? { ...env, ...options.env } : env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+				const stdout: Buffer[] = [];
+				const stderr: Buffer[] = [];
+				let outBytes = 0;
+				let errBytes = 0;
+				let stopped: string | undefined;
+				const signal = (name: NodeJS.Signals) => {
+					try {
+						if (child.pid !== undefined) process.kill(-child.pid, name);
+					} catch {
+						// Already gone.
+					}
+				};
+				const stop = (why: string) => {
+					if (stopped !== undefined) return;
+					stopped = why;
+					// SIGTERM first: git removes its lock files on it, so the next sync finds the repo as it was.
+					signal("SIGTERM");
+					setTimeout(() => signal("SIGKILL"), KILL_GRACE_MS).unref();
+				};
+				const timer = setTimeout(() => stop(`timed out after ${limit / 1000} s; stopped`), limit);
+				child.stdout.on("data", (chunk: Buffer) => {
+					outBytes += chunk.length;
+					if (outBytes > 16 * 1024 * 1024) stop("more output than expected; stopped");
+					else stdout.push(chunk);
 				});
+				child.stderr.on("data", (chunk: Buffer) => {
+					if (errBytes < 64 * 1024) stderr.push(chunk);
+					errBytes += chunk.length;
+				});
+				const fail = (message: string) => reject(new Error(`git ${args[0]}: ${(token ? redact(message, token) : message).trim()}`));
+				const finish = (code: number | null, killedBy: NodeJS.Signals | null) => {
+					clearTimeout(timer);
+					// The SIGKILL still comes for any helper that outlives git (one stalled in the network, say).
+					if (stopped !== undefined) return fail(stopped);
+					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
+					if (code === 0 || (code !== null && options?.codes?.includes(code))) return resolve(Buffer.concat(stdout).toString("utf8"));
+					fail(Buffer.concat(stderr).toString("utf8") || `exited with ${code ?? killedBy}`);
+				};
+				child.on("error", (error) => {
+					clearTimeout(timer);
+					fail(error.message);
+				});
+				// A stopped git settles as soon as it exits, not once every helper holding its pipes has gone too.
+				child.on("exit", (code, killedBy) => stopped !== undefined && finish(code, killedBy));
+				child.on("close", finish);
 			});
 	}
 }

@@ -63,15 +63,16 @@ const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 /** Frames go to whichever connection is current. */
 let sendCurrent: (frame: FromRunner) => void = () => {};
 const notesDir = expandHome(process.env.PI_TERM_NOTES ?? `~/${WORKSPACE_FOLDER}`);
-// Videos in the workspace go to R2, read and written by the confined file helper.
+// Videos in the workspace go to R2, read and written by the confined file helper; so are notes kept before a stop.
+const helped = helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT));
 const media = new MediaSync(
 	notesDir,
 	join(stateDir, "notes-media.json"),
-	helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT)),
+	helped,
 	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
-const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media);
+const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
 // pi's own auth file (PI_CODING_AGENT_DIR, else ~/.pi/agent): only its stamp is read here, never its contents.

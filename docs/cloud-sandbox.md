@@ -238,8 +238,14 @@ parser split off, so tool output must redact tokens (the build will pass them on
     access rules hold: a path the agent may not write on that machine is neither uploaded nor written by a pull, and
     the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
   - Before an idle stop, the Box asks the cloud machine to push its workspace and waits for its confirmation
-    (asking again each minute, up to 5 times); if it never confirms, the machine is stopped and the agent tells the user
-    changes to the workspace may be lost. A failed sync is retried after 30 s, backing off to 5 minutes.
+    (asking again each minute, up to 5 times). If the last try fails, the machine copies what the repo lacks into
+    `~/cloud/recovered-notes/<time>/` (at most 200 MB, through the confined file helper) before the stop's save of
+    `~/cloud`, and the agent tells the user where it is; only when nothing could be kept (or the save failed, or
+    `CLOUD_WORKSPACE` is off) does it say changes to the workspace may be lost. A failed sync is retried after 30 s,
+    backing off to 5 minutes.
+  - Every git command has a timeout (network 2 minutes, plus git's own low-speed limit; local 1 minute), and the
+    runner's media transfers have their own, so a stalled network fails a sync rather than holding it (and every tool
+    call waiting on it) forever.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)
