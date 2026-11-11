@@ -402,7 +402,7 @@ npx wrangler secret put OPENAI_API_KEY  # optional: GPT models on OpenAI's API
 npx wrangler secret put PI_TERM_TOKEN   # the Worker returns 401 for everything without it
 ```
 
-Day to day, Cloudflare Workers Builds deploys every merge to `main` (`npm ci`, then `wrangler deploy`); the checks above run beside it in GitHub Actions and don't gate it. The Worker's `console.warn`/`console.error` output, its only error channel, is kept in Workers Logs (`observability` in `wrangler.jsonc`; dashboard → Workers → pi-term → Logs), with request query strings redacted. The apps Worker logs the same way.
+Day to day, Cloudflare Workers Builds deploys every merge to `main` (`npm ci`, then `wrangler deploy`); the checks above run beside it in GitHub Actions and don't gate it. The Worker's `console.warn`/`console.error` output, its only error channel, is kept in Workers Logs (`observability` in `wrangler.jsonc`; dashboard → Workers → pi-term → Logs), with request query strings redacted. The apps Worker logs the same way once it is next deployed (by hand: it isn't on Workers Builds).
 
 ## Self-deploy
 
