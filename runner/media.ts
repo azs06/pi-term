@@ -97,6 +97,9 @@ export type Pointers = {
 	readonly problems: string[];
 };
 
+/** Why a folder that is a git repository of its own is not synced, as reported. */
+export const NESTED_REPO = "a git repository of its own: not synced";
+
 /** Walk the notes folder without following symlinks, leaving out `excluded` (absolute: the protected paths). */
 export async function scanNotes(dir: string, excluded: readonly string[]): Promise<Scan> {
 	const videos = new Map<string, Local>();
@@ -115,6 +118,13 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 			const rel = relative(dir, path).split(sep).join("/");
 			if (entry.isDirectory()) {
 				if (rel === POINTERS || SKIPPED_DIRS.has(entry.name)) continue;
+				// A repository of its own (a .git folder, or a .git file pointing elsewhere) is left out whole: git would
+				// record it as a gitlink and later run git inside it, with config the agent wrote (runner/notes.ts dropGitlinks).
+				if (lstatSync(join(path, ".git"), { throwIfNoEntry: false }) !== undefined) {
+					skipped.push(`${rel} (${NESTED_REPO})`);
+					excludes.push(`:(top,literal,exclude)${rel}`);
+					continue;
+				}
 				await walk(path);
 			} else if (entry.isFile()) {
 				let stat;

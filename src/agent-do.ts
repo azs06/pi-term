@@ -56,8 +56,8 @@ import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
-import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { DELTA_PREFIX, RECOVERED_NOTES, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
+import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
+import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -79,7 +79,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFrame, type NotesReport, parseFrame, type RelayFrame, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayFrame, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
@@ -742,12 +742,12 @@ function webAccess(env: Env): WebAccess {
  * How long a run waits for the cloud machine to start and say hello before its tools report it offline, and how long
  * a notes flush waits for the machine's answer. The first start after a deploy pulls the new image: it took over 90s.
  * The last flush before a stop waits longer: the machine gives its sync up to 30 s, then copies what it could not push
- * (runner/notes.ts keepTiming).
+ * (runner/notes.ts keepTiming); its workspace credentials get `mintMs` of that, then the keep is asked without them.
  */
-export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000 };
+export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000, mintMs: 15_000 };
 
 /** A cloud machine's answer to a notes flush (NotesFlushed). */
-type FlushAnswer = { ok: boolean; error?: string; kept?: string; keepError?: string };
+type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
@@ -3705,7 +3705,10 @@ export class AgentDO extends DurableObject<Env> {
 		if (frame.type === "instructions") return void storeInstructions(this.ctx.storage.kv, runnerId, frame);
 		if (frame.type === "skills") return storeSkills(this.ctx.storage.kv, runnerId, frame);
 		// Only the cloud machine answers for its own notes.
-		if (frame.type === "notes-flushed") return void (runnerId === CLOUD_RUNNER && this.flushes.get(frame.id)?.({ ok: frame.ok, error: frame.error, kept: frame.kept, keepError: frame.keepError }));
+		if (frame.type === "notes-flushed") {
+			const { type: _type, id, ...answer } = frame;
+			return void (runnerId === CLOUD_RUNNER && this.flushes.get(id)?.(answer));
+		}
 		link.handle(frame);
 	}
 
@@ -6220,7 +6223,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * not. Nothing is sent without a notes repo or before the user's git identity is known (the Mac reports it), since
 	 * notes commits must be the user's. Returns why nothing was sent, if it was not.
 	 */
-	private async sendNotes(socket: WebSocket, sync: boolean, flush?: number, keep?: string): Promise<string | undefined> {
+	private async sendNotes(socket: WebSocket, sync: boolean, flush?: number, keep?: string, given?: { up: boolean }): Promise<string | undefined> {
 		const author = this.ctx.storage.kv.get<GitIdentity>("git-identity");
 		if (this.notes === undefined) return "no workspace repo";
 		if (author === undefined) {
@@ -6229,6 +6232,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		try {
 			const credentials = await this.notes.credentials();
+			// The caller stopped waiting for these (and asked otherwise): a second flush of the same id must not follow.
+			if (given?.up) return "given up";
 			socket.send(JSON.stringify({ type: "notes", ...credentials, author, sync, ...(flush !== undefined && { flush }), ...(keep !== undefined && { keep }) } satisfies NotesFrame));
 			return undefined;
 		} catch (error) {
@@ -6241,29 +6246,55 @@ export class AgentDO extends DurableObject<Env> {
 	 * Have the cloud machine push its notes and confirm nothing is left unpushed. The Box asks before an idle stop,
 	 * since notes written there exist nowhere else until pushed. On the `last` try, where ~/cloud is kept between starts,
 	 * a failure also has the machine copy what the repo lacks into ~/cloud/recovered-notes/<time>/ (runner/notes.ts
-	 * `keep`), which the stop's save of ~/cloud then carries to the next start; `kept` is that folder.
+	 * `keep`), which the stop's save of ~/cloud then carries to the next start; `kept` says where, and how much. When the
+	 * agent can't get fresh credentials for that last try (an Artifacts outage, the very case keeping is for), the keep
+	 * is asked all the same (NotesKeepFrame). The whole of it, credentials included, waits at most cloudTiming's limit.
 	 */
-	async flushCloudNotes(last = false): Promise<{ ok: boolean; error?: string; kept?: string }> {
+	async flushCloudNotes(last = false): Promise<CloudFlush> {
 		if (this.notes === undefined) return { ok: true };
 		const link = this.link(CLOUD_RUNNER);
 		if (!link?.alive) return { ok: false, error: "the cloud machine is not connected" };
 		const home = link.hello?.home;
-		const keep = last && this.keepsWorkspace && home !== undefined ? `${home}/cloud/${RECOVERED_NOTES}/${new Date().toISOString().replace(/[:.]/g, "-")}` : undefined;
+		const keep = last && this.keepsWorkspace && home !== undefined ? `${home}/${RECOVERED_NOTES}/${new Date().toISOString().replace(/[:.]/g, "-")}` : undefined;
 		const id = this.nextFlush++;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const answer = new Promise<FlushAnswer>((resolve) => {
 			this.flushes.set(id, resolve);
 			timer = setTimeout(() => resolve({ ok: false, error: "the cloud machine did not answer" }), keep === undefined ? cloudTiming.flushMs : cloudTiming.keepFlushMs);
 		});
+		const given = { up: false };
+		let minting: ReturnType<typeof setTimeout> | undefined;
 		try {
-			const unsent = await this.sendNotes(link.socket as WebSocket, true, id, keep);
-			if (unsent !== undefined) return { ok: false, error: unsent };
-			const { ok, error, kept, keepError } = await answer;
+			// The credentials are minted within the same limit: an Artifacts binding that hangs must not hold the stop. On the
+			// last try they get cloudTiming.mintMs, then the keep is asked without them.
+			const deadline =
+				keep === undefined ? [] : [new Promise<{ unsent: string }>((resolve) => (minting = setTimeout(() => resolve({ unsent: `no workspace credentials within ${cloudTiming.mintMs / 1000} s` }), cloudTiming.mintMs)))];
+			const sent = await Promise.race([this.sendNotes(link.socket as WebSocket, true, id, keep, given).then((unsent) => ({ unsent })), answer, ...deadline]);
+			given.up = true;
+			if (!("unsent" in sent)) return { ok: false, error: sent.error ?? "the cloud machine did not answer" };
+			if (sent.unsent !== undefined) {
+				if (keep === undefined) return { ok: false, error: sent.unsent };
+				console.warn(`last workspace flush without fresh credentials (${sent.unsent}): asking the cloud machine to keep what it has`);
+				try {
+					link.socket.send(JSON.stringify({ type: "notes-keep", flush: id, keep } satisfies NotesKeepFrame));
+				} catch {
+					return { ok: false, error: sent.unsent };
+				}
+			}
+			const { ok, error, kept, keptFiles, notKept, nothingToKeep, keepError } = await answer;
 			if (keepError !== undefined) console.warn(`unpushed workspace changes not kept on the cloud machine: ${keepError}`);
-			// Only the folder asked for: the answer is the machine's word, and the notice names this path.
-			return { ok, ...(error !== undefined && { error }), ...(kept !== undefined && kept === keep && { kept }) };
+			const failed = error ?? (sent.unsent !== undefined ? `${sent.unsent}; the machine's own sync failed too` : undefined);
+			return {
+				ok,
+				...(!ok && { error: failed ?? "the sync failed" }),
+				// Only the folder asked for: the answer is the machine's word, and the notice names this path.
+				...(kept !== undefined && kept === keep && { kept: { folder: kept, files: keptFiles ?? 0, notKept: notKept ?? 0 } }),
+				...(keep !== undefined && nothingToKeep === true && { nothingToKeep: true }),
+			};
 		} finally {
+			given.up = true;
 			clearTimeout(timer);
+			clearTimeout(minting);
 			this.flushes.delete(id);
 		}
 	}
@@ -6272,11 +6303,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * The Box stopped the cloud machine without confirming its notes were pushed: the agent and the user hear about it.
 	 * `kept` is where the machine copied what was not pushed, given only once the stop's save of ~/cloud has stored it.
 	 */
-	async cloudNotesUnsaved(reason: string, kept?: string): Promise<void> {
+	async cloudNotesUnsaved(reason: string, kept?: KeptNotes): Promise<void> {
 		const home = this.link(CLOUD_RUNNER)?.hello?.home ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "";
+		const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 		const notice =
 			kept !== undefined
-				? `The cloud machine was stopped before its workspace could be pushed (${reason}). Its changes to ~/${WORKSPACE_FOLDER} that the repo does not have were kept, saved with ~/cloud: they are in ${shownPath(kept, home)}/ on the cloud machine (workspace/ inside holds the files as they were there; KEPT.txt lists deletions and anything left out). At its next start, compare them with ~/${WORKSPACE_FOLDER}, copy back what is missing, then delete the folder. Tell the user.`
+				? `The cloud machine was stopped before its workspace could be pushed (${reason}). Its changes to ~/${WORKSPACE_FOLDER} that the repo does not have were kept (${files(kept.files)}${kept.notKept > 0 ? `; ${files(kept.notKept)} could not be, and may be lost: KEPT.txt names them` : ""}), saved with ~/cloud: they are in ${shownPath(kept.folder, home)}/ on the cloud machine (workspace/ inside holds the files as they were there; KEPT.txt lists deletions too). At its next start, compare them with ~/${WORKSPACE_FOLDER}, copy back what is missing, then delete the folder. Tell the user.`
 				: `The cloud machine was stopped before its workspace could be saved (${reason}). Changes made to ~/${WORKSPACE_FOLDER} there since its last sync may be lost. Tell the user.`;
 		this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
 		this.clients.broadcastNotice(notice);

@@ -1,4 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -7,7 +8,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
 import { RunnerServer } from "./server.ts";
-import { MAX_RANGE_BYTES, readRange, uploadFile } from "./upload.ts";
+import { downloadFile, mediaTiming } from "./media-files.ts";
+import { MAX_RANGE_BYTES, partTiming, readRange, uploadFile } from "./upload.ts";
 
 let dir: string;
 let server: Server;
@@ -39,6 +41,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	partTiming.minMs = 120_000;
+	mediaTiming.stallMs = 60_000;
+	server.closeAllConnections();
 	await new Promise((resolve) => server.close(resolve));
 	await rm(dir, { recursive: true, force: true });
 });
@@ -67,6 +72,39 @@ it("gives up after repeated failures and says which part", async () => {
 	server.on("request", (_request, response) => response.writeHead(503).end("down"));
 	const result = await uploadFile(join(dir, "a.txt"), url, 1000);
 	expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining("part 1 of 1") } });
+});
+
+it("gives up on a part that gets no answer and sends it again, so a stalled upload never holds the sync", async () => {
+	await writeFile(join(dir, "a.txt"), "hello");
+	partTiming.minMs = 200;
+	let tries = 0;
+	server.removeAllListeners("request");
+	server.on("request", (request, response) => {
+		const chunks: Buffer[] = [];
+		request.on("data", (chunk) => chunks.push(chunk));
+		// The first try is taken in and never answered.
+		request.on("end", () => ++tries > 1 && (parts.set(1, Buffer.concat(chunks)), response.writeHead(200).end()));
+	});
+	expect(await uploadFile(join(dir, "a.txt"), url, 1000)).toEqual({ ok: true, value: { size: 5, parts: 1 } });
+	expect(tries).toBe(2);
+	expect(parts.get(1)?.toString()).toBe("hello");
+});
+
+it("gives up on a download that stops sending, however large the file", async () => {
+	const bytes = Buffer.from("video\n");
+	const expected = { sha256: createHash("sha256").update(bytes).digest("hex"), size: 1_000_000 };
+	server.removeAllListeners("request");
+	// Headers and a first piece, then nothing more.
+	server.on("request", (_request, response) => {
+		response.writeHead(200, { "content-length": String(expected.size) });
+		response.write(bytes);
+	});
+	mediaTiming.stallMs = 200;
+	const started = Date.now();
+	const result = await downloadFile(url, join(dir, "clip.mp4"), expected, null);
+	expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining("stalled") } });
+	expect(Date.now() - started).toBeLessThan(10_000);
+	expect(existsSync(join(dir, "clip.mp4"))).toBe(false);
 });
 
 it("uploads through the runner only what the agent may read", async () => {

@@ -239,13 +239,17 @@ parser split off, so tool output must redact tokens (the build will pass them on
     the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
   - Before an idle stop, the Box asks the cloud machine to push its workspace and waits for its confirmation
     (asking again each minute, up to 5 times). If the last try fails, the machine copies what the repo lacks into
-    `~/cloud/recovered-notes/<time>/` (at most 200 MB, through the confined file helper) before the stop's save of
-    `~/cloud`, and the agent tells the user where it is; only when nothing could be kept (or the save failed, or
-    `CLOUD_WORKSPACE` is off) does it say changes to the workspace may be lost. A failed sync is retried after 30 s,
-    backing off to 5 minutes.
-  - Every git command has a timeout (network 2 minutes, plus git's own low-speed limit; local 1 minute), and the
+    `~/cloud/recovered-notes/<time>/` (at most 200 MB a stop and 500 MB in all, through the confined file helper)
+    before the stop's save of `~/cloud`, and the agent tells the user where it is and how much was kept; also in an
+    Artifacts outage (a keep-only frame, without credentials). It says changes may be lost when nothing could be kept,
+    the machine didn't answer, the save failed, or `CLOUD_WORKSPACE` is off; nothing when nothing was unpushed. A
+    failed sync is retried after 30 s, backing off to 5 minutes.
+  - Every git command has a timeout (network 15 minutes, behind git's own low-speed limit; local 1 minute), and the
     runner's media transfers have their own, so a stalled network fails a sync rather than holding it (and every tool
     call waiting on it) forever.
+  - A folder in the workspace that is a git repository of its own is not synced: as a gitlink, git would run git
+    inside it with its own config, which the agent writes. Every status and diff ignores submodules, and gitlinks are
+    taken out of the index before and after every `add` and after every pull.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)

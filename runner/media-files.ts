@@ -72,6 +72,12 @@ export async function copyNew(from: string, to: string): Promise<Result<{ size: 
 		for await (const chunk of source.createReadStream({ autoClose: false })) await target.write(chunk as Buffer);
 		return ok({ size: stat.size });
 	} catch (error) {
+		// Made here (O_EXCL) and cut short (the disk filled, say): a partial copy must not pass for a kept file.
+		if (target !== undefined) {
+			await target.close().catch(() => {});
+			target = undefined;
+			await rm(to, { force: true }).catch(() => {});
+		}
 		return err(fileError(error, to));
 	} finally {
 		await source?.close().catch(() => {});

@@ -7,8 +7,9 @@ import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
  * uv caches, tools it installed) is packed into one tarball in R2 when the machine stops for idleness, and unpacked
  * when it next starts, before any tool runs. Without it every start was empty, and each task cloned and installed
  * everything again. Notes are not in it: they sync through their own repo (except what a stop could not push, which
- * the machine copies into ~/cloud/RECOVERED_NOTES/<time>/ just before this save: runner/notes.ts `keep`). Neither are folder projects
- * (~/cloud/projects): their master copy is in R2 (src/projects/), and each is put back file by file when it is used.
+ * the machine copies into ~/cloud/recovered-notes/<time>/ just before this save: runner/notes.ts `keep`). Neither are
+ * folder projects (~/cloud/projects): their master copy is in R2 (src/projects/), and each is put back file by file
+ * when it is used.
  *
  * Git repositories in /tmp are kept too, in a mirror inside ~/cloud (`MIRROR`) that only these saves write, and are
  * put back in /tmp at the next start: the agent's commands still find them where they were, and nothing is ever copied
@@ -29,8 +30,6 @@ export const DELTA_PREFIX = "workspace/cloud-delta/";
 export const MAX_DELTA_BYTES = 200 * 1024 ** 2;
 /** Where /tmp's git repositories are kept inside ~/cloud, by path: /tmp/a/b → ~/cloud/.tmp-repos/a/b. */
 export const MIRROR = ".tmp-repos";
-/** Where, inside ~/cloud, a stop keeps workspace changes it could not push (a folder per stop, by time), for the agent to merge back. */
-export const RECOVERED_NOTES = "recovered-notes";
 /** Folder projects' copies on the machine (~/cloud/projects/<slug>): their master copy is kept in R2 (src/projects/), so they are not stored twice. */
 export const PROJECTS_FOLDER = "projects";
 

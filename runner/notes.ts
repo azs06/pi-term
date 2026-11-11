@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import type { FromRunner, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
+import { type FromRunner, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
-import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
+import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, NESTED_REPO, POINTERS, type Scan, scanNotes } from "./media.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -22,18 +23,18 @@ const RETRY_MAX_MS = 5 * 60_000;
 /**
  * How long one git command may run before it is stopped: a fetch or push that stalls (an Artifacts outage, a dropped
  * connection) would otherwise hold the sync forever, since a sync asked for meanwhile waits on the one running, and so
- * would every tool call (ready) and the flush before the cloud machine stops. Network commands get longer, and git ends
- * a transfer that stalls sooner itself (LOW_SPEED). Tests shorten these.
+ * would every tool call (ready) and the flush before the cloud machine stops. git ends a transfer that stalls itself
+ * (LOW_SPEED), so the network limit is only a backstop, and generous: a fetch or push can't resume, and the cloud
+ * machine fetches the whole history at every start, so one cut short for its size would fail on every retry. A stopped
+ * git is asked to end (SIGTERM: it removes its lock files then), and killed `killGraceMs` later. Tests shorten these.
  */
-export const gitTiming = { networkMs: 120_000, localMs: 60_000 };
+export const gitTiming = { networkMs: 15 * 60_000, localMs: 60_000, killGraceMs: 5_000 };
 const NETWORK_COMMANDS = new Set(["fetch", "push", "pull", "clone", "ls-remote"]);
 /** A transfer slower than this many bytes a second for this many seconds is ended by git (curl's low-speed limit). */
 const LOW_SPEED: [string, string][] = [
 	["http.lowSpeedLimit", "1000"],
 	["http.lowSpeedTime", "30"],
 ];
-/** A git stopped at its timeout is asked to end (it removes its lock files then), and killed this much later. */
-const KILL_GRACE_MS = 5_000;
 /** A lock file in the git dir older than the longest a git command may run, plus this, belongs to no running git. */
 const STALE_LOCK_MARGIN_MS = 60_000;
 
@@ -42,6 +43,8 @@ const STALE_LOCK_MARGIN_MS = 60_000;
  * ~/cloud is not saved at all past 3 GB, which would lose the kept notes with everything else.
  */
 const KEEP_MAX_BYTES = 200 * 1024 ** 2;
+/** What all the keep folders together may hold; past it, a stop keeps nothing more until older ones are deleted. */
+const KEEP_TOTAL_BYTES = 500 * 1024 ** 2;
 /** Inside the keep folder: the kept files, at their paths in the workspace, and the list of what else to know. */
 const KEEP_FILES = "workspace";
 const KEEP_LIST = "KEPT.txt";
@@ -49,6 +52,34 @@ const KEEP_LIST = "KEPT.txt";
 export const keepTiming = { syncWaitMs: 30_000 };
 
 type Credentials = Omit<NotesFrame, "type" | "sync">;
+
+/** What a keep wrote: its folder, the files copied, and how many were not (listed in KEPT.txt). */
+type Kept = { folder: string; files: number; left: number };
+
+/** A path as KEPT.txt shows it: quoted when it holds a control character, so a name with a newline can't forge a line. */
+function shown(path: string): string {
+	return /[\u0000-\u001f\u007f]/.test(path) ? JSON.stringify(path) : path;
+}
+
+/** The bytes of the files under `root`, symlinks not followed (nothing there: 0). */
+function treeBytes(root: string): number {
+	let total = 0;
+	let names: string[] = [];
+	try {
+		names = readdirSync(root, { recursive: true, encoding: "utf8" });
+	} catch {
+		return 0;
+	}
+	for (const name of names) {
+		try {
+			const stat = lstatSync(join(root, name));
+			if (stat.isFile()) total += stat.size;
+		} catch {
+			// Gone since.
+		}
+	}
+	return total;
+}
 
 /** What the sync needs from the access policy: the same rules the agent's tools follow. */
 export type NotesAccess = Pick<AccessControl, "check" | "policy">;
@@ -95,6 +126,8 @@ export class NotesSync {
 	private readonly media: MediaSync | undefined;
 	/** The confined file helper's copy and write, for keeping unpushed notes (keep); without it, nothing is kept. */
 	private readonly files: Pick<MediaFiles, "copy" | "write"> | undefined;
+	/** The only folder a keep may write into (a new folder in it each time): ~/cloud/recovered-notes, canonical. */
+	private readonly keepRoot: string;
 
 	constructor(
 		dir: string,
@@ -104,6 +137,7 @@ export class NotesSync {
 		log: (message: string) => void,
 		media?: MediaSync,
 		files?: Pick<MediaFiles, "copy" | "write">,
+		keepRoot = join(homedir(), RECOVERED_NOTES),
 	) {
 		this.dir = dir;
 		this.gitDir = gitDir;
@@ -112,6 +146,7 @@ export class NotesSync {
 		this.log = log;
 		this.media = media;
 		this.files = files;
+		this.keepRoot = keepRoot;
 	}
 
 	/** While connected, also pull now and then. */
@@ -143,6 +178,14 @@ export class NotesSync {
 	}
 
 	/**
+	 * The last flush before a stop, when the agent has no fresh credentials to send (an Artifacts outage): the sync goes
+	 * ahead with what this runner holds, and the keep runs as with `configure`'s.
+	 */
+	keepNow(frame: NotesKeepFrame): void {
+		void this.flush(frame.flush, frame.keep);
+	}
+
+	/**
 	 * Sync now, then tell the agent whether every local note is in the repo (the cloud machine is stopped only then).
 	 * With `keep` (the last try before a stop), a failure first copies what the repo lacks there (keep); the sync is
 	 * waited for only so long then, since an answer that comes after the agent stopped waiting would keep nothing.
@@ -155,18 +198,18 @@ export class NotesSync {
 		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
 		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
-		let kept: string | undefined;
-		let keepError: string | undefined;
+		let kept: Partial<NotesFlushed> = {};
 		if (error !== undefined && keep !== undefined) {
 			try {
-				kept = await this.keep(keep, error);
-				this.log(kept === undefined ? "workspace keep: nothing here differs from the repo" : `workspace keep: unpushed changes copied to ${kept}`);
+				const result = await this.keep(keep, error);
+				kept = result === undefined ? { nothingToKeep: true } : { kept: result.folder, keptFiles: result.files, notKept: result.left };
+				this.log(result === undefined ? "workspace keep: nothing here differs from the repo" : `workspace keep: ${result.files} files copied to ${result.folder}, ${result.left} not`);
 			} catch (thrown) {
-				keepError = (thrown instanceof Error ? thrown.message : String(thrown)).slice(0, 300);
-				this.log(`workspace keep failed: ${keepError}`);
+				kept = { keepError: (thrown instanceof Error ? thrown.message : String(thrown)).slice(0, 300) };
+				this.log(`workspace keep failed: ${kept.keepError}`);
 			}
 		}
-		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }), ...(kept !== undefined && { kept }), ...(keepError !== undefined && { keepError }) });
+		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }), ...kept });
 	}
 
 	/** Something may have changed in the notes folder: commit and push it soon (no network if nothing changed). */
@@ -261,13 +304,18 @@ export class NotesSync {
 			const stored = await this.storeMedia(git, scan);
 			const skipped = [...scan.skipped, ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
-			// keeps the repo's version). So are videos and skipped files.
+			// keeps the repo's version). So are videos and skipped files, and repositories of their own (scanNotes); no
+			// gitlink is ever in the index when `add` runs, nor stays there after (dropGitlinks).
+			const skippedLinks = await this.dropGitlinks(git);
 			await git(["add", "--all", "--", ".", ...excluded]);
+			skippedLinks.push(...(await this.dropGitlinks(git)));
 			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
 			// repo would be lost with this machine.
 			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
 				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded()]);
+				skippedLinks.push(...(await this.dropGitlinks(git)));
 			}
+			for (const path of new Set(skippedLinks)) if (!scan.skipped.some((line) => line.startsWith(`${path} (`))) skipped.push(`${path} (${NESTED_REPO})`);
 			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
 			// (a video or a large file that appeared since the scan).
 			skipped.push(...(await this.unstage(git, stored.unusable)));
@@ -332,7 +380,7 @@ export class NotesSync {
 	 * longer than gitTiming allows, so a lock older than that is nobody's; a newer one is left alone.
 	 */
 	private clearStaleLocks(): void {
-		const before = Date.now() - Math.max(gitTiming.networkMs, gitTiming.localMs) - KILL_GRACE_MS - STALE_LOCK_MARGIN_MS;
+		const before = Date.now() - Math.max(gitTiming.networkMs, gitTiming.localMs) - gitTiming.killGraceMs - STALE_LOCK_MARGIN_MS;
 		let refs: string[] = [];
 		try {
 			refs = readdirSync(join(this.gitDir, "refs"), { recursive: true, encoding: "utf8" }).map((rel) => join("refs", rel));
@@ -357,19 +405,24 @@ export class NotesSync {
 	 * not kept between starts: copy each file changed here since this machine was last in step with the repo, with the
 	 * deletions and anything left out listed beside them, into `into` (in ~/cloud, which is saved). Local git only, and
 	 * no index writes, so a sync still running is not disturbed. Protected paths are neither copied nor named;
-	 * nor are ignored files, package caches, or files too large for the repo (the sync leaves those out too). Returns the
-	 * folder, or nothing when nothing differs.
+	 * nor are ignored files, package caches, files too large for the repo (the sync leaves those out too), or nested
+	 * repositories. Returns what was kept, or nothing when nothing differs; throws when something differs but nothing of
+	 * it could be kept, so the agent never says notes were kept when none were.
+	 *
+	 * `into` must be a new folder directly in `keepRoot` (~/cloud/recovered-notes), reached through no symlink: one
+	 * elsewhere would not be in the save, and the agent would say it was. All the folders there share KEEP_TOTAL_BYTES,
+	 * so stops that keep failing can't push ~/cloud past what is saved.
 	 *
 	 * The confined file helper makes the copies, as the agent's user: the workspace and ~/cloud are both the agent's to
 	 * write, so a symlink planted in either must not turn the runner's own rights on another file.
 	 */
-	private async keep(into: string, why: string): Promise<string | undefined> {
+	private async keep(into: string, why: string): Promise<Kept | undefined> {
 		if (this.files === undefined) throw new Error("this runner has no file helper to copy with");
 		if (!existsSync(this.gitDir)) throw new Error("the workspace was never synced on this machine");
 		const dir = canonical(this.dir);
-		if (!into.startsWith("/") || within(canonical(into), dir) || within(dir, canonical(into)) || this.access.check(into, "write") !== undefined) {
-			throw new Error(`${into} is not a folder the workspace can be kept in`);
-		}
+		const placed = () => canonical(into) === into && dirname(into) === this.keepRoot && this.access.check(into, "write") === undefined;
+		if (!placed() || existsSync(into)) throw new Error(`${into} is not a new folder in ${this.keepRoot}`);
+		const budget = Math.min(KEEP_MAX_BYTES, KEEP_TOTAL_BYTES - treeBytes(this.keepRoot));
 		const scan = await scanNotes(dir, this.protectedRoots());
 		const excluded = [...this.excluded(), ...scan.excludes];
 		const git = this.git(undefined);
@@ -389,7 +442,7 @@ export class NotesSync {
 			// What the pushed workspace lacks, and what differs from it (or is gone) among the files it has.
 			const pushed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", base], { env })).split("\0"));
 			for (const path of here) if (!pushed.has(path)) changed.add(path);
-			const fields = (await git(["diff", "--name-status", "-z", "--no-renames", base, "--", ".", ...excluded], { env })).split("\0");
+			const fields = (await git(["diff", "--ignore-submodules=all", "--name-status", "-z", "--no-renames", base, "--", ".", ...excluded], { env })).split("\0");
 			for (let i = 0; i + 1 < fields.length; i += 2) {
 				const [status, path] = [fields[i], fields[i + 1]];
 				if (status !== "D") changed.add(path);
@@ -415,38 +468,43 @@ export class NotesSync {
 				continue; // gone since
 			}
 			if (stat.isFile()) candidates.push({ rel, size: stat.size });
-			else left.push(`${rel} (not a plain file)`);
+			else left.push(`${shown(rel)} (not a plain file)`);
 		}
 		candidates.sort((a, b) => a.size - b.size || a.rel.localeCompare(b.rel));
 		const copied: string[] = [];
 		let total = 0;
 		for (const { rel, size } of candidates) {
-			if (total + size > KEEP_MAX_BYTES) {
-				left.push(`${rel} (${Math.ceil(size / 1024 ** 2)} MB: past the ${KEEP_MAX_BYTES / 1024 ** 2} MB kept)`);
+			if (total + size > budget) {
+				left.push(
+					`${shown(rel)} (${Math.ceil(size / 1024 ** 2)} MB: past the ${KEEP_MAX_BYTES / 1024 ** 2} MB kept at a stop, or the ${KEEP_TOTAL_BYTES / 1024 ** 2} MB all of ${basename(this.keepRoot)}/ may hold; delete older folders there)`,
+				);
 				continue;
 			}
 			try {
 				await this.files.copy(join(dir, rel), join(into, KEEP_FILES, rel));
 				total += size;
-				copied.push(rel);
+				copied.push(shown(rel));
 			} catch (error) {
-				left.push(`${rel} (${(error instanceof Error ? error.message : String(error)).slice(0, 200)})`);
+				left.push(`${shown(rel)} (${(error instanceof Error ? error.message : String(error)).slice(0, 200)})`);
 			}
 		}
 		if (copied.length === 0 && deleted.length === 0 && left.length === 0) return undefined;
+		if (copied.length === 0 && deleted.length === 0) throw new Error(`nothing could be kept: ${left.length} files differ, the first ${left.sort()[0]}`);
 		const list = (title: string, paths: string[]) => (paths.length === 0 ? [] : [title, ...paths.sort().slice(0, 1000).map((path) => `  ${path}`), ...(paths.length > 1000 ? [`  and ${paths.length - 1000} more`] : []), ""]);
 		await this.files.write(
 			join(into, KEEP_LIST),
 			[
-				`Kept by pi-term at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why}).`,
+				`Kept by pi-term at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why.replace(/[\u0000-\u001f\u007f]+/g, " ")}).`,
 				`${KEEP_FILES}/ holds each file changed on the machine since it was last in step with the repo, as it was there. Compare them with ~/${basename(dir)}, copy back what is missing, then delete this folder.`,
 				"",
 				...list("Copied:", copied),
-				...list("Deleted on the machine, not yet in the repo:", deleted),
+				...list("Deleted on the machine, not yet in the repo:", deleted.map(shown)),
 				...list("Not kept:", left),
 			].join("\n"),
 		);
-		return into;
+		// Swapped for a symlink meanwhile: the copies went somewhere the save doesn't reach.
+		if (!placed()) throw new Error(`${into} moved while it was written`);
+		return { folder: into, files: copied.length, left: left.length };
 	}
 
 	/** The protected paths inside the notes folder, absolute and canonical. */
@@ -472,8 +530,28 @@ export class NotesSync {
 		const git = this.git(undefined);
 		if (!existsSync(this.gitDir)) return pointers.valid.size > 0;
 		const untracked = new Set((await git(["ls-files", "--others", "-z", "--", `:(top,literal)${POINTERS}`])).split("\0").filter(Boolean));
-		const modified = (await git(["diff", "--name-only", "-z", "HEAD", "--", `:(top,literal)${POINTERS}`], { codes: [128] })).split("\0").filter(Boolean);
+		const modified = (await git(["diff", "--ignore-submodules=all", "--name-only", "-z", "HEAD", "--", `:(top,literal)${POINTERS}`], { codes: [128] })).split("\0").filter(Boolean);
 		return modified.length > 0 || [...pointers.valid.keys()].some((rel) => untracked.has(`${POINTERS}/${rel}.json`));
+	}
+
+	/**
+	 * Take every gitlink (a folder that is a git repository of its own) out of the index, leaving its files alone, and
+	 * return their paths. The agent can make such a folder in the workspace and give it config of its own (a clean
+	 * filter, say); with a gitlink in the index, `git add` and a plain `git status` or `git diff` run git inside it with
+	 * that config, as the runner: outside the sandbox, with the runner's credentials. scanNotes keeps those folders out
+	 * of `add`, and every status and diff here passes --ignore-submodules=all; this covers the rest (one made between
+	 * the scan and the `add`, which only records it, and gitlinks committed before, or by another machine). Neither
+	 * `ls-files --stage` nor `rm --cached` looks inside one.
+	 */
+	private async dropGitlinks(git: Git): Promise<string[]> {
+		if (!existsSync(this.gitDir)) return [];
+		const fields = (await git(["ls-files", "--stage", "-z"])).split("\0");
+		const links = fields.filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1));
+		for (let i = 0; i < links.length; i += 200) {
+			// --force skips rm's up-to-date checks, so nothing compares the folder at all; only the index changes.
+			await git(["rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...links.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		}
+		return links;
 	}
 
 	/** Unstage what must not be committed: `unusable` pointers, videos, and files too large for the repo. */
@@ -556,12 +634,14 @@ export class NotesSync {
 		await git(["update-ref", "HEAD", to]);
 		await git(["read-tree", to]);
 		await git(["update-index", "-q", "--refresh"], { codes: [1] });
+		// A gitlink another machine (or an older runner) committed leaves the index here: the next commit drops it.
+		await this.dropGitlinks(git);
 	}
 
 	/** Whether the notes folder differs from the last commit; a cheap local check, no credentials needed. */
 	private async hasChanges(excluded: string[]): Promise<boolean> {
 		if (!existsSync(this.gitDir)) return existsSync(this.dir);
-		const status = await this.git(undefined)(["status", "--porcelain", "--untracked-files=all", "--", ".", ...excluded]);
+		const status = await this.git(undefined)(["status", "--porcelain", "--ignore-submodules=all", "--untracked-files=all", "--", ".", ...excluded]);
 		return status.trim() !== "";
 	}
 
@@ -615,11 +695,14 @@ export class NotesSync {
 				let outBytes = 0;
 				let errBytes = 0;
 				let stopped: string | undefined;
-				const signal = (name: NodeJS.Signals) => {
+				let kill: ReturnType<typeof setTimeout> | undefined;
+				/** Signal the whole group; false once nothing in it is left. */
+				const signal = (name: NodeJS.Signals | 0): boolean => {
 					try {
 						if (child.pid !== undefined) process.kill(-child.pid, name);
+						return true;
 					} catch {
-						// Already gone.
+						return false;
 					}
 				};
 				const stop = (why: string) => {
@@ -627,8 +710,11 @@ export class NotesSync {
 					stopped = why;
 					// SIGTERM first: git removes its lock files on it, so the next sync finds the repo as it was.
 					signal("SIGTERM");
-					setTimeout(() => signal("SIGKILL"), KILL_GRACE_MS).unref();
+					kill = setTimeout(() => signal("SIGKILL"), gitTiming.killGraceMs);
+					kill.unref();
 				};
+				// Once git and every helper of its group are gone, nothing is left to kill (and its number may be reused).
+				child.on("close", () => kill !== undefined && !signal(0) && clearTimeout(kill));
 				const timer = setTimeout(() => stop(`timed out after ${limit / 1000} s; stopped`), limit);
 				child.stdout.on("data", (chunk: Buffer) => {
 					outBytes += chunk.length;
@@ -642,8 +728,11 @@ export class NotesSync {
 				const fail = (message: string) => reject(new Error(`git ${args[0]}: ${(token ? redact(message, token) : message).trim()}`));
 				const finish = (code: number | null, killedBy: NodeJS.Signals | null) => {
 					clearTimeout(timer);
-					// The SIGKILL still comes for any helper that outlives git (one stalled in the network, say).
-					if (stopped !== undefined) return fail(stopped);
+					// The SIGKILL still comes for any helper that outlives git (one stalled in the network, say), unless the group is gone.
+					if (stopped !== undefined) {
+						if (!signal(0)) clearTimeout(kill);
+						return fail(stopped);
+					}
 					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
 					if (code === 0 || (code !== null && options?.codes?.includes(code))) return resolve(Buffer.concat(stdout).toString("utf8"));
 					fail(Buffer.concat(stderr).toString("utf8") || `exited with ${code ?? killedBy}`);

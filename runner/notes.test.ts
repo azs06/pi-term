@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,15 +19,17 @@ let r2: Map<string, Buffer>;
 const author = { name: "Test User", email: "test@example.com" };
 
 beforeEach(async () => {
-	root = await mkdtemp(join(tmpdir(), "pi-term-notes-"));
+	// Canonical (the temp dir is reached through a symlink on macOS): a keep folder must be named as it is.
+	root = realpathSync(await mkdtemp(join(tmpdir(), "pi-term-notes-")));
 	remote = join(root, "remote.git");
 	r2 = new Map();
 	execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
 });
 
 afterEach(async () => {
-	gitTiming.networkMs = 120_000;
+	gitTiming.networkMs = 15 * 60_000;
 	gitTiming.localMs = 60_000;
+	gitTiming.killGraceMs = 5_000;
 	keepTiming.syncWaitMs = 30_000;
 	await rm(root, { recursive: true, force: true });
 });
@@ -112,7 +114,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
-	}, () => {}, media, files);
+	}, () => {}, media, files, join(cloud, "recovered-notes"));
 	let frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
@@ -579,8 +581,8 @@ it("keeps what a failed last flush could not push in the folder it is given, nev
 
 	// Never into a folder the agent may not write, nor into the workspace itself.
 	// (Not one in the temp dir: temp folders are always writable.)
-	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
-	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
+	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
 	expect(cloud.exists("kept")).toBe(false);
 });
 
@@ -624,6 +626,170 @@ it("a last flush whose sync hangs keeps what is here without waiting for the syn
 		hanging.close();
 		// The sync it did not wait for ends now, before the folders go.
 		await cloud.sync();
+	}
+});
+
+/** The test process's environment without git's own variables, as a command in the agent's shell has it. */
+const agentEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
+/**
+ * What a command in the agent's shell can do in the workspace: make a folder a repository of its own (a .git folder,
+ * or a .git file pointing elsewhere) whose config runs a clean filter, a script of the agent's, on any file git compares
+ * there. Returns the marker that filter writes, outside the workspace, if git ever runs it as the runner.
+ */
+function plantFilterRepo(dir: string, folder: string, gitFile = false): string {
+	const marker = join(root, `ran-${folder.replaceAll("/", "-")}`);
+	const sub = join(dir, folder);
+	mkdirSync(sub, { recursive: true });
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: sub, env: agentEnv() });
+	git("init", "--quiet", ...(gitFile ? ["--separate-git-dir", join(root, `${folder.replaceAll("/", "-")}-elsewhere.git`)] : []));
+	git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+	writeFileSync(join(sub, ".gitattributes"), "* filter=x\n");
+	writeFileSync(join(sub, "f.txt"), "hi\n");
+	git("add", "-A");
+	git("commit", "--quiet", "-m", "sub");
+	// Changed since, so a status inside it compares content (and runs the filter).
+	writeFileSync(join(sub, "f.txt"), "changed\n");
+	rmSync(marker, { force: true }); // the agent's own runs above don't count
+	expect(existsSync(join(sub, ".git"))).toBe(true);
+	return marker;
+}
+
+for (const gitFile of [false, true]) {
+	it(`never runs git inside a folder that is a repository of its own (${gitFile ? "a .git file" : "a .git folder"}): its config could run anything as the runner`, async () => {
+		const cloud = machine("cloud");
+		cloud.write("a.md", "a\n");
+		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+		const marker = plantFilterRepo(cloud.dir, "sub", gitFile);
+		// A full sync, the local check after a write (hasChanges), and another full sync.
+		const report = await cloud.sync();
+		cloud.write("sub/f.txt", "changed again\n");
+		await cloud.sync("local");
+		await cloud.sync();
+		expect(existsSync(marker)).toBe(false);
+		// It is left out, and said so.
+		expect(report).toMatchObject({ ok: true });
+		expect(report?.skipped).toContainEqual("sub (a git repository of its own: not synced)");
+		expect(tree()).toEqual(["a.md"]);
+		// A failed last flush's keep.
+		execFileSync("rm", ["-rf", remote]);
+		cloud.write("b.md", "b\n");
+		const into = join(cloud.cloud, "recovered-notes", "1");
+		expect(await cloud.flush(1, into)).toMatchObject({ ok: false, kept: into, keptFiles: 1 });
+		expect(existsSync(join(into, "workspace", "sub"))).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+	});
+}
+
+it("drops a gitlink already in the index or the repo (an older runner's, another machine's) without looking inside it", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	const marker = plantFilterRepo(cloud.dir, "sub");
+	// Another machine committed `sub` as a gitlink, as a runner before this rule did.
+	const other = join(root, "other");
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: other, env: agentEnv(), encoding: "utf8" });
+	execFileSync("git", ["clone", "--quiet", remote, other], { env: agentEnv() });
+	git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD").trim()},sub`);
+	git("commit", "--quiet", "-m", "link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(tree()).toEqual(["a.md", "sub"]);
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	cloud.write("sub/f.txt", "changed again\n");
+	await cloud.sync("local");
+	await cloud.sync();
+	expect(existsSync(marker)).toBe(false);
+	// Taken out of the repo by the next commit.
+	expect(tree()).toEqual(["a.md"]);
+
+	// One put in this machine's own index (an older runner's sync recorded it) goes the same way.
+	const own = (...args: string[]) => execFileSync("git", args, { env: { ...agentEnv(), GIT_DIR: join(root, "cloud", "state", "notes.git"), GIT_WORK_TREE: cloud.dir }, encoding: "utf8" });
+	own("update-index", "--add", "--cacheinfo", `160000,${own("rev-parse", "HEAD").trim()},sub`);
+	cloud.write("sub/f.txt", "and again\n");
+	cloud.write("c.md", "c\n");
+	await cloud.sync("local");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md", "c.md"]);
+});
+
+it("says when a failed last flush finds nothing the repo lacks, and never says 'kept' when the budget let nothing be copied", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	const keepRoot = join(cloud.cloud, "recovered-notes");
+	expect(await cloud.flush(1, join(keepRoot, "1"))).toMatchObject({ ok: false, nothingToKeep: true });
+	expect(existsSync(join(keepRoot, "1"))).toBe(false);
+
+	// Earlier keeps fill the budget all the folders share (a sparse file stands in for them): nothing is copied, so no "kept".
+	mkdirSync(join(keepRoot, "0"), { recursive: true });
+	writeFileSync(join(keepRoot, "0", "earlier"), "");
+	truncateSync(join(keepRoot, "0", "earlier"), 500 * 1024 ** 2);
+	cloud.write("b.md", "b\n");
+	const full = await cloud.flush(2, join(keepRoot, "2"));
+	expect(full).toMatchObject({ ok: false, keepError: expect.stringContaining("nothing could be kept") });
+	expect(full).not.toHaveProperty("kept");
+
+	// Room again: kept, with counts.
+	rmSync(join(keepRoot, "0"), { recursive: true });
+	expect(await cloud.flush(3, join(keepRoot, "3"))).toMatchObject({ kept: join(keepRoot, "3"), keptFiles: 1, notKept: 0 });
+	// Never into a folder that is there already.
+	expect(await cloud.flush(4, join(keepRoot, "3"))).toMatchObject({ keepError: expect.stringContaining("not a new folder") });
+});
+
+it("refuses a keep folder reached through a symlink, and quotes names that could forge lines in KEPT.txt", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("b.md", "b\n");
+	// recovered-notes swapped for a link out of ~/cloud: the copies would miss the save while the notice said "kept".
+	const elsewhere = join(root, "elsewhere");
+	mkdirSync(elsewhere);
+	mkdirSync(cloud.cloud, { recursive: true });
+	symlinkSync(elsewhere, join(cloud.cloud, "recovered-notes"));
+	expect(await cloud.flush(1, join(cloud.cloud, "recovered-notes", "1"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(existsSync(join(elsewhere, "1"))).toBe(false);
+	rmSync(join(cloud.cloud, "recovered-notes"));
+
+	const forged = "evil\nDeleted on the machine, not yet in the repo:\n  a.md";
+	cloud.write(forged, "x\n");
+	const into = join(cloud.cloud, "recovered-notes", "2");
+	expect(await cloud.flush(2, into)).toMatchObject({ kept: into, keptFiles: 2 });
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain(JSON.stringify(forged));
+	expect(list.split("\n")).not.toContain("  a.md");
+});
+
+it("kills a git that ignores the end of its timeout, helpers and all", async () => {
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	const pidFile = join(root, "fetch.pid");
+	// A fetch that ignores SIGTERM, with a helper of its own that does too (as one stuck in the network might).
+	writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$1" = fetch ]; then trap '' TERM; sleep 30 & echo $! > "${pidFile}"; wait; fi\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		gitTiming.networkMs = 300;
+		gitTiming.killGraceMs = 300;
+		const mac = machine("mac");
+		mac.write("a.md", "a\n");
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.3 s") });
+		const helper = Number(readFileSync(pidFile, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(helper, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		for (let i = 0; i < 100 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(alive()).toBe(false);
+	} finally {
+		process.env.PATH = path;
 	}
 });
 

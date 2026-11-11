@@ -141,6 +141,16 @@ export type NotesFrame = {
 	readonly keep?: string;
 };
 
+/**
+ * The last flush before a stop when the agent could not get fresh credentials (an Artifacts outage, say): sync with
+ * what the runner holds and keep, as a `notes` frame's `flush` and `keep` would. It carries no `id`: a runner too old
+ * to know it takes it for a call, and its "unknown method" answer then matches no call of the agent's.
+ */
+export type NotesKeepFrame = { readonly type: "notes-keep"; readonly flush: number; readonly keep: string };
+
+/** Where a stop keeps workspace changes it could not push, relative to the home folder: a folder per stop, by time. */
+export const RECOVERED_NOTES = "cloud/recovered-notes";
+
 export type NotesRequest = { readonly type: "notes-request" };
 
 /** The workspace: the folder synced with every machine, relative to the home folder. */
@@ -187,6 +197,11 @@ export type NotesFlushed = {
 	readonly error?: string;
 	/** The `keep` folder, once what the repo lacks is copied there; absent when nothing differed, or the copy failed (`keepError`). */
 	readonly kept?: string;
+	/** With `kept`: the files copied there, and how many that differ were not (KEPT.txt says why). */
+	readonly keptFiles?: number;
+	readonly notKept?: number;
+	/** The keep found nothing here that the repo lacks: nothing is lost with the machine. */
+	readonly nothingToKeep?: boolean;
 	readonly keepError?: string;
 };
 
@@ -257,7 +272,7 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 /** Drop the model providers' per-session caches: after a forget, they may hold forgotten prompts. */
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | ResetSessionsFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

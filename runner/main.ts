@@ -242,6 +242,7 @@ function connect(): void {
 		const frame = parseFrame<ToRunner>(event.data as string);
 		if (frame === undefined) return;
 		if (frame.type === "notes") return notes.configure(frame);
+		if (frame.type === "notes-keep") return notes.keepNow(frame);
 		// Answered here, not by the server: a call waits for a notes sync first, and this must not.
 		if (frame.type === "check") return send({ type: "result", id: frame.id, ok: true, value: null });
 		if (frame.type === "reset-sessions") {

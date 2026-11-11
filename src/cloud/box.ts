@@ -22,20 +22,37 @@ export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
 const FLUSH_RETRY_MS = 60_000;
 const FLUSH_ATTEMPTS = 5;
 
-/** The answer of an RPC, or `fallback` if it failed. */
-async function settled<T>(call: () => Promise<T>, fallback: T): Promise<T> {
+/**
+ * How long the stop waits on each of the AgentDO's answers before going on without it, so a hung call never keeps a
+ * billed container up. Whether a run is busy: one that doesn't answer is taken for no (as an unreachable agent). The flush: the AgentDO's own limit for the last one (cloudTiming.keepFlushMs, 2 minutes) and
+ * some. The save: packing ~/cloud and the /tmp mirror may take 8 minutes each (src/cloud/workspace.ts SAVE_TIMEOUT_S),
+ * then up to 3 GB is uploaded. Tests shorten these.
+ */
+export const stopTiming = { busyMs: 30_000, flushMs: 150_000, saveMs: 20 * 60_000, noticeMs: 30_000 };
+
+/** The answer of an RPC, or `fallback` if it failed or took longer than `ms`. */
+async function settled<T>(call: () => Promise<T>, fallback: T, ms: number): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		return await call();
+		return await Promise.race([call(), new Promise<T>((resolve) => (timer = setTimeout(() => resolve(fallback), ms)))]);
 	} catch {
 		return fallback;
+	} finally {
+		clearTimeout(timer);
 	}
 }
+
+/** What a failed last flush kept on the machine: the folder, the files copied there, and how many could not be. */
+export type KeptNotes = { readonly folder: string; readonly files: number; readonly notKept: number };
+
+/** The AgentDO's answer to a flush; `nothingToKeep` when the last one found nothing the repo lacks. */
+export type CloudFlush = { ok: boolean; error?: string; kept?: KeptNotes; nothingToKeep?: boolean };
 
 /** What the Box asks of the AgentDO. */
 export type AgentStub = {
 	cloudBusy(): Promise<boolean>;
-	flushCloudNotes(last?: boolean): Promise<{ ok: boolean; error?: string; kept?: string }>;
-	cloudNotesUnsaved(reason: string, kept?: string): Promise<void>;
+	flushCloudNotes(last?: boolean): Promise<CloudFlush>;
+	cloudNotesUnsaved(reason: string, kept?: KeptNotes): Promise<void>;
 	saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }>;
 };
 
@@ -43,21 +60,23 @@ export type AgentStub = {
  * Stop an idle cloud machine, once its notes are pushed. Notes written there exist only there until pushed, so a flush
  * that fails is tried again later ("retry") unless this is the `last` try. Then the machine copies what it could not
  * push into ~/cloud (where ~/cloud is kept), the save of ~/cloud carries that to the next start, and the agent and the
- * user are told where it is, or, if it was not kept or that save failed, that it may be lost. The container is
- * destroyed after the save whatever the agent answered, or whether it answered at all.
+ * user are told where it is, or, if it was not kept or that save failed, that it may be lost (nothing at all when the
+ * machine found nothing the repo lacks). The container is destroyed after the save whatever the agent answered, or
+ * whether it answered at all: each call is given up after its stopTiming.
  */
 export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<void> }, last: boolean): Promise<"retry" | "stopped"> {
-	let unsaved: { reason: string; kept?: string } | undefined;
+	let unsaved: { reason: string; kept?: KeptNotes } | undefined;
 	if (agent !== undefined) {
-		const flushed = await settled(() => agent.flushCloudNotes(last), { ok: false, error: "the agent did not answer" });
+		const flushed = await settled(() => agent.flushCloudNotes(last), { ok: false, error: "the agent did not answer" }, stopTiming.flushMs);
 		if (!flushed.ok) {
 			if (!last) return "retry";
-			unsaved = { reason: flushed.error ?? "unknown", kept: flushed.kept };
+			if (flushed.nothingToKeep) console.log(`cloud machine stopped unflushed (${flushed.error}), but nothing in its workspace was missing from the repo`);
+			else unsaved = { reason: flushed.error ?? "unknown", kept: flushed.kept };
 		}
 	}
 	// Keep ~/cloud for the next start (clones, package caches, notes kept above); a failure leaves the last saved one.
-	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false });
-	if (agent !== undefined && unsaved !== undefined) await settled(() => agent.cloudNotesUnsaved(unsaved.reason, saved.saved ? unsaved.kept : undefined), undefined);
+	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false }, stopTiming.saveMs);
+	if (agent !== undefined && unsaved !== undefined) await settled(() => agent.cloudNotesUnsaved(unsaved.reason, saved.saved ? unsaved.kept : undefined), undefined, stopTiming.noticeMs);
 	await container.destroy();
 	return "stopped";
 }
@@ -144,7 +163,7 @@ export class Box extends DurableObject<Env> {
 		const name = this.ctx.storage.kv.get<string>("agent");
 		const agent = name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
 		// An unreachable agent cannot be using the machine.
-		if (Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await settled(() => agent.cloudBusy(), false))) {
+		if (Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
 			await this.touch();
 			return;
 		}
