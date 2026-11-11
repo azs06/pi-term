@@ -1,7 +1,8 @@
 /*
  * This device's choices in localStorage, one key each with today's names and formats (not Zustand's persist, which
  * would put them all under one JSON key and lose every existing setting): pi-term.theme, .style, .sidebar, .agents,
- * .flag.threads and .seen. pi-term.token is store/token.ts's; pi-term.pending-end.* is state.js's (store/chat.ts).
+ * .flag.threads and .seen. pi-term.token is store/token.ts's; pi-term.pending-end.* is state.js's (store/chat.ts);
+ * pi-term.draft.* and pi-term.outbox.* are store/unsent.ts's.
  * Read once into `prefs` and `chats.marks` before the first render; written back as they change.
  */
 import { THREADS_FLAG_KEY, threadsFlag } from "../state.js";
