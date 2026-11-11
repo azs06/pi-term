@@ -16,7 +16,11 @@ export const BACKGROUND_REPORT_PREFIX = "[Background helper ";
 
 const context = BACKGROUND_CONTEXT;
 
-export const backgroundTiming = { runMs: 20 * 60_000 };
+/**
+ * `reportAttempts`: how often a finished run's report is put into its chat before it is given up on (the run then
+ * stops counting as running, so it frees its place under MAX_BACKGROUND), `reportRetryMs` apart, growing each time.
+ */
+export const backgroundTiming = { runMs: 20 * 60_000, reportAttempts: 3, reportRetryMs: 2_000 };
 export const MAX_BACKGROUND = 3;
 const runKey = (id: string) => `helper-run:${id}`;
 /** A run's report's requestId: a rerun of the report submits nothing new. */
@@ -190,13 +194,31 @@ export class BackgroundHelpers {
 			const outcome = stopped ? `was stopped: ${stopped}` : failure ? `failed: ${failure}` : answer ? "finished" : "finished without an answer";
 			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// A follow-up, so it waits for any run in progress rather than steering it.
-			const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
-			let started = false;
-			if (into === undefined) console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
-			else if (this.deps.report !== undefined) started = await this.deps.report(into, run.deliverTo, { content: report, requestId: reportRequestId(run.id), what: `background helper "${run.title}"'s report` }, run.conversationId);
-			else {
+			const deliver = async (): Promise<boolean> => {
+				const into = run.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(run.deliverTo);
+				if (into === undefined) {
+					console.warn(`background helper ${run.id}: its answer is dropped, chat ${run.deliverTo} is gone`);
+					return false;
+				}
+				if (this.deps.report !== undefined) return this.deps.report(into, run.deliverTo, { content: report, requestId: reportRequestId(run.id), what: `background helper "${run.title}"'s report` }, run.conversationId);
 				await into.submit({ type: "input", content: report, requestId: reportRequestId(run.id), whenBusy: "followUp" }, context);
-				started = true;
+				return true;
+			};
+			// Tried again a few times (its request id makes a delivery that did land, then threw, the same one), then given
+			// up: a run kept after its report failed would count against MAX_BACKGROUND, listed as running, until a restart.
+			let started = false;
+			for (let attempt = 1; ; attempt++) {
+				try {
+					started = await deliver();
+					break;
+				} catch (error) {
+					if (attempt >= backgroundTiming.reportAttempts) {
+						console.error(`background helper ${run.id}: its report could not be delivered (${attempt} tries), dropped: ${String(error)}`);
+						break;
+					}
+					console.warn(`background helper ${run.id}: report not delivered (try ${attempt}), trying again: ${String(error)}`);
+					await new Promise((resolve) => setTimeout(resolve, backgroundTiming.reportRetryMs * attempt));
+				}
 			}
 			this.deps.kv.delete(runKey(run.id));
 			if (started && run.deliverTo !== undefined) await this.deps.delivered?.(run.deliverTo).catch((error: unknown) => console.warn(`background helper ${run.id}: ${String(error)}`));

@@ -1,8 +1,10 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { BackgroundHelpers, backgroundTiming } from "../src/helpers/background.ts";
 import { helperTiming } from "../src/helpers/extension.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
@@ -122,6 +124,48 @@ it("asks the user before a helper's outward action", async () => {
 	expect(pending).toMatchObject([{ what: "Push code" }]);
 	await stub.fetch(`https://agent/approvals/${pending[0].id}`, { method: "POST", body: JSON.stringify({ approve: false }) });
 	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
+});
+
+it("settles a background run whose report can't be delivered: tried a few times, then its place is freed", async () => {
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => Promise<T>) => Promise<T>;
+	const retryMs = backgroundTiming.reportRetryMs;
+	backgroundTiming.reportRetryMs = 1;
+	cheap.setResponses([fauxAssistantMessage("answer one"), fauxAssistantMessage("answer two")]);
+	try {
+		const outcome = await inside(agent("helper-report-fails"), async (instance, state) => {
+			let failures = 2;
+			const tries: string[] = [];
+			const helpers = new BackgroundHelpers({
+				kv: state.storage.kv,
+				harness: () => instance.harness,
+				root: () => instance.root,
+				agentFor: () => ({ model: { provider: "cheap", modelId: "small" } }),
+				// "never" always fails; "once" fails its first try only (and the shared count with it).
+				report: async (_into, _deliverTo, report) => {
+					tries.push(report.requestId);
+					if (report.requestId.endsWith("never") || failures-- > 1) throw new Error("chat unavailable");
+					return true;
+				},
+				keepAlive: async () => {},
+			});
+			const settled = async () => {
+				for (let i = 0; i < 200 && helpers.busy; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			};
+			await helpers.start("never", "never", "task one", false);
+			await settled();
+			const afterNever = { tries: [...tries], running: helpers.running().length };
+			await helpers.start("once", "once", "task two", false);
+			await settled();
+			return { afterNever, tries, running: helpers.running().length };
+		});
+		// Given up after its last try, and no longer listed (or counted against the cap) as running.
+		expect(outcome.afterNever).toEqual({ tries: Array(backgroundTiming.reportAttempts).fill("background-report:never"), running: 0 });
+		// One that fails once is delivered on its retry.
+		expect(outcome.tries.slice(backgroundTiming.reportAttempts)).toEqual(["background-report:once", "background-report:once"]);
+		expect(outcome.running).toBe(0);
+	} finally {
+		backgroundTiming.reportRetryMs = retryMs;
+	}
 });
 
 it("runs a background helper without waiting, and brings its answer back as a message", async () => {
