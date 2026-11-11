@@ -6349,6 +6349,16 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.kv.put("projects-swept", Date.now());
 			void sweepProjects(this.env.FILES, this.ctx.storage.kv).catch((error) => console.error(`projects: ${String(error)}`));
 		}
+		// Upkeep of this object's own storage, once a day: usage rows older than any report reaches (src/usage/ledger.ts).
+		// Quick and synchronous, so stamped only once it is done.
+		if (Date.now() - (this.ctx.storage.kv.get<number>("upkeep-done") ?? 0) > 86_400_000) {
+			try {
+				this.usage.prune(Date.now());
+				this.ctx.storage.kv.put("upkeep-done", Date.now());
+			} catch (error) {
+				console.error(`storage upkeep: ${String(error)}`);
+			}
+		}
 		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));

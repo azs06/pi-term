@@ -98,6 +98,14 @@ export type UsageReport = {
 	readonly countedDays: number;
 };
 
+/** The longest span `report` shows, in days. */
+export const MAX_REPORT_DAYS = 366;
+/**
+ * How long a call is kept: the longest report, with a month to spare (time zones, a late backfill). Nothing reads
+ * further back (agents' caps count today), and there are no totals kept apart, so an older row only grows the table.
+ */
+export const USAGE_KEEP_MS = (MAX_REPORT_DAYS + 30) * 86_400_000;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS usage_calls (
 	key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL,
@@ -173,13 +181,21 @@ export class UsageLedger {
 		return this.storage.sql.exec<{ usd: number | null }>("SELECT SUM(cost) AS usd FROM usage_calls WHERE agent_id = ? AND at >= ?", agentId, since).one().usd ?? 0;
 	}
 
+	/**
+	 * Let go of calls older than any report reaches (USAGE_KEEP_MS), from the AgentDO's daily upkeep; how many went. A
+	 * transcript's call the backfill finds again after this (it reads each chat once, by cursor) goes the next day.
+	 */
+	prune(now: number): number {
+		return this.storage.sql.exec("DELETE FROM usage_calls WHERE at < ?", now - USAGE_KEEP_MS).rowsWritten;
+	}
+
 	count(): number {
 		return this.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM usage_calls").one().n;
 	}
 
 	/** The last `days` calendar days in `timeZone` up to and including today. */
 	report(days: number, timeZone: string, now: number): UsageReport {
-		const span = Math.min(Math.max(Math.floor(days), 1), 366);
+		const span = Math.min(Math.max(Math.floor(days), 1), MAX_REPORT_DAYS);
 		const today = localDay(now, timeZone);
 		const labels = Array.from({ length: span }, (_, i) => daysBefore(today, span - 1 - i));
 		const shown = new Set(labels);
