@@ -57,7 +57,7 @@ import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
+import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -6196,16 +6196,18 @@ export class AgentDO extends DurableObject<Env> {
 	/** A one-time URL the cloud machine fetches a saved copy (or delta) from. */
 	private workspaceUrl(key: string): string {
 		const token = randomId(32);
-		this.ctx.storage.kv.put(`workspace-token:${token}`, { expires: Date.now() + 10 * 60_000, key });
+		this.ctx.storage.kv.put(`${WORKSPACE_TOKEN_PREFIX}${token}`, { expires: Date.now() + 10 * 60_000, key });
 		return `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/workspace/${token}?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
 	}
 
 	private async serveWorkspace(token: string): Promise<Response> {
-		const grant = this.ctx.storage.kv.get<{ expires: number; key: string }>(`workspace-token:${token}`);
+		const grant = this.ctx.storage.kv.get<{ expires: number; key: string }>(`${WORKSPACE_TOKEN_PREFIX}${token}`);
+		// Used up once presented, whether served or refused: an expired one would otherwise stay (sweepWorkspaceTokens
+		// takes those never presented).
+		if (grant !== undefined) this.ctx.storage.kv.delete(`${WORKSPACE_TOKEN_PREFIX}${token}`);
 		// (A token from before deltas is a bare expiry: refused, and the restore that asked for it reports so.)
-		if (typeof grant !== "object" || grant.expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
+		if (typeof grant !== "object" || grant === null || grant.expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
 		if (grant.key !== WORKSPACE_KEY && !grant.key.startsWith(DELTA_PREFIX)) return new Response("unknown or expired", { status: 404 });
-		this.ctx.storage.kv.delete(`workspace-token:${token}`);
 		const object = await this.env.FILES.get(grant.key);
 		if (object === null) return new Response("no saved ~/cloud", { status: 404 });
 		return new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } });
@@ -6371,8 +6373,12 @@ export class AgentDO extends DurableObject<Env> {
 		if (files) this.sweepDaily("attachments-pruned", "attachments", () => pruneAttachments(files));
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
 		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
-		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts).
-		this.sweepDaily("upkeep-done", "storage upkeep", () => this.usage.prune(Date.now()));
+		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), and saved
+		// ~/cloud tokens never fetched (src/cloud/workspace.ts).
+		this.sweepDaily("upkeep-done", "storage upkeep", () => {
+			this.usage.prune(Date.now());
+			sweepWorkspaceTokens(this.ctx.storage.kv, Date.now());
+		});
 		try {
 			this.memory.pump();
 		} catch (error) {

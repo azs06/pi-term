@@ -31,6 +31,23 @@ export const MIRROR = ".tmp-repos";
 /** Folder projects' copies on the machine (~/cloud/projects/<slug>): their master copy is kept in R2 (src/projects/), so they are not stored twice. */
 export const PROJECTS_FOLDER = "projects";
 
+/** The one-time tokens the machine fetches a saved copy or delta with (src/agent-do.ts `workspaceUrl`), in DO KV. */
+export const WORKSPACE_TOKEN_PREFIX = "workspace-token:";
+
+/**
+ * Tokens never fetched (a restore that gave up, a machine gone meanwhile) are let go once expired, from the AgentDO's
+ * daily upkeep; how many went. One from before deltas is a bare expiry, refused anyway: it goes too.
+ */
+export function sweepWorkspaceTokens(kv: Pick<SyncKvStorage, "list" | "delete">, now: number): number {
+	let swept = 0;
+	for (const [key, grant] of kv.list<{ expires: number } | number>({ prefix: WORKSPACE_TOKEN_PREFIX })) {
+		if ((typeof grant === "object" && grant !== null ? grant.expires : typeof grant === "number" ? grant : 0) >= now) continue;
+		kv.delete(key);
+		swept++;
+	}
+	return swept;
+}
+
 /** pi-term's own files in ~/cloud all start so; none is ever part of what is compared or stored as work. */
 const TARBALL = ".pi-term-workspace.tgz";
 const DELTA_TARBALL = ".pi-term-delta.tgz";
