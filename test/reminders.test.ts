@@ -24,7 +24,7 @@ describe("reminder times", () => {
 });
 
 describe("a reminder that fails to deliver", () => {
-	it("is tried again later, never at once, while the others are delivered, and is dropped after its last try", async () => {
+	it("is tried again later, never at once and never given up on, while the others are delivered", async () => {
 		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.newUniqueId()), async (_instance, state) => {
 			let now = Date.UTC(2026, 10, 1, 9, 0);
 			const delivered: string[] = [];
@@ -56,15 +56,27 @@ describe("a reminder that fails to deliver", () => {
 			await reminders.fireDue();
 			expect(delivered.at(-1)).toBe(`reminder:${flaky.id}`);
 			expect(reminders.list().map((r) => [r.text, r.attempts])).toEqual([["Stuck", 2]]);
-			// Each wait twice the last, until the last try lets it go.
+			// Each wait twice the last, up to an hour, and it is never given up on.
 			expect(reminders.nextDue()).toBe(now + 2 * reminderRetry.firstMs);
-			for (let attempt = 3; attempt <= reminderRetry.attempts; attempt++) {
+			const waits: number[] = [];
+			for (let attempt = 3; attempt <= 20; attempt++) {
 				now = reminders.nextDue()!;
 				await reminders.fireDue();
+				waits.push(reminders.nextDue()! - now);
 			}
+			expect(waits.slice(0, 4)).toEqual([4, 8, 16, 32].map((n) => n * reminderRetry.firstMs));
+			expect(waits.at(-1)).toBe(reminderRetry.mostMs);
+			expect(Math.max(...waits)).toBe(reminderRetry.mostMs);
+			expect(reminders.list().map((r) => [r.text, r.attempts])).toEqual([["Stuck", 20]]);
+			expect(delivered).not.toContain(`reminder:${stuck.id}`);
+			// Once delivery works again it goes out, once.
+			failing.delete("Stuck");
+			now = reminders.nextDue()!;
+			await reminders.fireDue();
+			await reminders.fireDue();
+			expect(delivered.filter((id) => id === `reminder:${stuck.id}`)).toHaveLength(1);
 			expect(reminders.list()).toEqual([]);
 			expect(reminders.nextDue()).toBeUndefined();
-			expect(delivered).not.toContain(`reminder:${stuck.id}`);
 		});
 	});
 });

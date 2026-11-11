@@ -27,11 +27,11 @@ export const REMINDERS_KEY = "reminders";
 const KEY = REMINDERS_KEY;
 
 /**
- * A reminder whose delivery failed is tried again `firstMs` later, then twice as long each time, and dropped (with a
- * logged warning) at its `attempts`-th failure. Not at once: its time would stay past, so the alarm would fire again
- * straight away, again and again.
+ * A reminder whose delivery failed is tried again `firstMs` later, then twice as long each time up to `mostMs`, for as
+ * long as it takes: never dropped (its request id makes a retry free, and MAX_REMINDERS bounds what waits). Not at
+ * once: its time would stay past, so the alarm would fire again straight away, again and again.
  */
-export const reminderRetry = { firstMs: 60_000, attempts: 5 };
+export const reminderRetry = { firstMs: 60_000, mostMs: 3_600_000 };
 
 /** When a reminder is next due: its time, or its retry after a failed delivery. */
 const dueAt = (reminder: Reminder) => reminder.retryAt ?? reminder.at;
@@ -123,7 +123,7 @@ export class Reminders {
 	/**
 	 * Post every reminder that is due, into the chat that set it; the request id keeps a retry (after a crash, or a
 	 * failed delivery) from posting one twice. One whose thread was deleted since is dropped. One that fails waits for
-	 * its retry (reminderRetry) and the rest are still posted.
+	 * its retry (reminderRetry), however many it takes, and the rest are still posted.
 	 */
 	async fireDue(): Promise<void> {
 		const now = this.now();
@@ -143,19 +143,14 @@ export class Reminders {
 		}
 	}
 
-	/** A delivery failed: tried again later (read again: it may have been cancelled meanwhile), or given up. */
+	/** A delivery failed: tried again later (read again: it may have been cancelled meanwhile). */
 	private failed(id: string, error: unknown): void {
 		const list = this.list();
 		const reminder = list.find((r) => r.id === id);
 		if (reminder === undefined) return;
 		const attempts = (reminder.attempts ?? 0) + 1;
-		if (attempts >= reminderRetry.attempts) {
-			console.warn(`reminder ${id} dropped after ${attempts} failed deliveries: ${String(error)}`);
-			this.save(list.filter((r) => r.id !== id));
-			return;
-		}
-		const wait = reminderRetry.firstMs * 2 ** (attempts - 1);
-		console.error(`reminder ${id} not delivered (try ${attempts} of ${reminderRetry.attempts}), again in ${Math.round(wait / 1000)} s: ${String(error)}`);
+		const wait = Math.min(reminderRetry.firstMs * 2 ** Math.min(attempts - 1, 30), reminderRetry.mostMs);
+		console.error(`reminder ${id} not delivered (try ${attempts}), again in ${Math.round(wait / 1000)} s: ${String(error)}`);
 		this.save(list.map((r) => (r.id === id ? { ...r, attempts, retryAt: this.now() + wait } : r)));
 	}
 }
