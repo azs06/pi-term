@@ -105,6 +105,8 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		dir,
 		media,
 		reports,
+		/** Cut this machine off from the repo (a remote that isn't there), or back. */
+		offline: (on: boolean) => sync.configure({ ...frame, remote: on ? join(root, "nowhere.git") : remote }),
 		/** Ask for a flush, as the agent does before the cloud machine is stopped, and wait for the answer. */
 		flush: async (id: number) => {
 			sync.configure({ ...frame, sync: true, flush: id });
@@ -672,6 +674,86 @@ it("pulls a gitlink's removal without failing on the folder the gitlink left", a
 	await mac.sync();
 	expect(await cloud.sync()).toMatchObject({ ok: true });
 	expect(cloud.read("b.md")).toBe("b\n");
+});
+
+/** git in a repository of the agent's own, as a command in its shell runs it. */
+const agit = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, env: agentEnv(), encoding: "utf8" });
+
+it("never runs git inside a repository named like a video under .media, on a machine's first sync (no commit yet)", async () => {
+	const mac = machine("mac");
+	// A .git file, so `rm --cached` without --force would run `git status` inside it to see whether it is safe to remove.
+	const clip = join(mac.dir, ".media", "clip.mp4");
+	mkdirSync(clip, { recursive: true });
+	const marker = join(root, "ran-clip");
+	agit(clip, "init", "--quiet", "--separate-git-dir", join(root, "clip-elsewhere.git"));
+	agit(clip, "config", "core.fsmonitor", `sh -c 'echo fsmonitor >> "${marker}"'`);
+	agit(clip, "config", "filter.x.clean", `sh -c 'echo clean >> "${marker}"; cat'`);
+	writeFileSync(join(clip, ".gitattributes"), "* filter=x\n");
+	writeFileSync(join(clip, "f.txt"), "hi\n");
+	agit(clip, "add", "-A");
+	agit(clip, "commit", "--quiet", "-m", "x");
+	writeFileSync(join(clip, "f.txt"), "changed\n");
+	rmSync(marker, { force: true });
+	mac.write("a.md", "a\n");
+	// The pointers' own add records it; being named like a video, it is then unstaged, with `rm --cached` (no HEAD yet).
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md"]);
+});
+
+it("never runs git inside a repository under .media: not at the pointers' add, nor at a flush's pointer check", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const marker = plantRepo(mac.dir, ".media/sub");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(await mac.flush(1)).toMatchObject({ ok: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual([".media/sub", "a.md", "b.md"]);
+});
+
+it("never fetches inside a repository whose gitlink both machines replaced, when merging the two (a partial clone)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	const marker = join(root, "ran-partial");
+	/** A repository at `sub` with one commit; `partial` makes it a partial clone whose missing objects come over ssh. */
+	const plant = (dir: string, text: string, partial: boolean) => {
+		const sub = join(dir, "sub");
+		mkdirSync(sub, { recursive: true });
+		agit(sub, "init", "--quiet");
+		writeFileSync(join(sub, "f.txt"), text);
+		agit(sub, "add", "-A");
+		agit(sub, "commit", "--quiet", "-m", text);
+		if (!partial) return;
+		agit(sub, "config", "core.repositoryformatversion", "1");
+		agit(sub, "config", "extensions.partialClone", "origin");
+		agit(sub, "config", "remote.origin.url", "ssh://example.invalid/x");
+		agit(sub, "config", "remote.origin.promisor", "true");
+		agit(sub, "config", "core.sshCommand", `sh -c 'echo ssh >> "${marker}"; exit 1'`);
+	};
+	plant(mac.dir, "X\n", false);
+	await mac.sync();
+	await cloud.sync();
+	// The cloud machine deletes it and makes a new one there.
+	rmSync(join(cloud.dir, "sub"), { recursive: true, force: true });
+	await cloud.sync();
+	plant(cloud.dir, "B\n", false);
+	await cloud.sync();
+	// The Mac, offline, does the same: three commits for `sub` (base, Mac, cloud), and the Mac's lacks the other two.
+	mac.offline(true);
+	rmSync(join(mac.dir, "sub"), { recursive: true, force: true });
+	mac.write("m.md", "m\n");
+	await mac.sync();
+	plant(mac.dir, "A\n", true);
+	await mac.sync();
+	mac.offline(false);
+	expect(await mac.sync()).toMatchObject({ ok: true, conflicts: ["sub"] });
+	expect(existsSync(marker)).toBe(false);
 });
 
 it("writes plain commit messages", () => {

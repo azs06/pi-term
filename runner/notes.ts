@@ -310,7 +310,9 @@ export class NotesSync {
 		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
 		for (let i = 0; i < refused.length; i += 200) {
 			const paths = refused.slice(i, i + 200).map((path) => `:(top,literal)${path}`);
-			await git(hasHead ? ["reset", "--quiet", "--", ...paths] : ["rm", "--cached", "--quiet", "--", ...paths]);
+			// --force: without it, `rm` asks a gitlink's repository (git status inside it, its config and all) whether it is
+			// safe to remove; with --cached, --force only skips that, and the files stay.
+			await git(hasHead ? ["reset", "--quiet", "--", ...paths] : ["rm", "--cached", "--force", "--quiet", "--", ...paths]);
 		}
 		// Unusable pointers were reported when they were read.
 		return refused
@@ -330,7 +332,8 @@ export class NotesSync {
 		const pointers = (await this.media.pointers()).valid;
 		const tracked = existsSync(this.gitDir) ? (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path)) : [];
 		for (let i = 0; i < tracked.length; i += 200) {
-			await git(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+			// --force, so a gitlink by a video's name is not looked inside (unstage).
+			await git(["rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--",...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		}
 		return { problems, unusable };
 	}
@@ -386,7 +389,8 @@ export class NotesSync {
 	 * and `git fetch` run git inside it with that config, as the runner: outside the sandbox. A first `add` over such a
 	 * folder only records the gitlink, running nothing there; after that, `add` never covers it (read from the index just
 	 * before each one, so a folder that became a repository since the scan is covered too), every status and diff passes
-	 * --ignore-submodules=all, and fetch and push never recurse (git()). Nothing else the sync runs looks inside one.
+	 * --ignore-submodules=all, fetch and push never recurse and nothing fetches lazily (git()), and `rm --cached` passes
+	 * --force (unstage). Nothing else the sync runs looks inside one.
 	 * A gitlink whose folder is gone, or is no longer a folder, is taken out of the index instead, as `add` would have
 	 * (so its deletion is committed); `update-index --force-remove` neither looks inside one nor minds `.gitmodules`.
 	 * A failure throws, failing the sync before the `add`.
@@ -442,6 +446,9 @@ export class NotesSync {
 			GIT_DIR: this.gitDir,
 			GIT_WORK_TREE: this.dir,
 			GIT_TERMINAL_PROMPT: "0",
+			// Merging a gitlink changed on both sides opens the repository at its path; one that is a partial clone would
+			// fetch the commits it lacks, with its own config (core.sshCommand, say). Missing objects stay missing instead.
+			GIT_NO_LAZY_FETCH: "1",
 			...(credentials && {
 				GIT_AUTHOR_NAME: credentials.author.name,
 				GIT_AUTHOR_EMAIL: credentials.author.email,
