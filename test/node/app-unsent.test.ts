@@ -169,6 +169,27 @@ it("drops a deleted thread's kept draft when the summaries no longer list it", (
 	expect(storage.getItem(`${DRAFT_PREFIX}7`)).toBeNull();
 });
 
+it("never takes a chat for a deleted thread on openChat's guess alone (a coding session shows as a thread until its opened)", () => {
+	commit((s) => {
+		s.focusId = 9;
+		s.focus = { kind: "thread", title: "" };
+	});
+	patch("composer", { draft: draftOf({ text: "in the session" }) });
+	keepUnsent();
+	// Left for Main; the summaries never list a session.
+	protocol.drafts.set(9, app.getState().composer.draft);
+	commit((s) => {
+		s.focusId = 1;
+		s.focus = { kind: "main", title: "" };
+	});
+	patch("composer", { draft: newDraft() });
+	commit((s) => void (s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: false, busy: false }]));
+	pruneDrafts();
+	expect(protocol.drafts.get(9)?.text).toBe("in the session");
+	keepUnsent();
+	expect(kept(`${DRAFT_PREFIX}9`).text).toBe("in the session");
+});
+
 it("keeps nothing of the temporary chat: its draft or what is sent to it", () => {
 	commit((s) => {
 		s.focusId = 42;

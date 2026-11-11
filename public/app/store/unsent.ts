@@ -251,12 +251,19 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 const isEmpty = (d: Draft): boolean => !d.text.trim() && d.photos.length === 0 && d.attachments.length === 0;
 
+/**
+ * Chat `id`'s kind, recorded as seen. A thread or an agent's chat only from a `summaries` row, so only a chat once
+ * listed and now absent is taken for deleted: openChat shows any chat it doesn't know as a thread until its `opened`
+ * (a coding session too), and such a guess must never prune a session's draft. The focus tells the other kinds.
+ */
 function kindOf(id: number): string | undefined {
 	const state = current();
-	const kind =
-		id === MAIN_CONVERSATION ? "main" : id === PENDING_CHAT ? "new" : id === state.focusId ? state.focus.kind : (state.summaries.find((row) => row.id === id)?.kind ?? kinds.get(id));
-	if (kind !== undefined) kinds.set(id, kind);
-	return kind;
+	const row = state.summaries.find((r) => r.id === id);
+	if (id === MAIN_CONVERSATION) kinds.set(id, "main");
+	else if (id === PENDING_CHAT) kinds.set(id, "new");
+	else if (row) kinds.set(id, row.kind);
+	else if (id === state.focusId && state.focus.kind !== "thread" && state.focus.kind !== "agent") kinds.set(id, state.focus.kind);
+	return kinds.get(id);
 }
 
 /**
@@ -381,11 +388,13 @@ export function restoreUnsent(now = Date.now()): void {
 /** Bring back what was kept, then keep the drafts as they change and everything as the page goes (main.tsx, once). */
 export function installUnsent(): void {
 	restoreUnsent();
-	// Emptied (sent, cleared, another chat's empty draft shown): written at once, so a reload right after a send can't
-	// bring its words back as a draft beside the message it replays.
+	// Emptied (sent, cleared, another chat's empty draft shown): written before the page can go, so a reload right after
+	// a send can't bring its words back as a draft beside the message it replays. In a microtask, not at once: swapping
+	// chats sets the composer before the focus moves (store/chat.ts swapDraft, then openChat or the `opened`), and a
+	// write between the two would file the next chat's empty box under the chat left, removing its draft.
 	app.subscribe(
 		(s) => s.composer.draft,
-		(draft) => (isEmpty(draft) ? keepUnsent() : keepSoon()),
+		(draft) => (isEmpty(draft) ? queueMicrotask(keepUnsent) : keepSoon()),
 	);
 	// iOS may drop a Home Screen app's page while it is in the background, with no other warning.
 	addEventListener("pagehide", keepUnsent);
