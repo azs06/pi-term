@@ -92,9 +92,23 @@ export class McpHttpError extends Error {
 		readonly status: number,
 		/** The 401's `WWW-Authenticate` header: where to sign in (src/mcp/oauth.ts). */
 		readonly challenge?: string,
+		/** The message quotes the server's answer (its body), not only pi-term's words (a redirect refused, an answer too big). */
+		readonly quoted = false,
 	) {
 		super(message);
 	}
+}
+
+/** The server answered with a JSON-RPC error: its message is the server's words. */
+export class McpServerError extends Error {}
+
+/**
+ * Whether a failure's message carries the server's words (which may quote what it read for the call, a document's
+ * text), rather than pi-term's own (a redirect refused, an answer too big, a timeout): only those mark a run, as the
+ * plugin host marks for a plugin's failure and not for its own refusals (`PluginRefused`).
+ */
+export function quotesServer(error: unknown): boolean {
+	return error instanceof McpServerError || (error instanceof McpHttpError && error.quoted);
 }
 
 export class McpClient {
@@ -166,11 +180,12 @@ export class McpClient {
 		const body = new TextDecoder().decode(bytes);
 		// A web page's HTML says nothing useful in an error message.
 		if (!response.ok) {
-			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${/^\s*</.test(body) ? "" : ` ${body.slice(0, 200)}`}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+			const quoted = !/^\s*</.test(body) && body.trim() !== "";
+			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${quoted ? ` ${body.slice(0, 200)}` : ""}`, response.status, response.headers.get("www-authenticate") ?? undefined, quoted);
 		}
 		const answer = rpcAnswer(body, response.headers.get("content-type") ?? "", id);
 		if (answer === undefined) throw new Error(`${this.config.name}: no answer to ${method}`);
-		if (answer.error) throw new Error(`${this.config.name}: ${String(answer.error.message ?? "error").slice(0, ERROR_CHARS)}`);
+		if (answer.error) throw new McpServerError(`${this.config.name}: ${String(answer.error.message ?? "error").slice(0, ERROR_CHARS)}`);
 		return answer.result;
 	}
 
