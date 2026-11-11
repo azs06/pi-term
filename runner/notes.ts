@@ -24,7 +24,7 @@ type Credentials = Omit<NotesFrame, "type" | "sync">;
 /** What the sync needs from the access policy: the same rules the agent's tools follow. */
 export type NotesAccess = Pick<AccessControl, "check" | "policy">;
 
-type Git = (args: string[], options?: { codes?: number[]; cwd?: string }) => Promise<string>;
+type Git = (args: string[], options?: { codes?: number[]; cwd?: string; input?: string }) => Promise<string>;
 
 /**
  * Keeps the notes folder in step with the notes repo (an Artifacts repo every machine syncs through): commits local
@@ -202,17 +202,18 @@ export class NotesSync {
 			const stored = await this.storeMedia(git, scan);
 			const skipped = [...scan.skipped, ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
-			// keeps the repo's version). So are videos and skipped files.
-			await git(["add", "--all", "--", ".", ...excluded]);
+			// keeps the repo's version). So are videos and skipped files, and the gitlinks in the index (gitlinks).
+			await git(["add", "--all", "--", ".", ...excluded, ...(await this.gitlinks(git))]);
 			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
 			// repo would be lost with this machine.
 			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
-				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded()]);
+				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded(), ...(await this.gitlinks(git))]);
 			}
 			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
 			// (a video or a large file that appeared since the scan).
 			skipped.push(...(await this.unstage(git, stored.unusable)));
 			const staged = (await git(["diff", "--cached", "--name-status"])).trim();
+			// Only with something staged: a commit with nothing to commit prints a full status, which looks into gitlinks.
 			if (staged) await git(["commit", "--quiet", "--message", commitMessage(staged)]);
 
 			await git(["fetch", "--quiet", "origin"]);
@@ -290,7 +291,7 @@ export class NotesSync {
 		const git = this.git(undefined);
 		if (!existsSync(this.gitDir)) return pointers.valid.size > 0;
 		const untracked = new Set((await git(["ls-files", "--others", "-z", "--", `:(top,literal)${POINTERS}`])).split("\0").filter(Boolean));
-		const modified = (await git(["diff", "--name-only", "-z", "HEAD", "--", `:(top,literal)${POINTERS}`], { codes: [128] })).split("\0").filter(Boolean);
+		const modified = (await git(["diff", "--ignore-submodules=all", "--name-only", "-z", "HEAD", "--", `:(top,literal)${POINTERS}`], { codes: [128] })).split("\0").filter(Boolean);
 		return modified.length > 0 || [...pointers.valid.keys()].some((rel) => untracked.has(`${POINTERS}/${rel}.json`));
 	}
 
@@ -361,6 +362,8 @@ export class NotesSync {
 		}
 		for (let i = 0; i < update.length; i += 200) await git(["checkout", "--quiet", to, "--", ...update.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		for (const path of removed) {
+			// A gitlink's deletion (its repository removed on the other machine) leaves the folder here alone.
+			if (lstatSync(join(this.dir, path), { throwIfNoEntry: false })?.isDirectory()) continue;
 			rmSync(join(this.dir, path), { force: true });
 			// Like git, drop folders the deletion left empty.
 			for (let parent = dirname(join(this.dir, path)); within(parent, this.dir) && parent !== this.dir; parent = dirname(parent)) {
@@ -376,10 +379,33 @@ export class NotesSync {
 		await git(["update-index", "-q", "--refresh"], { codes: [1] });
 	}
 
+	/**
+	 * Pathspecs leaving out every gitlink in the index: the entry `git add` records for a folder that is a git repository
+	 * of its own, as it always has. The agent can make such a folder in the workspace and give it config of its own (a
+	 * clean filter, core.sshCommand); with a gitlink in the index, `git add` over it, a plain `git status` or `git diff`,
+	 * and `git fetch` run git inside it with that config, as the runner: outside the sandbox. A first `add` over such a
+	 * folder only records the gitlink, running nothing there; after that, `add` never covers it (read from the index just
+	 * before each one, so a folder that became a repository since the scan is covered too), every status and diff passes
+	 * --ignore-submodules=all, and fetch and push never recurse (git()). Nothing else the sync runs looks inside one.
+	 * A gitlink whose folder is gone, or is no longer a folder, is taken out of the index instead, as `add` would have
+	 * (so its deletion is committed); `update-index --force-remove` neither looks inside one nor minds `.gitmodules`.
+	 * A failure throws, failing the sync before the `add`.
+	 */
+	private async gitlinks(git: Git): Promise<string[]> {
+		const links = (await git(["ls-files", "--stage", "-z"]))
+			.split("\0")
+			.filter((entry) => entry.startsWith("160000 "))
+			.map((entry) => entry.slice(entry.indexOf("\t") + 1));
+		const gone = links.filter((path) => !lstatSync(join(this.dir, path), { throwIfNoEntry: false })?.isDirectory());
+		if (gone.length > 0) await git(["update-index", "--force-remove", "-z", "--stdin"], { input: gone.map((path) => `${path}\0`).join("") });
+		return links.filter((path) => !gone.includes(path)).map((path) => `:(top,literal,exclude)${path}`);
+	}
+
 	/** Whether the notes folder differs from the last commit; a cheap local check, no credentials needed. */
 	private async hasChanges(excluded: string[]): Promise<boolean> {
 		if (!existsSync(this.gitDir)) return existsSync(this.dir);
-		const status = await this.git(undefined)(["status", "--porcelain", "--untracked-files=all", "--", ".", ...excluded]);
+		// Never into a gitlink: its repository's own config would run (gitlinks).
+		const status = await this.git(undefined)(["status", "--porcelain", "--ignore-submodules=all", "--untracked-files=all", "--", ".", ...excluded]);
 		return status.trim() !== "";
 	}
 
@@ -403,6 +429,11 @@ export class NotesSync {
 			["core.hooksPath", "/dev/null"],
 			["commit.gpgSign", "false"],
 			["core.fsmonitor", "false"],
+			// Never into a gitlink: a fetch recursing into a populated one runs that repository's own config (core.sshCommand,
+			// say), and beats a `.gitmodules` asking for it (gitlinks).
+			["fetch.recurseSubmodules", "false"],
+			["submodule.recurse", "false"],
+			["push.recurseSubmodules", "no"],
 			["http.extraHeader", credentials ? `Authorization: Bearer ${credentials.token}` : ""],
 			...(this.excludesFile !== undefined ? [["core.excludesFile", this.excludesFile] as [string, string]] : []),
 		];
@@ -424,12 +455,15 @@ export class NotesSync {
 		};
 		return (args, options) =>
 			new Promise((resolve, reject) => {
-				execFile("git", args, { cwd: options?.cwd ?? this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+				const child = execFile("git", args, { cwd: options?.cwd ?? this.dir, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
 					// Some commands answer with an exit code (1: "no", or "merged with conflicts"); those count as output.
 					if (error && !(typeof error.code === "number" && options?.codes?.includes(error.code))) {
 						reject(new Error(`git ${args[0]}: ${(token ? redact(stderr || error.message, token) : stderr || error.message).trim()}`));
 					} else resolve(stdout);
 				});
+				// A git that exits before reading it all fails by its exit code; the broken pipe alone must not throw.
+				child.stdin?.on("error", () => {});
+				if (options?.input !== undefined) child.stdin?.end(options.input);
 			});
 	}
 }
