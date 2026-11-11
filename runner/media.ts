@@ -49,6 +49,8 @@ export function isVideo(path: string): boolean {
  */
 export const ALWAYS_EXCLUDED = [
 	...[...SKIPPED_DIRS].map((name) => `:(top,exclude,glob)**/${name}/**`),
+	// A nested repository's `.git` file (a pointer to its git dir elsewhere) is no note either.
+	":(top,exclude,glob)**/.git",
 	...[...VIDEO_EXTENSIONS].map((extension) => `:(top,exclude,glob,icase)**/*.${extension}`),
 ];
 
@@ -83,6 +85,8 @@ export type Scan = {
 	readonly skipped: readonly string[];
 	/** Pathspecs leaving out what `git add` should not take: ALWAYS_EXCLUDED, and the oversized files found. */
 	readonly excludes: readonly string[];
+	/** Folders that are git repositories of their own (a `.git` inside), walked like any other. */
+	readonly nested: readonly string[];
 };
 
 /** The pointers folder, read: what each video's pointer says, and what could not be used. Keys are video paths. */
@@ -105,6 +109,7 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 	const videos = new Map<string, Local>();
 	const skipped: string[] = [];
 	const excludes: string[] = [];
+	const nested: string[] = [];
 	const walk = async (folder: string): Promise<void> => {
 		let entries: Dirent[];
 		try {
@@ -118,13 +123,9 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 			const rel = relative(dir, path).split(sep).join("/");
 			if (entry.isDirectory()) {
 				if (rel === POINTERS || SKIPPED_DIRS.has(entry.name)) continue;
-				// A repository of its own (a .git folder, or a .git file pointing elsewhere) is left out whole: git would
-				// record it as a gitlink and later run git inside it, with config the agent wrote (runner/notes.ts dropGitlinks).
-				if (lstatSync(join(path, ".git"), { throwIfNoEntry: false }) !== undefined) {
-					skipped.push(`${rel} (${NESTED_REPO})`);
-					excludes.push(`:(top,literal,exclude)${rel}`);
-					continue;
-				}
+				// A repository of its own (a .git folder, file or link): NotesSync leaves it out unless the repo already
+				// tracks files in it (runner/notes.ts scanWorkspace).
+				if (lstatSync(join(path, ".git"), { throwIfNoEntry: false }) !== undefined) nested.push(rel);
 				await walk(path);
 			} else if (entry.isFile()) {
 				let stat;
@@ -142,7 +143,7 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 		}
 	};
 	await walk(dir);
-	return { videos, skipped, excludes: [...ALWAYS_EXCLUDED, ...excludes] };
+	return { videos, skipped, excludes: [...ALWAYS_EXCLUDED, ...excludes], nested };
 }
 
 /** Where the losing side of a conflicted video is kept: `clips/talk (conflict 1a2b3c4d).mp4`. */

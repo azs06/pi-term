@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
-import { type AgentStub, type CloudFlush, type KeptNotes, stopIdle, stopTiming } from "../src/cloud/box.ts";
+import { type AgentStub, type CloudFlush, type KeptNotes, type StopMark, type StopState, stopIdle, stopTiming } from "../src/cloud/box.ts";
 import type { Env } from "../src/index.ts";
 import type { NotesFrame, NotesKeepFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
@@ -284,39 +284,52 @@ function stopAgent(flush: CloudFlush, saved: { saved: boolean; error?: string })
 
 const KEPT: KeptNotes = { folder: "/Users/test/cloud/recovered-notes/x", files: 2, notKept: 0 };
 
+/** The Box's stop state in memory: its mark, and how often a successor was armed. */
+function fresh(mark?: StopMark) {
+	const state = { stored: mark, successors: 0 } as { stored: StopMark | undefined; successors: number };
+	return Object.assign(
+		{
+			mark: () => state.stored,
+			set: (next: StopMark) => void (state.stored = next),
+			successor: async () => void state.successors++,
+		} satisfies StopState,
+		{ state },
+	);
+}
+
 it("the Box stops a machine whose notes are pushed after saving ~/cloud", async () => {
 	const { agent, container, calls } = stopAgent({ ok: true }, { saved: true });
-	expect(await stopIdle(agent, container, false)).toBe("stopped");
+	expect(await stopIdle(agent, container, false, fresh())).toBe("stopped");
 	expect(calls).toEqual(["flush", "save", "destroy"]);
 });
 
 it("the Box tries a failed flush again later, until the last try", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected" }, { saved: true });
-	expect(await stopIdle(agent, container, false)).toBe("retry");
+	expect(await stopIdle(agent, container, false, fresh())).toBe("retry");
 	expect(calls).toEqual(["flush"]);
 });
 
 it("the Box's last try keeps the unpushed notes, saves ~/cloud with them, says where, then destroys the machine", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: KEPT }, { saved: true });
-	expect(await stopIdle(agent, container, true)).toBe("stopped");
+	expect(await stopIdle(agent, container, true, fresh())).toBe("stopped");
 	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
 });
 
 it("the Box says nothing may be lost when the machine had nothing the repo lacks", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", nothingToKeep: true }, { saved: true });
-	expect(await stopIdle(agent, container, true)).toBe("stopped");
+	expect(await stopIdle(agent, container, true, fresh())).toBe("stopped");
 	expect(calls).toEqual(["flush last", "save", "destroy"]);
 });
 
 it("the Box names no kept folder when ~/cloud could not be saved, and destroys the machine all the same", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: KEPT }, { saved: false, error: "over 3 GB" });
-	expect(await stopIdle(agent, container, true)).toBe("stopped");
+	expect(await stopIdle(agent, container, true, fresh())).toBe("stopped");
 	expect(calls).toEqual(["flush last", "save", "unsaved git push: rejected", "destroy"]);
 
 	// An agent that throws throughout still gets its machine destroyed.
 	const destroyed: string[] = [];
 	const broken = { cloudBusy: async () => false, flushCloudNotes: async () => Promise.reject(new Error("gone")), saveCloudWorkspace: async () => Promise.reject(new Error("gone")), cloudNotesUnsaved: async () => Promise.reject(new Error("gone")) } satisfies AgentStub;
-	expect(await stopIdle(broken, { destroy: async () => void destroyed.push("destroy") }, true)).toBe("stopped");
+	expect(await stopIdle(broken, { destroy: async () => void destroyed.push("destroy") }, true, fresh())).toBe("stopped");
 	expect(destroyed).toEqual(["destroy"]);
 });
 
@@ -330,10 +343,51 @@ it("the Box destroys the machine when the agent's calls hang rather than fail", 
 		return new Promise<T>(() => {});
 	};
 	const hung: AgentStub = { cloudBusy: never("busy"), flushCloudNotes: never("flush"), saveCloudWorkspace: never("save"), cloudNotesUnsaved: never("unsaved") };
-	expect(await stopIdle(hung, { destroy: async () => void calls.push("destroy") }, true)).toBe("stopped");
+	expect(await stopIdle(hung, { destroy: async () => void calls.push("destroy") }, true, fresh())).toBe("stopped");
 	expect(calls).toEqual(["flush", "save", "unsaved", "destroy"]);
 	// Not the last try: a hung flush counts as failed, tried again later.
-	expect(await stopIdle(hung, { destroy: async () => void calls.push("destroy") }, false)).toBe("retry");
+	expect(await stopIdle(hung, { destroy: async () => void calls.push("destroy") }, false, fresh())).toBe("retry");
+});
+
+it("the Box arms a successor before the long waits, and records how far the stop got", async () => {
+	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: KEPT }, { saved: true });
+	const state = fresh();
+	expect(await stopIdle(agent, container, true, state)).toBe("stopped");
+	expect(state.state.successors).toBe(1);
+	expect(state.state.stored).toEqual({ stage: "telling", unsaved: { reason: "git push: rejected", kept: KEPT }, saved: true });
+	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
+});
+
+it("a successor finishes a stop that was cut off: it tells and destroys, and never flushes, keeps or saves again", async () => {
+	// Cut off during the save: whether the kept notes were stored is unknown, so the notice names no folder.
+	let stop = stopAgent({ ok: true }, { saved: true });
+	expect(await stopIdle(stop.agent, stop.container, true, fresh({ stage: "saving", unsaved: { reason: "git push: rejected", kept: KEPT } }))).toBe("stopped");
+	expect(stop.calls).toEqual(["unsaved git push: rejected", "destroy"]);
+	// Cut off after the save, before the notice went: it goes now, with the folder.
+	stop = stopAgent({ ok: true }, { saved: true });
+	expect(await stopIdle(stop.agent, stop.container, true, fresh({ stage: "telling", unsaved: { reason: "git push: rejected", kept: KEPT }, saved: true }))).toBe("stopped");
+	expect(stop.calls).toEqual([`unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
+	// Cut off before the flush answered: changes may be lost.
+	stop = stopAgent({ ok: true }, { saved: true });
+	expect(await stopIdle(stop.agent, stop.container, false, fresh({ stage: "flushing" }))).toBe("stopped");
+	expect(stop.calls).toEqual(["unsaved the stop was cut off before the machine answered", "destroy"]);
+	// Pushed and saved, cut off at the end: nothing to tell.
+	stop = stopAgent({ ok: true }, { saved: true });
+	expect(await stopIdle(stop.agent, stop.container, true, fresh({ stage: "telling", saved: true }))).toBe("stopped");
+	expect(stop.calls).toEqual(["destroy"]);
+});
+
+it("an older cloud runner's keep (no counts) is not told as '0 files'", async () => {
+	const { stub, cloud } = await machines("notes-keep-old-runner");
+	const last = stub.flushCloudNotes(true);
+	const [, final] = await cloud.until(2);
+	cloud.send({ type: "notes-flushed", id: final.flush, ok: false, error: "git push: rejected", kept: final.keep });
+	const flushed = await last;
+	expect(flushed).toEqual({ ok: false, error: "git push: rejected", kept: { folder: final.keep } });
+	await stub.cloudNotesUnsaved("git push: rejected", flushed.kept);
+	const notices = await runInDurableObject(stub, (_instance, state) => state.storage.kv.get<string[]>("notes-notices"));
+	expect(notices?.at(-1)).toContain("that the repo does not have were kept, saved with ~/cloud");
+	expect(notices?.at(-1)).not.toContain("0 files");
 });
 
 it("does not confirm a flush without a connected cloud machine", async () => {

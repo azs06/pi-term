@@ -247,9 +247,11 @@ parser split off, so tool output must redact tokens (the build will pass them on
   - Every git command has a timeout (network 15 minutes, behind git's own low-speed limit; local 1 minute), and the
     runner's media transfers have their own, so a stalled network fails a sync rather than holding it (and every tool
     call waiting on it) forever.
-  - A folder in the workspace that is a git repository of its own is not synced: as a gitlink, git would run git
-    inside it with its own config, which the agent writes. Every status and diff ignores submodules, and gitlinks are
-    taken out of the index before and after every `add` and after every pull.
+  - A folder in the workspace that is a git repository of its own and holds nothing the repo tracks is not synced
+    (reported); one with tracked notes syncs as a plain folder. Git never runs inside either: as a gitlink in the
+    index, git would run git inside it with its own config, which the agent writes. Every status and diff ignores
+    submodules, fetch and push don't recurse, and gitlinks are taken out of the index before and after every `add`
+    and after every pull. A pull never writes over a local file left out of the commit.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)

@@ -6288,7 +6288,7 @@ export class AgentDO extends DurableObject<Env> {
 				ok,
 				...(!ok && { error: failed ?? "the sync failed" }),
 				// Only the folder asked for: the answer is the machine's word, and the notice names this path.
-				...(kept !== undefined && kept === keep && { kept: { folder: kept, files: keptFiles ?? 0, notKept: notKept ?? 0 } }),
+				...(kept !== undefined && kept === keep && { kept: { folder: kept, ...(keptFiles !== undefined && { files: keptFiles }), ...(notKept !== undefined && { notKept }) } }),
 				...(keep !== undefined && nothingToKeep === true && { nothingToKeep: true }),
 			};
 		} finally {
@@ -6308,7 +6308,7 @@ export class AgentDO extends DurableObject<Env> {
 		const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 		const notice =
 			kept !== undefined
-				? `The cloud machine was stopped before its workspace could be pushed (${reason}). Its changes to ~/${WORKSPACE_FOLDER} that the repo does not have were kept (${files(kept.files)}${kept.notKept > 0 ? `; ${files(kept.notKept)} could not be, and may be lost: KEPT.txt names them` : ""}), saved with ~/cloud: they are in ${shownPath(kept.folder, home)}/ on the cloud machine (workspace/ inside holds the files as they were there; KEPT.txt lists deletions too). At its next start, compare them with ~/${WORKSPACE_FOLDER}, copy back what is missing, then delete the folder. Tell the user.`
+				? `The cloud machine was stopped before its workspace could be pushed (${reason}). Its changes to ~/${WORKSPACE_FOLDER} that the repo does not have were kept${kept.files === undefined ? "" : ` (${files(kept.files)}${(kept.notKept ?? 0) > 0 ? `; ${files(kept.notKept!)} could not be, and may be lost: KEPT.txt names them` : ""})`}, saved with ~/cloud: they are in ${shownPath(kept.folder, home)}/ on the cloud machine (workspace/ inside holds the files as they were there; KEPT.txt lists deletions too). At its next start, compare them with ~/${WORKSPACE_FOLDER}, copy back what is missing, then delete the folder. Tell the user.`
 				: `The cloud machine was stopped before its workspace could be saved (${reason}). Changes made to ~/${WORKSPACE_FOLDER} there since its last sync may be lost. Tell the user.`;
 		this.ctx.storage.kv.put("notes-notices", [...(this.ctx.storage.kv.get<string[]>("notes-notices") ?? []), notice].slice(-10));
 		this.clients.broadcastNotice(notice);

@@ -9,7 +9,7 @@ import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/r
 import { AccessControl } from "./access.ts";
 import { copyNew, downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
-import { commitMessage, gitTiming, keepTiming, NotesSync } from "./notes.ts";
+import { commitMessage, gitTiming, keepTiming, NotesSync, treeBytes } from "./notes.ts";
 
 let root: string;
 let remote: string;
@@ -119,6 +119,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	sync.configure(frame);
 	return {
 		dir,
+		media,
 		cloud,
 		reports,
 		/** Ask for a flush, as the agent does before the cloud machine is stopped (the last with `keep`), and wait for the answer. */
@@ -642,7 +643,7 @@ function plantFilterRepo(dir: string, folder: string, gitFile = false): string {
 	const marker = join(root, `ran-${folder.replaceAll("/", "-")}`);
 	const sub = join(dir, folder);
 	mkdirSync(sub, { recursive: true });
-	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: sub, env: agentEnv() });
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: sub, env: { ...agentEnv(), GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } });
 	git("init", "--quiet", ...(gitFile ? ["--separate-git-dir", join(root, `${folder.replaceAll("/", "-")}-elsewhere.git`)] : []));
 	git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
 	writeFileSync(join(sub, ".gitattributes"), "* filter=x\n");
@@ -655,6 +656,12 @@ function plantFilterRepo(dir: string, folder: string, gitFile = false): string {
 	expect(existsSync(join(sub, ".git"))).toBe(true);
 	return marker;
 }
+
+/**
+ * The commit a planted `sub` is at: a gitlink naming it is one git takes for in step, so it looks inside for changes
+ * (one naming any other commit counts as changed without looking, which would hide the hole these tests are about).
+ */
+const subHead = (dir: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(dir, "sub"), env: agentEnv(), encoding: "utf8" }).trim();
 
 for (const gitFile of [false, true]) {
 	it(`never runs git inside a folder that is a repository of its own (${gitFile ? "a .git file" : "a .git folder"}): its config could run anything as the runner`, async () => {
@@ -691,7 +698,7 @@ it("drops a gitlink already in the index or the repo (an older runner's, another
 	const other = join(root, "other");
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: other, env: agentEnv(), encoding: "utf8" });
 	execFileSync("git", ["clone", "--quiet", remote, other], { env: agentEnv() });
-	git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD").trim()},sub`);
+	git("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
 	git("commit", "--quiet", "-m", "link");
 	git("push", "--quiet", "origin", "HEAD:main");
 	expect(tree()).toEqual(["a.md", "sub"]);
@@ -705,7 +712,7 @@ it("drops a gitlink already in the index or the repo (an older runner's, another
 
 	// One put in this machine's own index (an older runner's sync recorded it) goes the same way.
 	const own = (...args: string[]) => execFileSync("git", args, { env: { ...agentEnv(), GIT_DIR: join(root, "cloud", "state", "notes.git"), GIT_WORK_TREE: cloud.dir }, encoding: "utf8" });
-	own("update-index", "--add", "--cacheinfo", `160000,${own("rev-parse", "HEAD").trim()},sub`);
+	own("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
 	cloud.write("sub/f.txt", "and again\n");
 	cloud.write("c.md", "c\n");
 	await cloud.sync("local");
@@ -791,6 +798,146 @@ it("kills a git that ignores the end of its timeout, helpers and all", async () 
 		expect(alive()).toBe(false);
 	} finally {
 		process.env.PATH = path;
+	}
+});
+
+/** Make `folder` (already holding notes) a repository of its own with a clean filter, as a command of the agent's could. */
+function initFilterRepo(folder: string): string {
+	const marker = join(root, "ran-tracked");
+	const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, env: agentEnv() });
+	git("init", "--quiet");
+	git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+	writeFileSync(join(folder, ".gitattributes"), "* filter=x\n");
+	return marker;
+}
+
+it("keeps syncing notes the repo tracks in a folder that later becomes a repository of its own, without running git inside it", async () => {
+	const cloud = machine("cloud");
+	cloud.write("proj/n.md", "v1\n");
+	cloud.write("a.md", "a\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	const marker = initFilterRepo(join(cloud.dir, "proj"));
+	cloud.write("proj/n.md", "v2 edited on the cloud machine\n");
+	cloud.write("proj/new.md", "new\n");
+	const report = await cloud.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(report?.skipped ?? []).not.toContainEqual(expect.stringContaining("proj"));
+	expect(show("proj/n.md")).toBe("v2 edited on the cloud machine\n");
+	expect(show("proj/new.md")).toBe("new\n");
+	expect(tree()).not.toContainEqual(expect.stringMatching(/^proj\/\.git(\/|$)/));
+	// Everything is pushed, so a flush says so.
+	expect(await cloud.flush(1)).toMatchObject({ ok: true });
+	// A later edit is kept by a failed last flush, never answered "nothing to keep".
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("proj/n.md", "v3 not pushed\n");
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	expect(await cloud.flush(2, into)).toMatchObject({ ok: false, kept: into });
+	expect(readFileSync(join(into, "workspace", "proj", "n.md"), "utf8")).toBe("v3 not pushed\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("a pull never overwrites a local edit left out of the commit, on the other machine either", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "v1\n");
+	mac.write("big.md", "small\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	// The Mac runs `git init` in a synced folder and edits a note there: it syncs as before, and merges with the cloud's.
+	initFilterRepo(join(mac.dir, "proj"));
+	mac.write("proj/n.md", "MAC EDIT\n");
+	await mac.sync();
+	cloud.write("proj/n.md", "cloud edit\n");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/n.md")).toContain("MAC EDIT");
+
+	// A note grown too large for the repo is left out; the cloud's edit to it is not written over the Mac's.
+	writeFileSync(join(mac.dir, "big.md"), Buffer.alloc(31 * 1024 * 1024, 120));
+	cloud.write("big.md", "cloud's small edit\n");
+	await cloud.sync();
+	const report = await mac.sync();
+	expect(report?.skipped).toContainEqual(expect.stringContaining("big.md (changed here and left out of the repo"));
+	expect(readFileSync(join(mac.dir, "big.md")).length).toBe(31 * 1024 * 1024);
+
+	// A repository of its own the repo never tracked is left out; a note the cloud adds there is not written over the Mac's.
+	plantFilterRepo(mac.dir, "clone");
+	mac.write("clone/x.md", "the Mac's own\n");
+	await mac.sync();
+	cloud.write("clone/x.md", "the cloud's\n");
+	cloud.write("clone/only-cloud.md", "arrives\n");
+	await cloud.sync();
+	const again = await mac.sync();
+	expect(again?.skipped).toContainEqual(expect.stringContaining("clone/x.md (changed here and left out of the repo"));
+	expect(mac.read("clone/x.md")).toBe("the Mac's own\n");
+	// What the Mac lacks there is written as any other note.
+	expect(mac.read("clone/only-cloud.md")).toBe("arrives\n");
+});
+
+it("never runs git inside a repository that appears between the scan and the add, with a gitlink already in the index", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	// An older runner's sync left `sub` as a gitlink in this machine's index, at the commit the folder will be at (the
+	// same planting elsewhere makes the same commit).
+	plantFilterRepo(join(root, "twin"), "sub");
+	const own = (...args: string[]) => execFileSync("git", args, { env: { ...agentEnv(), GIT_DIR: join(root, "cloud", "state", "notes.git"), GIT_WORK_TREE: cloud.dir }, encoding: "utf8" });
+	const twin = subHead(join(root, "twin"));
+	own("update-index", "--add", "--cacheinfo", `160000,${twin},sub`);
+	rmSync(join(root, "twin"), { recursive: true });
+	// The folder appears after the scan, before the `add` (the media step runs in between).
+	let marker = "";
+	const prepare = cloud.media!.prepare.bind(cloud.media);
+	cloud.media!.prepare = async (scan) => {
+		if (marker === "") marker = plantFilterRepo(cloud.dir, "sub");
+		return prepare(scan);
+	};
+	cloud.write("b.md", "b\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	cloud.write("sub/f.txt", "again\n");
+	await cloud.sync("local");
+	await cloud.sync();
+	expect(marker).not.toBe("");
+	expect(subHead(cloud.dir)).toBe(twin);
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it("drops a gitlink whose .gitmodules entry has unstaged changes, instead of failing every sync", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	cloud.write(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+	await cloud.sync();
+	const marker = plantFilterRepo(cloud.dir, "sub");
+	const own = (...args: string[]) => execFileSync("git", args, { env: { ...agentEnv(), GIT_DIR: join(root, "cloud", "state", "notes.git"), GIT_WORK_TREE: cloud.dir }, encoding: "utf8" });
+	own("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
+	writeFileSync(join(cloud.dir, ".gitmodules"), `${readFileSync(join(cloud.dir, ".gitmodules"), "utf8")}# changed\n`);
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(own("ls-files", "--stage")).not.toContain("160000");
+	expect(show(".gitmodules")).toContain("# changed");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("measures the keep folders without following links, and counts what it can't measure as full", () => {
+	const keepRoot = join(root, "recovered-notes");
+	expect(treeBytes(keepRoot)).toBe(0);
+	mkdirSync(join(keepRoot, "1"), { recursive: true });
+	writeFileSync(join(keepRoot, "1", "a.md"), "12345");
+	// A link to a big folder elsewhere, and a loop.
+	mkdirSync(join(root, "big"));
+	writeFileSync(join(root, "big", "huge"), "");
+	truncateSync(join(root, "big", "huge"), 2 * 1024 ** 3);
+	symlinkSync(join(root, "big"), join(keepRoot, "1", "big"));
+	symlinkSync(keepRoot, join(keepRoot, "1", "loop"));
+	symlinkSync("/", join(keepRoot, "root"));
+	expect(treeBytes(keepRoot)).toBe(5);
+	// A folder it can't read.
+	mkdirSync(join(keepRoot, "2"));
+	chmodSync(join(keepRoot, "2"), 0o000);
+	try {
+		expect(treeBytes(keepRoot)).toBe(Number.POSITIVE_INFINITY);
+	} finally {
+		chmodSync(join(keepRoot, "2"), 0o755);
 	}
 });
 
