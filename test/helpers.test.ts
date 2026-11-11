@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -191,6 +191,70 @@ it("sets aside a background run whose report can't be delivered: its place is fr
 	} finally {
 		backgroundTiming.reportRetryMs = retryMs;
 	}
+});
+
+it("doesn't set aside a report that landed when what follows its delivery fails", async () => {
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => Promise<T>) => Promise<T>;
+	cheap.setResponses([fauxAssistantMessage("landed")]);
+	const outcome = await inside(agent("helper-report-landed"), async (instance, state) => {
+		const reports: string[] = [];
+		const told: string[] = [];
+		let keepAlives = 0;
+		const helpers = new BackgroundHelpers({
+			kv: state.storage.kv,
+			harness: () => instance.harness,
+			root: () => instance.root,
+			agentFor: () => ({ model: { provider: "cheap", modelId: "small" } }),
+			report: async (_into, _deliverTo, report) => (reports.push(report.requestId), true),
+			// The start's call goes through; the one after the delivery throws.
+			keepAlive: async () => {
+				if (++keepAlives > 1) throw new Error("alarm unavailable");
+			},
+			undelivered: (run) => told.push(run.title),
+		});
+		await helpers.start("landed", "landed", "task", false);
+		for (let i = 0; i < 200 && helpers.busy; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		return { reports, told, left: helpers.unreported().length };
+	});
+	expect(outcome).toEqual({ reports: ["background-report:landed"], told: [], left: 0 });
+});
+
+it("tries undelivered reports again from the real alarm, a minute or more on, and lets go of one whose thread is gone", async () => {
+	const stub = agent("helper-undelivered-alarm");
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	await stub.fetch("https://agent/helpers");
+	await inside(stub, async (instance, state) => {
+		const kv = state.storage.kv;
+		const base = { task: "t", machine: false, conversationId: 424242, startedAt: Date.now() - 60_000 };
+		const undelivered = { report: "[Background helper ...]", attempts: backgroundTiming.reportAttempts, retryAt: Date.now() - 1_000 };
+		kv.put("helper-run:stuck", { ...base, id: "stuck", title: "stuck", undelivered });
+		kv.put("helper-run:orphan", { ...base, id: "orphan", title: "orphan", deliverTo: 999_999, undelivered });
+		// The main chat refuses the stuck one's report (the request ids keep everything else working).
+		const root = instance.root;
+		const submit = root.submit.bind(root);
+		root.submit = async (submission: { requestId?: string }, context: unknown) => {
+			if (submission.requestId === "background-report:stuck") throw new Error("chat unavailable");
+			return submit(submission, context);
+		};
+		await state.storage.setAlarm(Date.now() + 3_600_000);
+	});
+	expect(await runDurableObjectAlarm(stub)).toBe(true);
+	await inside(stub, async (instance) => {
+		for (let i = 0; i < 200 && instance.background.busy; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+	});
+	// The firing while the retry ran kept the object awake; the next one, with nothing going, arms the alarm for the retry.
+	await runDurableObjectAlarm(stub);
+	const after = await inside(stub, async (_instance, state) => ({
+		stuck: state.storage.kv.get<any>("helper-run:stuck")?.undelivered,
+		orphan: state.storage.kv.get("helper-run:orphan"),
+		alarm: await state.storage.getAlarm(),
+		now: Date.now(),
+	}));
+	expect(after.orphan).toBeUndefined();
+	expect(after.stuck.attempts).toBe(backgroundTiming.reportAttempts + 1);
+	expect(after.stuck.retryAt).toBeGreaterThanOrEqual(after.now + 60_000);
+	expect(after.alarm).toBeGreaterThanOrEqual(after.now + 55_000);
+	expect(after.alarm).toBeLessThanOrEqual(after.stuck.retryAt);
 });
 
 it("runs a background helper without waiting, and brings its answer back as a message", async () => {

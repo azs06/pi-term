@@ -208,8 +208,9 @@ export class BackgroundHelpers {
 		if (already !== undefined) return already;
 		const pending = run.undelivered!;
 		const tried = (async () => {
+			let started: boolean;
 			try {
-				await this.settled(run, await this.deliver(run, pending.report));
+				started = await this.deliver(run, pending.report);
 			} catch (error) {
 				// Read again: delivered or settled meanwhile, it is not set aside again.
 				if (this.deps.kv.get<BackgroundRun>(runKey(run.id))?.undelivered === undefined) return;
@@ -217,7 +218,10 @@ export class BackgroundHelpers {
 				const wait = Math.min(backgroundTiming.laterMs * 2 ** Math.min(attempts - backgroundTiming.reportAttempts, 30), backgroundTiming.mostMs);
 				console.error(`background helper ${run.id}: report still not delivered (try ${attempts}), again in ${Math.round(wait / 1000)} s: ${String(error)}`);
 				this.deps.kv.put(runKey(run.id), { ...run, undelivered: { ...pending, attempts, retryAt: Date.now() + wait } } satisfies BackgroundRun);
+				return;
 			}
+			// Outside the try: what follows a delivery that landed failing must not set the report aside again.
+			await this.settled(run, started);
 		})()
 			.catch((error) => console.error(`background helper ${run.id}: ${String(error)}`))
 			.finally(() => this.following.delete(run.id));
@@ -267,22 +271,24 @@ export class BackgroundHelpers {
 			// Tried again a few times (its request id makes a delivery that did land, then threw, the same one), then set
 			// aside, report and all, for the alarm and restarts to deliver: kept as running, it would hold a place under
 			// MAX_BACKGROUND; dropped, its answer would be lost.
-			for (let attempt = 1; ; attempt++) {
+			// Only the delivery is tried again: what follows it (`settled`) failing must not set aside a report that landed.
+			let started: boolean | undefined;
+			for (let attempt = 1; started === undefined; attempt++) {
 				try {
-					await this.settled(run, await this.deliver(run, report));
-					break;
+					started = await this.deliver(run, report);
 				} catch (error) {
 					if (attempt >= backgroundTiming.reportAttempts) {
 						console.error(`background helper ${run.id}: report not delivered (${attempt} tries), kept to try again later: ${String(error)}`);
 						this.deps.kv.put(runKey(run.id), { ...run, undelivered: { report, attempts: attempt, retryAt: Date.now() + backgroundTiming.laterMs } } satisfies BackgroundRun);
 						this.deps.undelivered?.(run);
 						await this.deps.alarmBy?.(Date.now() + backgroundTiming.laterMs);
-						break;
+						return;
 					}
 					console.warn(`background helper ${run.id}: report not delivered (try ${attempt}), trying again: ${String(error)}`);
 					await new Promise((resolve) => setTimeout(resolve, backgroundTiming.reportRetryMs * attempt));
 				}
 			}
+			await this.settled(run, started);
 		})()
 			.catch((error) => console.error(`background helper ${run.id}: ${String(error)}`))
 			.finally(() => this.following.delete(run.id));
