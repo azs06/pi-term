@@ -10,6 +10,8 @@
 	// pi-artifacts.soikat.dev is the address; workers.dev stays on for links made before the move.
 	"routes": [{ "pattern": "pi-artifacts.soikat.dev", "custom_domain": true }],
 	"workers_dev": true,
+	// Workers Logs, as for pi-term (wrangler.jsonc); takes effect on the next deploy of this Worker.
+	"observability": { "enabled": true, "redact_query_string": true },
 	"vars": {
 		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com",
 		// Audience tag of the Access app "pi-term apps" (policy "pi-term owner": your email only).

@@ -380,6 +380,8 @@ npm run dev       # local Worker at http://localhost:8787, token `dev` (Authoriz
 
 `npm run dev` runs everything locally (no remote bindings, no cloud container). Model keys come from `.dev.vars`: when that file exists, wrangler reads secrets only from it and ignores the shell's environment, so put extra keys there rather than on the command line.
 
+Every pull request and every push to `main` runs `npm run typecheck` and `npm test` in GitHub Actions (`.github/workflows/checks.yml`, on Ubuntu, read-only token, no secrets). It installs with `npm ci` under npm 10.9.2, the version Workers Builds uses, so a lock file written by npm 11 that npm 10 can't install fails there, not in the deploy. The macOS-only sandbox tests skip on Linux. Dependabot (`.github/dependabot.yml`) proposes weekly npm and Actions updates.
+
 ## Apps
 
 The sidebar's **Artifacts** shows how many things the agent made and opens the Artifacts view (`#artifacts`): its apps (an app with no script or `worker.js` is labelled a page) and the files it shared, newest first, in a grid you can filter by kind, each with when, whether it is public, and a ⋯ menu that copies its public link (else its private one) or deletes it (tap Delete twice); a shared picture shows itself. Both read `GET /gallery` (`src/gallery.ts`; named apart from `src/artifacts/`, which is Cloudflare Artifacts).
@@ -399,6 +401,8 @@ npx wrangler secret put DEEPSEEK_API_KEY
 npx wrangler secret put OPENAI_API_KEY  # optional: GPT models on OpenAI's API
 npx wrangler secret put PI_TERM_TOKEN   # the Worker returns 401 for everything without it
 ```
+
+Day to day, Cloudflare Workers Builds deploys every merge to `main` (`npm ci`, then `wrangler deploy`); the checks above run beside it in GitHub Actions and don't gate it. The Worker's `console.warn`/`console.error` output, its only error channel, is kept in Workers Logs (`observability` in `wrangler.jsonc`; dashboard → Workers → pi-term → Logs), with request query strings redacted. The apps Worker logs the same way.
 
 ## Self-deploy
 

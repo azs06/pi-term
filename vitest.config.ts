@@ -19,6 +19,8 @@ function testConfig(): string {
 	delete config.ai;
 	delete config.browser;
 	delete config.send_email;
+	// Workers Logs mean nothing locally, and the pool's wrangler doesn't know `redact_query_string` (it warns).
+	delete config.observability;
 	config.compatibility_date = "2026-08-15";
 	config.durable_objects.bindings = config.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
 	delete config.$schema;
