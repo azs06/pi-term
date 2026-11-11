@@ -4116,22 +4116,34 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async sweepTemps(): Promise<void> {
 		const now = Date.now();
-		for (const { id } of this.conversations.liveTemps()) {
-			// Read again: ending the one before awaited, and meanwhile this one may have been kept, shown or ended.
-			const temp = this.conversations.live(id);
-			if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
-			if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
-			else
-				await this.endChat(id).catch((error: unknown) => {
-					this.tempsRetryAt = Date.now() + TEMPS_RETRY_MS;
-					console.warn(`temporary chat ${id} not ended, again in ${TEMPS_RETRY_MS / 1000} s: ${String(error)}`);
-				});
+		// After a sweep that failed, none until its retry time (the alarm fires every second or so during a run).
+		if (now < this.tempsRetryAt) return;
+		let failed = false;
+		try {
+			for (const { id } of this.conversations.liveTemps()) {
+				// Read again: ending the one before awaited, and meanwhile this one may have been kept, shown or ended.
+				const temp = this.conversations.live(id);
+				if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
+				if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
+				else
+					await this.endChat(id).catch((error: unknown) => {
+						failed = true;
+						console.warn(`temporary chat ${id} not ended, again in ${TEMPS_RETRY_MS / 1000} s: ${String(error)}`);
+					});
+			}
+		} catch (error) {
+			failed = true;
+			throw error;
+		} finally {
+			if (failed) this.tempsRetryAt = Date.now() + TEMPS_RETRY_MS;
 		}
 	}
 
 	/**
-	 * Not before this does the alarm come back for temporary chats, after one would not end: its deadline stays past,
-	 * and would otherwise bring the alarm back at once, again and again. Kept in memory: a restart tries once at once.
+	 * Not before this are temporary chats swept again, or the alarm brought back for them, after a sweep that failed
+	 * (a chat that would not end, or a throw anywhere in it): a deadline left past would otherwise bring the alarm back
+	 * at once, again and again. One time for all of them: the others wait that minute too. Kept in memory: a restart
+	 * tries once at once.
 	 */
 	private tempsRetryAt = 0;
 
