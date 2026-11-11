@@ -22,8 +22,9 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
- * An untrusted run, one that read an integration's results (Main using one itself) or that a scout's words started (an
- * agent with an integration, src/agents/agents.ts `isScout`: its `agent_report tellMain` or `message_agent` to Main),
+ * An untrusted run, one that read an integration's results (Main using one itself) or a connector's (src/mcp/), or
+ * that a scout's words started (an agent with an integration, src/agents/agents.ts `isScout`: its `agent_report
+ * tellMain` or `message_agent` to Main),
  * and helpers, reports, coding sessions and late approvals that follow from it, asks for everything outward, also what
  * Main does unasked (`untrustedCall`): a plain push to GitHub, a pull request, an app published or deleted, an email to
  * the user, an agent's brief replaced, a connector set to run without approval, an edit of USER.md, an integration's

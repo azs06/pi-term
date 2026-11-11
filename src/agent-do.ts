@@ -1178,6 +1178,8 @@ export class AgentDO extends DurableObject<Env> {
 							mcpFetch,
 							// As the approval check decides it: an agent's skips only what its server says is read-only.
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+							// What a connector returns (mail, documents) marks the run that reads it untrusted, as an integration's does.
+							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			this.agentCaps = new AgentCaps({
@@ -2457,9 +2459,11 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * An integration's result is going back into a conversation (src/plugins/host.ts `readIn`): from here its run is
-	 * untrusted (`untrusted`, to its end), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
-	 * its helper's or job's task. A dedicated agent keeps the scout profile instead (`SCOUT_REFUSES`), held for good.
+	 * An integration's or a connector's result is going back into a conversation (src/plugins/host.ts `readIn`,
+	 * src/mcp/extension.ts): from here its run is untrusted (`untrusted`, to its end), and `hosts` join those its pages
+	 * may be fetched from. Main's only: a run in the main chat or another chat of the user's (a thread, temporary chat or
+	 * coding session, which hold connectors but never integrations), or its helper's or job's task. A dedicated agent
+	 * keeps the scout profile instead (`SCOUT_REFUSES`), held for good, for an integration; a connector doesn't make it one.
 	 */
 	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
 		const id = Number(conversationId) as unknown as ConversationId;
@@ -2467,7 +2471,9 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const key = untrustedRunKey(id as unknown as number);
 		const before = kv.get<UntrustedRun>(key);
-		if (id === this.root.id) {
+		// A chat of the user's is marked for the run going, by its inputs: one marked for good would ask for every push
+		// there from then on. A helper's or job's conversation is one task, marked whole (below).
+		if (id === this.root.id || this.conversations.userConversation(id) !== undefined) {
 			// A run's inputs, not its task: each of its rounds is a task of its own. A message sent meanwhile joins them.
 			const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
 			const same = before !== undefined && sameRun(before, inputs);
@@ -2485,11 +2491,14 @@ export class AgentDO extends DurableObject<Env> {
 		return sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String)) ? mark : undefined;
 	}
 
-	/** The main chat's run ended: its mark goes, unless a run after it has already made its own. */
+	/**
+	 * A chat's run ended: its mark goes, unless a run after it has already made its own. Only a mark kept by a run's inputs
+	 * (a chat of the user's); a helper's or job's is its whole task's.
+	 */
 	private async untrustedRunEnded(id: ConversationId): Promise<void> {
 		const key = untrustedRunKey(id as unknown as number);
 		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
-		if (mark === undefined) return;
+		if (mark?.inputs === undefined) return;
 		if (!sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
 	}
 
@@ -6498,7 +6507,7 @@ export class AgentDO extends DurableObject<Env> {
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
-				if (main) void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
+				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
