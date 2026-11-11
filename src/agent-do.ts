@@ -212,6 +212,8 @@ class BadRequest extends Error {
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
+/** How long after a temporary chat failed to end the alarm tries again (`tempsRetryAt`). */
+const TEMPS_RETRY_MS = 60_000;
 
 /** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
 export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
@@ -4106,9 +4108,19 @@ export class AgentDO extends DurableObject<Env> {
 			const temp = this.conversations.live(id);
 			if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
 			if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
-			else await this.endChat(id).catch((error: unknown) => console.warn(`temporary chat ${id} not ended: ${String(error)}`));
+			else
+				await this.endChat(id).catch((error: unknown) => {
+					this.tempsRetryAt = Date.now() + TEMPS_RETRY_MS;
+					console.warn(`temporary chat ${id} not ended, again in ${TEMPS_RETRY_MS / 1000} s: ${String(error)}`);
+				});
 		}
 	}
+
+	/**
+	 * Not before this does the alarm come back for temporary chats, after one would not end: its deadline stays past,
+	 * and would otherwise bring the alarm back at once, again and again. Kept in memory: a restart tries once at once.
+	 */
+	private tempsRetryAt = 0;
 
 	/** When the purge next asks for a restart: none when nothing is queued, or its tries are spent. */
 	private purgeDue(): number | undefined {
@@ -6401,7 +6413,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** When the next scheduled job, reminder or ticker poll is due, or the next sweep of integrations' caches. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue(), this.agentCaps.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
+		const expiry = this.conversations.nextExpiry();
+		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
