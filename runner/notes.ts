@@ -354,9 +354,9 @@ export class NotesSync {
 
 	/**
 	 * The cloud machine is about to stop with notes the repo does not have (its last flush failed), and the workspace is
-	 * not kept between starts: copy each file that differs from the last pushed workspace (refs/remotes/origin/main),
-	 * with the deletions and anything left out listed beside them, into `into` (in ~/cloud, which is saved). Local git
-	 * only, and no index writes, so a sync still running is not disturbed. Protected paths are neither copied nor named;
+	 * not kept between starts: copy each file changed here since this machine was last in step with the repo, with the
+	 * deletions and anything left out listed beside them, into `into` (in ~/cloud, which is saved). Local git only, and
+	 * no index writes, so a sync still running is not disturbed. Protected paths are neither copied nor named;
 	 * nor are ignored files, package caches, or files too large for the repo (the sync leaves those out too). Returns the
 	 * folder, or nothing when nothing differs.
 	 *
@@ -374,7 +374,12 @@ export class NotesSync {
 		const excluded = [...this.excluded(), ...scan.excludes];
 		const git = this.git(undefined);
 		const env = { GIT_OPTIONAL_LOCKS: "0" };
-		const base = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1], env })).trim();
+		// What this machine had in step with the repo: where HEAD and the fetched remote meet, not the remote itself. A sync
+		// that fetched and then failed before checking out leaves the remote ahead, and its new files are not this
+		// machine's work (nor are files it lacks deletions made here). No common commit: everything here is kept.
+		const remote = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1], env })).trim();
+		const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1], env })).trim();
+		const base = remote && head ? (await git(["merge-base", head, remote], { codes: [1], env })).trim() : "";
 		// Every file here, tracked or not, from one read of the index: a sync still running may stage files between two
 		// reads, and a file read as untracked by neither would be missed.
 		const here = (await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ...excluded], { env })).split("\0").filter(Boolean);
@@ -391,10 +396,12 @@ export class NotesSync {
 				else if (!isVideo(path) && !existsSync(join(dir, path))) deleted.push(path);
 			}
 		} else for (const path of here) changed.add(path);
-		// Videos are never in git: one is kept unless its pointer is in the pushed workspace (it is in R2 then).
+		// Videos are never in git: one is kept unless its pointer is in the pushed workspace (it is in R2 then), and all are
+		// while any video here is not yet stored (an edited one has the old pointer) or R2 is out of reach.
 		const pointed = base ? new Set((await git(["ls-tree", "-r", "-z", "--name-only", base, "--", POINTERS], { env })).split("\0")) : new Set<string>();
+		const unstored = this.media === undefined || this.media.pending > 0;
 		for (const path of [...changed]) if (isVideo(path)) changed.delete(path);
-		for (const rel of scan.videos.keys()) if (!pointed.has(`${POINTERS}/${rel}.json`)) changed.add(rel);
+		for (const rel of scan.videos.keys()) if (unstored || !pointed.has(`${POINTERS}/${rel}.json`)) changed.add(rel);
 
 		const candidates: { rel: string; size: number }[] = [];
 		const left: string[] = [];
@@ -432,7 +439,7 @@ export class NotesSync {
 			join(into, KEEP_LIST),
 			[
 				`Kept by pi-term at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why}).`,
-				`${KEEP_FILES}/ holds each file that differed from the last pushed workspace, as it was on the machine. Compare them with ~/${basename(dir)}, copy back what is missing, then delete this folder.`,
+				`${KEEP_FILES}/ holds each file changed on the machine since it was last in step with the repo, as it was there. Compare them with ~/${basename(dir)}, copy back what is missing, then delete this folder.`,
 				"",
 				...list("Copied:", copied),
 				...list("Deleted on the machine, not yet in the repo:", deleted),

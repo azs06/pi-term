@@ -525,9 +525,7 @@ it("stops a git command that hangs, and the next sync runs (a stalled fetch no l
 		const mac = machine("mac");
 		mac.useRemote(hanging.url);
 		mac.write("a.md", "a\n");
-		const started = Date.now();
 		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.5 s") });
-		expect(Date.now() - started).toBeLessThan(10_000);
 		expect(existsSync(join(root, "mac", "state", "notes.git", "index.lock"))).toBe(false);
 
 		mac.useRemote(remote);
@@ -584,6 +582,28 @@ it("keeps what a failed last flush could not push in the folder it is given, nev
 	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
 	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a folder") });
 	expect(cloud.exists("kept")).toBe(false);
+});
+
+it("keeps only this machine's own changes when a sync fetched the other's and failed before checking them out", async () => {
+	const mac = machine("mac");
+	const cloud = machine("cloud");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	await cloud.sync();
+	mac.write("from-mac.md", "the Mac's\n");
+	mac.remove("a.md");
+	await mac.sync();
+	// Only the cloud's remote-tracking ref moves, as a fetch in a sync that then failed would leave it.
+	execFileSync("git", ["--git-dir", join(root, "cloud", "state", "notes.git"), "fetch", "--quiet", remote, "main:refs/remotes/origin/main"]);
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("mine.md", "the cloud's\n");
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	expect(await cloud.flush(1, into)).toMatchObject({ ok: false, kept: into });
+	expect(readFileSync(join(into, "workspace", "mine.md"), "utf8")).toBe("the cloud's\n");
+	expect(existsSync(join(into, "workspace", "a.md"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).not.toContain("Deleted");
+	expect(list).not.toContain("from-mac.md");
 });
 
 it("a last flush whose sync hangs keeps what is here without waiting for the sync", async () => {

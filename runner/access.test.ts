@@ -259,6 +259,26 @@ describe("runner calls", () => {
 		expect(await files.pointerFiles(join(granted, ".media"))).toEqual([{ rel: "a.mp4.json", size: 3, text: "{}\n" }]);
 	});
 
+	it.runIf(process.platform === "darwin")("copies notes kept before a stop confined: never through a symlink, over a file, or into the runner's state", async () => {
+		const files = helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT));
+		const granted = join(dir, "granted");
+		await files.copy(join(granted, "note.md"), join(granted, "kept/1/workspace/sub/note.md"));
+		expect(await readFile(join(granted, "kept/1/workspace/sub/note.md"), "utf8")).toBe("hello\n");
+		// Never over what is there already.
+		await expect(files.copy(join(granted, "note.md"), join(granted, "kept/1/workspace/sub/note.md"))).rejects.toThrow();
+		// Never a symlink at the source, even one to a file the agent may read.
+		await symlink(join(granted, "note.md"), join(granted, "link.md"));
+		await expect(files.copy(join(granted, "link.md"), join(granted, "kept/1/link.md"))).rejects.toThrow();
+		expect(existsSync(join(granted, "kept/1/link.md"))).toBe(false);
+		// The sandbox refuses the runner's state and protected paths, either way.
+		await mkdir(join(dir, "state"), { recursive: true });
+		await writeFile(join(dir, "state/runner-token"), "token\n");
+		await expect(files.copy(join(dir, "state/runner-token"), join(granted, "kept/token"))).rejects.toThrow();
+		await expect(files.copy(join(granted, "project/private/secret.md"), join(granted, "kept/secret.md"))).rejects.toThrow();
+		await expect(files.copy(join(granted, "note.md"), join(dir, "state/note.md"))).rejects.toThrow();
+		expect(existsSync(join(dir, "state/note.md"))).toBe(false);
+	});
+
 	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {
 		expect(await call("exec", outside, "true")).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
 		const granted = join(dir, "granted");
