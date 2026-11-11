@@ -8,7 +8,9 @@
  *
  * Replaying a kept message after a reload is safe because the agent deduplicates a submit by its requestId within its
  * chat (pi-durable's submissionByRequest, kept for good; the tagged agents' copies derive their ids from it): one that
- * reached the server before the page went is answered with an ack for the submission it made, not delivered again.
+ * reached the server before the page went is answered with an ack for the submission it made, not delivered again. What
+ * the server does beside the submission is run again on a replay: an approval is considered once per request ID
+ * (src/jobs/jobs.ts confirm), and a bare one is never replayed after a reload anyway (BARE_APPROVAL).
  *
  * Never kept: photos (each is a data URL of up to a megabyte, and they'd be shown again as previews of nothing once
  * dropped: a draft comes back without them, and a message that had them is never replayed without them, its words go
@@ -45,8 +47,20 @@ const WRITE_DELAY_MS = 400;
 
 /** A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's. */
 export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; at: number };
-/** A message as kept: as `send()` stamped it (its chat's id in it) but its photos, which `photos` counts. */
-export type SentRecord = { message: Outgoing & { requestId: string; conversationId: number; text: string }; at: number; photos?: number };
+/**
+ * A message as kept: as `send()` stamped it (its chat's id in it) but its photos, which `photos` counts. `seq` orders
+ * those one page kept in the same millisecond (key order in localStorage is no order).
+ */
+export type SentRecord = { message: Outgoing & { requestId: string; conversationId: number; text: string }; at: number; seq?: number; photos?: number };
+/** Why a kept message goes back to its chat's draft rather than being sent again (restoreNotice says so). */
+export type BackRecord = SentRecord & { why: "late" | "photos" | "approval" };
+/** A record stamped further ahead than this was written under a clock since set back: never expiring, it is dropped. */
+const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60_000;
+/**
+ * A bare approval (src/jobs/jobs.ts confirm): it approves whichever proposal waits alone when it arrives, so one sent
+ * before a reload isn't sent unasked after it, when another may be waiting by then.
+ */
+export const BARE_APPROVAL = /^(approve|approved|confirm)\.?$/i;
 
 /* ---------- The rules, on a given storage (tested without a page) ---------- */
 
@@ -97,10 +111,13 @@ const isAttachment = (a: unknown): a is Attachment => {
 };
 const isMention = (m: unknown): m is Mention => typeof (m as Mention | null)?.kind === "string" && typeof (m as Mention).label === "string";
 
+/** A record's time: a number, and not ahead of the clock by more than MAX_CLOCK_AHEAD_MS (it would never expire). */
+const validAt = (at: unknown, now: number): at is number => typeof at === "number" && Number.isFinite(at) && at <= now + MAX_CLOCK_AHEAD_MS;
+
 /** A kept draft read back, or undefined for anything malformed. */
-function readDraft(value: string | null): DraftRecord | undefined {
+function readDraft(value: string | null, now: number): DraftRecord | undefined {
 	const kept = parse(value) as DraftRecord | undefined;
-	if (!kept || typeof kept.text !== "string" || !Number.isFinite(kept.at)) return undefined;
+	if (!kept || typeof kept !== "object" || typeof kept.text !== "string" || !validAt(kept.at, now)) return undefined;
 	return {
 		text: kept.text,
 		...(Array.isArray(kept.mentions) && { mentions: kept.mentions.filter(isMention) }),
@@ -119,7 +136,7 @@ export function readDrafts(storage: Storage, now = Date.now()): Map<number, Draf
 	const found: [number, DraftRecord][] = [];
 	for (const key of keysUnder(storage, DRAFT_PREFIX)) {
 		const id = Number(key.slice(DRAFT_PREFIX.length));
-		const record = Number.isSafeInteger(id) && id >= 0 && String(id) === key.slice(DRAFT_PREFIX.length) ? readDraft(storage.getItem(key)) : undefined;
+		const record = Number.isSafeInteger(id) && id >= 0 && String(id) === key.slice(DRAFT_PREFIX.length) ? readDraft(storage.getItem(key), now) : undefined;
 		if (record === undefined || now - record.at > DRAFT_MAX_AGE_MS) put(storage, key, undefined);
 		else found.push([id, record]);
 	}
@@ -149,7 +166,11 @@ export function writeDrafts(storage: Storage, drafts: ReadonlyMap<number, Omit<D
 	for (const [id, record] of kept) {
 		if (written.get(id) === record) continue;
 		if (put(storage, `${DRAFT_PREFIX}${id}`, JSON.stringify(record))) written.set(id, record);
-		else written.delete(id);
+		else {
+			// Refused (storage full): the version written before must not outlive it, to come back after this one is sent.
+			put(storage, `${DRAFT_PREFIX}${id}`, undefined);
+			written.delete(id);
+		}
 	}
 	for (const id of [...written.keys()]) {
 		if (kept.has(id)) continue;
@@ -170,6 +191,7 @@ function keepable(message: Outgoing): message is SentRecord["message"] {
  * it doesn't change while it waits.
  */
 export function writeOutbox(storage: Storage, outbox: ReadonlyMap<string, Outgoing>, written: Map<string, SentRecord>, skip: (message: Outgoing) => boolean = () => false, now = Date.now()): void {
+	let seq = Math.max(0, ...[...written.values()].map((r) => r.seq ?? 0));
 	const kept = new Set<string>();
 	for (const [requestId, message] of outbox) {
 		if (kept.size >= MAX_OUTBOX) break;
@@ -178,7 +200,7 @@ export function writeOutbox(storage: Storage, outbox: ReadonlyMap<string, Outgoi
 		if (written.has(requestId)) continue;
 		const { images, ...words } = message;
 		const photos = Array.isArray(images) ? images.length : 0;
-		const record: SentRecord = { message: words as SentRecord["message"], at: now, ...(photos > 0 && { photos }) };
+		const record: SentRecord = { message: words as SentRecord["message"], at: now, seq: ++seq, ...(photos > 0 && { photos }) };
 		if (put(storage, `${OUTBOX_PREFIX}${requestId}`, JSON.stringify(record))) written.set(requestId, record);
 		else kept.delete(requestId);
 	}
@@ -190,22 +212,37 @@ export function writeOutbox(storage: Storage, outbox: ReadonlyMap<string, Outgoi
 }
 
 /**
- * The messages kept on this device, oldest first: `replay`, to send again as they were (the server takes each once);
- * `back`, to return to their chat's draft instead, as sending them unasked would be wrong (kept over
- * OUTBOX_MAX_AGE_MS, or sent with photos, which weren't kept). Anything malformed is removed; the rest stay until the
- * caller has taken them in.
+ * The messages kept on this device, oldest first: `replay`, to send again, queued (a `steer` folded in a reload later
+ * would land in whatever run is going then; the server takes each once, by its requestId); `back`, to return to their
+ * chat's draft instead, as sending them unasked would be wrong: kept over OUTBOX_MAX_AGE_MS, sent with photos (which
+ * weren't kept), or a bare approval. Anything malformed is removed; the rest stay until the caller has taken them in.
  */
-export function readOutbox(storage: Storage, now = Date.now()): { replay: SentRecord[]; back: SentRecord[] } {
+export function readOutbox(storage: Storage, now = Date.now()): { replay: SentRecord[]; back: BackRecord[] } {
 	const found: SentRecord[] = [];
 	for (const key of keysUnder(storage, OUTBOX_PREFIX)) {
 		const kept = parse(storage.getItem(key)) as SentRecord | undefined;
-		const ok = kept && kept.message && keepable(kept.message) && `${OUTBOX_PREFIX}${kept.message.requestId}` === key && Number.isFinite(kept.at);
+		const ok = kept && typeof kept === "object" && kept.message && typeof kept.message === "object" && keepable(kept.message) && `${OUTBOX_PREFIX}${kept.message.requestId}` === key && validAt(kept.at, now);
 		if (!ok) put(storage, key, undefined);
-		else found.push({ message: kept.message, at: kept.at, ...(Number.isSafeInteger(kept.photos) && (kept.photos ?? 0) > 0 && { photos: kept.photos }) });
+		else
+			found.push({
+				message: kept.message,
+				at: kept.at,
+				...(Number.isSafeInteger(kept.seq) && { seq: kept.seq }),
+				...(Number.isSafeInteger(kept.photos) && (kept.photos ?? 0) > 0 && { photos: kept.photos }),
+			});
 	}
-	found.sort((a, b) => a.at - b.at);
-	const sendable = (r: SentRecord) => r.photos === undefined && now - r.at <= OUTBOX_MAX_AGE_MS;
-	return { replay: found.filter(sendable), back: found.filter((r) => !sendable(r)) };
+	found.sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0));
+	const replay: SentRecord[] = [];
+	const back: BackRecord[] = [];
+	for (const record of found) {
+		const why = record.photos !== undefined ? "photos" : now - record.at > OUTBOX_MAX_AGE_MS ? "late" : BARE_APPROVAL.test(record.message.text.trim()) ? "approval" : undefined;
+		if (why !== undefined) back.push({ ...record, why });
+		else {
+			const { steer: _steer, ...queued } = record.message;
+			replay.push({ ...record, message: { ...queued, steer: false } });
+		}
+	}
+	return { replay, back };
 }
 
 /**
@@ -225,7 +262,7 @@ export function goneDrafts(ids: Iterable<number>, kinds: ReadonlyMap<number, str
 }
 
 /** What the page says at load about what it brought back but could not keep whole, or undefined for nothing. */
-export function restoreNotice(back: { late: number; withPhotos: number; photos: number }): string | undefined {
+export function restoreNotice(back: { late: number; withPhotos: number; photos: number; approvals?: number }): string | undefined {
 	const lines: string[] = [];
 	const one = (n: number, single: string, plural: string) => (n === 1 ? single : plural.replace("#", String(n)));
 	if (back.late > 0)
@@ -237,6 +274,7 @@ export function restoreNotice(back: { late: number; withPhotos: number; photos: 
 			`${one(back.withPhotos, "A message with photos", "# messages with photos")} may not have gone before the app closed: the words are back in the message box, but photos aren't kept. If ${one(back.withPhotos, "it isn't", "they aren't")} in the chat, add the photos and send again.`,
 		);
 	else if (back.photos > 0) lines.push("Photos in an unsent draft aren't kept when the app closes: add them again.");
+	if ((back.approvals ?? 0) > 0) lines.push("An approval that hadn't reached pi-term wasn't sent again on its own, as it would approve whatever waits now: it's back in the message box.");
 	return lines.length > 0 ? lines.join(" ") : undefined;
 }
 
@@ -380,8 +418,8 @@ export function restoreUnsent(now = Date.now()): void {
 	if (app.getState().session.unsent !== protocol.outbox.size) patch("session", { unsent: protocol.outbox.size });
 	// What went back into drafts is written now, so a second reload doesn't count it again.
 	keepUnsent();
-	const withPhotos = sent.back.filter((r) => r.photos !== undefined).length;
-	const notice = restoreNotice({ late: sent.back.length - withPhotos, withPhotos, photos });
+	const count = (why: BackRecord["why"]) => sent.back.filter((r) => r.why === why).length;
+	const notice = restoreNotice({ late: count("late"), withPhotos: count("photos"), photos, approvals: count("approval") });
 	if (notice) toast("error", notice);
 }
 
@@ -401,6 +439,34 @@ export function installUnsent(): void {
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "hidden") keepUnsent();
 	});
+	addEventListener("storage", (event) => keptElsewhere(event.key, event.newValue));
+}
+
+/**
+ * Another tab changed this device's storage (the `storage` event). A key this page wrote that it removed (it took the
+ * draft or the message in at load too, and sent that draft, or had that message's ack) is written back as this page
+ * last wrote it while this page still holds it, so a reload of this page doesn't lose it; a message is acknowledged
+ * here too in time, and the server takes it once. All storage cleared: everything this page holds is written again.
+ */
+export function keptElsewhere(key: string | null, newValue: string | null): void {
+	const storage = safeStorage();
+	if (!storage) return;
+	if (key === null) {
+		draftsWritten.clear();
+		sentWritten.clear();
+		return keepUnsent();
+	}
+	if (newValue !== null) return;
+	if (key.startsWith(DRAFT_PREFIX)) {
+		const id = Number(key.slice(DRAFT_PREFIX.length));
+		const record = draftsWritten.get(id);
+		if (record !== undefined && !put(storage, key, JSON.stringify(record))) draftsWritten.delete(id);
+	} else if (key.startsWith(OUTBOX_PREFIX)) {
+		const requestId = key.slice(OUTBOX_PREFIX.length);
+		const record = sentWritten.get(requestId);
+		if (record === undefined) return;
+		if (!protocol.outbox.has(requestId) || !put(storage, key, JSON.stringify(record))) sentWritten.delete(requestId);
+	}
 }
 
 /** Tests: forget what this page wrote. */

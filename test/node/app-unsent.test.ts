@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { publishOutbox, send } from "../../public/app/store/connection.ts";
 import { commit, resetBridge } from "../../public/app/store/conversation.ts";
+import { releaseHeld } from "../../public/app/store/chat.ts";
 import { PENDING_CHAT, protocol } from "../../public/app/store/protocol.ts";
 import type { Draft } from "../../public/app/store/types.ts";
 import {
@@ -11,6 +12,7 @@ import {
 	draftRecord,
 	goneDrafts,
 	keepUnsent,
+	keptElsewhere,
 	LISTED_THREADS,
 	MAX_DRAFTS,
 	OUTBOX_MAX_AGE_MS,
@@ -26,9 +28,11 @@ import {
 } from "../../public/app/store/unsent.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
 
-/** localStorage as a page has it: string values, enumerable keys. */
+/** localStorage as a page has it: string values, enumerable keys. Every key set is logged; `refuse` makes it full. */
 class MemoryStorage implements Storage {
 	readonly items = new Map<string, string>();
+	readonly writes: string[] = [];
+	refuse = false;
 	get length(): number {
 		return this.items.size;
 	}
@@ -39,6 +43,8 @@ class MemoryStorage implements Storage {
 		return this.items.get(key) ?? null;
 	}
 	setItem(key: string, value: string): void {
+		if (this.refuse) throw new Error("QuotaExceededError");
+		this.writes.push(key);
 		this.items.set(key, String(value));
 	}
 	removeItem(key: string): void {
@@ -249,14 +255,14 @@ it("writes each message once, oldest first, and removes what was acknowledged", 
 	writeOutbox(storage, outbox, written, undefined, 1000);
 	// Only submits; photos counted, never written.
 	expect(storage.getItem(`${OUTBOX_PREFIX}b`)).toBeNull();
-	expect(kept(`${OUTBOX_PREFIX}c`)).toEqual({ message: { type: "submit", text: "two", requestId: "c", conversationId: 7 }, at: 1000, photos: 1 });
+	expect(kept(`${OUTBOX_PREFIX}c`)).toEqual({ message: { type: "submit", text: "two", requestId: "c", conversationId: 7 }, at: 1000, seq: 2, photos: 1 });
 	writeOutbox(storage, outbox, written, undefined, 2000);
 	expect(kept(`${OUTBOX_PREFIX}a`).at).toBe(1000);
 	outbox.delete("a");
 	writeOutbox(storage, outbox, written, undefined, 3000);
 	expect(storage.getItem(`${OUTBOX_PREFIX}a`)).toBeNull();
 	// The message with photos is never replayed without them.
-	expect(readOutbox(storage, 3000)).toEqual({ replay: [], back: [expect.objectContaining({ photos: 1 })] });
+	expect(readOutbox(storage, 3000)).toEqual({ replay: [], back: [expect.objectContaining({ photos: 1, why: "photos" })] });
 });
 
 it("doesn't send a message kept over a day: it goes back to its chat's draft, saying so", () => {
@@ -309,4 +315,116 @@ it("works as before when localStorage throws, or can't even be reached", () => {
 	} finally {
 		delete (globalThis as { localStorage?: unknown }).localStorage;
 	}
+});
+
+it("never writes a message sent to a temporary chat on its `opened`, before trackTemp would have learnt its id", () => {
+	commit((s) => {
+		s.focusId = PENDING_CHAT;
+		s.focus = { kind: "temp", title: "" };
+	});
+	protocol.temp = { request: "temp-open", from: 1 };
+	protocol.lastOpen = "temp-open";
+	patch("composer", { draft: draftOf({ text: "private, typed at once" }) });
+	submit(false);
+	expect(protocol.heldForChat.get("temp-open")).toHaveLength(1);
+	keepUnsent();
+	releaseHeld({ type: "opened", kind: "temp", conversationId: 42, requestId: "temp-open" });
+	expect(protocol.outbox.size).toBe(1);
+	expect([...protocol.outbox.values()][0]?.conversationId).toBe(42);
+	// Not even for a moment: nothing of it was ever set.
+	expect(storage.writes.filter((k) => k.startsWith(OUTBOX_PREFIX))).toEqual([]);
+	expect(storage.writes.some((k) => storage.getItem(k)?.includes("private"))).toBe(false);
+});
+
+it("removes the version written before when the storage refuses a rewrite, so a sent draft can't come back", () => {
+	const written = new Map<number, DraftRecord>();
+	writeDrafts(storage, new Map([[7, { text: "abc" }]]), written, 1000);
+	storage.refuse = true;
+	writeDrafts(storage, new Map([[7, { text: "abcdef" }]]), written, 2000);
+	expect(storage.getItem(`${DRAFT_PREFIX}7`)).toBeNull();
+	storage.refuse = false;
+	// Sent: nothing of it is left to restore.
+	writeDrafts(storage, new Map(), written, 3000);
+	expect(readDrafts(storage, 4000).size).toBe(0);
+});
+
+it("doesn't replay a bare approval after a reload: it would approve whatever proposal waits by then", () => {
+	const now = Date.now();
+	for (const [requestId, text] of [
+		["ok", "approve."],
+		["words", "approve the plan for the trip, but drop day two"],
+	])
+		storage.setItem(`${OUTBOX_PREFIX}${requestId}`, JSON.stringify({ message: { type: "submit", text, requestId, conversationId: 1, steer: false }, at: now - 1000 }));
+	restoreUnsent(now);
+	expect([...protocol.outbox.keys()]).toEqual(["words"]);
+	expect(app.getState().composer.draft.text).toBe("approve.");
+	expect(app.getState().ui.toast?.text).toMatch(/An approval that hadn't reached pi-term wasn't sent again/);
+});
+
+it("replays a kept steer queued: a reload later, the run it was for is long over", () => {
+	const now = Date.now();
+	storage.setItem(`${OUTBOX_PREFIX}s1`, JSON.stringify({ message: { type: "submit", text: "also check the logs", requestId: "s1", conversationId: 1, steer: true }, at: now - 1000 }));
+	restoreUnsent(now);
+	expect(protocol.outbox.get("s1")).toMatchObject({ text: "also check the logs", steer: false });
+});
+
+it("drops records stamped far ahead of the clock or of the wrong shape, and keeps only the well-formed parts of a draft", () => {
+	const now = Date.now();
+	storage.setItem(`${DRAFT_PREFIX}5`, JSON.stringify({ text: "from the future", at: 1e15 }));
+	storage.setItem(`${DRAFT_PREFIX}6`, JSON.stringify({ text: "odd parts", mentions: "x", attachments: 5, photos: "2", kind: 3, at: now }));
+	storage.setItem(`${DRAFT_PREFIX}7`, JSON.stringify({ text: "bad items", mentions: [null, 4, { kind: "agent", id: "w", label: "Writer" }], attachments: [{ id: 1 }, file], at: now }));
+	storage.setItem(`${DRAFT_PREFIX}8`, JSON.stringify("just a string"));
+	storage.setItem(`${DRAFT_PREFIX}9`, JSON.stringify({ text: "an hour ahead is a clock's drift", at: now + 3_600_000 }));
+	const drafts = readDrafts(storage, now);
+	expect([...drafts.keys()].sort()).toEqual([6, 7, 9]);
+	expect(drafts.get(6)).toEqual({ text: "odd parts", at: now });
+	expect(drafts.get(7)).toEqual({ text: "bad items", mentions: [{ kind: "agent", id: "w", label: "Writer" }], attachments: [file], at: now });
+	for (const id of [5, 8]) expect(storage.getItem(`${DRAFT_PREFIX}${id}`)).toBeNull();
+
+	const message = (requestId: string, change: object = {}) => ({ type: "submit", text: "hi", requestId, conversationId: 1, ...change });
+	storage.setItem(`${OUTBOX_PREFIX}a`, JSON.stringify({ message: message("a"), at: 1e15 }));
+	storage.setItem(`${OUTBOX_PREFIX}b`, JSON.stringify({ message: "x", at: now }));
+	storage.setItem(`${OUTBOX_PREFIX}c`, JSON.stringify({ message: message("c", { conversationId: "1" }), at: now }));
+	storage.setItem(`${OUTBOX_PREFIX}d`, JSON.stringify({ message: message("other"), at: now }));
+	storage.setItem(`${OUTBOX_PREFIX}e`, JSON.stringify({ message: message("e", { text: 5 }), at: now }));
+	storage.setItem(`${OUTBOX_PREFIX}f`, JSON.stringify({ message: message("f"), at: "now" }));
+	expect(readOutbox(storage, now)).toEqual({ replay: [], back: [] });
+	expect([...storage.items.keys()].filter((k) => k.startsWith(OUTBOX_PREFIX))).toEqual([]);
+});
+
+it("replays messages kept in the same millisecond in the order they were sent, whatever the keys' order", () => {
+	const now = Date.now();
+	const at = now - 1000;
+	storage.setItem(`${OUTBOX_PREFIX}second`, JSON.stringify({ message: { type: "submit", text: "2", requestId: "second", conversationId: 1 }, at, seq: 2 }));
+	storage.setItem(`${OUTBOX_PREFIX}first`, JSON.stringify({ message: { type: "submit", text: "1", requestId: "first", conversationId: 1 }, at, seq: 1 }));
+	expect(readOutbox(storage, now).replay.map((r) => r.message.requestId)).toEqual(["first", "second"]);
+	// A page numbers what it keeps, on from what it has already written.
+	const written = new Map<string, SentRecord>();
+	const outbox = new Map([
+		["x", { type: "submit", text: "x", requestId: "x", conversationId: 1 }],
+		["y", { type: "submit", text: "y", requestId: "y", conversationId: 1 }],
+	]);
+	writeOutbox(storage, outbox, written, undefined, at);
+	expect([kept(`${OUTBOX_PREFIX}x`).seq, kept(`${OUTBOX_PREFIX}y`).seq]).toEqual([1, 2]);
+});
+
+it("writes back a key another tab removed while this page still holds it", () => {
+	protocol.drafts.set(7, draftOf({ text: "mine" }));
+	send({ type: "submit", text: "queued", requestId: "q1", conversationId: 1 });
+	keepUnsent();
+	// Another tab that took both in at load sent that draft, and had that message's ack.
+	storage.removeItem(`${DRAFT_PREFIX}7`);
+	keptElsewhere(`${DRAFT_PREFIX}7`, null);
+	storage.removeItem(`${OUTBOX_PREFIX}q1`);
+	keptElsewhere(`${OUTBOX_PREFIX}q1`, null);
+	expect(kept(`${DRAFT_PREFIX}7`).text).toBe("mine");
+	expect(kept(`${OUTBOX_PREFIX}q1`).message.text).toBe("queued");
+	// Acknowledged here as well: not written back once more.
+	protocol.outbox.delete("q1");
+	publishOutbox();
+	keptElsewhere(`${OUTBOX_PREFIX}q1`, null);
+	expect(storage.getItem(`${OUTBOX_PREFIX}q1`)).toBeNull();
+	// A key this page never wrote is none of its business.
+	keptElsewhere(`${DRAFT_PREFIX}9`, null);
+	expect(storage.getItem(`${DRAFT_PREFIX}9`)).toBeNull();
 });
