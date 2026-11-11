@@ -4,7 +4,7 @@
  *
  *   PI_TERM_URL     Worker URL (default https://pi.soikat.dev)
  *   PI_TERM_RUNNER  runner id (default "mac")
- *   PI_TERM_AGENT   agent name (default "root"); any other must be listed in the Worker's RUNNER_AGENTS var
+ *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
  *   PI_TERM_NOTES   the workspace folder kept in sync with the other machines (default ~/workspace)
