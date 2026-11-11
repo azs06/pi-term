@@ -5,6 +5,7 @@ import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { USER_EMAIL_HEADER } from "../src/auth.ts";
+import worker, { type Env } from "../src/index.ts";
 import { OWNER_EMAIL_KEY } from "../src/email/recipients.ts";
 import { mintRunnerToken } from "./helpers.ts";
 
@@ -22,6 +23,23 @@ it("keeps connectors behind the token, but lets a sign-in come back without it",
 	const back = await exports.default.fetch("https://agent/connector-callback?state=made-up&code=x", { redirect: "manual" });
 	expect(back.status).toBe(302);
 	expect(new URL(back.headers.get("location")!).searchParams.get("connector-error")).toContain("expired");
+});
+
+it("reaches no object for an agent name the runner paths don't know, before any credential check", async () => {
+	// Any use of the namespace would throw: a refused name never creates (or even looks up) an AgentDO.
+	const untouched = { get: () => expect.unreachable("AGENT.get"), idFromName: () => expect.unreachable("AGENT.idFromName") };
+	const strict = { ...env, AGENT: untouched, RUNNER_AGENTS: "known" } as unknown as Env;
+	for (const path of ["/runner?runner=mac", "/runner/upload/t", "/runner/workspace/t", "/runner/project/t", "/runner/media", "/runner/media/t", "/runner/github/me/repo.git/info/refs?service=git-upload-pack", "/runner/artifacts/dumps/info/refs?service=git-upload-pack"]) {
+		const response = await worker.fetch(new Request(`https://agent${path}${path.includes("?") ? "&" : "?"}agent=made-up-${path.length}`), strict);
+		expect(response.status, path).toBe(404);
+		expect(await response.text(), path).toBe("pi-term: no such agent\n");
+	}
+	// A listed name and the default still reach their object (which then checks the runner's credential).
+	const seen: string[] = [];
+	const recording = { idFromName: (name: string) => name, get: (name: string) => (seen.push(name), { fetch: async () => new Response("reached") }) };
+	const listed = { ...env, AGENT: recording, RUNNER_AGENTS: " known , other" } as unknown as Env;
+	for (const query of ["?agent=known", "?agent=other", ""]) expect(await (await worker.fetch(new Request(`https://agent/runner/upload/t${query}`), listed)).text()).toBe("reached");
+	expect(seen).toEqual(["known", "other", "root"]);
 });
 
 it("passes a runner's WebSocket through to the AgentDO, without a client's claim to be the user", async () => {

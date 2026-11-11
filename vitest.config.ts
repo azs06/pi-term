@@ -31,7 +31,8 @@ function testConfig(): string {
 
 export default defineConfig({
 	// Tests never use the keys in .dev.vars: with ANTHROPIC_API_KEY or OPENAI_API_KEY set, a test could call Claude or
-	// OpenAI for real, on the user's credit.
-	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } } })],
+	// OpenAI for real, on the user's credit. RUNNER_AGENTS names the objects tests reach through the Worker's runner paths
+	// (src/index.ts `agentStub`), each test its own; every other name is refused there, as in production.
+	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNNER_AGENTS: "email-forged,git-route,git-push,git-branch-rules,git-ci-approval" } } })],
 	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], testTimeout: 20_000 },
 });

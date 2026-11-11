@@ -67,6 +67,11 @@ export interface Env {
 	ACCESS_AUD?: string;
 	/** Bearer token for clients until Access is configured. */
 	PI_TERM_TOKEN?: string;
+	/**
+	 * Agent names besides "root" a runner may connect to (comma-separated: a runner's PI_TERM_AGENT). Paths that reach the
+	 * AgentDO before any credential check (`agentStub` below) refuse every other name.
+	 */
+	RUNNER_AGENTS?: string;
 	/** The GitHub App the agent works on GitHub as (docs/github-app.md): its Client ID and PKCS#8 private key. */
 	GITHUB_APP_CLIENT_ID?: string;
 	GITHUB_APP_PRIVATE_KEY?: string;
@@ -136,11 +141,25 @@ export { Box } from "./cloud/box.ts";
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
 const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/deploys", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents"]);
 
+/**
+ * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
+ * Access bypasses, whose runner and one-time tokens the AgentDO itself checks), only "root" and the names RUNNER_AGENTS
+ * lists may be named, else undefined: reaching an object creates it (its tables, its alarm), so a made-up name per
+ * request would make an object per request for anyone who asks. A signed-in client may name any.
+ */
+function agentStub(env: Env, url: URL, checked: boolean): DurableObjectStub | undefined {
+	const name = url.searchParams.get("agent") ?? "root";
+	if (!checked && name !== "root" && !(env.RUNNER_AGENTS ?? "").split(",").some((allowed) => allowed.trim() === name)) return undefined;
+	return env.AGENT.get(env.AGENT.idFromName(name));
+}
+
+const noAgent = () => new Response("pi-term: no such agent\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
 		// Every request the AgentDO gets says who signed in only if the Worker checked it (forUser).
-		const agent = (identity?: Identity) => env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")).fetch(forUser(request, identity));
+		const agent = (identity?: Identity) => agentStub(env, url, identity !== undefined)?.fetch(forUser(request, identity)) ?? noAgent();
 
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload, a saved ~/cloud, and a folder project's file (src/projects/) carry a one-time token the AgentDO checks.
@@ -156,7 +175,8 @@ export default {
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 			const runnerId = url.searchParams.get("runner") ?? "";
 			const run = request.headers.get(GIT_RUN_HEADER) ?? undefined;
-			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as GitHubLender;
+			const stub = agentStub(env, url, false) as unknown as GitHubLender | undefined;
+			if (stub === undefined) return noAgent();
 			const lent = await stub.githubToken(runnerId, runnerToken ?? "", run);
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
@@ -179,7 +199,8 @@ export default {
 			const route = artifactsGitRoute(url.pathname.slice("/runner/artifacts/".length));
 			if (route === undefined) return new Response("pi-term: not an artifact repo path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
-			const stub = env.AGENT.get(env.AGENT.idFromName(url.searchParams.get("agent") ?? "root")) as unknown as ArtifactsLender;
+			const stub = agentStub(env, url, false) as unknown as ArtifactsLender | undefined;
+			if (stub === undefined) return noAgent();
 			const lent = await stub.artifactsRemote(url.searchParams.get("runner") ?? "", runnerToken ?? "", route.repo, gitScope(route, url.searchParams), request.headers.get(GIT_RUN_HEADER) ?? undefined);
 			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			return proxyArtifactsGit(request, route, lent, fetch);
