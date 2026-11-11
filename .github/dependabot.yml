@@ -2,6 +2,8 @@
 # Workers Builds deploys with npm 10.9.2's `npm ci`, so package-lock.json must stay installable by npm 10: the checks
 # install with that npm and fail on a lock it can't read. When a bump changes workerd's or esbuild's version, add the
 # new version to package.json `allowScripts` too, or npm 11 locally skips its install script.
+# Every npm update also changes package-lock.json, which the cloud image's input hash covers (scripts/runner-image.ts):
+# run `npm run image` and commit its output on the update's branch before merging, or Workers Builds refuses the deploy.
 version: 2
 updates:
   - package-ecosystem: npm
