@@ -214,6 +214,9 @@ class BadRequest extends Error {
 const ALARM_SLICE_MS = 10 * 60_000;
 /** How long after a temporary chat failed to end the alarm tries again (`tempsRetryAt`). */
 const TEMPS_RETRY_MS = 60_000;
+/** The alarm's daily sweeps (`sweepDaily`): how often each runs, and how soon one that failed is tried again. */
+const DAY_MS = 86_400_000;
+const SWEEP_RETRY_MS = 3_600_000;
 
 /** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
 export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
@@ -6347,31 +6350,32 @@ export class AgentDO extends DurableObject<Env> {
 	 * loses is cancelled, and no timer survives it: a pending timer would keep the object from hibernating.
 	 */
 	async alarm(): Promise<void> {
-		this.harness.resume();
+		// Each step before the reminders is guarded too: one that throws must not cost this firing its reminders, jobs
+		// and tickers.
+		try {
+			this.harness.resume();
+		} catch (error) {
+			console.error(`alarm: resume: ${String(error)}`);
+		}
 		// Temporary chats left (docs/threads.md §7), then the purge of deleted ones, if it is time to restart for it.
 		await this.sweepTemps().catch((error) => console.error(`temporary chats: ${String(error)}`));
-		this.checkPurge();
+		try {
+			this.checkPurge();
+		} catch (error) {
+			console.error(`purge check: ${String(error)}`);
+		}
+		const files = this.env.FILES;
 		// Old attachments go once a day (src/attachments.ts).
-		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("attachments-pruned") ?? 0) > 86_400_000) {
-			this.ctx.storage.kv.put("attachments-pruned", Date.now());
-			void pruneAttachments(this.env.FILES).catch((error) => console.error(`attachments: ${String(error)}`));
-		}
+		if (files) this.sweepDaily("attachments-pruned", "attachments", () => pruneAttachments(files));
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
-		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("projects-swept") ?? 0) > 86_400_000) {
-			this.ctx.storage.kv.put("projects-swept", Date.now());
-			void sweepProjects(this.env.FILES, this.ctx.storage.kv).catch((error) => console.error(`projects: ${String(error)}`));
+		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
+		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts).
+		this.sweepDaily("upkeep-done", "storage upkeep", () => this.usage.prune(Date.now()));
+		try {
+			this.memory.pump();
+		} catch (error) {
+			console.error(`memory: ${String(error)}`);
 		}
-		// Upkeep of this object's own storage, once a day: usage rows older than any report reaches (src/usage/ledger.ts).
-		// Quick and synchronous, so stamped only once it is done.
-		if (Date.now() - (this.ctx.storage.kv.get<number>("upkeep-done") ?? 0) > 86_400_000) {
-			try {
-				this.usage.prune(Date.now());
-				this.ctx.storage.kv.put("upkeep-done", Date.now());
-			} catch (error) {
-				console.error(`storage upkeep: ${String(error)}`);
-			}
-		}
-		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
@@ -6409,6 +6413,31 @@ export class AgentDO extends DurableObject<Env> {
 			cancel();
 			stop.abort();
 		}
+	}
+
+	/** The daily sweeps (sweepDaily) going now, so the firings meanwhile (one a second during a run) start no second one. */
+	private readonly sweeping = new Set<string>();
+
+	/**
+	 * From the alarm: a once-a-day sweep, stamped under `key` once it has succeeded, and not waited for (a slow bucket
+	 * listing must not hold up the alarm's other work). One that fails is tried again in an hour, not a day; one cut off
+	 * by a restart, at the next alarm.
+	 */
+	private sweepDaily(key: string, what: string, sweep: () => unknown): void {
+		const kv = this.ctx.storage.kv;
+		if (this.sweeping.has(key) || Date.now() - (kv.get<number>(key) ?? 0) <= DAY_MS) return;
+		this.sweeping.add(key);
+		void Promise.resolve()
+			.then(sweep)
+			.then(
+				() => kv.put(key, Date.now()),
+				(error: unknown) => {
+					console.error(`${what}: ${String(error)}`);
+					kv.put(key, Date.now() - DAY_MS + SWEEP_RETRY_MS);
+				},
+			)
+			.catch((error: unknown) => console.error(`${what}: ${String(error)}`))
+			.finally(() => this.sweeping.delete(key));
 	}
 
 	/** When the next scheduled job, reminder or ticker poll is due, or the next sweep of integrations' caches. */

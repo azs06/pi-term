@@ -232,3 +232,37 @@ it("prunes the ledger from the daily upkeep in the alarm", async () => {
 	expect(await runDurableObjectAlarm(stub)).toBe(true);
 	expect(await inside(stub, (instance, state) => [instance.usage.count(), typeof state.storage.kv.get("upkeep-done")])).toEqual([1, "number"]);
 });
+
+it("stamps a daily sweep once it succeeds, starts none twice, and tries a failed one again in an hour", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("usage-sweep-daily"));
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	await inside(stub, async (instance, state) => {
+		const kv = state.storage.kv;
+		let finish!: () => void;
+		let fail!: (error: Error) => void;
+		let runs = 0;
+		const slow = () => {
+			runs++;
+			return new Promise<void>((resolve, reject) => ((finish = resolve), (fail = reject)));
+		};
+		instance.sweepDaily("test-swept", "test", slow);
+		instance.sweepDaily("test-swept", "test", slow);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		// Not stamped while it runs, and not started a second time meanwhile.
+		expect([runs, kv.get("test-swept")]).toEqual([1, undefined]);
+		fail(new Error("bucket down"));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		// Failed: due again an hour from now, not a day.
+		const rewound = kv.get<number>("test-swept")!;
+		expect(Math.abs(rewound - (Date.now() - 86_400_000 + 3_600_000))).toBeLessThan(1_000);
+		instance.sweepDaily("test-swept", "test", slow);
+		expect(runs).toBe(1);
+		kv.put("test-swept", rewound - 3_600_000);
+		instance.sweepDaily("test-swept", "test", slow);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(runs).toBe(2);
+		finish();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(Math.abs(kv.get<number>("test-swept")! - Date.now())).toBeLessThan(1_000);
+	});
+});
