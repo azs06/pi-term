@@ -34,6 +34,13 @@ it("reaches no object for an agent name the runner paths don't know, before any 
 		expect(response.status, path).toBe(404);
 		expect(await response.text(), path).toBe("pi-term: no such agent\n");
 	}
+	// An empty name, with the var unset or with stray commas in it, names no listed agent either.
+	for (const RUNNER_AGENTS of [undefined, "", ",", "known,,", " , known"]) {
+		for (const query of ["?agent=", "?agent=%20", "?agent=&runner=mac"]) {
+			const response = await worker.fetch(new Request(`https://agent/runner/upload/t${query}`), { ...strict, RUNNER_AGENTS } as Env);
+			expect(response.status, `${RUNNER_AGENTS} ${query}`).toBe(404);
+		}
+	}
 	// A listed name and the default still reach their object (which then checks the runner's credential).
 	const seen: string[] = [];
 	const recording = { idFromName: (name: string) => name, get: (name: string) => (seen.push(name), { fetch: async () => new Response("reached") }) };

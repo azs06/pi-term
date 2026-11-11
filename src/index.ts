@@ -149,7 +149,8 @@ const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner
  */
 function agentStub(env: Env, url: URL, checked: boolean): DurableObjectStub | undefined {
 	const name = url.searchParams.get("agent") ?? "root";
-	if (!checked && name !== "root" && !(env.RUNNER_AGENTS ?? "").split(",").some((allowed) => allowed.trim() === name)) return undefined;
+	const listed = (env.RUNNER_AGENTS ?? "").split(",").map((each) => each.trim()).filter(Boolean);
+	if (!checked && name !== "root" && (name === "" || !listed.includes(name))) return undefined;
 	return env.AGENT.get(env.AGENT.idFromName(name));
 }
 
