@@ -15,6 +15,10 @@ describe("telegram helpers", () => {
 		expect(incomingText(message({ id: 42, type: "group" }, { text: "hi" }), "42")).toBeUndefined();
 		expect(incomingText(message({ id: 42, type: "private" }, { photo: [{}] }), "42")).toEqual({ updateId: 7, other: "photo" });
 		expect(incomingText({ update_id: 1 }, "42")).toBeUndefined();
+		// Malformed updates are ignored, never thrown on (the webhook would answer 500, and Telegram resend them forever).
+		for (const update of [{ update_id: 1, message: null }, { update_id: 1, message: "hi" }, { update_id: 1, message: 5 }, { update_id: 1, message: { chat: null, text: "hi" } }, null, "x", 3]) {
+			expect(incomingText(update, "42"), JSON.stringify(update)).toBeUndefined();
+		}
 	});
 	it("splits long text on line breaks, and checks the secret exactly", () => {
 		const parts = chunks(`${"a".repeat(3000)}\n${"b".repeat(3000)}`);
@@ -86,6 +90,8 @@ describe("talking through Telegram", () => {
 			worker.fetch(new Request("https://agent/telegram/webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(update) }), testEnv);
 		const update = { update_id: 77, message: { chat: { id: 42, type: "private" }, text: "Hello?" } };
 		expect((await post("wrong", update)).status).toBe(401);
+		// A malformed one is ignored (200), not failed: a 500 would have Telegram resend it forever.
+		expect((await post("s3cret", { update_id: 76, message: null })).status).toBe(200);
 		expect((await post("s3cret", update)).status).toBe(200);
 		await until(() => sent.length > 0);
 		expect(sent).toEqual([{ chat_id: "42", text: "Hello back.", link_preview_options: { is_disabled: true } }]);
