@@ -1107,7 +1107,7 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
 					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
 					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
-					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url });
+					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url }).catch((error: unknown) => console.error(`approval push: ${String(error)}`));
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -2159,6 +2159,8 @@ export class AgentDO extends DurableObject<Env> {
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			if (error instanceof BadRequest) return Response.json({ error: error.message }, { status: error.status });
+			// The path alone: a query can carry a sign-in's state or code.
+			console.error(`${request.method} ${url.pathname}: ${error instanceof Error && error.stack ? error.stack : String(error)}`);
 			return Response.json({ error: String(error) }, { status: 500 });
 		}
 	}
@@ -3689,13 +3691,13 @@ export class AgentDO extends DurableObject<Env> {
 				if (!this.cloudUnrestored()) this.ctx.storage.kv.put(CLOUD_UP_KEY, Date.now());
 				// Its ~/cloud is restored now, even for a hello that came after its start gave up waiting: it is ready
 				// (and a failed start or wake is cleared) only after that.
-				void this.readyCloud();
+				void this.readyCloud().catch((error: unknown) => console.error(`cloud machine not readied: ${String(error)}`));
 			}
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId === DEFAULT_RUNNER) {
-				await this.jobs.macConnected();
+				await this.jobs.macConnected().catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 				await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
-				void this.captures.flush();
+				void this.captures.flush().catch((error: unknown) => console.error(`capture: ${String(error)}`));
 			}
 			return;
 		}
@@ -3724,7 +3726,7 @@ export class AgentDO extends DurableObject<Env> {
 		link.handle(hello);
 		this.clients.broadcastRunners();
 		if (runnerId === DEFAULT_RUNNER && models?.some((model) => !previous.models?.includes(model))) {
-			await this.jobs.macConnected();
+			await this.jobs.macConnected().catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 			await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 		}
 	}

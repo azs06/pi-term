@@ -219,8 +219,8 @@ export default {
 			if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET)) return new Response("unauthorized\n", { status: 401 });
 			const update = await request.json().catch(() => undefined);
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as TelegramListener;
-			if (update !== undefined) await stub.telegramUpdate(update);
-			// Always 200 once authenticated: Telegram retries anything else.
+			// Always 200 once authenticated, a failure too (logged): Telegram retries anything else, the same update again and again.
+			if (update !== undefined) await stub.telegramUpdate(update).catch((error: unknown) => console.error(`telegram update: ${String(error)}`));
 			return new Response("ok\n");
 		}
 
