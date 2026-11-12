@@ -1,16 +1,34 @@
 /*
- * A message's menu (app.js openMessageMenu): emoji for a reply, then Copy. Opened by a reply's React button, a long
- * press on a phone, or Android's touch "contextmenu"; drawn in the page's one popover (ui/common/Menu.tsx).
+ * A message's menu (app.js openMessageMenu): emoji for a reply, then Copy, and Edit on the user's own. Opened by a
+ * reply's React button, a long press on a phone, or Android's touch "contextmenu"; drawn in the page's one popover
+ * (ui/common/Menu.tsx). On a phone it is where a message's actions live: only the last reply shows them under it.
  */
 import { type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useLayoutEffect, useRef, useState } from "react";
 import { addReaction, REACTIONS } from "../../state.js";
+import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
+import { app } from "../../store/app.ts";
+import { setDraftText } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
 import { commit } from "../../store/conversation.ts";
 import type { AssistantItem, Outgoing, UserItem } from "../../store/types.ts";
 import { closeMenu, openMenu, placeMenu, pointRect, type Rect } from "../common/Menu.tsx";
 import { IconButton } from "../common/Icon.tsx";
-import { COPY, SMILE_PLUS } from "./text.ts";
+import { actionsFor, copyText, editedDraft } from "./actions.ts";
+import { copyToClipboard } from "./codeBlocks.ts";
+import { COPY, EDIT, SMILE_PLUS } from "./text.ts";
+
+/**
+ * Edit: the message's words into the composer, to change and send as a new message (the chat's history stays as it is:
+ * nothing on the server rewinds a conversation). Words already typed are kept, the message's after them.
+ */
+export function editAsNew(item: UserItem): void {
+	const text = editedDraft(app.getState().composer.draft.text, item.text);
+	setDraftText(text);
+	focusComposer();
+	// The caret at the end, once React has put the words in the field.
+	requestAnimationFrame(() => composerInput.current?.setSelectionRange(text.length, text.length));
+}
 
 /** A message with a menu: the user's, or a settled reply (a live one has no entry to react to). */
 export type MenuItem = UserItem | AssistantItem;
@@ -55,13 +73,11 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 	);
 	const copy = async () => {
 		closeMenu();
-		try {
-			await navigator.clipboard.writeText(item.text);
-			toast("info", "Copied.");
-		} catch {
-			toast("error", "Could not copy.");
-		}
+		// The menu is gone, so the toast says what happened.
+		if (await copyToClipboard(copyText(item))) toast("info", "Copied.");
+		else toast("error", "Couldn't copy.");
 	};
+	const editable = actionsFor(item).includes("edit");
 	return (
 		<>
 			{item.kind === "assistant" && item.entry !== undefined && (
@@ -90,6 +106,22 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 				</svg>
 				<span>Copy</span>
 			</button>
+			{editable && item.kind === "user" && (
+				<button
+					type="button"
+					className="menu-row"
+					title="Put these words in the message box, to change and send as a new message"
+					onClick={() => {
+						closeMenu();
+						editAsNew(item);
+					}}
+				>
+					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+						<path d={EDIT} />
+					</svg>
+					<span>Edit and resend</span>
+				</button>
+			)}
 		</>
 	);
 }

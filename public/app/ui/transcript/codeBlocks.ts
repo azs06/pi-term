@@ -10,8 +10,8 @@ import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, t
 import { CHECK, COPY } from "./text.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
-/** How long "Copied" shows before the button is itself again. */
-const COPIED_MS = 1600;
+/** How long "Copied" shows before the button is itself again (a message's Copy too: Rows.tsx). */
+export const COPIED_MS = 1600;
 
 /**
  * Give each `pre > code` in `root` its header (once), and colour each that is complete (once). `pending`: the nodes of a
@@ -114,9 +114,17 @@ function onScroll(event: Event): void {
 
 const resets = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 
+/**
+ * Put `text` on the clipboard: the clipboard API, else the older way (a hidden field's text copied). False when neither
+ * worked; the caller then selects what it copies, so the reader's own copy takes it. A code block's Copy and a message's.
+ */
+export async function copyToClipboard(text: string): Promise<boolean> {
+	return (await writeClipboard(text)) || copyBySelection(text);
+}
+
 async function copy(button: HTMLButtonElement, code: HTMLElement): Promise<void> {
 	const text = copyableText(code.textContent ?? "");
-	const copied = (await writeClipboard(text)) || copyBySelection(text);
+	const copied = await copyToClipboard(text);
 	const status = button.querySelector(".code-copy-status");
 	if (!status) return;
 	clearTimeout(resets.get(button));

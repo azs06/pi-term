@@ -2991,10 +2991,93 @@ button.project-add:hover {
 .item.user .reactions {
 	justify-content: flex-end;
 }
-/* A reply's add button takes its own short row under the last line, with a mouse as on a touch screen, so it never sits
-   against the words or over the next message. */
-.item.assistant .reactions:not(:has(.reaction)) {
-	margin-top: 6px;
+/*
+ * A message's actions (Rows.tsx MessageActions): small icon buttons after its reactions, Copy and React under a reply,
+ * Copy and Edit under the user's own. With a mouse the row keeps its room under every message (so nothing moves when it
+ * shows) and the buttons show on hover or keyboard focus within; always under the last reply. A phone shows them only
+ * under the last reply, with no room kept under the rest: the long-press menu has them there.
+ */
+.message-actions {
+	min-height: 32px;
+	margin-top: 4px;
+}
+.item:has(> .message-actions) {
+	padding-bottom: 2px;
+}
+.message-buttons {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	opacity: 0;
+	transition: opacity 0.12s;
+	/* The first icon in line with the reply's text (the last with the bubble's edge), its hit area reaching past it. */
+	--action-inset: -6px;
+}
+.item.assistant .message-buttons:first-child {
+	margin-left: var(--action-inset);
+}
+.item.user .message-buttons:last-child {
+	margin-right: var(--action-inset);
+}
+.item:hover .message-buttons,
+.message-actions:focus-within .message-buttons,
+.message-actions[data-last] .message-buttons {
+	opacity: 1;
+}
+.message-action {
+	display: inline-grid;
+	grid-auto-flow: column;
+	place-items: center;
+	gap: 4px;
+	min-width: 32px;
+	height: 32px;
+	min-height: 0;
+	padding: 0 6px;
+	border: 0;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+}
+.message-action:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.message-action:focus-visible {
+	outline: 2px solid var(--focus, var(--muted));
+	outline-offset: 1px;
+}
+/* "Copied" (or why not) beside the check, as a code block's Copy says it. */
+.message-copy-status {
+	font: var(--type-hint);
+}
+.message-copy-status:empty {
+	display: none;
+}
+.message-copy[data-state="failed"] {
+	color: var(--danger);
+}
+@media (pointer: coarse) {
+	.message-actions:not([data-last]) .message-buttons {
+		display: none;
+	}
+	.message-actions:not([data-last]):not(:has(.reaction)) {
+		display: none;
+	}
+	.item:has(> .message-actions:not([data-last]):not(:has(.reaction))) {
+		padding-bottom: 10px;
+	}
+	.message-action {
+		min-width: 44px;
+		height: 44px;
+	}
+	.message-buttons {
+		--action-inset: -12px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.message-buttons {
+		transition: none;
+	}
 }
 .reaction {
 	display: inline-grid;
@@ -3014,43 +3097,6 @@ button.project-add:hover {
 .reactions button.reaction:hover {
 	border-color: var(--muted);
 }
-/* The add button stays out of the way: shown on hover with a mouse, or focused from the keyboard. */
-.reactions .react-add {
-	display: inline-grid;
-	place-items: center;
-	width: 28px;
-	min-height: 24px;
-	height: 24px;
-	padding: 0;
-	border: 0;
-	color: var(--muted);
-	opacity: 0;
-}
-.reactions .react-add:hover {
-	color: var(--text);
-}
-.reactions .react-add:focus-visible,
-.item:hover .react-add {
-	opacity: 1;
-}
-/* A touch screen has no hover: the button stays in view under each reply, as in the ChatGPT and Claude apps. */
-@media (hover: none) {
-	.reactions .react-add {
-		opacity: 1;
-	}
-}
-/* A thumb's target: the hit area reaches 44px past the drawn button. */
-@media (pointer: coarse) {
-	.reactions .react-add {
-		position: relative;
-	}
-	.reactions .react-add::after {
-		content: "";
-		position: absolute;
-		inset: -10px -8px;
-	}
-}
-
 .message-menu {
 	position: fixed;
 	/* Over the popover defaults (centered, inset on every side). */
