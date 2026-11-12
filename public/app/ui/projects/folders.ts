@@ -19,6 +19,8 @@ export type FileBody = { kind: "pick" } | { kind: "note"; text: string } | { kin
 type Files = {
 	/** The machine the folders are on, while a listing says so. */
 	machine?: string;
+	/** Whether the tree has folders in it: until then (listing, no machine, none) the panel shows that state alone. */
+	listed: boolean;
 	/** On a phone, which of the two takes the panel (side by side on a wide screen). */
 	view: "tree" | "file";
 	/** The file being shown. */
@@ -26,7 +28,7 @@ type Files = {
 	body: FileBody;
 };
 
-export const files = createStore<Files>(() => ({ view: "tree", body: { kind: "pick" } }));
+export const files = createStore<Files>(() => ({ view: "tree", listed: false, body: { kind: "pick" } }));
 
 /** #tree, #files-path and #tree-refresh, while they are mounted. */
 export const treeList: { current: HTMLElement | null } = { current: null };
@@ -177,12 +179,15 @@ export async function loadTree(): Promise<void> {
 	const listing = ++treeListing;
 	const list = treeList.current;
 	// A tree already on screen stays until the new one is ready, instead of blinking to "Loading…".
-	if (list && !list.contains(foldersMount)) list.replaceChildren(treeState("Listing the agent's folders…"));
+	if (list && !list.contains(foldersMount)) {
+		list.replaceChildren(treeState("Listing the agent's folders…"));
+		files.setState({ listed: false });
+	}
 	try {
 		const result = await browseApi<BrowseRoots>({});
 		const tree = await makeFolders();
 		if (listing !== treeListing) return;
-		files.setState({ machine: result.machine || undefined });
+		files.setState({ machine: result.machine || undefined, listed: result.roots.length > 0 });
 		if (!result.roots.length) return void treeList.current?.replaceChildren(treeState(`The agent has no folders on ${result.machine}.`));
 		folderKeys.clear();
 		foldersLoaded.clear();
@@ -204,7 +209,7 @@ export async function loadTree(): Promise<void> {
 	} catch (error) {
 		// No machine yet: listed again when one comes online, on Refresh, or when Files opens again.
 		if (listing !== treeListing) return;
-		files.setState({ machine: undefined });
+		files.setState({ machine: undefined, listed: false });
 		treeList.current?.replaceChildren(treeState(`Can't list folders: ${errorText(error)}`));
 	}
 }

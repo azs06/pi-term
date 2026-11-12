@@ -6,7 +6,7 @@ import { backToFolders, type FileBody, files, filesPath, loadTree, treeList } fr
 /** #files: the agent's folders and a file. */
 export function FilesPanel() {
 	const tab = useTab();
-	const { machine, view, path, body } = useStore(files);
+	const { machine, view, path, body, listed } = useStore(files);
 	// Which machine serves the folders: the Mac's state, as body[data-mac] has it.
 	const mac = useApp((s) => (!s.session.connected ? "unknown" : s.conv.runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline"));
 	const shown = tab === "files";
@@ -23,7 +23,8 @@ export function FilesPanel() {
 		if (shown) void loadTree();
 	}, [mac]);
 	return (
-		<section id="files" className="files-panel" aria-label="Files" data-view={view} hidden={!shown}>
+		// Nothing listed (listing, no machine, no folders) and no file open: the tree's state alone, never a prompt to pick a file.
+		<section id="files" className="files-panel" aria-label="Files" data-view={view} data-alone={!listed && body.kind === "pick" ? "" : undefined} hidden={!shown}>
 			<div className="files-panes">
 				<div className="files-tree">
 					<p id="tree-machine" className="files-machine" hidden={!machine}>
