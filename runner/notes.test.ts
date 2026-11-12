@@ -1354,6 +1354,120 @@ it("policy: a video in a folder that becomes a repository is neither stored, fet
 	expect(mac.read("proj/clip.mp4")).toBe("the Mac's cut\n");
 });
 
+/** Whether the test folders' disk ignores case (macOS by default), where two names differing only in case are one file. */
+const caseIgnored = (() => {
+	const probe = join(tmpdir(), `pi-term-case-${process.pid}-Probe`);
+	writeFileSync(probe, "");
+	try {
+		return existsSync(probe.replace(/Probe$/, "probe"));
+	} finally {
+		rmSync(probe, { force: true });
+	}
+})();
+
+/** Rename a synced folder only in case on a disk that ignores case, as `mv proj Proj` does there. */
+const renameInCase = (dir: string, from: string, to: string) => {
+	execFileSync("mv", [join(dir, from), join(dir, `${to}.tmp`)]);
+	execFileSync("mv", [join(dir, `${to}.tmp`), join(dir, to)]);
+};
+
+it.skipIf(!caseIgnored)("policy: a synced folder renamed only in case and made a repository uploads nothing of it on the first sync (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "orig\n");
+	await mac.sync();
+	renameInCase(mac.dir, "proj", "Proj");
+	plantRepo(mac.dir, "Proj");
+	writeFileSync(join(mac.dir, "Proj", "a.md"), "the Mac's, in a repository of its own\n");
+	rmSync(join(mac.dir, "Proj", "f.txt"));
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(show("proj/a.md")).toBe("orig\n");
+});
+
+it.skipIf(!caseIgnored)("policy: another machine's edit under a folder that is a repository here in other case is neither reverted nor written here (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "orig\n");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	renameInCase(mac.dir, "proj", "Proj");
+	const marker = plantRepo(mac.dir, "Proj");
+	writeFileSync(join(mac.dir, "Proj", "a.md"), "the Mac's, in a repository of its own\n");
+	await mac.sync();
+	cloud.write("proj/a.md", "cloud edit\n");
+	await cloud.sync();
+	await mac.sync();
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(show("proj/a.md")).toBe("cloud edit\n");
+	expect(mac.read("Proj/a.md")).toBe("the Mac's, in a repository of its own\n");
+	await cloud.sync();
+	expect(cloud.read("proj/a.md")).toBe("cloud edit\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it.skipIf(!caseIgnored)("policy: another machine's new file under a folder that is a repository here in other case is not deleted from the repo (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	plantRepo(mac.dir, "Proj");
+	await mac.sync();
+	const git = otherClone();
+	mkdirSync(join(root, "other", "proj"), { recursive: true });
+	writeFileSync(join(root, "other", "proj", "new.md"), "the other machine's\n");
+	git("add", "proj/new.md");
+	git("commit", "--quiet", "-m", "add");
+	git("push", "--quiet", "origin", "HEAD:main");
+	await mac.sync();
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(tree()).toContain("proj/new.md");
+	expect(mac.exists("Proj/new.md")).toBe(false);
+});
+
+it("policy: an older runner turning a synced folder into a gitlink deletes nothing here, and the files stay in the repo (N4)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "a in proj\n");
+	mac.write("x.md", "x\n");
+	await mac.sync();
+	const git = otherClone();
+	git("rm", "--quiet", "-r", "--cached", "proj");
+	git("update-index", "--add", "--cacheinfo", `160000,${"2".repeat(40)},proj`);
+	git("commit", "--quiet", "-m", "an older runner: proj is a repository there");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/a.md")).toBe("a in proj\n");
+	await mac.sync();
+	expect(tree()).toEqual(["proj/a.md", "x.md"]);
+});
+
+it("policy: an older runner's gitlink where this machine has a plain file leaves the file, and nothing about it stays reported (N5)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	ignoreHere("mac", "/sub");
+	mac.write("sub", "the Mac's own file\n");
+	const git = otherClone();
+	git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
+	git("commit", "--quiet", "-m", "an older runner's link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	await mac.sync();
+	await mac.sync();
+	const third = await mac.sync();
+	expect(mac.read("sub")).toBe("the Mac's own file\n");
+	expect(third?.skipped ?? []).toEqual([]);
+	expect(tree()).toEqual(["a.md"]);
+	expect(await mac.flush(5)).toMatchObject({ ok: true });
+});
+
+it("policy: a keep never waits on a pipe or a file that keeps growing", async () => {
+	const dir = join(root, "copy");
+	mkdirSync(dir);
+	execFileSync("mkfifo", [join(dir, "pipe")]);
+	expect(await copyNew(join(dir, "pipe"), join(dir, "out", "pipe"))).toMatchObject({ ok: false });
+	expect(existsSync(join(dir, "out", "pipe"))).toBe(false);
+});
+
 it("policy: a .git at the workspace's own root does not stop the workspace syncing", async () => {
 	const mac = machine("mac");
 	mkdirSync(join(mac.dir, ".git"), { recursive: true });
