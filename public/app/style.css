@@ -3412,6 +3412,38 @@ button.project-add:hover {
 	margin: 0 0 8px;
 }
 
+/* Things to ask, under the empty chat's words: two columns of quiet buttons, one on a phone. */
+.starters {
+	list-style: none;
+	margin: 24px auto 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+	max-width: 520px;
+}
+@media (max-width: 480px) {
+	.starters {
+		grid-template-columns: minmax(0, 1fr);
+		max-width: 300px;
+	}
+}
+.starter {
+	width: 100%;
+	min-height: 44px;
+	padding: 8px 14px;
+	font: var(--type-text);
+	color: var(--text);
+	text-align: left;
+	background: transparent;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	cursor: pointer;
+}
+.starter:hover {
+	background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
 /* A burst of tool calls: "ran 3 commands ›" centered on a rule; open, the calls as before. */
 .tool-group > summary {
 	cursor: pointer;
@@ -4166,6 +4198,12 @@ button.primary.danger {
 	font: var(--type-text);
 	color: var(--muted);
 	padding-right: 14px;
+}
+/* A list with nothing in it is not a card (a lone grey line in a box reads as a field to type in): a dashed outline. */
+.settings-card.page-list:has(> .today-empty:only-child) {
+	background: transparent;
+	border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent);
+	box-shadow: none;
 }
 
 /*
@@ -6214,6 +6252,10 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 }
 body:not([data-tab="agent"]) .bar-agent {
 	display: none;
+}
+/* Main's name is four letters: it never gives way to the model's line beside it (a phone showed "Ma…"). */
+.bar-agent:not([data-agent]) {
+	flex-shrink: 0;
 }
 /* Beside the agent's name the model is secondary: muted, in the bar's body weight. */
 .bar-agent + .model select {
