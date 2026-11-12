@@ -876,6 +876,33 @@ it("never runs git inside a repository under .media: not at the pointers' add, n
 	expect(tree()).toEqual([".media/sub", "a.md", "b.md"]);
 });
 
+it("holds a repository of this machine's where another machine put a file, without running git inside it", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	const marker = plantRepo(mac.dir, "sub");
+	await mac.sync(); // records `sub` as a gitlink, as before
+	await cloud.sync();
+	// The cloud machine puts a file where the gitlink was.
+	rmSync(join(cloud.dir, "sub"), { recursive: true, force: true });
+	cloud.write("sub", "a file from the cloud\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	// The Mac holds it: every sync now resets the held path in the index, and settles it.
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toEqual(expect.arrayContaining([expect.stringMatching(/^sub \(/)]));
+	mac.write("sub/f.txt", "changed again\n");
+	mac.write("b.md", "b\n");
+	await mac.sync("local");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(await mac.flush(1)).toMatchObject({ ok: false, error: expect.stringContaining("sub") });
+	expect(existsSync(marker)).toBe(false);
+	expect(show("sub")).toBe("a file from the cloud\n");
+	expect(mac.read("sub/f.txt")).toBe("changed again\n");
+});
+
 it("never fetches inside a repository whose gitlink both machines replaced, when merging the two (a partial clone)", async () => {
 	const mac = machine("mac");
 	mac.write("a.md", "a\n");
