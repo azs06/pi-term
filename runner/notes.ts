@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { type Dirent, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { type FromRunner, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
-import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, POINTERS, type Scan, scanNotes } from "./media.ts";
+import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, NESTED_REPO, POINTERS, repoAt, SKIPPED_DIRS, type Scan, scanNotes } from "./media.ts";
 
 /** Writes settle for this long before a sync, so a burst of edits becomes one commit. */
 const DEBOUNCE_MS = 2_000;
@@ -50,6 +50,11 @@ const KEEP_FILES = "workspace";
 const KEEP_LIST = "KEPT.txt";
 /** A last flush waits this long for the sync before keeping what is here: its answer must reach the agent while it waits. */
 export const keepTiming = { syncWaitMs: 30_000 };
+/**
+ * The folders found to be git repositories of their own, each with the commit HEAD was at when it was first found
+ * (the base its return is merged from: settleNested), in the git dir.
+ */
+const NESTED_FILE = "pi-term-nested.json";
 
 type Credentials = Omit<NotesFrame, "type" | "sync">;
 
@@ -117,6 +122,13 @@ type Git = (args: string[], options?: { codes?: number[]; cwd?: string; env?: Re
  *
  * Videos never enter the repo: they go to R2, with a pointer in the repo (runner/media.ts). Package caches, build
  * output, and other files too large for the repo are left out and reported.
+ *
+ * A folder that is a git repository of its own (a `.git` folder, file or link in it, as the disk says, never the
+ * index) is never synced, either way, and each sync's report says so: nothing of it is added (not even a gitlink), and
+ * a pull writes and deletes nothing in it, whatever another machine has at that path, so the repo keeps the other
+ * machine's version there. Once it stops being one (its `.git` removed, or the folder deleted), it is merged back
+ * rather than taken for deleted (settleNested). On the cloud machine, where the workspace is lost at a stop, one counts
+ * as unpushed, and a stop's keep copies its bytes.
  */
 export class NotesSync {
 	private credentials: Credentials | undefined;
@@ -215,6 +227,11 @@ export class NotesSync {
 		clearTimeout(timer);
 		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
+		// Never synced, so on this machine only: a stop would lose it.
+		if (error === undefined) {
+			const nested = await scanNotes(canonical(this.dir), this.protectedRoots()).then((scan) => scan.nested, () => ["(the workspace could not be read)"]);
+			if (nested.length > 0) error = `${nested.join(", ")}: ${nested.length === 1 ? "a git repository" : "git repositories"} of its own, never synced`;
+		}
 		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		let kept: Partial<NotesFlushed> = {};
 		if (error !== undefined && keep !== undefined) {
@@ -299,7 +316,7 @@ export class NotesSync {
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
 			const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
 			const excluded = [...this.excluded(), ...scan.excludes];
-			if (mode === "local" && !this.behind && !(await this.hasChanges(excluded)) && !(await this.media?.changed(scan))) return undefined;
+			if (mode === "local" && !this.behind && !(await this.hasChanges([...excluded, ...nestedOut(scan.nested)])) && !(await this.media?.changed(scan))) return undefined;
 			const credentials = await this.credentialsNow();
 			if (credentials === undefined) return report({ ok: false, error: "no workspace credentials from the agent" });
 			const git = this.git(credentials);
@@ -317,17 +334,30 @@ export class NotesSync {
 				await this.adoptFolder(git, missing);
 			}
 			await git(["config", "--local", WORKTREE_KEY, canonical(this.dir)]);
+			// Recorded before anything is left out, and merged back if one is not a repository any more.
+			const rejoined = await this.settleNested(git, scan.nested);
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
-			const skipped = [...scan.skipped, ...stored.problems];
+			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...rejoined, ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
-			// keeps the repo's version). So are videos and skipped files, and the gitlinks in the index (gitlinks).
-			await git(["add", "--all", "--", ".", ...excluded, ...(await this.gitlinks(git))]);
+			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
+			// in the index while `add` runs (dropGitlinks).
+			await this.dropGitlinks(git);
+			await git(["add", "--all", "--", ".", ...excluded, ...(await this.nestedOutForAdd(git, scan.nested))]);
 			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
 			// repo would be lost with this machine.
+			// The first add may have recorded a gitlink (a repository that appeared since the scan): an add over one already
+			// in the index runs git inside it, so it goes first.
+			await this.dropGitlinks(git);
 			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
-				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded(), ...(await this.gitlinks(git))]);
+				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded()]);
+			}
+			// Whatever the adds took from a repository of its own goes back to the repo's version: one git ignores can't be
+			// left out by pathspec, and one that appeared since the scan (or under .media) was recorded as a gitlink.
+			await this.restoreNested(git, scan.nested);
+			for (const path of await this.dropGitlinks(git)) {
+				if (!scan.nested.includes(path) && repoAt(this.dir, join(this.dir, path)) !== undefined) skipped.push(`${path} (${NESTED_REPO})`);
 			}
 			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
 			// (a video or a large file that appeared since the scan).
@@ -350,6 +380,9 @@ export class NotesSync {
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				await this.checkout(git, localHead, target);
+				// The pull brought gitlinks (an older runner's), now out of the index: their removal goes with this push.
+				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
+				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
 			}
 			if (this.media !== undefined) {
 				const materialized = await this.media.materialize();
@@ -379,7 +412,7 @@ export class NotesSync {
 		if ((await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() === "") return;
 		const absent = (await git(["ls-tree", "-r", "-z", "--name-only", "HEAD"]))
 			.split("\0")
-			.filter((path) => path !== "" && !existsSync(join(this.dir, path)) && this.access.check(join(this.dir, path), "write") === undefined);
+			.filter((path) => path !== "" && !existsSync(join(this.dir, path)) && this.access.check(join(this.dir, path), "write") === undefined && repoAt(this.dir, join(this.dir, path)) === undefined);
 		// Until the restore finishes, the folder is not recorded as synced: one interrupted is done again next time, rather
 		// than its folder (made already) taken for one in step, and the files not yet restored committed as deleted.
 		await git(["config", "--local", "--unset-all", WORKTREE_KEY], { codes: [5] });
@@ -419,9 +452,10 @@ export class NotesSync {
 	 * not kept between starts: copy each file changed here since this machine was last in step with the repo, with the
 	 * deletions and anything left out listed beside them, into `into` (in ~/cloud, which is saved). Local git only, and
 	 * no index writes, so a sync still running is not disturbed. Protected paths are neither copied nor named; nor are
-	 * ignored files, package caches, or files too large for the repo (the sync leaves those out too). Returns what was
-	 * kept, or nothing when nothing differs; throws when something differs but nothing of it could be kept, so the agent
-	 * never says notes were kept when none were.
+	 * ignored files, package caches, or files too large for the repo (the sync leaves those out too). A git repository of
+	 * its own, never synced, is copied whole, as bytes (repoFiles). Returns what was kept, or nothing when nothing
+	 * differs; throws when something differs but nothing of it could be kept, so the agent never says notes were kept
+	 * when none were.
 	 *
 	 * `into` must be a new folder directly in `keepRoot` (~/cloud/recovered-notes), reached through no symlink: one
 	 * elsewhere would not be in the save, and the agent would say it was. All the folders there share KEEP_TOTAL_BYTES,
@@ -438,7 +472,7 @@ export class NotesSync {
 		if (!placed() || existsSync(into)) throw new Error(`${into} is not a new folder in ${this.keepRoot}`);
 		const budget = Math.min(KEEP_MAX_BYTES, KEEP_TOTAL_BYTES - treeBytes(this.keepRoot));
 		const scan = await scanNotes(dir, this.protectedRoots());
-		const excluded = [...this.excluded(), ...scan.excludes];
+		const excluded = [...this.excluded(), ...scan.excludes, ...nestedOut(scan.nested)];
 		const git = this.git(undefined);
 		const env = { GIT_OPTIONAL_LOCKS: "0" };
 		// What this machine had in step with the repo: where HEAD and the fetched remote meet, not the remote itself. A sync
@@ -484,6 +518,9 @@ export class NotesSync {
 			if (stat.isFile()) candidates.push({ rel, size: stat.size });
 			else left.push(`${shown(rel)} (not a plain file)`);
 		}
+		// A repository of its own is on this machine only: its bytes are kept, its own git data included (its commits may
+		// be nowhere else), read without git.
+		for (const root of scan.nested) this.repoFiles(dir, root, candidates, left);
 		candidates.sort((a, b) => a.size - b.size || a.rel.localeCompare(b.rel));
 		const copied: string[] = [];
 		let total = 0;
@@ -521,6 +558,180 @@ export class NotesSync {
 		return { folder: into, files: copied.length, left: left.length };
 	}
 
+	/** The repositories of their own recorded here, each with the commit HEAD was at when it was first found (NESTED_FILE). */
+	private nestedRecord(): Record<string, string> {
+		const file = join(this.gitDir, NESTED_FILE);
+		if (!existsSync(file)) return {};
+		// Unreadable is a failure, not "none": a folder that stopped being a repository would be taken for deleted.
+		return JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+	}
+
+	private saveNested(record: Record<string, string>): void {
+		const file = join(this.gitDir, NESTED_FILE);
+		if (Object.keys(record).length === 0) {
+			rmSync(file, { force: true });
+			return;
+		}
+		writeFileSync(`${file}.tmp`, JSON.stringify(record));
+		renameSync(`${file}.tmp`, file);
+	}
+
+	/**
+	 * Record each repository of its own found now (`current`), with the commit HEAD is at, before anything about it is
+	 * left out; and merge back each recorded one that is not a repository any more (rejoin), dropping its record only
+	 * once that is done, so one cut short is done again next time rather than its files committed as deleted. Returns
+	 * what the merges report.
+	 */
+	private async settleNested(git: Git, current: readonly string[]): Promise<string[]> {
+		const recorded = this.nestedRecord();
+		const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
+		const record = { ...recorded };
+		for (const root of current) if (!(root in record)) record[root] = head;
+		if (Object.keys(record).length !== Object.keys(recorded).length) this.saveNested(record);
+		const reports: string[] = [];
+		for (const root of Object.keys(recorded)) {
+			if (current.includes(root)) continue;
+			const absolute = join(this.dir, root);
+			// Still in one (a folder above it became a repository), or protected now: still left alone.
+			if (repoAt(this.dir, absolute) !== undefined || this.access.check(absolute, "write") !== undefined) continue;
+			reports.push(...(await this.rejoin(git, root, recorded[root])));
+			delete record[root];
+			this.saveNested(record);
+		}
+		return reports;
+	}
+
+	/**
+	 * `root` was a repository of its own and is not any more (its `.git` removed, or the folder deleted): what the repo
+	 * has there is merged with what is here, from `base` (HEAD when it was first found), so neither machine loses
+	 * anything. A file the repo has and this machine lacks is written, unless it was deleted here while the repo's copy
+	 * stayed as it was (and the folder is still here: a deleted folder is not a deletion of the other machine's files).
+	 * A file changed on one side only takes that side's version. A file changed on both (or with no base to tell) keeps
+	 * this machine's version, with the repo's written beside it as `<name> (conflict <hash>)<ext>` and reported. Files
+	 * only here are committed as this machine's, as any other. Returns the reports.
+	 */
+	private async rejoin(git: Git, root: string, base: string): Promise<string[]> {
+		if ((await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() === "") return [];
+		const under = (path: string) => path === root || path.startsWith(`${root}/`);
+		const entries = async (commit: string) =>
+			new Map(
+				(await git(["ls-tree", "-r", "-z", commit]))
+					.split("\0")
+					.filter(Boolean)
+					.map((line) => {
+						const tab = line.indexOf("\t");
+						const [mode, , sha] = line.slice(0, tab).split(" ");
+						return [line.slice(tab + 1), { mode, sha }] as const;
+					})
+					.filter(([path]) => under(path)),
+			);
+		const theirs = await entries("HEAD");
+		const before = base === "" ? undefined : await entries(base).catch(() => undefined);
+		const gone = lstatSync(join(this.dir, root), { throwIfNoEntry: false }) === undefined;
+		const restore: string[] = [];
+		const reports: string[] = [];
+		for (const [path, { mode, sha }] of theirs) {
+			const absolute = join(this.dir, path);
+			if (mode === "160000" || this.access.check(absolute, "write") !== undefined) continue;
+			const above = this.nonFolderAbove(path);
+			if (above !== undefined) {
+				reports.push(`${path} (not written back from the workspace repo: this machine has the file ${above} in the way)`);
+				continue;
+			}
+			const stat = lstatSync(absolute, { throwIfNoEntry: false });
+			const was = before?.get(path)?.sha;
+			if (stat === undefined) {
+				if (!gone && was === sha) continue; // deleted here while apart, unchanged there
+				restore.push(path);
+				continue;
+			}
+			if (mode === "120000") continue; // a link: this machine's stays
+			const local = stat.isFile() && stat.size <= MAX_NOTE_BYTES ? (await git(["hash-object", "--no-filters", "--", absolute])).trim() : undefined;
+			if (local === sha) continue;
+			if (local !== undefined && was !== undefined) {
+				// Unchanged here: the repo's version (this one is in the history).
+				if (local === was) {
+					restore.push(path);
+					continue;
+				}
+				if (sha === was) continue; // unchanged there: this machine's version is committed
+			}
+			const copy = await this.writeCopy(git, path, sha);
+			reports.push(`${path} (changed on both machines while ${root} was a git repository of its own: this machine's version is kept, and the workspace repo's is beside it as ${basename(copy)})`);
+		}
+		for (let i = 0; i < restore.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...restore.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		this.log(`workspace sync: ${root} is no longer a git repository of its own; ${restore.length} files written back from the repo, ${reports.length} kept beside`);
+		return reports;
+	}
+
+	/**
+	 * Write the blob `sha` beside `path` as its conflict copy, never over anything already there (an earlier run's copy
+	 * is left as it is). git writes the blob into a temporary file in the workspace; it is linked to its name, not copied,
+	 * so a link planted at that name is not followed.
+	 */
+	private async writeCopy(git: Git, path: string, sha: string): Promise<string> {
+		const copy = conflictCopy(path, sha);
+		const temp = join(this.dir, (await git(["unpack-file", sha])).trim());
+		try {
+			linkSync(temp, join(this.dir, copy));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		} finally {
+			rmSync(temp, { force: true });
+		}
+		return copy;
+	}
+
+	/** The nearest path above `path` (relative) that is not a folder here (a file, a symlink); none if all are folders. */
+	private nonFolderAbove(path: string): string | undefined {
+		const parts = path.split("/");
+		for (let i = 1; i < parts.length; i++) {
+			const above = parts.slice(0, i).join("/");
+			const stat = lstatSync(join(this.dir, above), { throwIfNoEntry: false });
+			if (stat === undefined) return undefined;
+			if (!stat.isDirectory()) return above;
+		}
+		return undefined;
+	}
+
+	/**
+	 * The files of the repository of its own at `root` (relative), for a keep: walked by hand without following links,
+	 * its `.git` included, over at most TREE_ENTRIES_MAX entries. Package caches and build output are listed, not
+	 * copied; protected paths are neither copied nor named. Adds to `candidates` and `left`.
+	 */
+	private repoFiles(dir: string, root: string, candidates: { rel: string; size: number }[], left: string[]): void {
+		let seen = 0;
+		const folders = [root];
+		for (let rel = folders.pop(); rel !== undefined; rel = folders.pop()) {
+			let entries: Dirent[];
+			try {
+				entries = readdirSync(join(dir, ...rel.split("/")), { withFileTypes: true });
+			} catch (error) {
+				left.push(`${shown(rel)}/ (could not be read: ${(error instanceof Error ? error.message : String(error)).slice(0, 100)})`);
+				continue;
+			}
+			for (const entry of entries) {
+				const child = `${rel}/${entry.name}`;
+				const path = join(dir, ...child.split("/"));
+				if (this.access.check(path, "read") !== undefined) continue;
+				if (++seen > TREE_ENTRIES_MAX) {
+					left.push(`${shown(root)}/ (a git repository of its own with over ${TREE_ENTRIES_MAX} entries: the rest not kept)`);
+					return;
+				}
+				if (entry.isDirectory()) {
+					if (entry.name !== ".git" && SKIPPED_DIRS.has(entry.name)) left.push(`${shown(child)}/ (a package cache or build output: not kept)`);
+					else folders.push(child);
+				} else if (entry.isFile()) {
+					try {
+						candidates.push({ rel: child, size: lstatSync(path).size });
+					} catch {
+						// Gone since.
+					}
+				} else left.push(`${shown(child)} (not a plain file)`);
+			}
+		}
+	}
+
 	/** The protected paths inside the notes folder, absolute and canonical. */
 	private protectedRoots(): string[] {
 		const dir = canonical(this.dir);
@@ -536,7 +747,7 @@ export class NotesSync {
 	/** Whether anything here is not yet in the repo or R2: changed notes, changed videos, or an unstaged pointer. */
 	private async pendingChanges(): Promise<boolean> {
 		const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
-		if (await this.hasChanges([...this.excluded(), ...scan.excludes])) return true;
+		if (await this.hasChanges([...this.excluded(), ...scan.excludes, ...nestedOut(scan.nested)])) return true;
 		if (this.media === undefined) return false;
 		if (await this.media.changed(scan)) return true;
 		// Pointers are left out of the status above; any usable one not committed as it is means a video could be lost.
@@ -601,7 +812,8 @@ export class NotesSync {
 
 	/**
 	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
-	 * write: those files stay as they are. All local changes were committed first, so nothing of the user's is lost.
+	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, so
+	 * nothing of the user's is lost.
 	 */
 	private async checkout(git: Git, from: string, to: string): Promise<void> {
 		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
@@ -612,7 +824,8 @@ export class NotesSync {
 		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [status, path] = [fields[i], fields[i + 1]];
-			if (this.access.check(join(this.dir, path), "write") !== undefined) continue;
+			// Nothing is written or deleted in a repository of its own here (as the disk says now, whatever the scan found).
+			if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
 			(status === "D" ? removed : update).push(path);
 		}
@@ -632,36 +845,59 @@ export class NotesSync {
 		}
 		await git(["update-ref", "HEAD", to]);
 		await git(["read-tree", to]);
+		// A gitlink another machine (an older runner) committed leaves the index before anything compares it: the next
+		// commit takes it out of the repo.
+		await this.dropGitlinks(git);
 		await git(["update-index", "-q", "--refresh"], { codes: [1] });
 	}
 
 	/**
-	 * Pathspecs leaving out every gitlink in the index: the entry `git add` records for a folder that is a git repository
-	 * of its own, as it always has. The agent can make such a folder in the workspace and give it config of its own (a
-	 * clean filter, core.sshCommand); with a gitlink in the index, `git add` over it, a plain `git status` or `git diff`,
-	 * and `git fetch` run git inside it with that config, as the runner: outside the sandbox. A first `add` over such a
-	 * folder only records the gitlink, running nothing there; after that, `add` never covers it (read from the index just
-	 * before each one, so a folder that became a repository since the scan is covered too), every status and diff passes
-	 * --ignore-submodules=all, fetch and push never recurse and nothing fetches lazily (git()), and `rm --cached` passes
-	 * --force (unstage). Nothing else the sync runs looks inside one.
-	 * A gitlink whose folder is gone, or is no longer a folder, is taken out of the index instead, as `add` would have
-	 * (so its deletion is committed); `update-index --force-remove` neither looks inside one nor minds `.gitmodules`.
-	 * A failure throws, failing the sync before the `add`.
+	 * Take every gitlink out of the index, leaving its folder alone, and return their paths. A gitlink is what `git add`
+	 * records for a folder that is a git repository of its own. Such a folder is never synced, and the agent can give it
+	 * config of its own (a clean filter, core.sshCommand): with a gitlink in the index, `git add` over it, a plain `git
+	 * status` or `git diff`, and `git fetch` would run git inside it with that config, as the runner, outside the
+	 * sandbox. A first `add` over such a folder only records the gitlink, running nothing there; so with none in the
+	 * index when `add` runs (this runs just before and after each one, and after a pull), nothing ever does. Every status
+	 * and diff passes --ignore-submodules=all too, fetch and push never recurse, nothing fetches lazily (git()), and `rm
+	 * --cached` passes --force (unstage). This also takes out gitlinks an older runner committed, here or elsewhere: the
+	 * next commit removes them from the repo. Neither `ls-files --stage` nor `update-index --force-remove` looks inside
+	 * one, nor reads `.gitmodules`. A failure throws, failing the sync.
 	 */
-	private async gitlinks(git: Git): Promise<string[]> {
+	private async dropGitlinks(git: Git): Promise<string[]> {
 		const links = (await git(["ls-files", "--stage", "-z"]))
 			.split("\0")
 			.filter((entry) => entry.startsWith("160000 "))
 			.map((entry) => entry.slice(entry.indexOf("\t") + 1));
-		const gone = links.filter((path) => !lstatSync(join(this.dir, path), { throwIfNoEntry: false })?.isDirectory());
-		if (gone.length > 0) await git(["update-index", "--force-remove", "-z", "--stdin"], { input: gone.map((path) => `${path}\0`).join("") });
-		return links.filter((path) => !gone.includes(path)).map((path) => `:(top,literal,exclude)${path}`);
+		if (links.length > 0) await git(["update-index", "--force-remove", "-z", "--stdin"], { input: links.map((path) => `${path}\0`).join("") });
+		return links;
+	}
+
+	/**
+	 * Pathspecs leaving the repositories of their own `roots` out of an `add`, so git doesn't even read their files;
+	 * without the ones git ignores here, since `add` fails on any pathspec, an exclude one too, that names an ignored
+	 * path (restoreNested covers those).
+	 */
+	private async nestedOutForAdd(git: Git, roots: readonly string[]): Promise<string[]> {
+		if (roots.length === 0) return [];
+		const ignored = new Set((await git(["check-ignore", "--no-index", "-z", "--stdin"], { codes: [1], input: roots.map((root) => `${root}\0`).join("") })).split("\0").filter(Boolean));
+		return nestedOut(roots.filter((root) => !ignored.has(root)));
+	}
+
+	/** After the adds: whatever is in the index under the repositories of their own `roots` goes back to HEAD's version. */
+	private async restoreNested(git: Git, roots: readonly string[]): Promise<void> {
+		if (roots.length === 0) return;
+		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
+		for (let i = 0; i < roots.length; i += 200) {
+			const paths = roots.slice(i, i + 200).map((root) => `:(top,literal)${root}`);
+			// --quiet: no refresh afterwards, which would compare a gitlink's folder. --force: as in unstage.
+			await git(hasHead ? ["reset", "--quiet", "--", ...paths] : ["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...paths]);
+		}
 	}
 
 	/** Whether the notes folder differs from the last commit; a cheap local check, no credentials needed. */
 	private async hasChanges(excluded: string[]): Promise<boolean> {
 		if (!existsSync(this.gitDir)) return existsSync(this.dir);
-		// Never into a gitlink: its repository's own config would run (gitlinks).
+		// Never into a gitlink: its repository's own config would run (dropGitlinks).
 		const status = await this.git(undefined)(["status", "--porcelain", "--ignore-submodules=all", "--untracked-files=all", "--", ".", ...excluded]);
 		return status.trim() !== "";
 	}
@@ -687,7 +923,7 @@ export class NotesSync {
 			["commit.gpgSign", "false"],
 			["core.fsmonitor", "false"],
 			// Never into a gitlink: a fetch recursing into a populated one runs that repository's own config (core.sshCommand,
-			// say), and beats a `.gitmodules` asking for it (gitlinks).
+			// say), and beats a `.gitmodules` asking for it (dropGitlinks).
 			["fetch.recurseSubmodules", "false"],
 			["submodule.recurse", "false"],
 			["push.recurseSubmodules", "no"],
@@ -778,6 +1014,20 @@ export class NotesSync {
 				child.on("close", finish);
 			});
 	}
+}
+
+/** Pathspecs leaving the repositories of their own `roots` out of a status or a listing (never an `add`: nestedOutForAdd). */
+function nestedOut(roots: readonly string[]): string[] {
+	return roots.map((root) => `:(top,literal,exclude)${root}`);
+}
+
+/** Where the workspace repo's side of a note changed on both machines is kept: `notes/a (conflict 1a2b3c4d).md`. */
+function conflictCopy(path: string, sha: string): string {
+	const slash = path.lastIndexOf("/");
+	const name = path.slice(slash + 1);
+	const dot = name.lastIndexOf(".");
+	const tag = ` (conflict ${sha.slice(0, 8)})`;
+	return `${path.slice(0, slash + 1)}${dot > 0 ? `${name.slice(0, dot)}${tag}${name.slice(dot)}` : `${name}${tag}`}`;
 }
 
 /** A plain message like the user's own: "Add groceries.md", "Update 3 files". */

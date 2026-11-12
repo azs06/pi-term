@@ -1131,7 +1131,7 @@ it("policy: a gitlink an older runner pushed, then replaced with a file, leaves 
 	git("push", "--quiet", "origin", "HEAD:main");
 	await mac.sync();
 	git("pull", "--quiet", "--no-rebase", "origin", "main");
-	git("rm", "--cached", "--quiet", "sub");
+	git("rm", "--cached", "--quiet", "--ignore-unmatch", "sub"); // gone already if the Mac pushed its removal
 	writeFileSync(join(root, "other", "sub"), "a file where the gitlink was\n");
 	git("add", "sub");
 	git("commit", "--quiet", "-m", "file");
