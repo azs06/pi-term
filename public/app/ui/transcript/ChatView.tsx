@@ -1,6 +1,8 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
+import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
+import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
@@ -111,6 +113,24 @@ function useRowKeys(ids: readonly string[], epoch: number): string[] {
 	}, [ids, epoch]);
 }
 
+/**
+ * What Main does that a plain chat doesn't, as things to ask: each puts its words in the composer to finish or send,
+ * so nothing goes out on a stray tap. One that ends in a space waits for the rest.
+ */
+const STARTERS: [label: string, text: string][] = [
+	["Brief me every morning", "Every morning at 8, send me a short brief: the weather, today's reminders and anything new in my inbox."],
+	["Remind me about something", "Remind me tomorrow at 9am to "],
+	["Watch a page for changes", "Watch this page and tell me when it changes: "],
+	["What do you remember about me?", "What do you remember about me?"],
+];
+
+function start(text: string): void {
+	setDraftText(text);
+	focusComposer();
+	// The caret goes after the words, once React has put them in the field.
+	requestAnimationFrame(() => composerInput.current?.setSelectionRange(text.length, text.length));
+}
+
 /** The empty state: shown while the chat has no rows and isn't busy, in words for the kind of chat it is. */
 function Empty() {
 	const hasItems = useConv((c) => c.hasItems);
@@ -137,6 +157,17 @@ function Empty() {
 					}[kind]
 				}
 			</p>
+			{kind === "main" && (
+				<ul className="starters" aria-label="Things to ask">
+					{STARTERS.map(([label, text]) => (
+						<li key={label}>
+							<button type="button" className="starter" onClick={() => start(text)}>
+								{label}
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
 		</section>
 	);
 }
