@@ -877,3 +877,44 @@ describe("the summaries frame", () => {
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`pt.last:${thread.id}`))).toEqual({ none: true });
 	});
 });
+
+describe("a temporary chat sweep that fails", () => {
+	it("is not tried again, nor the alarm brought back for it, until a minute on, whatever threw", async () => {
+		const stub = agent("temp-sweep-fails");
+		await call(stub, "/conversations");
+		const outcome = await inside(stub, async (instance) => {
+			const past = Date.now() - 1_000;
+			let listed = 0;
+			let ends = 0;
+			instance.conversations.nextExpiry = () => past;
+			instance.conversations.live = () => ({ kind: "temp", expiresAt: past });
+			instance.endChat = async () => {
+				ends++;
+				throw new Error("storage hiccup");
+			};
+			// A chat that won't end: the floor is set, and the sweeps meanwhile skip.
+			instance.conversations.liveTemps = () => (listed++, [{ id: 5 }]);
+			await instance.sweepTemps();
+			const floor = instance.tempsRetryAt - Date.now();
+			await instance.sweepTemps();
+			const skipped = { listed, ends };
+			const due = instance.nextDue() - Date.now();
+			// A throw outside endChat (listing the chats) sets it too.
+			instance.tempsRetryAt = 0;
+			instance.conversations.liveTemps = () => {
+				listed++;
+				throw new Error("sql hiccup");
+			};
+			const threw = await instance.sweepTemps().then(
+				() => false,
+				() => true,
+			);
+			return { floor, skipped, due, threw, floorAfterThrow: instance.tempsRetryAt - Date.now() };
+		});
+		expect(outcome.floor).toBeGreaterThan(55_000);
+		expect(outcome.skipped).toEqual({ listed: 1, ends: 1 });
+		expect(outcome.due).toBeGreaterThan(55_000);
+		expect(outcome.threw).toBe(true);
+		expect(outcome.floorAfterThrow).toBeGreaterThan(55_000);
+	});
+});

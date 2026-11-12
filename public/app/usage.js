@@ -261,7 +261,7 @@ export function renderUsage(root, report, state, on) {
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);
-		kids.push(html("p", "sheet-note", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record: this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
+		kids.push(html("p", "sheet-note", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
 	}
 	root.replaceChildren(...kids);
 }

@@ -4,7 +4,7 @@ An always-on personal assistant built on [`@earendil-works/pi-durable`](https://
 
 ## Layout
 
-- `src/index.ts`: Worker entry. Checks the bearer token and routes to the `AgentDO` named by `?agent=` (default `root`).
+- `src/index.ts`: Worker entry. Checks the bearer token and routes to the `AgentDO` named by `?agent=` (default `root`). The runner paths, which reach it before any credential check, take only `root` or a name the `RUNNER_AGENTS` var lists (comma-separated); any other name, or an empty one, is a 404. So an agent a signed-in client reaches under another name needs that name in `RUNNER_AGENTS` too: without it, its runners, its cloud machine, and its saved ~/cloud and project file links can't reach it.
 - `src/agent-do.ts`: `AgentDO`. Opens the harness on DO SQLite and uses alarms to keep runs alive and resume them after eviction.
 - `src/storage/do-sqlite.ts`: the `SqliteDatabase` adapter over `ctx.storage`. It passes pi-durable's storage conformance suite.
 - `src/runner/protocol.ts`: the runner wire protocol (JSON frames over one WebSocket), shared by both sides.

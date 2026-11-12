@@ -14,7 +14,8 @@ const context = BACKGROUND_CONTEXT;
 /** The entry kind of a reminder in a chat; the main chat's memory reads it as pi-term's own words (src/memory/log.ts). */
 export const REMINDER_KIND = "pt.reminder";
 
-export type Reminder = { readonly id: string; readonly text: string; readonly at: number; readonly createdAt: number; readonly deliverTo?: number };
+/** `attempts`/`retryAt`: deliveries that failed so far, and when it is tried next (its `at` stays what the user set). */
+export type Reminder = { readonly id: string; readonly text: string; readonly at: number; readonly createdAt: number; readonly deliverTo?: number; readonly attempts?: number; readonly retryAt?: number };
 export type ReminderData = { readonly reminderId: string; readonly text: string; readonly at: number };
 
 export const MAX_REMINDERS = 100;
@@ -24,6 +25,16 @@ const MAX_AHEAD_MS = 400 * 24 * 3600_000;
 
 export const REMINDERS_KEY = "reminders";
 const KEY = REMINDERS_KEY;
+
+/**
+ * A reminder whose delivery failed is tried again `firstMs` later, then twice as long each time up to `mostMs`, for as
+ * long as it takes: never dropped (its request id makes a retry free, and MAX_REMINDERS bounds what waits). Not at
+ * once: its time would stay past, so the alarm would fire again straight away, again and again.
+ */
+export const reminderRetry = { firstMs: 60_000, mostMs: 3_600_000 };
+
+/** When a reminder is next due: its time, or its retry after a failed delivery. */
+const dueAt = (reminder: Reminder) => reminder.retryAt ?? reminder.at;
 
 export type ReminderDeps = {
 	readonly kv: SyncKvStorage;
@@ -105,24 +116,41 @@ export class Reminders {
 	}
 
 	nextDue(): number | undefined {
-		return this.list()[0]?.at;
+		const times = this.list().map(dueAt);
+		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
 	/**
-	 * Post every reminder that is due, into the chat that set it; the request id keeps a retry after a crash from
-	 * posting one twice. One whose thread was deleted since is dropped.
+	 * Post every reminder that is due, into the chat that set it; the request id keeps a retry (after a crash, or a
+	 * failed delivery) from posting one twice. One whose thread was deleted since is dropped. One that fails waits for
+	 * its retry (reminderRetry), however many it takes, and the rest are still posted.
 	 */
 	async fireDue(): Promise<void> {
 		const now = this.now();
-		for (const reminder of this.list().filter((r) => r.at <= now)) {
-			const data: ReminderData = { reminderId: reminder.id, text: reminder.text, at: reminder.at };
-			const into = reminder.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(reminder.deliverTo);
-			if (into === undefined) console.warn(`reminder ${reminder.id} dropped: chat ${reminder.deliverTo} is gone`);
-			else await into.submit({ type: "write", entry: { kind: REMINDER_KIND, data }, requestId: `reminder:${reminder.id}` }, context);
-			// The push is started before the reminder is let go (a restart in between pushes it again, under the same tag),
-			// and not waited for: a stalled endpoint must not hold up the alarm's other work.
-			if (into !== undefined && reminder.deliverTo !== undefined) void this.deps.delivered?.(reminder).catch((error: unknown) => console.error(`reminder push: ${String(error)}`));
-			this.save(this.list().filter((r) => r.id !== reminder.id));
+		for (const reminder of this.list().filter((r) => dueAt(r) <= now)) {
+			try {
+				const data: ReminderData = { reminderId: reminder.id, text: reminder.text, at: reminder.at };
+				const into = reminder.deliverTo === undefined ? this.deps.root() : await this.deps.target?.(reminder.deliverTo);
+				if (into === undefined) console.warn(`reminder ${reminder.id} dropped: chat ${reminder.deliverTo} is gone`);
+				else await into.submit({ type: "write", entry: { kind: REMINDER_KIND, data }, requestId: `reminder:${reminder.id}` }, context);
+				// The push is started before the reminder is let go (a restart in between pushes it again, under the same tag),
+				// and not waited for: a stalled endpoint must not hold up the alarm's other work.
+				if (into !== undefined && reminder.deliverTo !== undefined) void this.deps.delivered?.(reminder).catch((error: unknown) => console.error(`reminder push: ${String(error)}`));
+				this.save(this.list().filter((r) => r.id !== reminder.id));
+			} catch (error) {
+				this.failed(reminder.id, error);
+			}
 		}
+	}
+
+	/** A delivery failed: tried again later (read again: it may have been cancelled meanwhile). */
+	private failed(id: string, error: unknown): void {
+		const list = this.list();
+		const reminder = list.find((r) => r.id === id);
+		if (reminder === undefined) return;
+		const attempts = (reminder.attempts ?? 0) + 1;
+		const wait = Math.min(reminderRetry.firstMs * 2 ** Math.min(attempts - 1, 30), reminderRetry.mostMs);
+		console.error(`reminder ${id} not delivered (try ${attempts}), again in ${Math.round(wait / 1000)} s: ${String(error)}`);
+		this.save(list.map((r) => (r.id === id ? { ...r, attempts, retryAt: this.now() + wait } : r)));
 	}
 }
