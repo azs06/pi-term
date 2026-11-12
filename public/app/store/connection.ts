@@ -10,6 +10,7 @@ import { PENDING_CHAT, protocol } from "./protocol.ts";
 import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
+import { keepUnsent, pruneDrafts } from "./unsent.ts";
 
 let socket: WebSocket | undefined;
 let connected = false;
@@ -27,9 +28,13 @@ export function sendRaw(message: object): boolean {
 	return true;
 }
 
-/** The connection chip counts what is waiting to go. */
+/**
+ * The connection chip counts what is waiting to go, and the device keeps it (store/unsent.ts): every change to the
+ * outbox comes through here, so a message is kept as it is sent and forgotten as soon as its ack comes.
+ */
 export function publishOutbox(): void {
 	if (app.getState().session.unsent !== protocol.outbox.size) patch("session", { unsent: protocol.outbox.size });
+	keepUnsent();
 }
 
 /** Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon. */
@@ -146,6 +151,8 @@ function onFrame(message: Frame): void {
 		commit((s) => dropReaction(s, key));
 	}
 	receive(message);
+	// The chats as the server lists them now: drafts kept for ones deleted since go.
+	if (message.type === "summaries") pruneDrafts();
 	if (message.type === "opened") opened(message);
 	invalidateFor(message);
 }

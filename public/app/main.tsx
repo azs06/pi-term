@@ -1,7 +1,7 @@
 /*
  * The web app's entry. The order is app.js's at load: this device's prefs and the content handlers (a shared file's
- * link opens the viewer), the pending ends, a sign-in's return (it names #settings), the first route, the connection,
- * then push; React renders into <body>.
+ * link opens the viewer), the pending ends, the drafts and outbox kept on the device, a sign-in's return (it names
+ * #settings), the first route, the connection, then push; React renders into <body>.
  */
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
@@ -12,6 +12,7 @@ import { installPrefs } from "./store/persist.ts";
 import { agentsQuery, queryClient } from "./store/queries.ts";
 import { applyRoute, installRouter } from "./store/route.ts";
 import { installUnread } from "./store/unread.ts";
+import { installUnsent } from "./store/unsent.ts";
 import { App } from "./ui/App.tsx";
 import { Guard } from "./ui/common/Guard.tsx";
 import { installNotificationTaps, setupPush } from "./ui/pages/boot.ts";
@@ -22,6 +23,9 @@ installPrefs();
 installContentHandlers();
 installSharedLinks();
 installEnds();
+// Drafts and unsent messages an earlier page kept: before the first route (which swaps drafts) and the connection
+// (which replays the outbox).
+installUnsent();
 installConnection();
 // What is unread, and what this page tells the server it showed, kept current from the first frame.
 installUnread();

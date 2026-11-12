@@ -219,7 +219,7 @@ These are added to `AGENT_PATHS` and the `startsWith` check.
 
 ### State and switching (state.js, app.js)
 
-> app.js, the app this section was written against, is gone (last at beeb2b5; its line numbers below are that version). The React app does this in `public/app/store/chat.ts` (openChat, drafts), `store/connection.ts` (the outbox) and `store/conversation.ts` (the reduce bridge).
+> app.js, the app this section was written against, is gone (last at beeb2b5; its line numbers below are that version). The React app does this in `public/app/store/chat.ts` (openChat, drafts), `store/connection.ts` (the outbox), `store/unsent.ts` (drafts and the outbox kept on the device across reloads) and `store/conversation.ts` (the reduce bridge).
 
 - Track `focusId` in app state. `reduce` drops any `snapshot`, `events` or `ack` frame whose `conversationId` (when present) does not equal `focusId`. This covers frames still in flight from the previous focus.
 - On a switch:

@@ -14,7 +14,10 @@ export type End = { type: "end"; conversationId: number; requestId: string; at?:
 export type Keeping = { id: number; requestId: string; proceed: () => void };
 
 export const protocol = {
-	/** Sends not yet acknowledged; replayed on reconnect with the same requestId, which the agent deduplicates. */
+	/**
+	 * Sends not yet acknowledged; replayed on reconnect with the same requestId, which the agent deduplicates. Submits
+	 * are kept on this device too (store/unsent.ts), so a reload or a closed tab replays them as well.
+	 */
 	outbox: new Map<string, Outgoing>(),
 	/** The `open` sent last and not yet answered by `opened` (asked for again on reconnecting, for a new chat). */
 	pendingOpen: undefined as Open | undefined,
@@ -29,7 +32,7 @@ export const protocol = {
 	 * chat when that `opened` names it, even if another chat is shown by then; back in a draft if it wasn't made.
 	 */
 	heldForChat: new Map<string | undefined, Outgoing[]>(),
-	/** Each chat's unsent draft but the one on screen (that one is `composer.draft`), by chat id. */
+	/** Each chat's unsent draft but the one on screen (that one is `composer.draft`), by chat id; kept on this device by store/unsent.ts. */
 	drafts: new Map<number, Draft>(),
 	/** The temporary chat, while there is one (published as session.temp). */
 	temp: undefined as Temp | undefined,
