@@ -3022,11 +3022,15 @@ button.project-add:hover {
 	text-underline-offset: 3px;
 }
 
+/* Inline code: a word set in the mono face on a small chip, a little smaller than the words around it; a chip that
+   wraps keeps its padding and corners on each line. */
 .body code {
-	font: 0.82em/1.4 var(--mono);
+	font: 0.85em/1.4 var(--mono);
 	background: var(--surface);
-	padding: 1px 5px;
-	border-radius: var(--radius);
+	padding: 0.12em 0.38em;
+	border-radius: calc(var(--radius) - 2px);
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
 }
 
 .body pre {
@@ -3041,8 +3045,113 @@ button.project-add:hover {
 .body pre code {
 	background: none;
 	padding: 0;
+	border-radius: 0;
 	font-size: 13px;
 	line-height: inherit;
+}
+
+/*
+ * A reply's code block once the transcript has finished it (ui/transcript/codeBlocks.ts): a slim header, its language on
+ * the left and a copy button on the right, over the code, which scrolls sideways on its own so the header stays put.
+ * Its colours are Shiki's CSS-variables theme (ui/transcript/highlight.ts), restrained: keywords, strings, names and
+ * constants take a muted hue each, comments the muted text, the rest the text's colour. light-dark() follows the
+ * page's color-scheme, so every style's light and dark get them (a browser without it shows the code plain).
+ */
+.body pre[data-code-block] {
+	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-string: light-dark(#2f7a3e, #7cc78d);
+	--code-token-function: light-dark(#6e48c4, #c4a2f5);
+	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-token-comment: var(--muted);
+	padding: 0;
+	/* The code scrolls, not the block, so the copy button's reach (below) isn't clipped. */
+	overflow: visible;
+	line-height: 1.55;
+}
+.code-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 36px;
+	padding: 0 4px 0 14px;
+	border-bottom: 1px solid var(--rule);
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: normal;
+	-webkit-user-select: none;
+	user-select: none;
+}
+.code-lang {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.code-copy {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	min-width: 28px;
+	min-height: 28px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	font: var(--type-hint);
+	cursor: pointer;
+}
+.code-copy .icon {
+	width: 16px;
+	height: 16px;
+}
+.code-copy:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+/* Close to the block's edge, the focus ring is drawn inward. */
+.code-copy:focus-visible {
+	outline-offset: -2px;
+}
+.code-copy[data-state="copied"] {
+	color: var(--text);
+}
+.code-copy-status:empty {
+	display: none;
+}
+.body pre[data-code-block] > code {
+	display: block;
+	overflow-x: auto;
+	padding: 12px 16px 14px;
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+	line-height: inherit;
+}
+.tok-keyword {
+	color: var(--code-token-keyword);
+}
+.tok-string {
+	color: var(--code-token-string);
+}
+.tok-function {
+	color: var(--code-token-function);
+}
+.tok-constant,
+.tok-link {
+	color: var(--code-token-constant);
+}
+.tok-comment {
+	color: var(--code-token-comment);
+}
+/* A thumb's target: the button's hit area reaches 44px, past its drawn edge. */
+@media (pointer: coarse) {
+	.code-copy::after {
+		content: "";
+		position: absolute;
+		inset: -8px;
+	}
 }
 
 .body img,
