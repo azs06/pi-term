@@ -321,11 +321,12 @@
 }
 
 /*
- * shadcn, the default style: shadcn/ui's neutral theme (ui.shadcn.com/docs/theming). Grays with no hue, a white or
- * near-black page, visible 1px edges, Tailwind's shadow scale on what is raised, and a primary filled with the text's
- * color. Its treatments beyond color (the composer as a card, tabs, switches, the bubble) are at the end of this file,
- * under [data-palette="shadcn"]; what differs between dark and light is a token here, so System mode (no data-theme)
- * gets them too.
+ * shadcn, the default style: shadcn/ui's neutral theme (ui.shadcn.com/docs/theming), its grays cast in PiTerm's ink:
+ * the faint blue of the original Prussian-ink-on-paper and navy palette (pi-term, above), kept low enough that every
+ * gray still reads as a gray and the ink never becomes a second accent. A white or near-black page, visible 1px edges,
+ * Tailwind's shadow scale on what is raised, and a primary filled with the text's color. Its treatments beyond color
+ * (the composer as a card, tabs, switches, the bubble) are at the end of this file, under [data-palette="shadcn"]; what
+ * differs between dark and light is a token here, so System mode (no data-theme) gets them too.
  */
 [data-palette="shadcn"] {
 	--body: Geist, ui-sans-serif, system-ui, sans-serif;
@@ -337,33 +338,40 @@
 	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
 	--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
 	--shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-	--bg: #0a0a0a;
-	--surface: #171717;
+	--bg: #0d1116;
+	--surface: #151a20;
 	/* shadcn's muted: inset fills (code, tool output) and the tab tray. */
-	--surface-2: #262626;
-	--sidebar: #171717;
-	--sidebar-accent: #262626;
-	--text: #fafafa;
-	--muted: #a1a1a1;
+	--surface-2: #23282f;
+	/* The frame recedes: docked, the sidebar sits a step below the chat; as a drawer over it, a sheet a step above. */
+	--sidebar: #06090e;
+	--sidebar-drawer: #13181e;
+	/* The selected row: a tint of the text, so it reads the same on the docked column and on the lighter drawer. */
+	--sidebar-accent: rgb(245 247 249 / 0.1);
+	--text: #f5f7f9;
+	--muted: #9ea5af;
 	/* shadcn's --input alpha rather than its --border (10%), which is too faint beside the page's many rules. */
 	--rule: rgb(255 255 255 / 0.15);
 	--line: var(--rule);
 	--border-strong: rgb(255 255 255 / 0.2);
-	--input: #333333;
-	--primary: #e5e5e5;
-	--on-primary: #171717;
-	--ring: #737373;
-	--focus: #a1a1a1;
-	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light. */
-	--bubble: var(--surface-2);
+	--input: #2c3137;
+	--primary: #e1e5ea;
+	--on-primary: #14191f;
+	--ring: #6b727b;
+	--focus: #9ea5af;
+	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light.
+	   In dark it sits a clear step above the inset fills (code, cards), so your voice and the reply's still split. */
+	--bubble: #343b44;
 	--on-bubble: var(--text);
 	--bubble-edge: var(--rule);
 	/* The pressed tab in a tray, and its edge. */
 	--pressed: color-mix(in srgb, var(--text) 10%, transparent);
 	--pressed-edge: var(--rule);
-	/* A switch's knob, off and on. */
-	--knob: var(--text);
+	/* A switch's knob, off and on: grey on the pale track while off, the page's color on the filled track while on, so
+	   on and off are never each other's mirror (and never the accent's green). Each knob is 3:1 or more on its track. */
+	--knob: var(--muted);
 	--knob-on: var(--on-primary);
+	/* What dims the page under a drawer, a dialog or a sheet: darker in dark, where the page is already near-black. */
+	--scrim: rgb(0 0 0 / 0.6);
 	--live: #4ade80;
 	--on-live: #0a0a0a;
 	--danger: #ff6467;
@@ -377,26 +385,28 @@
 	:root:not([data-theme="dark"]) [data-palette="shadcn"] {
 		--bg: #ffffff;
 		--surface: #ffffff;
-		--surface-2: #f5f5f5;
-		--sidebar: #fafafa;
-		--sidebar-accent: #efefef;
-		--text: #0a0a0a;
-		/* A step darker than shadcn's #737373, so it keeps 4.5:1 on the #f5f5f5 fills. */
-		--muted: #666666;
-		--rule: #e5e5e5;
-		--border-strong: #d4d4d4;
-		--input: #e5e5e5;
-		--primary: #171717;
-		--on-primary: #fafafa;
-		--ring: #a1a1a1;
-		--focus: #737373;
+		--surface-2: #f3f5f8;
+		--sidebar: #f3f6fa;
+		--sidebar-drawer: var(--sidebar);
+		--sidebar-accent: #e3e8ef;
+		--text: #0a1017;
+		/* A step darker than shadcn's #737373, so it keeps 4.5:1 on the inset fills and the sidebar's selected row. */
+		--muted: #5c646e;
+		--rule: #e3e7ec;
+		--border-strong: #cfd5dc;
+		--input: #e3e7ec;
+		--primary: #141b24;
+		--on-primary: #f9fafc;
+		--ring: #9fa5ad;
+		--focus: #6e757f;
 		--bubble: var(--primary);
 		--on-bubble: var(--on-primary);
 		--bubble-edge: var(--primary);
 		--pressed: var(--bg);
 		--pressed-edge: transparent;
-		--knob: #ffffff;
+		--knob: var(--muted);
 		--knob-on: #ffffff;
+		--scrim: rgb(0 0 0 / 0.45);
 		--live: #15803d;
 		--on-live: #ffffff;
 		--danger: #dc2626;
@@ -410,25 +420,27 @@
 :root[data-theme="light"] [data-palette="shadcn"] {
 	--bg: #ffffff;
 	--surface: #ffffff;
-	--surface-2: #f5f5f5;
-	--sidebar: #fafafa;
-	--sidebar-accent: #efefef;
-	--text: #0a0a0a;
-	--muted: #666666;
-	--rule: #e5e5e5;
-	--border-strong: #d4d4d4;
-	--input: #e5e5e5;
-	--primary: #171717;
-	--on-primary: #fafafa;
-	--ring: #a1a1a1;
-	--focus: #737373;
+	--surface-2: #f3f5f8;
+	--sidebar: #f3f6fa;
+	--sidebar-drawer: var(--sidebar);
+	--sidebar-accent: #e3e8ef;
+	--text: #0a1017;
+	--muted: #5c646e;
+	--rule: #e3e7ec;
+	--border-strong: #cfd5dc;
+	--input: #e3e7ec;
+	--primary: #141b24;
+	--on-primary: #f9fafc;
+	--ring: #9fa5ad;
+	--focus: #6e757f;
 	--bubble: var(--primary);
 	--on-bubble: var(--on-primary);
 	--bubble-edge: var(--primary);
 	--pressed: var(--bg);
 	--pressed-edge: transparent;
-	--knob: #ffffff;
+	--knob: var(--muted);
 	--knob-on: #ffffff;
+	--scrim: rgb(0 0 0 / 0.45);
 	--live: #15803d;
 	--on-live: #ffffff;
 	--danger: #dc2626;
@@ -3815,6 +3827,13 @@ button.project-add:hover {
 	color: var(--text);
 	margin: 0 0 8px;
 }
+/* Main's empty chat: the mark over its first words. */
+.brand-mark.empty-mark {
+	display: block;
+	width: 40px;
+	height: 40px;
+	margin: 0 auto 16px;
+}
 
 /* Things to ask, under the empty chat's words: two columns of quiet buttons, one on a phone. */
 .starters {
@@ -4965,6 +4984,29 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 }
 .sidebar-title {
 	font: 600 17px/1.2 var(--body);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π and cursor in the color
+   that reads on it. Every style has a --primary or falls back to its text. */
+.brand-mark {
+	flex: none;
+	width: 20px;
+	height: 20px;
+}
+.brand-mark-tile {
+	fill: var(--primary, var(--text));
+}
+.brand-mark-glyph {
+	fill: none;
+	stroke: var(--on-primary, var(--bg));
+	stroke-width: 44;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.brand-mark-cursor {
+	fill: var(--on-primary, var(--bg));
 }
 /* Docked beside the chat, the sidebar is shut by the bar's panel button next to it: a second close button says the same. */
 @media (min-width: 960px) {
@@ -5176,6 +5218,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 }
 .device > * {
 	white-space: nowrap;
+}
+/* A narrow sidebar shortens a long machine name, never its state. */
+.device .device-state {
+	flex: none;
 }
 .device .device-state::before {
 	content: "";
@@ -5451,6 +5497,10 @@ a.side-row > * {
 }
 /* Style: a card per style, drawn in that style's own colors and font (style.css sets them on [data-palette]). */
 .style-picker {
+	/* Each card takes its own style's colors, its edge too: the PiTerm card's strong blue rule read as a second
+	   selection. The edges and the selection ring are the page's, resolved here before a card's palette applies. */
+	--picker-edge: var(--rule);
+	--picker-ring: var(--text);
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
 	gap: 8px;
@@ -5464,12 +5514,12 @@ a.side-row > * {
 	overflow: hidden;
 	color: var(--text);
 	background: var(--surface);
-	border: 1px solid var(--rule);
+	border: 1px solid var(--picker-edge);
 	border-radius: var(--radius);
 	cursor: pointer;
 }
 .style-option:has(:checked) {
-	box-shadow: 0 0 0 2px var(--text);
+	box-shadow: 0 0 0 2px var(--picker-ring);
 }
 .style-option:has(:focus-visible) {
 	outline: 2px solid var(--text);
@@ -7942,19 +7992,43 @@ a.setup-chip:hover {
 	outline: none;
 }
 
-/* The frame: a sidebar a step off the page, and a header ruled off from the chat. */
+/*
+ * The frame recedes and the chat is the figure: the sidebar a step off the page (toned in light, below it in dark, a
+ * sheet above it as a phone's drawer), the chat's bar on the page with no rule under it (a view's keeps its rule, above),
+ * and the bar's Temporary a quiet button until it is on. The sidebar's icons are muted, so its names lead.
+ */
 :where(:root[data-palette="shadcn"]) .sidebar {
-	background: var(--sidebar);
+	background: var(--sidebar-drawer);
 }
 @media (min-width: 960px) {
 	:where(:root[data-palette="shadcn"]) .sidebar {
+		background: var(--sidebar);
 		border-right: 1px solid var(--rule);
 	}
-	:where(:root[data-palette="shadcn"]) .bar {
-		border-bottom: 1px solid var(--rule);
+}
+:where(:root[data-palette="shadcn"]) .sidebar .nav-row .icon {
+	color: var(--muted);
+}
+:where(:root[data-palette="shadcn"]) .sidebar .nav-row:is(:hover, [aria-current="page"]) .icon {
+	color: var(--text);
+}
+/* A row under the pointer: half the selected row's fill, so the one on screen stays the one that stands out. */
+:where(:root[data-palette="shadcn"]) .nav-row:hover,
+:where(:root[data-palette="shadcn"]) .agent-item:hover {
+	background: color-mix(in srgb, var(--sidebar-accent) 50%, transparent);
+}
+:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]) {
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+	color: var(--muted);
+}
+@media (hover: hover) {
+	:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]):hover {
+		background: color-mix(in srgb, var(--text) 7%, transparent);
+		color: var(--text);
 	}
 }
-:where(:root[data-palette="shadcn"]) .nav-row:hover,
 /*
  * The sidebar's groups: shadcn's SidebarGroupLabel, a small grey label, and rows whose state sits at the far edge with
  * no rule leading to it. A machine that is asleep is not a fault: its state is grey, in the sidebar's own type.
@@ -7979,8 +8053,20 @@ a.setup-chip:hover {
 :where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state {
 	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) .agent-item:hover {
-	background: color-mix(in srgb, var(--sidebar-accent) 70%, transparent);
+/* A row's state at its far edge ("2 files", "clean", "4 changed", a run's time) in the sidebar's small type, with
+   figures of one width; the mono face stays for what is code (a branch, a path). */
+:where(:root[data-palette="shadcn"]) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
+}
+/* Awake is not working: an online machine's dot is filled in the text's color, not the accent. And the phone's menu
+   button marks a sleeping Mac in the same grey as its row, not as a fault. */
+:where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state::before {
+	background: currentColor;
+	border-color: currentColor;
+}
+:where(:root[data-palette="shadcn"]) body[data-mac="offline"] #sidebar-toggle::after {
+	background: var(--muted);
 }
 :where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
 :where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
@@ -8150,9 +8236,14 @@ a.setup-chip:hover {
 		box-shadow: none;
 	}
 }
+/* The scrim, one token for dialogs, sheets and the drawer. A browser that doesn't pass custom properties into
+   ::backdrop gets the half-black it had before. */
 :where(:root[data-palette="shadcn"]) .sheet::backdrop,
 :where(:root[data-palette="shadcn"]) .token::backdrop {
-	background: rgb(0 0 0 / 0.5);
+	background: var(--scrim, rgb(0 0 0 / 0.5));
+}
+:where(:root[data-palette="shadcn"]) .sidebar-backdrop {
+	background: var(--scrim);
 }
 
 /* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
@@ -8189,7 +8280,7 @@ a.setup-chip:hover {
 	box-shadow: var(--shadow-xs);
 }
 :where(:root[data-palette="shadcn"]) .style-option:has(:checked) {
-	box-shadow: 0 0 0 2px var(--primary);
+	box-shadow: 0 0 0 2px var(--picker-ring);
 }
 
 /* Switch: the input fill while off, the primary while on. */
