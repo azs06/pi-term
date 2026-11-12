@@ -7,22 +7,28 @@ import { type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode, useE
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { Icon } from "./Icon.tsx";
+import { menuPosition, type Placement, type Rect } from "./menuPlace.ts";
 
 /** Where the menu goes: an element's rect, or a point's (pointRect). */
-export type Rect = { left: number; right: number; top: number; bottom: number };
+export type { Rect };
 
 /** A point as a rect: where a long press or a right-click landed. */
 export const pointRect = (x: number, y: number): Rect => ({ left: x, right: x, top: y, bottom: y });
 
-type MenuState = { content?: ReactNode; at: Rect; focus: "first" | "none"; seq: number; placed: number };
-const menu = createStore<MenuState>(() => ({ at: pointRect(0, 0), focus: "none", seq: 0, placed: 0 }));
+/** What a long press keeps clear of the dimmed page: the message's box, and its corner. */
+export type Spot = { rect: Rect; radius: number };
+
+type MenuState = { content?: ReactNode; at: Rect; focus: "first" | "none"; place: Placement; spot?: Spot; seq: number; placed: number };
+const menu = createStore<MenuState>(() => ({ at: pointRect(0, 0), focus: "none", place: {}, seq: 0, placed: 0 }));
 
 /**
- * Show `content` (menu rows) at `at`: below it if it fits, else above, kept inside the window. `focus: "first"` (the
- * default) puts focus on its first row, as app.js openMenu; a message's menu opened by a tap passes "none".
+ * Show `content` (menu rows) at `at`: below it if it fits, else above, kept inside the window (menuPlace.ts, with
+ * `align` and `fallback`). `focus: "first"` (the default) puts focus on its first row, as app.js openMenu; a message's
+ * menu opened by a tap passes "none". `spot`: a long-pressed message, kept clear while the rest of the page dims (a
+ * phone's message menu only; every other menu opens over the page as it is).
  */
-export function openMenu(content: ReactNode, at: Rect, { focus = "first" }: { focus?: "first" | "none" } = {}): void {
-	menu.setState((m) => ({ content, at, focus, seq: m.seq + 1, placed: m.placed + 1 }));
+export function openMenu(content: ReactNode, at: Rect, { focus = "first", spot, ...place }: { focus?: "first" | "none"; spot?: Spot } & Placement = {}): void {
+	menu.setState((m) => ({ content, at, focus, place, spot, seq: m.seq + 1, placed: m.placed + 1 }));
 }
 
 /** Place the open menu again (its rows grew: More reactions). */
@@ -38,7 +44,7 @@ export function closeMenu(): void {
 }
 
 export function MenuHost() {
-	const { content, at, focus, seq, placed } = useStore(menu);
+	const { content, at, focus, place, spot, seq, placed } = useStore(menu);
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const el = ref.current;
@@ -50,13 +56,9 @@ export function MenuHost() {
 		const el = ref.current;
 		if (!el || seq === 0) return;
 		const { width, height } = el.getBoundingClientRect();
-		const margin = 8;
-		// Inside the page's gutter at the sides (16px on a phone), as everything else on the page is; a menu that would
-		// run past the right edge ends under its button's right edge instead of its left.
+		// Inside the page's gutter at the sides (16px on a phone), as everything else on the page is.
 		const side = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter")) || 16;
-		const start = at.left + width > innerWidth - side ? at.right - width : at.left;
-		const left = Math.min(Math.max(side, start), innerWidth - width - side);
-		const top = at.bottom + margin + height <= innerHeight - margin ? at.bottom + margin : Math.max(margin, at.top - margin - height);
+		const { left, top } = menuPosition(at, { width, height }, { width: innerWidth, height: innerHeight }, side, place);
 		el.style.left = `${left}px`;
 		el.style.top = `${top}px`;
 	}, [placed]);
@@ -69,6 +71,22 @@ export function MenuHost() {
 		el?.addEventListener("toggle", toggled);
 		return () => el?.removeEventListener("toggle", toggled);
 	}, []);
+	// A long-pressed message that moves (the chat scrolled as a reply grew, the window turned) would leave the clear spot
+	// and the menu behind: the menu closes instead.
+	const spotted = content !== undefined && spot !== undefined;
+	useEffect(() => {
+		if (!spotted) return;
+		const moved = (event: Event) => {
+			if (event.target instanceof Node && ref.current?.contains(event.target)) return;
+			closeMenu();
+		};
+		document.addEventListener("scroll", moved, true);
+		addEventListener("resize", moved);
+		return () => {
+			document.removeEventListener("scroll", moved, true);
+			removeEventListener("resize", moved);
+		};
+	}, [spotted, seq]);
 	// The arrow keys move through its rows, as in the + menu.
 	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -78,18 +96,27 @@ export function MenuHost() {
 		rows[(rows.indexOf(document.activeElement as HTMLElement) + step + rows.length) % rows.length]?.focus();
 	};
 	return (
-		<div
-			className="message-menu"
-			role="menu"
-			popover="auto"
-			ref={(el) => {
-				ref.current = el;
-				host = el;
-			}}
-			onKeyDown={keys}
-		>
-			<MenuContent key={seq}>{content}</MenuContent>
-		</div>
+		<>
+			{/* A long-pressed message's scrim: the page dimmed around the message (its box a hole in the shade), under the
+			    menu (the top layer). It takes the tap that closes the menu, so that tap lands on nothing under it. */}
+			{content !== undefined && spot && (
+				<div className="menu-scrim" aria-hidden="true">
+					<span className="menu-spot" style={{ left: spot.rect.left, top: spot.rect.top, width: spot.rect.right - spot.rect.left, height: spot.rect.bottom - spot.rect.top, borderRadius: spot.radius }} />
+				</div>
+			)}
+			<div
+				className="message-menu"
+				role="menu"
+				popover="auto"
+				ref={(el) => {
+					ref.current = el;
+					host = el;
+				}}
+				onKeyDown={keys}
+			>
+				<MenuContent key={seq}>{content}</MenuContent>
+			</div>
+		</>
 	);
 }
 

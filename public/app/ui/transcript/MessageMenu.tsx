@@ -47,6 +47,23 @@ export function openMessageMenu(item: MenuItem, at: Rect, focus: "first" | "none
 	openMenu(<MessageMenu item={item} at={at} />, at, { focus });
 }
 
+/**
+ * A message's menu from a long press (ChatGPT's and Claude's apps): the page dims around the message, which stays clear,
+ * and the menu opens under it (else over it), lined up with its side: the bubble's right edge, the reply's left. A
+ * message taller than the window takes it at the point pressed.
+ */
+function openPressedMenu(item: MenuItem, row: HTMLElement, x: number, y: number): void {
+	const body = row.querySelector<HTMLElement>(":scope > .body");
+	if (!body) return openMessageMenu(item, pointRect(x, y));
+	const box = body.getBoundingClientRect();
+	const user = item.kind === "user";
+	// A reply has no box of its own: its clear area reaches a little past its words.
+	const pad = user ? 0 : 8;
+	const rect = { left: box.left - pad, right: box.right + pad, top: box.top - pad, bottom: box.bottom + pad };
+	const radius = user ? Number.parseFloat(getComputedStyle(body).borderTopLeftRadius) || 0 : 12;
+	openMenu(<MessageMenu item={item} at={rect} />, rect, { focus: "none", align: user ? "end" : "start", fallback: pointRect(x, y), spot: { rect, radius } });
+}
+
 function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 	// Which reactions are the user's as the menu opens: each emoji takes its own back.
 	const mine = new Set((item.reactions ?? []).filter((r) => r.user).map((r) => r.emoji));
@@ -147,21 +164,21 @@ export function pressHandlers(item: MenuItem | undefined) {
 			if ((event.nativeEvent as PointerEvent).pointerType !== "touch" || !item) return;
 			if ((event.target as Element).closest("a, img, video, audio")) return;
 			event.preventDefault();
-			openMessageMenu(item, pointRect(event.clientX, event.clientY));
+			openPressedMenu(item, event.currentTarget, event.clientX, event.clientY);
 		},
 		// A long press on a phone. One that moves is a scroll; the browser's own text selection cancels it.
 		onPointerDown(event: ReactPointerEvent<HTMLElement>) {
 			if (event.pointerType !== "touch" || !item) return;
 			if ((event.target as Element).closest("a, button, summary, video, audio")) return;
 			clearTimeout(press?.timer);
-			const { clientX: x, clientY: y } = event;
+			const { clientX: x, clientY: y, currentTarget: row } = event;
 			press = {
 				x,
 				y,
 				timer: setTimeout(() => {
 					press = undefined;
 					getSelection()?.removeAllRanges();
-					openMessageMenu(item, pointRect(x, y));
+					openPressedMenu(item, row, x, y);
 				}, 450),
 			};
 		},

@@ -375,8 +375,9 @@
 	--brand: #74a7e8;
 	--on-brand: #0d1116;
 	--focus: var(--brand);
-	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light.
-	   In dark it sits a clear step above the inset fills (code, cards), so your voice and the reply's still split. */
+	/* The user's turn: a quiet grey bubble with the text's ink, as ChatGPT's and Claude's are (a filled near-black block
+	   was the heaviest thing on a light page). In dark it sits a clear step above the inset fills (code, cards); in light
+	   a step below them, so it never reads as a code block. Its text keeps 16:1 in light, 10:1 in dark. */
 	--bubble: #343b44;
 	--on-bubble: var(--text);
 	--bubble-edge: var(--rule);
@@ -418,9 +419,9 @@
 		--brand: #1762b6;
 		--on-brand: #ffffff;
 		--focus: var(--brand);
-		--bubble: var(--primary);
-		--on-bubble: var(--on-primary);
-		--bubble-edge: var(--primary);
+		--bubble: #ebeef3;
+		--on-bubble: var(--text);
+		--bubble-edge: var(--bubble);
 		--pressed: var(--bg);
 		--pressed-edge: transparent;
 		--knob: var(--muted);
@@ -454,9 +455,9 @@
 	--brand: #1762b6;
 	--on-brand: #ffffff;
 	--focus: var(--brand);
-	--bubble: var(--primary);
-	--on-bubble: var(--on-primary);
-	--bubble-edge: var(--primary);
+	--bubble: #ebeef3;
+	--on-bubble: var(--text);
+	--bubble-edge: var(--bubble);
 	--pressed: var(--bg);
 	--pressed-edge: transparent;
 	--knob: var(--muted);
@@ -2796,13 +2797,14 @@ button.project-add:hover {
 
 /* Transcript */
 /* The chat fades out over its last few pixels at the top bar and at the composer, instead of being cut against them. Within
-   the padding at rest, so the first and last lines read whole; a mask only, so taps go through it. */
+   the padding at rest, so the first and last lines read whole; a mask only, so taps go through it. The top's fade is a
+   few pixels only: a longer one smeared a bubble scrolling under the bar into a grey haze. */
 .scroller {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	padding: 12px var(--gutter) 24px;
 	scroll-padding-bottom: 24px;
-	mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent);
+	mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 20px), transparent);
 }
 
 .log {
@@ -3071,8 +3073,24 @@ button.project-add:hover {
 	.message-actions:not([data-last]):not(:has(.reaction)) {
 		display: none;
 	}
-	.item:has(> .message-actions:not([data-last]):not(:has(.reaction))) {
+	/* (:has() can't hold another :has(), so "no reaction" is said outside it.) */
+	.item:has(> .message-actions:not([data-last])):not(:has(> .message-actions .reaction)) {
 		padding-bottom: 10px;
+	}
+	/* With no action rows to hold turns apart, the turns keep their own gap: about 36px from your bubble to what answers
+	   it and from a reply to your next bubble (a computer's rows make it about 50). Two of yours in a row sit closer. */
+	.item.user {
+		padding-top: 26px;
+	}
+	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction)) {
+		padding-bottom: 26px;
+	}
+	.item.user + .item.user {
+		padding-top: 6px;
+	}
+	/* A burst's line is a 44px target with its words in the middle: its own room counts toward the gap. */
+	.item.user + .item.tools {
+		padding-top: 2px;
 	}
 	.message-action {
 		min-width: 44px;
@@ -3118,6 +3136,28 @@ button.project-add:hover {
 	border: 1px solid var(--rule);
 	border-radius: var(--radius-lg);
 	box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+/*
+ * A long-pressed message (Menu.tsx MenuHost): the page dims under the menu, as a phone's sheets do, except the message,
+ * left clear in a hole the shade is drawn around (its box's shadow). Over the bars and the composer; the menu itself is
+ * in the top layer, over it. The scrim takes the tap that closes the menu.
+ */
+.menu-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 25;
+	overflow: hidden;
+	-webkit-tap-highlight-color: transparent;
+	animation: scrim-in 0.15s ease-out;
+}
+@keyframes scrim-in {
+	from {
+		opacity: 0;
+	}
+}
+.menu-spot {
+	position: absolute;
+	box-shadow: 0 0 0 200vmax var(--scrim, rgb(0 0 0 / 0.45));
 }
 .menu-emojis {
 	display: flex;
@@ -3566,20 +3606,8 @@ button.project-add:hover {
 .item.thinking details[open] summary::after {
 	transform: rotate(90deg);
 }
-/* Live only while it is the newest row (the tail follows it): a message that thinks and then writes keeps one dot, at
-   the end of its words. */
-.item.thinking[data-live="true"]:has(+ .item.working) summary {
-	color: var(--text);
-}
-.item.thinking[data-live="true"]:has(+ .item.working) summary::before {
-	content: "";
-	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
-}
+/* Live only while it is the newest row (the tail follows it), "Thinking" shimmers as "Working" does (.live-label, with
+   the chat's tail); a message that thinks and then writes hands the live mark to the dot at the end of its words. */
 
 .item.thinking .body {
 	white-space: pre-wrap;
@@ -3829,7 +3857,8 @@ button.project-add:hover {
 	text-decoration: none;
 }
 
-/* A divider and a burst of tool calls: muted words centered on a rule (Amp's "Worked for…"). */
+/* A divider: muted words centered on a rule (Amp's "Worked for…"). A burst of tool calls is a line of work, on the
+   reply's left edge with Thinking and Working (.tool-group). */
 .item.divider {
 	display: flex;
 	align-items: center;
@@ -3839,9 +3868,7 @@ button.project-add:hover {
 	padding: 14px 0;
 }
 .item.divider::before,
-.item.divider::after,
-.tool-group > summary::before,
-.tool-group > summary .rule {
+.item.divider::after {
 	content: "";
 	flex: 1;
 	height: 1px;
@@ -3996,16 +4023,26 @@ button.project-add:hover {
 	background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
-/* A burst of tool calls: "ran 3 commands ›" centered on a rule; open, the calls as before. */
+/*
+ * A burst of tool calls: "Ran 3 commands ›" on the reply's left edge, the line "Thinking ›" and "Working" share, at any
+ * width; open, the calls hang off it on their rail. A failure colours only its "2 failed": the words stay grey.
+ */
 .tool-group > summary {
 	cursor: pointer;
 	color: var(--muted);
 	font-size: 14px;
 	list-style: none;
-	min-height: 40px;
+	min-height: 32px;
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 6px;
+	width: fit-content;
+	max-width: 100%;
+}
+@media (pointer: coarse) {
+	.tool-group > summary {
+		min-height: 44px;
+	}
 }
 .tool-group > summary:hover {
 	color: var(--text);
@@ -4013,49 +4050,18 @@ button.project-add:hover {
 .tool-group > summary::-webkit-details-marker {
 	display: none;
 }
-/* The chevron rides on the right-hand rule, so the words stay centered. */
 .tool-group > summary::after {
 	content: "›";
-	order: 1;
-	margin-left: -8px;
+	flex: none;
 	transition: transform 0.15s;
-}
-.tool-group > summary::before {
-	order: 0;
-}
-.tool-group > summary .rule {
-	order: 2;
 }
 .tool-group[open] > summary::after {
 	transform: rotate(90deg);
 }
-/* A long line keeps real rules either side (wrapping, not squeezing them to stubs). */
-.tool-group > summary::before,
-.tool-group > summary .rule {
-	min-width: 32px;
-}
 .tool-group > summary > span:first-child {
 	min-width: 0;
-	text-align: center;
-	text-wrap: balance;
 }
-/* A phone has no room for rules beside it: the line starts at the left, as "Thinking ›" does. */
-@media (max-width: 480px) {
-	.tool-group > summary {
-		gap: 6px;
-	}
-	.tool-group > summary::before,
-	.tool-group > summary .rule {
-		display: none;
-	}
-	.tool-group > summary > span:first-child {
-		text-align: left;
-	}
-	.tool-group > summary::after {
-		margin-left: 0;
-	}
-}
-.item.tools[data-failed="true"] .tool-group > summary {
+.tool-group-failed {
 	color: var(--danger);
 }
 .tool-list {
@@ -4147,31 +4153,38 @@ button.project-add:hover {
 }
 
 /*
- * The chat's tail while it is busy (ChatView's Working): the live dot and "Working" under the newest row, from the send
- * to the run's end. The one thing that moves: a reply or thinking that is streaming carries the dot itself, and the
- * line steps aside. Waiting on an approval it is not working: a grey ring, still.
+ * The chat's tail while it is busy (ChatView's Working): "Working" under the newest row, on the reply's left edge, from
+ * the send to the run's end. The one thing that moves: a band of the text's ink sweeping across its grey word, and
+ * across "Thinking" while it thinks (both muted to ink, 4.5:1 or more all the way). A reply that is streaming carries
+ * its dot instead, and the line steps aside. Waiting on an approval it is not working: the words stand still.
  */
 .item.working {
 	display: flex;
 	align-items: center;
-	gap: 10px;
 	min-height: 32px;
 	font-size: 14px;
 	color: var(--muted);
 }
-.working-dot {
-	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
+.item.working:not([data-waiting]) .live-label,
+.item.thinking[data-live="true"]:has(+ .item.working) summary .live-label {
+	color: transparent;
+	background: linear-gradient(100deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 250% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	animation: shimmer 2.2s linear infinite;
 }
-.item.working[data-waiting] .working-dot {
-	background: transparent;
-	border: 1.5px solid var(--muted);
-	box-sizing: border-box;
-	animation: none;
+@keyframes shimmer {
+	to {
+		background-position: 0 0;
+	}
+}
+/* Still, the words are plain grey (the band would freeze part-way across them). */
+@media (prefers-reduced-motion: reduce) {
+	.item.working:not([data-waiting]) .live-label,
+	.item.thinking[data-live="true"]:has(+ .item.working) summary .live-label {
+		color: var(--muted);
+		background: none;
+	}
 }
 .item.assistant[data-live="true"] + .item.working,
 .item.thinking[data-live="true"] + .item.working {
