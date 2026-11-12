@@ -1043,7 +1043,7 @@ export class NotesSync {
 	}
 }
 
-/** Pathspecs leaving the repositories of their own `roots` out of a status or a listing (never an `add`: nestedOutForAdd). */
+/** Pathspecs leaving the repositories of their own `roots` out of a status or a listing (for an `add`, through addable). */
 function nestedOut(roots: readonly string[]): string[] {
 	return roots.map((root) => `:(top,literal,exclude)${root}`);
 }
