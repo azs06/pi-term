@@ -839,6 +839,17 @@ body[data-tab="project"] {
 		display: none;
 	}
 }
+/* Nothing listed and no file open (folders.ts `listed`): the tree's state takes the panel alone, with no file pane. */
+.files-panel[data-alone] .files-panes {
+	grid-template-columns: minmax(0, 1fr);
+}
+.files-panel[data-alone] .files-view {
+	display: none;
+}
+.files-panel[data-alone] .files-tree {
+	display: block;
+	border-right: 0;
+}
 
 .git,
 .runs,
@@ -2142,12 +2153,12 @@ button.project-add:hover {
 	min-width: 0;
 	border-radius: var(--radius-lg);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 10px rgb(0 0 0 / 0.08);
-	padding: 6px 8px 6px 12px;
+	padding: 10px 10px 10px 12px;
 	background: var(--surface);
 	display: grid;
-	gap: 6px;
+	gap: 8px;
 }
-/* One line: the chevron, the question (cut short) and the buttons; a narrow screen moves the buttons under it. */
+/* The chevron, the question with what it acts on under it, and the buttons; a narrow screen moves the buttons under it. */
 .approval-row {
 	min-width: 0;
 	display: flex;
@@ -2173,18 +2184,14 @@ button.project-add:hover {
 .approval-more[aria-expanded="true"] .icon {
 	transform: rotate(90deg);
 }
+/* The question wraps whole; what it acts on (a command, a post's start) follows on up to three lines of its own, a
+   command in the code type. The chevron opens the rest. */
 .approval-what {
 	font: var(--type-label);
 	margin: 0;
-	flex: 1 1 7em;
+	flex: 1 1 12em;
 	min-width: 0;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-/* Opened, or with nothing more to show, the question is read whole. */
-.approval-open .approval-what {
-	white-space: normal;
+	overflow-wrap: anywhere;
 }
 .approval-toggle {
 	cursor: pointer;
@@ -2192,6 +2199,14 @@ button.project-add:hover {
 .approval-peek {
 	font: var(--type-text);
 	color: var(--muted);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+	margin-top: 2px;
+}
+.approval-peek:not(.approval-peek-post) {
+	font: var(--type-code);
 }
 .approval-open .approval-peek-post {
 	display: none;
@@ -2289,29 +2304,14 @@ button.project-add:hover {
 	gap: 6px;
 	margin-left: auto;
 }
-/* Small buttons: the card is a line, not a dialog. */
+/* The buttons at the pages' control height, as any form's. */
 .approval-actions button {
-	min-height: 32px;
-	padding: 4px 12px;
-	font: var(--type-hint);
+	min-height: var(--control-h);
+	padding: 0 14px;
+	font: var(--type-control);
 }
-/* A phone has no room for the question, what it acts on and the buttons on one line: the question wraps whole, what it
-   acts on (a command) follows on up to two lines of its own, and the buttons take a full-width row under them. */
+/* A phone has no room beside the question: the buttons take a full-width row under it. */
 @media (max-width: 640px) {
-	.approval-what {
-		white-space: normal;
-		overflow-wrap: anywhere;
-	}
-	.approval-peek {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		overflow: hidden;
-		margin-top: 2px;
-	}
-	.approval-peek:not(.approval-peek-post) {
-		font: var(--type-code);
-	}
 	.approval-actions {
 		flex: 1 1 100%;
 	}
@@ -2970,20 +2970,10 @@ button.project-add:hover {
 .item.user .reactions {
 	justify-content: flex-end;
 }
-/* A reply with no reactions keeps its spacing: the add button floats over the gap below it instead of taking a row. */
+/* A reply's add button takes its own short row under the last line, with a mouse as on a touch screen, so it never sits
+   against the words or over the next message. */
 .item.assistant .reactions:not(:has(.reaction)) {
-	position: absolute;
-	left: 0;
-	bottom: -12px;
-	margin: 0;
-	z-index: 1;
-}
-/* On a touch screen the button is always shown: it takes its own short row, so the next message keeps its distance. */
-@media (pointer: coarse) {
-	.item.assistant .reactions:not(:has(.reaction)) {
-		position: static;
-		margin-top: 2px;
-	}
+	margin-top: 6px;
 }
 .reaction {
 	display: inline-grid;
@@ -3026,6 +3016,17 @@ button.project-add:hover {
 @media (hover: none) {
 	.reactions .react-add {
 		opacity: 1;
+	}
+}
+/* A thumb's target: the hit area reaches 44px past the drawn button. */
+@media (pointer: coarse) {
+	.reactions .react-add {
+		position: relative;
+	}
+	.reactions .react-add::after {
+		content: "";
+		position: absolute;
+		inset: -10px -8px;
 	}
 }
 
@@ -3230,9 +3231,33 @@ button.project-add:hover {
 /* The box the code scrolls in. The code is an inline-block at least as wide as it, so its own padding goes with a
    long line to the end of the scroll; a box that can scroll further fades at that side (codeBlocks.ts sets which). */
 .code-scroll {
-	--code-fade: 28px;
+	--code-fade: 48px;
 	overflow-x: auto;
 	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+/* The fade alone only dims glyphs (a short line at the edge shows nothing): an edge shadow on the side there is more to
+   scroll to says so on every line, in light and dark. Under the header, over the code's box, never in the way of a tap. */
+.body pre[data-code-block]:has(> .code-scroll[data-overflow]) {
+	position: relative;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	content: "";
+	position: absolute;
+	top: 37px;
+	bottom: 0;
+	right: 0;
+	width: 14px;
+	pointer-events: none;
+	background: linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+	border-radius: 0 0 var(--radius-lg) 0;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="start"])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	right: auto;
+	left: 0;
+	background: linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+	border-radius: 0 0 0 var(--radius-lg);
 }
 .code-scroll[data-overflow="end"] {
 	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
@@ -3528,13 +3553,15 @@ button.project-add:hover {
 	list-style: none;
 	min-width: 0;
 }
-/* A failure's reason, from its result, on its own line under the call; the raw output stays folded under it. */
+/* A failure's reason, from its result, under the call, wrapping to three lines; the output stays folded under it. */
 .tool-reason {
 	flex: 1 1 100%;
 	min-width: 0;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 	font: var(--type-hint);
 	color: var(--muted);
 }
@@ -3605,6 +3632,33 @@ button.project-add:hover {
 }
 .tool-output[data-more] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+/* pi-term's notes on a result (ToolOutput.tsx): each a paragraph in the interface's type, led by its level in a quiet
+   label (an error's in the danger colour); the tool's own text between them stays in the code type. */
+.tool-notes {
+	display: grid;
+	gap: 8px;
+}
+.tool-note {
+	display: block;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: pre-wrap;
+}
+.tool-level {
+	font-weight: 500;
+	color: var(--text);
+	margin-right: 6px;
+}
+.tool-note[data-level="error"] .tool-level {
+	color: var(--danger);
+}
+.tool-text {
+	display: block;
+}
+.tool-raw {
+	font: var(--type-hint);
+	margin-top: 2px;
 }
 
 /* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
@@ -5126,6 +5180,9 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	font: var(--type-text);
 	color: var(--muted);
 	margin: 0;
+}
+.tree-state p {
+	max-width: 46ch;
 }
 .tree-state .icon,
 .files-pick .icon {
@@ -6908,8 +6965,18 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	min-width: 0;
 }
 .agent-add {
+	position: relative;
 	min-width: 36px;
 	min-height: 36px;
+}
+/* A thumb's target: the hit area reaches 44px past the drawn button, leftward (the sidebar's scroll box clips
+   at its right edge). */
+@media (pointer: coarse) {
+	.agent-add::after {
+		content: "";
+		position: absolute;
+		inset: -4px 0 -4px -8px;
+	}
 }
 .agent-add[hidden] {
 	display: none;
@@ -8283,17 +8350,22 @@ a.setup-chip:hover {
 	box-shadow: 0 0 0 2px var(--picker-ring);
 }
 
-/* Switch: the input fill while off, the primary while on. */
+/*
+ * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the primary track with its knob in
+ * the primary's text colour. The knob only moves and the track only darkens or lightens, so off never reads as disabled
+ * (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and the cards, and the knob
+ * 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
+ */
 :where(:root[data-palette="shadcn"]) .switch {
-	background: var(--input);
+	background: light-dark(#848c96, #666d77);
 }
 :where(:root[data-palette="shadcn"]) .switch::before {
-	background: var(--knob);
-	box-shadow: var(--shadow-sm);
+	background: var(--surface);
+	box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), var(--shadow-sm);
 }
 :where(:root[data-palette="shadcn"]) .switch:checked {
 	background: var(--primary);
 }
 :where(:root[data-palette="shadcn"]) .switch:checked::before {
-	background: var(--knob-on);
+	background: var(--on-primary);
 }

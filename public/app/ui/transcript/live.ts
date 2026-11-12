@@ -39,6 +39,38 @@ export function failureReason(output: string): string {
 	return sentence.length > 300 ? `${sentence.slice(0, 299)}…` : sentence;
 }
 
+/** A piece of a call's output as its opened card draws it: the tool's own text, or one of pi-term's notes with its level. */
+export type OutputPart = { kind: "text"; text: string } | { kind: "note"; level: "error" | "warn" | "info"; text: string };
+
+/** pi-term's notes on a result, as the harness appends them after the tool's own text (`<harness>\n[level] message…\n</harness>`). */
+const OPEN = "<harness>\n";
+const HARNESS_BLOCK = /^<harness>\n([\s\S]*)\n<\/harness>\s*$/;
+const LEVEL = /^\[(error|warn|info)\] /;
+
+/**
+ * A call's output split for reading: the tool's own text as it is, then each line of the harness block that ends it a
+ * note with its level, the tags and the "[error]" markers taken off. Words are never dropped: a note's later lines go
+ * with it, and a line in the block with no level stays text. Undefined while the output doesn't end in a whole block
+ * (none, or one streaming in): the raw text is drawn then. Only the block the harness appends counts, so a command's own
+ * "[error]" line, or a block it merely printed before more of its output, stays output.
+ */
+export function outputParts(output: string): OutputPart[] | undefined {
+	const start = output.lastIndexOf(OPEN);
+	const block = start < 0 ? null : HARNESS_BLOCK.exec(output.slice(start));
+	if (!block) return undefined;
+	const parts: OutputPart[] = [];
+	const own = output.slice(0, start).replace(/^\n+|\n+$/g, "");
+	if (own.trim()) parts.push({ kind: "text", text: own });
+	let note: (OutputPart & { kind: "note" }) | undefined;
+	for (const line of block[1]!.split("\n")) {
+		const level = LEVEL.exec(line);
+		if (level) parts.push((note = { kind: "note", level: level[1] as "error" | "warn" | "info", text: line.slice(level[0].length) }));
+		else if (note) note.text += `\n${line}`;
+		else if (line.trim()) parts.push({ kind: "text", text: line });
+	}
+	return parts;
+}
+
 /** The tail's words: the agent working, or waiting for the user's answer on a card above the composer. */
 export function workingLabel(approvals: readonly Approval[], focusId: number): string {
 	return waitingOnYou(approvals, focusId) ? "Waiting for your approval" : "Working";

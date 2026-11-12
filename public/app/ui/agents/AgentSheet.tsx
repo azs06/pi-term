@@ -56,19 +56,7 @@ export function AgentSheet() {
 					onClick={() => sheet && summary && sheet.record && !sheet.busy && startAgentEdit(sheet.key, true)}
 				/>
 				<h2 id="agent-sheet-title">{settings ? (sheet.record?.name ?? "Agent") : sheet?.proposal ? "New agent from Main" : "New agent"}</h2>
-				{/* The way to the name, the tile and the rest, in reach whatever the summary's length (the summary's Edit is at its end). */}
-				<button
-					type="button"
-					id="agent-sheet-edit"
-					className="icon-button"
-					aria-label="Edit name, icon and settings"
-					title="Edit"
-					hidden={!summary}
-					disabled={!sheet || sheet.busy || !sheet.record}
-					onClick={() => sheet && startAgentEdit(sheet.key)}
-				>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M13.5 4l2.5 2.5L7.5 15H5v-2.5Z" /></svg>
-				</button>
+				{/* Only Close here, as on the other sheets: Edit is in the summary's foot, which stays in view while it scrolls. */}
 				<button type="button" id="agent-sheet-close" className="icon-button" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 				</button>

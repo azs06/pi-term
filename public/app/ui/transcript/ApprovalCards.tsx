@@ -39,7 +39,7 @@ function answer(id: string, body: { approve: boolean; always?: boolean }): Promi
 	return fetch(`/approvals/${encodeURIComponent(id)}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) }).catch(() => undefined);
 }
 
-/** Main's card, or a dedicated agent's: the question and its buttons on one line; the chevron shows what it is about. */
+/** Main's card, or a dedicated agent's: the question, what it acts on under it, and its buttons; the chevron shows the rest. */
 export function ApprovalCard({ approval, onDismiss }: Props) {
 	const a = approval as Approval & Fields;
 	const summaries = useConv((c) => c.summaries);
@@ -62,7 +62,7 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	// An integration's post: the post first, what it answers, its cost, then the call in full folded (state.js approvalLead).
 	const lead = approvalLead(a);
 
-	// The card is one line, its question and buttons; the chevron (or a tap on the question) shows what it is about.
+	// The card is its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body: ReactNode[] = [];
 	if (ci) {
 		// Each link opens the workflow files at a commit that has them, the version the approval covers.
@@ -211,11 +211,10 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	// An agent's in the mockups' order: Allow once, Always allow for it, Change it, Deny. Main's as they were.
 	const buttons = view ? [approve, always, changeButton, deny] : [deny, changeButton, always, approve];
 
-	// What it acts on (a repository and PR title, a command), cut to the line's end until the card is opened.
-	// The opened card wraps it, so a long one (a post or command on one line) is cut here: the detail below has all of it.
-	// Its post's start while folded; opened, the post itself follows, whole.
+	// What it acts on (a repository and PR title, a command), under the question and cut at three lines (style.css):
+	// the detail below has all of it. Its post's start while folded; opened, the post itself follows, whole.
 	let what: ReactNode = null;
-	if (lead) what = <span className="approval-peek approval-peek-post">{`: ${lead.peek}`}</span>;
+	if (lead) what = <span className="approval-peek approval-peek-post">{lead.peek}</span>;
 	else if (!ci && !schedule && a.detail) {
 		const line = peek(a.detail).replace(/:$/, "");
 		what = (
