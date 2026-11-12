@@ -6382,11 +6382,21 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		// Files left out of the repo: told once, and again only when the list changes.
 		if (report.ok) {
-			const skipped = (report.skipped ?? []).join("\n");
-			if (skipped !== (this.ctx.storage.kv.get<string>(`notes-skipped:${runnerId}`) ?? "")) {
-				this.ctx.storage.kv.put(`notes-skipped:${runnerId}`, skipped);
-				const shown = (report.skipped ?? []).slice(0, 10).join("; ") + ((report.skipped?.length ?? 0) > 10 ? `; and ${report.skipped!.length - 10} more` : "");
-				if (skipped !== "") tell(`Workspace sync on ${where} left these out of the workspace repo: ${shown}. Videos are kept in R2 instead; package caches and other large files do not belong in ~/${WORKSPACE_FOLDER}. Tell the user if this was not expected.`);
+			const list = (entries: string[]) => entries.slice(0, 10).join("; ") + (entries.length > 10 ? `; and ${entries.length - 10} more` : "");
+			// Folders that are git repositories of their own (runner/notes.ts) get a notice of their own: never synced at all.
+			const repos = (report.skipped ?? []).filter((entry) => entry.includes("git repository of its own"));
+			const others = (report.skipped ?? []).filter((entry) => !repos.includes(entry));
+			if (repos.join("\n") !== (this.ctx.storage.kv.get<string>(`notes-repos:${runnerId}`) ?? "")) {
+				this.ctx.storage.kv.put(`notes-repos:${runnerId}`, repos.join("\n"));
+				if (repos.length > 0) {
+					tell(
+						`Workspace sync on ${where}, about folders in ~/${WORKSPACE_FOLDER} that are git repositories of their own: ${list(repos)}. Such a folder is never synced, either way: its files stay on that machine only (on the cloud machine they are lost when it stops, unless a stop's keep copies them), so push it to its own remote to keep it. Tell the user.`,
+					);
+				}
+			}
+			if (others.join("\n") !== (this.ctx.storage.kv.get<string>(`notes-skipped:${runnerId}`) ?? "")) {
+				this.ctx.storage.kv.put(`notes-skipped:${runnerId}`, others.join("\n"));
+				if (others.length > 0) tell(`Workspace sync on ${where} left these out of the workspace repo: ${list(others)}. Videos are kept in R2 instead; package caches and other large files do not belong in ~/${WORKSPACE_FOLDER}. Tell the user if this was not expected.`);
 			}
 		}
 		if (!report.pushed) return;

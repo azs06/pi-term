@@ -39,12 +39,27 @@ export const stopTiming = { busyMs: 30_000, flushMs: 150_000, saveMs: 10 * 60_00
 const STOP_SUCCESSOR_MS = 16 * 60_000;
 /** The Box's storage key for the StopMark; cleared by a start (touch). */
 const STOPPING = "stopping";
+/** How many touches the Box has had: a stop that sees it change was overtaken by a run. */
+const TOUCHES = "touches";
 
-/** How far a stop got, so a successor finishes it (tells, destroys) rather than flushing, keeping and saving again. */
-export type StopMark = { readonly stage: "flushing" | "saving" | "telling"; readonly unsaved?: { readonly reason: string; readonly kept?: KeptNotes }; readonly saved?: boolean };
+/**
+ * How far a stop got, so a successor knows what is left: `redone` counts the times a successor started it again.
+ */
+export type StopMark = {
+	readonly stage: "flushing" | "saving" | "telling";
+	readonly unsaved?: { readonly reason: string; readonly kept?: KeptNotes };
+	readonly saved?: boolean;
+	readonly redone?: number;
+};
 
-/** Where the stop keeps its mark (the Box's storage), and how it arms its successor. */
-export type StopState = { mark(): StopMark | undefined; set(mark: StopMark): void; successor(): Promise<void> };
+/** A stop cut off before its save finished is started again this many times by successors, then only told and ended. */
+const STOP_REDOS = 1;
+
+/**
+ * Where the stop keeps its mark (the Box's storage), how it arms its successor, whether the machine was touched (a
+ * start or a run's use) since this invocation began, and how it ends: mark, attempts and alarm cleared.
+ */
+export type StopState = { mark(): StopMark | undefined; set(mark: StopMark): void; successor(): Promise<void>; touched(): boolean; done(): Promise<void> };
 
 /** The answer of an RPC, or `fallback` if it failed or took longer than `ms`. */
 async function settled<T>(call: () => Promise<T>, fallback: T, ms: number): Promise<T> {
@@ -78,38 +93,58 @@ export type AgentStub = {
  * push into ~/cloud (where ~/cloud is kept), the save of ~/cloud carries that to the next start, and the agent and the
  * user are told where it is, or, if it was not kept or that save failed, that it may be lost (nothing at all when the
  * machine found nothing the repo lacks). The container is destroyed after the save whatever the agent answered, or
- * whether it answered at all: each call is given up after its stopTiming. With a mark in `state`, an earlier invocation
- * was cut off: this one only tells what is left to tell, and destroys.
+ * whether it answered at all: each call is given up after its stopTiming.
+ *
+ * With a mark in `state`, an earlier invocation was cut off. Cut off before its save finished (a deploy ends an alarm
+ * too, on a healthy machine whose notes may be unpushed), the stop is started again, as the last try, up to STOP_REDOS
+ * times; after that, or once the save is done, this one only tells what is left to tell, and destroys. A touch at any
+ * point (a run picked the machine up) ends the stop where it is: nothing more is written, nothing is destroyed, and
+ * the touch's own alarm stands ("in use").
  */
-export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<void> }, last: boolean, state: StopState): Promise<"retry" | "stopped"> {
+export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<void> }, last: boolean, state: StopState): Promise<"retry" | "stopped" | "in use"> {
 	const tell = async (unsaved: StopMark["unsaved"], saved: boolean | undefined) => {
 		if (agent !== undefined && unsaved !== undefined) await settled(() => agent.cloudNotesUnsaved(unsaved.reason, saved ? unsaved.kept : undefined), undefined, stopTiming.noticeMs);
 	};
+	/** Destroy and end, unless a touch came: then the machine is in use, and the touch's state stands. */
+	const end = async (): Promise<"stopped" | "in use"> => {
+		if (state.touched()) return "in use";
+		await container.destroy();
+		if (!state.touched()) await state.done();
+		return "stopped";
+	};
 	const earlier = state.mark();
-	if (earlier !== undefined) {
+	const redone = (earlier?.redone ?? 0) + (earlier === undefined ? 0 : 1);
+	if (earlier !== undefined && (earlier.stage === "telling" || redone > STOP_REDOS)) {
 		// Cut off mid-flush, its answer unknown: changes may be lost. Mid-save: whether it stored the kept notes is unknown.
 		await tell(earlier.stage === "flushing" ? { reason: "the stop was cut off before the machine answered" } : earlier.unsaved, earlier.stage === "telling" && earlier.saved);
-		await container.destroy();
-		return "stopped";
+		return end();
 	}
+	// A redo is the last try: a failure keeps what can't be pushed now rather than waiting on more tries.
+	const final = last || earlier !== undefined;
+	const mark = (next: Omit<StopMark, "redone">): boolean => {
+		if (state.touched()) return false;
+		state.set({ ...next, ...(redone > 0 && { redone }) });
+		return true;
+	};
+	if (state.touched()) return "in use";
 	await state.successor();
-	state.set({ stage: "flushing" });
+	if (!mark({ stage: "flushing" })) return "in use";
 	let unsaved: StopMark["unsaved"];
 	if (agent !== undefined) {
-		const flushed = await settled(() => agent.flushCloudNotes(last), { ok: false, error: "the agent did not answer" }, stopTiming.flushMs);
+		const flushed = await settled(() => agent.flushCloudNotes(final), { ok: false, error: "the agent did not answer" }, stopTiming.flushMs);
+		if (state.touched()) return "in use";
 		if (!flushed.ok) {
-			if (!last) return "retry";
+			if (!final) return "retry";
 			if (flushed.nothingToKeep) console.log(`cloud machine stopped unflushed (${flushed.error}), but nothing in its workspace was missing from the repo`);
 			else unsaved = { reason: flushed.error ?? "unknown", kept: flushed.kept };
 		}
 	}
-	state.set({ stage: "saving", unsaved });
+	if (!mark({ stage: "saving", unsaved })) return "in use";
 	// Keep ~/cloud for the next start (clones, package caches, notes kept above); a failure leaves the last saved one.
 	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false }, stopTiming.saveMs);
-	state.set({ stage: "telling", unsaved, saved: saved.saved });
+	if (!mark({ stage: "telling", unsaved, saved: saved.saved })) return "in use";
 	await tell(unsaved, saved.saved);
-	await container.destroy();
-	return "stopped";
+	return end();
 }
 
 /**
@@ -184,6 +219,8 @@ export class Box extends DurableObject<Env> {
 	async touch(): Promise<void> {
 		this.ctx.storage.kv.delete("flush-attempts");
 		this.ctx.storage.kv.delete(STOPPING);
+		// A stop under way sees this and ends where it is (stopIdle).
+		this.ctx.storage.kv.put(TOUCHES, (this.ctx.storage.kv.get<number>(TOUCHES) ?? 0) + 1);
 		await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
 	}
 
@@ -205,19 +242,24 @@ export class Box extends DurableObject<Env> {
 		}
 		// Notes written on this machine exist only here until pushed: stop once they are, or after a few tries.
 		const attempts = (kv.get<number>("flush-attempts") ?? 0) + 1;
+		const touches = kv.get<number>(TOUCHES) ?? 0;
 		const state: StopState = {
 			mark: () => kv.get<StopMark>(STOPPING),
 			set: (mark) => kv.put(STOPPING, mark),
 			successor: () => this.ctx.storage.setAlarm(Date.now() + STOP_SUCCESSOR_MS),
+			touched: () => (kv.get<number>(TOUCHES) ?? 0) !== touches,
+			done: async () => {
+				kv.delete(STOPPING);
+				kv.delete("flush-attempts");
+				await this.ctx.storage.deleteAlarm();
+			},
 		};
 		const outcome = await stopIdle(agent, container, attempts >= FLUSH_ATTEMPTS, state);
-		kv.delete(STOPPING);
+		// "in use": the touch's own state stands. "stopped": stopIdle ended it.
 		if (outcome === "retry") {
+			kv.delete(STOPPING);
 			kv.put("flush-attempts", attempts);
 			await this.ctx.storage.setAlarm(Date.now() + FLUSH_RETRY_MS);
-			return;
 		}
-		kv.delete("flush-attempts");
-		await this.ctx.storage.deleteAlarm();
 	}
 }
