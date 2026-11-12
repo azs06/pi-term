@@ -88,7 +88,16 @@
 /*
  * Styles, chosen in Settings: each a palette for dark and for light, and its fonts. On <html> it styles the page; on a
  * Settings card it styles that card's preview. Dark is the default; light follows the system or the chosen mode, as above.
+ * The keys are stored on devices and listed by index.html's boot script, so they keep their old names; what Settings
+ * calls each (SettingsDialog.tsx STYLE_OPTIONS): shadcn is "PiTerm", the default; pi-term is "Navy"; chatgpt is
+ * "Graphite"; vercel is "Stark"; claude is "Warm"; macos is "Soft".
  */
+/* Only PiTerm (shadcn) has a brand accent: a card of another style in Settings doesn't inherit the page's. */
+[data-palette]:not([data-palette="shadcn"]) {
+	--brand: initial;
+	--on-brand: initial;
+}
+/* Navy: the original PiTerm palette. */
 [data-palette="pi-term"] {
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
@@ -321,9 +330,10 @@
 }
 
 /*
- * shadcn, the default style: shadcn/ui's neutral theme (ui.shadcn.com/docs/theming), its grays cast in PiTerm's ink:
- * the faint blue of the original Prussian-ink-on-paper and navy palette (pi-term, above), kept low enough that every
- * gray still reads as a gray and the ink never becomes a second accent. A white or near-black page, visible 1px edges,
+ * PiTerm, the default style (key shadcn, built on shadcn/ui's neutral theme, ui.shadcn.com/docs/theming): its grays
+ * cast in PiTerm's ink, the faint blue of the original Prussian-ink-on-paper and navy palette (Navy, key pi-term,
+ * above), kept low enough that every gray still reads as a gray; the same ink at full strength is its one accent,
+ * --brand, used in a few marked places (below). A white or near-black page, visible 1px edges,
  * Tailwind's shadow scale on what is raised, and a primary filled with the text's color. Its treatments beyond color
  * (the composer as a card, tabs, switches, the bubble) are at the end of this file, under [data-palette="shadcn"]; what
  * differs between dark and light is a token here, so System mode (no data-theme) gets them too.
@@ -357,7 +367,14 @@
 	--primary: #e1e5ea;
 	--on-primary: #14191f;
 	--ring: #6b727b;
-	--focus: #9ea5af;
+	/*
+	 * PiTerm's accent: its own ink, the hue the grays are cast in, at full strength. It marks what you can act on or
+	 * have chosen (Send with something to send, the focus ring, links in a reply, the row or card that is selected, a
+	 * switch that is on), and nothing else. It is not --live: green still only ever means "working right now".
+	 */
+	--brand: #74a7e8;
+	--on-brand: #0d1116;
+	--focus: var(--brand);
 	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light.
 	   In dark it sits a clear step above the inset fills (code, cards), so your voice and the reply's still split. */
 	--bubble: #343b44;
@@ -376,8 +393,8 @@
 	--on-live: #0a0a0a;
 	--danger: #ff6467;
 	--added: #7fcf9a;
-	--mine: #60a5fa;
-	--signal: #60a5fa;
+	--mine: var(--brand);
+	--signal: var(--brand);
 	color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -398,7 +415,9 @@
 		--primary: #141b24;
 		--on-primary: #f9fafc;
 		--ring: #9fa5ad;
-		--focus: #6e757f;
+		--brand: #1762b6;
+		--on-brand: #ffffff;
+		--focus: var(--brand);
 		--bubble: var(--primary);
 		--on-bubble: var(--on-primary);
 		--bubble-edge: var(--primary);
@@ -411,8 +430,8 @@
 		--on-live: #ffffff;
 		--danger: #dc2626;
 		--added: #2f6f3a;
-		--mine: #1447e6;
-		--signal: #1447e6;
+		--mine: var(--brand);
+		--signal: var(--brand);
 		color-scheme: light;
 	}
 }
@@ -432,7 +451,9 @@
 	--primary: #141b24;
 	--on-primary: #f9fafc;
 	--ring: #9fa5ad;
-	--focus: #6e757f;
+	--brand: #1762b6;
+	--on-brand: #ffffff;
+	--focus: var(--brand);
 	--bubble: var(--primary);
 	--on-bubble: var(--on-primary);
 	--bubble-edge: var(--primary);
@@ -445,8 +466,8 @@
 	--on-live: #ffffff;
 	--danger: #dc2626;
 	--added: #2f6f3a;
-	--mine: #1447e6;
-	--signal: #1447e6;
+	--mine: var(--brand);
+	--signal: var(--brand);
 	color-scheme: light;
 }
 
@@ -838,6 +859,17 @@ body[data-tab="project"] {
 	font: var(--type-control);
 		display: none;
 	}
+}
+/* Nothing listed and no file open (folders.ts `listed`): the tree's state takes the panel alone, with no file pane. */
+.files-panel[data-alone] .files-panes {
+	grid-template-columns: minmax(0, 1fr);
+}
+.files-panel[data-alone] .files-view {
+	display: none;
+}
+.files-panel[data-alone] .files-tree {
+	display: block;
+	border-right: 0;
 }
 
 .git,
@@ -2142,12 +2174,12 @@ button.project-add:hover {
 	min-width: 0;
 	border-radius: var(--radius-lg);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 10px rgb(0 0 0 / 0.08);
-	padding: 6px 8px 6px 12px;
+	padding: 10px 10px 10px 12px;
 	background: var(--surface);
 	display: grid;
-	gap: 6px;
+	gap: 8px;
 }
-/* One line: the chevron, the question (cut short) and the buttons; a narrow screen moves the buttons under it. */
+/* The chevron, the question with what it acts on under it, and the buttons; a narrow screen moves the buttons under it. */
 .approval-row {
 	min-width: 0;
 	display: flex;
@@ -2173,18 +2205,14 @@ button.project-add:hover {
 .approval-more[aria-expanded="true"] .icon {
 	transform: rotate(90deg);
 }
+/* The question wraps whole; what it acts on (a command, a post's start) follows on up to three lines of its own, a
+   command in the code type. The chevron opens the rest. */
 .approval-what {
 	font: var(--type-label);
 	margin: 0;
-	flex: 1 1 7em;
+	flex: 1 1 12em;
 	min-width: 0;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-/* Opened, or with nothing more to show, the question is read whole. */
-.approval-open .approval-what {
-	white-space: normal;
+	overflow-wrap: anywhere;
 }
 .approval-toggle {
 	cursor: pointer;
@@ -2192,6 +2220,14 @@ button.project-add:hover {
 .approval-peek {
 	font: var(--type-text);
 	color: var(--muted);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+	margin-top: 2px;
+}
+.approval-peek:not(.approval-peek-post) {
+	font: var(--type-code);
 }
 .approval-open .approval-peek-post {
 	display: none;
@@ -2289,29 +2325,14 @@ button.project-add:hover {
 	gap: 6px;
 	margin-left: auto;
 }
-/* Small buttons: the card is a line, not a dialog. */
+/* The buttons at the pages' control height, as any form's. */
 .approval-actions button {
-	min-height: 32px;
-	padding: 4px 12px;
-	font: var(--type-hint);
+	min-height: var(--control-h);
+	padding: 0 14px;
+	font: var(--type-control);
 }
-/* A phone has no room for the question, what it acts on and the buttons on one line: the question wraps whole, what it
-   acts on (a command) follows on up to two lines of its own, and the buttons take a full-width row under them. */
+/* A phone has no room beside the question: the buttons take a full-width row under it. */
 @media (max-width: 640px) {
-	.approval-what {
-		white-space: normal;
-		overflow-wrap: anywhere;
-	}
-	.approval-peek {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		overflow: hidden;
-		margin-top: 2px;
-	}
-	.approval-peek:not(.approval-peek-post) {
-		font: var(--type-code);
-	}
 	.approval-actions {
 		flex: 1 1 100%;
 	}
@@ -3277,9 +3298,33 @@ button.project-add:hover {
 /* The box the code scrolls in. The code is an inline-block at least as wide as it, so its own padding goes with a
    long line to the end of the scroll; a box that can scroll further fades at that side (codeBlocks.ts sets which). */
 .code-scroll {
-	--code-fade: 28px;
+	--code-fade: 48px;
 	overflow-x: auto;
 	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+/* The fade alone only dims glyphs (a short line at the edge shows nothing): an edge shadow on the side there is more to
+   scroll to says so on every line, in light and dark. Under the header, over the code's box, never in the way of a tap. */
+.body pre[data-code-block]:has(> .code-scroll[data-overflow]) {
+	position: relative;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	content: "";
+	position: absolute;
+	top: 37px;
+	bottom: 0;
+	right: 0;
+	width: 14px;
+	pointer-events: none;
+	background: linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+	border-radius: 0 0 var(--radius-lg) 0;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="start"])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	right: auto;
+	left: 0;
+	background: linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+	border-radius: 0 0 0 var(--radius-lg);
 }
 .code-scroll[data-overflow="end"] {
 	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
@@ -3575,13 +3620,15 @@ button.project-add:hover {
 	list-style: none;
 	min-width: 0;
 }
-/* A failure's reason, from its result, on its own line under the call; the raw output stays folded under it. */
+/* A failure's reason, from its result, under the call, wrapping to three lines; the output stays folded under it. */
 .tool-reason {
 	flex: 1 1 100%;
 	min-width: 0;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 	font: var(--type-hint);
 	color: var(--muted);
 }
@@ -3652,6 +3699,33 @@ button.project-add:hover {
 }
 .tool-output[data-more] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+/* pi-term's notes on a result (ToolOutput.tsx): each a paragraph in the interface's type, led by its level in a quiet
+   label (an error's in the danger colour); the tool's own text between them stays in the code type. */
+.tool-notes {
+	display: grid;
+	gap: 8px;
+}
+.tool-note {
+	display: block;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: pre-wrap;
+}
+.tool-level {
+	font-weight: 500;
+	color: var(--text);
+	margin-right: 6px;
+}
+.tool-note[data-level="error"] .tool-level {
+	color: var(--danger);
+}
+.tool-text {
+	display: block;
+}
+.tool-raw {
+	font: var(--type-hint);
+	margin-top: 2px;
 }
 
 /* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
@@ -4658,79 +4732,298 @@ button:disabled {
 .memory-head button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-/* Each remembered line a row of the card: the line, then its messages and buttons beneath. */
-.page-list.memory-lines > li {
-	display: grid;
-	align-items: stretch;
-	gap: 6px;
-	padding: 12px 8px 8px 14px;
-}
 /*
- * A remembered line: what kind of message it was in a quiet label (You, Reply, Tool call, Tool result), then its text,
- * cut to four lines with Show all; a tool call's name and arguments in the code type. The text keeps the row's left
- * inset on the right too; the buttons under it carry their own.
+ * Memory (MemoryPage.tsx): what the agent remembers in its own words first, at reading size, then the messages it keeps
+ * word for word, one quiet line an exchange, opened to its messages. An entry's ⋯ shows on hover or focus with a mouse,
+ * always on a touch screen; its editor and its forget's confirmation open under it.
  */
-.memory-text {
-	display: grid;
-	justify-items: start;
-	gap: 2px;
-	min-width: 0;
-	padding-right: 6px;
+.memory-intro {
+	max-width: 62ch;
+}
+.memory-page > .memory-section:first-of-type {
+	margin-top: 16px;
 }
 .memory-kind {
 	font: var(--type-hint);
 	font-weight: 500;
 	color: var(--muted);
 }
-.memory-text > p {
+.memory-note {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+}
+.memory-error {
+	font: var(--type-hint);
+	color: var(--danger);
+	margin: 0;
+}
+.memory-summaries,
+.memory-groups,
+.memory-items {
+	list-style: none;
+}
+.memory-entry,
+.memory-group,
+.memory-item {
+	display: block;
+}
+/* A summary: the agent's words at reading size, how many messages it stands for under them, and its ⋯. */
+.memory-entry {
+	padding: 14px 8px 8px 14px;
+}
+.memory-entry-main {
+	display: grid;
+	gap: 4px;
+	padding-right: 6px;
+}
+.memory-prose {
+	font: 400 15px/1.6 var(--reading);
+	color: var(--text);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.memory-prose.is-pending {
+	color: var(--muted);
+	font-style: italic;
+}
+.memory-entry-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-right: -6px;
+}
+.memory-entry-foot small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+/* Text cut to its lines (--lines), Show all on the line under it without a row of its own. */
+.memory-clamp {
+	display: grid;
+	justify-items: start;
+	min-width: 0;
+}
+.memory-clamp > p {
+	justify-self: stretch;
+}
+.memory-clamp > p[data-clamped] {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--lines, 4);
+	overflow: hidden;
+}
+.memory-clamp > .memory-show {
+	margin-block: 0 -4px;
+}
+@media (pointer: coarse) {
+	/* A finger's 44px, most of it over the text's foot and the space under it rather than a row of its own. */
+	.memory-clamp > .memory-show {
+		margin-block: -10px -12px;
+	}
+}
+/* An entry's ⋯: out of sight until the entry is pointed at or holds focus; always there on a touch screen. */
+.memory-entry-more {
+	min-width: var(--control-h-row);
+	min-height: var(--control-h-row);
+	opacity: 0;
+}
+.memory-entry:hover .memory-entry-more,
+.memory-item:hover .memory-entry-more,
+.memory-entry-more:focus,
+.memory-item-main:focus-within > .memory-entry-more,
+.memory-entry-foot:focus-within > .memory-entry-more {
+	opacity: 1;
+}
+@media (hover: none) {
+	.memory-entry-more {
+		opacity: 1;
+	}
+}
+.memory-entry-more .icon {
+	stroke-width: 2.75;
+}
+/* An exchange, folded: a chevron, what you said (or "On its own"), and what followed in a quiet line under it. */
+.memory-group-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	min-height: 52px;
+	padding: 12px 14px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	font: inherit;
+}
+.memory-group-head:hover {
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.memory-group-head > .memory-chevron {
+	margin-top: 2px;
+}
+.memory-chevron {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--muted);
+	transition: transform 0.15s ease;
+}
+[aria-expanded="true"] > .memory-chevron {
+	transform: rotate(90deg);
+}
+.memory-group-text {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+}
+.memory-group-label {
+	font: var(--type-label);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.memory-group-label > .memory-kind {
+	margin-right: 6px;
+}
+.memory-group-text > small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+/* Opened: its messages in order, set in past the chevron, on faint rules. */
+.memory-items {
+	margin: 0;
+	padding: 0 8px 8px 40px;
+}
+.memory-item {
+	padding: 8px 0;
+}
+.memory-item + .memory-item {
+	border-top: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+.memory-item-main {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 6px;
+	row-gap: 2px;
+	align-items: start;
+}
+.memory-item-main > .memory-kind,
+.memory-item-main > .memory-clamp,
+.memory-item-main > .memory-tool-head {
+	grid-column: 1;
+}
+.memory-item-main > .memory-entry-more {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+}
+.memory-words {
 	font: var(--type-text);
 	color: var(--text);
 	margin: 0;
-	justify-self: stretch;
 	overflow-wrap: anywhere;
 }
-.memory-text > p.memory-code {
+/* A tool call and its result: its name and a few words from its arguments; opened, both as they came. */
+.memory-tool-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: var(--control-h-row);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	font: inherit;
+}
+.memory-tool-icon {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--muted);
+}
+.memory-tool-name {
 	font: var(--type-code);
+	flex: none;
 }
-.memory-text > p.clamped {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 4;
-	overflow: hidden;
-}
-.memory-text > .memory-more {
-	margin-top: 2px;
-	padding: 0 8px;
-}
-.memory-lines li > .sheet-note {
+.memory-tool-brief {
 	font: var(--type-hint);
 	color: var(--muted);
-	padding: 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.memory-lines textarea {
+.memory-tool-head:hover .memory-tool-name {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.memory-tool-detail {
+	display: grid;
+	gap: 4px;
+	margin: 6px 0 4px 24px;
+}
+.memory-code {
+	font: var(--type-code);
+	margin: 0 0 6px;
+	padding: 8px 10px;
+	max-height: 220px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--text);
+	background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
+	border-radius: var(--radius);
+}
+/* Correcting: the line in a box that grows with it, then Save and Cancel; forgetting: what goes, then Cancel and Forget. */
+.memory-editor,
+.memory-confirm {
+	display: grid;
+	gap: 8px;
+	margin-top: 10px;
+}
+.memory-editor textarea {
 	font: var(--type-text);
 	display: block;
 	width: 100%;
+	max-height: 50vh;
 	box-sizing: border-box;
 	resize: vertical;
 	margin: 0;
+	padding: 8px 10px;
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 6px 8px;
 }
-.memory-actions {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex-wrap: wrap;
+/* A summary is corrected in the type it is read in. */
+.memory-entry .memory-editor textarea {
+	font: 400 15px/1.6 var(--reading);
 }
-.memory-actions small {
-	font: var(--type-hint);
+.memory-editor .project-edit-actions {
+	margin-top: 0;
+}
+.memory-confirm > p {
+	font: var(--type-text);
 	color: var(--muted);
-	flex: 1;
-	min-width: 8ch;
+	margin: 0;
+}
+.memory-confirm .chat-delete-actions {
+	margin-top: 0;
+}
+.memory-confirm button {
+	min-height: var(--control-h);
+	padding: 0 14px;
+}
+.memory-confirm .danger-button {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: var(--bg);
 }
 /* Text buttons, like the tree's Refresh. */
 .page-list button {
@@ -4745,23 +5038,6 @@ button:disabled {
 .page-list button:hover {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-/* A cross and a check in place of the text buttons while a row is being corrected or forgotten. */
-.memory-lines button.memory-icon {
-	display: inline-grid;
-	place-items: center;
-	width: var(--control-h-row);
-	height: var(--control-h-row);
-	padding: 0;
-}
-.memory-error {
-	font: var(--type-hint);
-	color: var(--danger);
-	flex: 1;
-	min-width: 8ch;
-}
-.memory-lines button.danger {
-	color: var(--danger);
 }
 button.danger {
 	color: var(--danger);
@@ -5173,6 +5449,9 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	font: var(--type-text);
 	color: var(--muted);
 	margin: 0;
+}
+.tree-state p {
+	max-width: 46ch;
 }
 .tree-state .icon,
 .files-pick .icon {
@@ -5611,7 +5890,8 @@ a.side-row > * {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--live);
+	/* Each style's accent: PiTerm's own, else the color its working mark takes. */
+	background: var(--brand, var(--live));
 }
 .style-name {
 	font: 500 13px/1 var(--body);
@@ -6955,8 +7235,18 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	min-width: 0;
 }
 .agent-add {
+	position: relative;
 	min-width: 36px;
 	min-height: 36px;
+}
+/* A thumb's target: the hit area reaches 44px past the drawn button, leftward (the sidebar's scroll box clips
+   at its right edge). */
+@media (pointer: coarse) {
+	.agent-add::after {
+		content: "";
+		position: absolute;
+		inset: -4px 0 -4px -8px;
+	}
 }
 .agent-add[hidden] {
 	display: none;
@@ -8030,8 +8320,8 @@ a.setup-chip:hover {
 }
 
 /*
- * shadcn's treatments beyond color (its palette is with the others at the top). Scoped to the style, so the others draw
- * as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
+ * PiTerm's treatments (key shadcn) beyond color (its palette is with the others at the top). Scoped to the style, so
+ * the others draw as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
  * element selector does: the sheet's states (recording, busy, a temporary chat's composer, a settled approval, your own
  * reaction) are more specific and still win, as they do in every other style. Its focus ring is the --focus token.
  */
@@ -8117,8 +8407,46 @@ a.setup-chip:hover {
 }
 :where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
 :where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
-	background: var(--sidebar-accent);
+	background: color-mix(in srgb, var(--brand) 13%, transparent);
 	font-weight: 500;
+}
+
+/*
+ * The accent (--brand), where it is used, and only here: the row on screen (its tint, above, and its icon), Send when
+ * there is something to send, links in a reply, a switch that is on, and the chosen card or tab in a picker. The focus
+ * ring takes it through --focus. A task running is still the green (--live) alone: Stop stays ink, and Send, while a
+ * task runs, is the outlined Steer.
+ */
+:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"] .icon {
+	color: var(--brand);
+}
+:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled) {
+	background: var(--brand);
+	border-color: var(--brand);
+	color: var(--on-brand);
+}
+:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled):hover {
+	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
+}
+:where(:root[data-palette="shadcn"]) .body a {
+	color: var(--brand);
+	text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
+}
+:where(:root[data-palette="shadcn"]) .body a:hover {
+	text-decoration-color: currentColor;
+}
+/* A switch that is on: its track and knob as the switch's own rules draw them, from these two tokens. */
+:where(:root[data-palette="shadcn"]) .switch:checked {
+	--primary: var(--brand);
+	--knob-on: var(--on-brand);
+}
+:where(:root[data-palette="shadcn"]) .style-picker {
+	--picker-ring: var(--brand);
+}
+/* In the theme tray the chosen one's icon (a phone shows them); its word stays the text's color, which the accent on the
+   dark tray's lifted tab would put under 4.5:1. */
+:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) .icon {
+	color: var(--brand);
 }
 :where(:root[data-palette="shadcn"]) .agent-avatar {
 	border-radius: var(--radius);
@@ -8330,17 +8658,22 @@ a.setup-chip:hover {
 	box-shadow: 0 0 0 2px var(--picker-ring);
 }
 
-/* Switch: the input fill while off, the primary while on. */
+/*
+ * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the primary track with its knob in
+ * the primary's text colour. The knob only moves and the track only darkens or lightens, so off never reads as disabled
+ * (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and the cards, and the knob
+ * 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
+ */
 :where(:root[data-palette="shadcn"]) .switch {
-	background: var(--input);
+	background: light-dark(#848c96, #666d77);
 }
 :where(:root[data-palette="shadcn"]) .switch::before {
-	background: var(--knob);
-	box-shadow: var(--shadow-sm);
+	background: var(--surface);
+	box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), var(--shadow-sm);
 }
 :where(:root[data-palette="shadcn"]) .switch:checked {
 	background: var(--primary);
 }
 :where(:root[data-palette="shadcn"]) .switch:checked::before {
-	background: var(--knob-on);
+	background: var(--on-primary);
 }

@@ -1,5 +1,5 @@
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentComposerHint, answerPath, MAIN_CONVERSATION, money, pathNote, sizeLabel, tokens } from "../../state.js";
+import { agentComposerHint, answerPath, MAIN_CONVERSATION, modelLabel, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
@@ -56,6 +56,9 @@ function picked(event: ChangeEvent<HTMLInputElement>): void {
 
 const Meter = memo(function Meter() {
 	const m = useConv((c) => c.meter);
+	// Each model by the name the bar's picker gives it ("Claude Haiku 5.5"), its id in the tooltip.
+	const choices = useConv((c) => c.choices);
+	const named = (id: string) => modelLabel({ choices }, id);
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
@@ -77,13 +80,13 @@ const Meter = memo(function Meter() {
 	};
 	return (
 		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined} ref={ref} onKeyDown={onKeyDown}>
-			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${m.lastModel}` : ""}>{summary}</summary>
+			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${named(m.lastModel)}` : ""}>{summary}</summary>
 			<ul id="meter-models">
 				<SpendRow label="this chat" amount={money(m.total)} />
 				{m.lastCost !== undefined && <SpendRow label="last answer" amount={money(m.lastCost)} />}
 				{m.models.map((x) => (
 					<li key={x.key}>
-						<span>{x.key}</span>
+						<span title={x.key}>{named(x.key)}</span>
 						<span>{`${tokens(x.input)} in · ${tokens(x.output)} out · ${money(x.cost)}`}</span>
 					</li>
 				))}

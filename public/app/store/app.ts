@@ -69,8 +69,9 @@ export type SessionSlice = {
 };
 
 export type Theme = "system" | "light" | "dark";
+/** A style's stored key; Settings names them PiTerm, Navy, Graphite, Stark, Warm and Soft (SettingsDialog.tsx). */
 export type Style = "shadcn" | "pi-term" | "chatgpt" | "vercel" | "claude" | "macos";
-/** The style a device has until Settings picks another (and the one it stores no key for). */
+/** The style a device has until Settings picks another (and the one it stores no key for): PiTerm's own. */
 export const DEFAULT_STYLE: Style = "shadcn";
 
 export type PrefsSlice = {

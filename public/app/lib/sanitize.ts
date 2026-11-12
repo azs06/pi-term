@@ -17,7 +17,7 @@
  *   (a task list's checkbox is let through by purify.ts's hook alone, as a disabled box);
  * - media and image maps: `enhance` makes its own players from images, and an `<area>` is a link nobody can see;
  * - `class`, `id` and `style` (the app's styles and handlers key on classes and ids; marked writes only a code block's
- *   `language-…`, which nothing reads), `data-*`, and the attributes that act without a script (`popover…`,
+ *   `language-…`, which purify.ts's hook alone lets through, on `code`), `data-*`, and the attributes that act without a script (`popover…`,
  *   `command…`, form ones, `tabindex`, `autoplay`, `inert`);
  * - `srcset` and `sizes` (an image's other sources, which `enhance`'s rewriting of `src` would miss), `crossorigin`,
  *   `background`, and `role` and `aria-*` (a plain link announcing itself as one of the app's buttons).

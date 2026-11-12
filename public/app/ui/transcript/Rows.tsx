@@ -29,6 +29,7 @@ import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from 
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
 /** One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). */
@@ -389,30 +390,19 @@ function Tool({ item }: { item: ToolItem }) {
 	useLayoutEffect(() => {
 		if (details.current) details.current.open = open;
 	}, [open]);
-	// A long output scrolls in its box and fades at the cut while there is more below it.
-	const pre = useRef<HTMLPreElement>(null);
-	const [more, setMore] = useState(false);
-	const measure = () => {
-		const el = pre.current;
-		if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
-	};
-	useLayoutEffect(measure, [output, open]);
 	return (
 		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state}>
 			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
 				<path d={NODES[state]} />
 			</svg>
-			<details className="tool-card" ref={details} onToggle={measure}>
+			<details className="tool-card" ref={details}>
 				<summary>
 					<span className="tool-name">{item.name}</span>
 					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
 					<span className="tool-state">{state}</span>
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
-				{/* A call still starting or running with nothing printed yet shows no box: the state on its line says it's working. */}
-				<pre className="tool-output" hidden={!output && item.status !== "done"} ref={pre} onScroll={measure} data-more={more ? "true" : undefined}>
-					{output || "(no output)"}
-				</pre>
+				<ToolOutput output={output} status={item.status} />
 			</details>
 		</li>
 	);
