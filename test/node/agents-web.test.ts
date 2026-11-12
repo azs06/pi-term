@@ -18,7 +18,6 @@ import {
 	inSightOf,
 	markUnread,
 	nearTime,
-	nextAgentColor,
 	previewText,
 	scheduleWords,
 	tickDivider,
@@ -88,14 +87,6 @@ describe("agent rows", () => {
 		expect(agentPreview(row(5, undefined, { agent: agent("a5", { paused: true }) }))).toBe("Paused");
 		expect(agentPreview(row(5, 10))).toBe("hi");
 		expect(agentPreview(row(5, undefined))).toBe("No messages yet");
-	});
-
-	it("gives a new agent a colour no other has, then round again", () => {
-		expect(nextAgentColor([])).toBe("orange");
-		expect(nextAgentColor(["orange", "", "blue"])).toBe("green");
-		const all = ["orange", "blue", "green", "purple", "red", "teal", "slate"];
-		expect(nextAgentColor(all)).toBe("orange");
-		expect(nextAgentColor([...all, "orange"])).toBe("blue");
 	});
 
 	it("follows a rename in the chat's name (the window's title)", () => {

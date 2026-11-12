@@ -1083,6 +1083,14 @@ a.side-row.session-link[aria-current="page"] {
 .project-file .project-file-name:hover {
 	text-decoration: underline;
 }
+/* A finger's 44px for a file's name on a touch screen: the padding reaches over the line under it, the row's layout as it was. */
+@media (pointer: coarse) {
+	.project-file .project-file-name {
+		position: relative;
+		padding-block: 11px;
+		margin-block: -11px;
+	}
+}
 .project-open {
 	display: inline-flex;
 	align-items: center;
@@ -1163,7 +1171,7 @@ a.side-row.session-link[aria-current="page"] {
 	gap: 2px;
 }
 .project-title h1 {
-	font: 600 24px/1.25 var(--body);
+	font: var(--type-page);
 	margin: 0;
 	overflow-wrap: anywhere;
 }
@@ -4993,9 +5001,8 @@ button:disabled {
 	background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
 	border-radius: var(--radius);
 }
-/* Correcting: the line in a box that grows with it, then Save and Cancel; forgetting: what goes, then Cancel and Forget. */
-.memory-editor,
-.memory-confirm {
+/* Correcting: the line in a box that grows with it, then Save and Cancel (forgetting asks in the confirm dialog). */
+.memory-editor {
 	display: grid;
 	gap: 8px;
 	margin-top: 10px;
@@ -5021,36 +5028,29 @@ button:disabled {
 .memory-editor .project-edit-actions {
 	margin-top: 0;
 }
-.memory-confirm > p {
-	font: var(--type-text);
-	color: var(--muted);
-	margin: 0;
-}
-.memory-confirm .chat-delete-actions {
-	margin-top: 0;
-}
-.memory-confirm button {
-	min-height: var(--control-h);
-	padding: 0 14px;
-}
-.memory-confirm .danger-button {
-	background: var(--danger);
-	border-color: var(--danger);
-	color: var(--bg);
-}
-/* Text buttons, like the tree's Refresh. */
-.page-list button {
+/*
+ * A secondary action on a page (Today's Run, Pause and Cancel; a project card's Edit and Upload; a connector's Refresh;
+ * an empty list's one action): the outline button, a step lower than a form's, its words in the text's colour. Plain
+ * grey words read as labels, not as something to press. A link-like step (Show all, Recently deleted) stays a text button.
+ */
+.page-list button,
+.setting > button:not(.primary, .icon-button),
+:is(.page-view, .settings, .project-sheet) button.ghost {
 	font: var(--type-control);
 	flex: none;
 	min-height: var(--control-h-row);
-	padding: 0 10px;
-	border: 0;
+	padding: 0 12px;
+	border: 1px solid var(--border-strong, var(--rule));
 	border-radius: var(--radius);
-	color: var(--muted);
-}
-.page-list button:hover {
+	background: transparent;
 	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+	white-space: nowrap;
+}
+.page-list button:hover:not(:disabled),
+.setting > button:not(.primary, .icon-button):hover:not(:disabled),
+:is(.page-view, .settings, .project-sheet) button.ghost:hover:not(:disabled) {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 button.danger {
 	color: var(--danger);
@@ -5151,6 +5151,21 @@ button.primary.danger {
 
 /* Today, Artifacts and Memory: one scrolling page each in the chat's place, its content in the chat's column, in
    Settings' look: a small muted heading over a card of rows. */
+/*
+ * The pages beside the chat (Today, a project's, Artifacts, Files, Usage, Memory), Settings, and the dialogs that
+ * confirm a delete read at the chat's scale, one step below its 17px: a row's name and a paragraph at 15px, metadata
+ * at 13px, a section's name at 17px, a page's or dialog's title at 20px. The same roles as the scale at the top of
+ * this file, re-set here so the chat's own chrome (the composer, tool rows, approvals) keeps its sizes.
+ */
+:is(.page-view, .files-panel, .settings, .project-trash, .project-sheet, .viewer, .chat-delete) {
+	--type-page: 600 20px/1.3 var(--body);
+	--type-section: 600 17px/1.3 var(--body);
+	--type-label: 500 15px/1.4 var(--body);
+	--type-text: 400 15px/1.55 var(--body);
+	--type-hint: 400 13px/1.45 var(--body);
+	--type-code: 400 13px/1.5 var(--mono);
+	--type-control: 500 14px/1 var(--body);
+}
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
@@ -5184,32 +5199,50 @@ button.primary.danger {
 	gap: 2px;
 	overflow-wrap: anywhere;
 }
+/* A phone: a row with two actions (Run and Pause) puts them under its words, which keep the row's width. */
+@media (max-width: 480px) {
+	.page-list > li:has(> button + button) {
+		flex-wrap: wrap;
+		gap: 8px;
+		padding-bottom: 12px;
+	}
+	.page-list > li:has(> button + button) > .today-text {
+		flex-basis: 100%;
+	}
+}
 .today-text small {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-.page-list > li.today-empty {
-	font: var(--type-text);
-	color: var(--muted);
-	padding-right: 14px;
-}
+
 /*
- * A list with nothing in it is not a card (a lone grey line in a box reads as a field to type in): a dashed outline,
- * the line in it saying what will show and how to get some. Today's and Memory's lists, Connectors' servers, Artifacts.
+ * A list with nothing in it is not a card of rows (a lone grey line in a box reads as a field to type in): a quiet
+ * tinted panel, its line saying what the list is for, then the one action that fills it at its end (under it on a
+ * phone). Today's and Memory's lists, Connectors' servers, Artifacts, a project's files, Usage.
  */
 .settings-card.page-list:has(> .today-empty:only-child),
 .connectors-list.settings-card:has(> .connector-empty:only-child),
 .page-empty {
-	background: transparent;
-	border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent);
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+	border: 1px solid transparent;
 	box-shadow: none;
 }
-.page-empty {
+.page-empty,
+.page-list > li.today-empty {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px 16px;
 	font: var(--type-text);
 	color: var(--muted);
 	margin: 0;
-	padding: 14px;
+	padding: 14px 16px;
 	border-radius: var(--radius-lg);
+}
+.page-empty > p,
+.today-empty > span {
+	flex: 1 1 240px;
+	margin: 0;
 }
 
 /*
@@ -5625,6 +5658,13 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	font: var(--type-hint);
 	color: var(--muted);
 }
+.artifact-hint {
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 /* The card's public chip (a link of its own, over the preview's corner) and its muted private label. */
 .artifact-public,
 .artifact-private {
@@ -5716,8 +5756,8 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-grid {
 	list-style: none;
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-	gap: 10px;
+	grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+	gap: 12px;
 	margin: 0;
 	padding: 0;
 }
@@ -5737,7 +5777,8 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	text-decoration: none;
 }
 .artifact-card .artifact-text {
-	padding: 8px 40px 10px 10px;
+	gap: 3px;
+	padding: 10px 40px 12px 12px;
 }
 .artifact-card .artifact-meta {
 	white-space: nowrap;
@@ -5748,7 +5789,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	position: relative;
 	display: grid;
 	place-items: center;
-	height: 104px;
+	height: 96px;
 	overflow: hidden;
 	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
 	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
@@ -5769,22 +5810,20 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 /* The ⋯ button at the card's foot, beside the name and its line. */
 .artifact-card .artifact-more {
 	position: absolute;
-	right: 2px;
-	bottom: 6px;
+	right: 4px;
+	top: 102px;
 }
 @media (pointer: coarse) {
 	.artifact-card .artifact-more {
 		min-width: 44px;
 		min-height: 44px;
-		bottom: 4px;
+		top: 98px;
+		right: 0;
 	}
 }
 .message-menu .menu-row.danger,
 .message-menu .menu-row.danger:hover {
 	color: var(--danger);
-}
-.message-menu .menu-row[data-armed] {
-	background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 a.side-row > * {
 	white-space: nowrap;
@@ -5814,20 +5853,15 @@ a.side-row > * {
 	font: var(--type-control);
 	flex: none;
 	min-height: var(--control-h-row);
-	padding: 0 10px;
-	border: 0;
+	padding: 0 12px;
 	border-radius: var(--radius);
 }
-/* A row's actions are text buttons in every list (Today's, Memory's, a connector's): muted until pointed at. */
-.setting > button:not(.danger, .primary) {
-	color: var(--muted);
-}
-.setting > button:hover {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-.setting > button.danger:hover {
+/* A destructive one (Remove, Sign out, Forget): the outline in red words, its edge a tint of them; the dialog it opens
+   asks before anything goes. */
+.setting > button.danger,
+.setting > button.danger:hover:not(:disabled) {
 	color: var(--danger);
+	border-color: color-mix(in srgb, var(--danger) 40%, var(--rule));
 }
 /* A setting whose control is too wide to sit beside its name: the control goes under it. */
 .setting-stack {
@@ -6205,7 +6239,7 @@ label.setting {
 	color: var(--danger);
 }
 .connectors-warn.connectors-ok {
-	color: var(--live);
+	color: var(--text);
 }
 .connectors-list,
 .connector-tool-list {
@@ -6220,12 +6254,22 @@ label.setting {
 .connector-empty {
 	font: var(--type-text);
 	color: var(--muted);
-	padding: 14px;
+	padding: 14px 16px;
 }
 /* A server's row in line with every card's rows. */
 .connector > .setting {
 	min-height: 52px;
 	padding: 8px 8px 8px 14px;
+}
+/* A phone: its buttons (Refresh, Sign out, Remove) go under its name, not into it. */
+@media (max-width: 480px) {
+	.connector > .setting {
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.connector > .setting > .setting-text {
+		flex-basis: 100%;
+	}
 }
 .connector > .sheet-note {
 	padding: 0 14px 12px;
@@ -6284,6 +6328,17 @@ label.setting {
 }
 .connector-add > summary::-webkit-details-marker {
 	display: none;
+}
+.connector-add > summary {
+	justify-content: flex-start;
+	gap: 10px;
+}
+.connector-add > summary > .icon {
+	flex: none;
+	color: var(--muted);
+}
+.connector-add > summary::after {
+	margin-left: auto;
 }
 .connector-add > summary::after {
 	content: "";
@@ -6384,23 +6439,23 @@ label.setting {
 .integration-row .setting-text small {
 	white-space: normal;
 }
+/* Its tile: the name's first letter on a neutral tint of the text (as the agents' plain tiles), no outline. */
 .integration-tile {
 	flex: none;
 	display: inline-grid;
 	place-items: center;
 	width: 32px;
 	height: 32px;
-	border-radius: 8px;
-	font: 600 15px/1 var(--body);
+	border-radius: var(--radius);
+	font: 600 14px/1 var(--body);
 	color: var(--text);
-	background: var(--bg);
-	border: 1px solid var(--rule);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .integration-head .integration-tile {
-	width: 44px;
-	height: 44px;
-	border-radius: 11px;
-	font-size: 20px;
+	width: 40px;
+	height: 40px;
+	border-radius: var(--radius-lg);
+	font-size: 17px;
 }
 /* "Set up" at a row's end: a small outlined button inside the row's own. */
 .integration-setup {
@@ -6423,7 +6478,7 @@ label.setting {
 	margin-top: 0;
 }
 /* Its outlined and filled buttons (Copy, Check again, Save, Sign in) at the one control height. */
-.integration-page button:not(.icon-button, .integration-row, .integration-add, .switch, .segmented > button, .setting > button) {
+.integration-page button:not(.icon-button, .integration-row, .integration-add, .switch, .segmented > button, .setting > button, .code-copy) {
 	min-height: var(--control-h);
 	padding: 0 14px;
 }
@@ -6476,7 +6531,7 @@ label.setting {
 	overflow-wrap: anywhere;
 }
 .integration-notice.ok {
-	color: var(--live);
+	color: var(--text);
 }
 .integration-notice.fault {
 	color: var(--danger);
@@ -6504,17 +6559,23 @@ label.setting {
 .integration-hint {
 	color: var(--muted);
 }
+/* A link out to the provider's console: the one accent links take, and the external-link mark after it. */
 a.integration-out {
 	font: var(--type-label);
-	color: var(--live);
-	text-decoration: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--brand, var(--text));
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+	text-underline-offset: 3px;
 }
 .integration-warn a {
 	color: inherit;
 	font-weight: 600;
 }
 a.integration-out:hover {
-	text-decoration: underline;
+	text-decoration-color: currentColor;
 }
 /* The checklist: a numbered step a card, its mark a tick once the server says it is done. */
 .setup-steps {
@@ -6543,9 +6604,9 @@ a.integration-out:hover {
 	border: 1px solid var(--rule);
 }
 .setup-step.done .setup-mark {
-	color: var(--on-live);
-	background: var(--live);
-	border-color: var(--live);
+	color: var(--bg);
+	background: var(--text);
+	border-color: var(--text);
 }
 .setup-body {
 	display: grid;
@@ -6571,32 +6632,35 @@ a.integration-out:hover {
 	color: var(--waiting);
 }
 .copy-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	justify-self: stretch;
-	padding: 8px 10px;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-	background: var(--bg);
-}
-.copy-text {
 	display: grid;
-	gap: 2px;
+	justify-self: stretch;
 	min-width: 0;
-	flex: 1;
+	margin: 2px 0;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	background: var(--surface-2, color-mix(in srgb, var(--text) 5%, var(--surface)));
+	color: var(--text);
 }
-.copy-text small {
-	font: var(--type-hint);
-	color: var(--muted);
+.copy-row > .code-head {
+	min-height: 34px;
 }
-.copy-text code {
-	font: 13px/1.45 var(--mono);
+.copy-row > code {
+	font: 400 13px/1.55 var(--mono);
+	padding: 10px 14px 12px;
 	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 	user-select: all;
 }
-.copy-row > button {
-	flex: none;
+/* A finger's 44px for Copy on a touch screen (the header grows with it). */
+@media (pointer: coarse) {
+	.copy-row .code-copy {
+		min-height: 44px;
+		padding: 0 10px;
+	}
+}
+/* Inside a sentence's row (an integration's warning line): set apart from the words above it. */
+.setting-text > .copy-row {
+	margin-top: 8px;
 }
 .setup-keys {
 	display: grid;
@@ -6610,7 +6674,7 @@ a.integration-out:hover {
 }
 .setup-keys label small {
 	font: var(--type-hint);
-	color: var(--live);
+	color: var(--muted);
 	margin-left: 8px;
 }
 .setup-keys input {
@@ -6688,16 +6752,17 @@ a.integration-out:hover {
 	border: 0;
 	border-radius: var(--radius);
 }
-/* Save sends what was typed, so it is the forms' filled button (Add a repo's Save, Connect); Reset is a text button. */
+/* Save sends what was typed, so it is the forms' filled button (Connect's too); Reset is the pages' outline button. */
 .branch-rule button.primary {
 	padding: 0 14px;
 }
 .branch-rule button:not(.primary) {
-	color: var(--muted);
+	padding: 0 12px;
+	border: 1px solid var(--border-strong, var(--rule));
+	color: var(--text);
 }
 .branch-rule button:not(.primary):hover {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+	background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .branch-rule .connector-error {
 	grid-column: 1 / -1;
@@ -6926,6 +6991,15 @@ a.integration-out:hover {
 }
 .usage-model-head .usage-name {
 	font: var(--type-label);
+}
+/* The model's id, first in its facts: what the logs and the provider's bill call it. */
+.usage-model-id {
+	overflow-wrap: anywhere;
+}
+/* Where the counting starts and what it leaves out: a footnote, at the metadata's size. */
+.usage-footnote {
+	font: var(--type-hint);
+	margin-top: 24px;
 }
 /* The facts under a model, in line with its name and bar (not the note's own inset). */
 .usage-model .sheet-note {

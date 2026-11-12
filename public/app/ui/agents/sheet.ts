@@ -22,14 +22,13 @@ import {
 	agentPayload,
 	MAIN_CONVERSATION,
 	modelOptions,
-	nextAgentColor,
 	pickerChoices,
 } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { app, type AgentSheetTarget, patch } from "../../store/app.ts";
 import { goToChat, pickerModel } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
-import { agentsQuery, agentRecords, api, type ApiError, queryClient } from "../../store/queries.ts";
+import { agentsQuery, api, type ApiError, queryClient } from "../../store/queries.ts";
 import type { Approval, State } from "../../store/types.ts";
 import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, words } from "./agents.ts";
 
@@ -139,9 +138,8 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		fields.model = picked && !pickerChoices(choices, picked).find((choice) => choice.value === picked)?.expired ? picked : (pickerChoices(choices, "")[0]?.value ?? "");
 		// A start: the web, which most agents watch. Anything else is a tap away.
 		fields.extensions = ["web"];
-		// A tile of its own: a colour no other agent has yet (the plain one is a tap away).
-		const colors = new Map([...(agentRecords() as Agent[]), ...current().summaries.flatMap((r) => (r.agent ? [r.agent] : []))].map((a) => [a.id, a.color]));
-		fields.color = nextAgentColor([...colors.values()]);
+		// Its tile starts plain, as Main's is (ink on paper): a colour is the person's choice, a tap away, never one the
+		// app picks for them.
 		// A new agent's form is the user's approval (docs/threads.md §18.2); one requestId per form, so a double tap or a
 		// retry after a dropped reply makes one agent.
 		sheet = { key, mode: "new", fields, errors: {}, requestId: crypto.randomUUID(), busy: unknown, picking: false, limits: false, top };

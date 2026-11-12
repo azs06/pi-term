@@ -47,7 +47,8 @@ it("opens New agent with its defaults, loading what is offered first, and checks
 	const opening = openAgentSheet({ mode: "new" });
 	expect(sheetStore.getState().sheet).toMatchObject({ mode: "new", busy: true, limits: false });
 	expect(sheetStore.getState().sheet?.fields.extensions).toEqual(["web"]);
-	expect(sheetStore.getState().sheet?.fields.color).toBe("orange");
+	// Its tile starts plain (ink, as Main's): a colour is the person's to pick.
+	expect(sheetStore.getState().sheet?.fields.color).toBe("");
 	await opening;
 	expect(sheetStore.getState().sheet?.busy).toBe(false);
 	await submitSheet();

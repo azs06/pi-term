@@ -1,8 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { renderUsage } from "../../usage.js";
+import { modelNamer, renderUsage } from "../../usage.js";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
 type UsageReport = { days: string[]; [field: string]: unknown };
@@ -16,6 +16,9 @@ export function UsagePage() {
 	const connected = useApp((s) => s.session.connected);
 	const [days, setDays] = useState(30);
 	const [metric, setMetric] = useState("cost");
+	// Each model by the name the picker gives it, its id beside it (usage.js modelNamer).
+	const choices = useConv((c) => c.choices);
+	const name = useMemo(() => modelNamer(choices), [choices]);
 	// Mutable, as usage.js keeps the picked day in it between draws.
 	const view = useRef<UsageView>({ days, metric });
 	const body = useRef<HTMLDivElement>(null);
@@ -44,8 +47,8 @@ export function UsagePage() {
 				setDays(n);
 			},
 			metric: (key: string) => setMetric(key),
-		});
-	}, [report, metric]);
+		}, name);
+	}, [report, metric, name]);
 
 	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (

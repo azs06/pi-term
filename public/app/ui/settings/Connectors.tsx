@@ -2,11 +2,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { ConfirmingButton } from "../common/ConfirmingButton.tsx";
+import { askToConfirm } from "../common/confirm.ts";
+import { Icon } from "../common/Icon.tsx";
 import { connectorsOpen, handoff } from "./boot.ts";
+import { CopyRow } from "./CopyRow.tsx";
 import { type Connector, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
+const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
+const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
 
 /** List the connectors again (app.js loadConnectors); a failure is the list's own line. */
@@ -52,14 +56,14 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	return (
 		<section className="connectors" data-page="connectors" aria-labelledby="connectors-title">
 			<h3 id="connectors-title" className="settings-head">
-				Your servers (MCP)
+				Your MCP servers
 			</h3>
-			<p className="sheet-note">MCP servers the agent can use: mail, calendars, issue trackers. Tools that change something wait for your approval unless you say otherwise.</p>
+			<p className="sheet-note">Servers that give the agent more tools: mail, calendars, issue trackers. A tool that changes something waits for your approval unless you say otherwise.</p>
 			<p id="connectors-note" className={`sheet-note connectors-warn${note?.ok === true ? " connectors-ok" : ""}`} hidden={note === undefined}>
 				{note?.text ?? ""}
 			</p>
 			<ul id="connectors-list" className="connectors-list settings-card">
-				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">None yet. Add one below with its server's URL.</li>}
+				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No servers yet. Connect one with its URL, below.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
 		</section>
@@ -112,8 +116,43 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				) : (
 					<ConnectorButton label="Refresh" act={act} run={() => api(`${path}/refresh`, { method: "POST" })} />
 				)}
-				{signsIn && !server.signedOut && <ConfirmingButton label="Sign out" onConfirm={() => act(() => api(`${path}/sign-out`, { method: "POST" }))} />}
-				{server.source === "settings" && <ConfirmingButton label="Remove" className="danger" onConfirm={() => act(() => api(path, { method: "DELETE" }))} />}
+				{signsIn && !server.signedOut && (
+					<button
+						type="button"
+						onClick={() =>
+							askToConfirm({
+								title: `Sign out of ${server.name}?`,
+								body: `pi-term forgets its sign-in, and the agent can't use ${server.name}'s tools until you sign in again.`,
+								action: "Sign out",
+								run: async () => {
+									await api(`${path}/sign-out`, { method: "POST" });
+									await reload();
+								},
+							})
+						}
+					>
+						Sign out
+					</button>
+				)}
+				{server.source === "settings" && (
+					<button
+						type="button"
+						className="danger"
+						onClick={() =>
+							askToConfirm({
+								title: `Remove ${server.name}?`,
+								body: `The agent stops using its tools, and pi-term deletes its ${signsIn ? "sign-in" : server.hasToken ? "token" : "settings"}. You can connect it again with its URL.`,
+								action: "Remove",
+								run: async () => {
+									await api(path, { method: "DELETE" });
+									await reload();
+								},
+							})
+						}
+					>
+						Remove
+					</button>
+				)}
 			</div>
 			{tools === null ? (
 				<p className="sheet-note">Tools not listed yet: choose Refresh.</p>
@@ -205,7 +244,10 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 	};
 	return (
 		<details id="connector-add" className="connector-add settings-card" ref={add}>
-			<summary>Add a connector</summary>
+			<summary>
+				<Icon path={PLUS_ICON} size={16} />
+				Connect a server
+			</summary>
 			<form id="connector-form" className="connector-form" noValidate ref={form} onSubmit={send}>
 				<label>
 					Server URL
@@ -229,10 +271,9 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 				<label>
 					Token
 					<input name="token" type="password" placeholder="Optional: the server's API key or bearer token" autoComplete="off" disabled={!canStoreTokens} />
-					<small id="connector-token-note">
-						{canStoreTokens ? TOKEN_NOTE : "Tokens and sign-ins need an encryption key first. Run this once: openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY. Servers that need neither work now."}
-					</small>
+					<small id="connector-token-note">{canStoreTokens ? TOKEN_NOTE : "Tokens and sign-ins need an encryption key first. Servers that need neither work now. Run this once in your pi-term folder:"}</small>
 				</label>
+				{!canStoreTokens && <CopyRow label="Terminal" value={ENCRYPTION_COMMAND} />}
 				<p id="connector-error" className="connector-error" role="alert" hidden={failure === undefined}>
 					{failure}
 				</p>

@@ -12,6 +12,7 @@ import { setStyle, setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
 import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
+import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
 import { ExperimentalSection } from "../sidebar/Experimental.tsx";
@@ -273,10 +274,17 @@ export function SettingsDialog() {
 										type="button"
 										id="token-forget"
 										className="danger"
-										onClick={() => {
-											writeToken(undefined);
-											location.reload();
-										}}
+										onClick={() =>
+											askToConfirm({
+												title: "Forget the access token?",
+												body: "This browser signs out of pi-term. To use it here again, you'll need the token.",
+												action: "Forget",
+												run: () => {
+													writeToken(undefined);
+													location.reload();
+												},
+											})
+										}
 									>
 										Forget
 									</button>

@@ -10,6 +10,7 @@ import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
+import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
 import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
@@ -226,6 +227,10 @@ export function App() {
 			<Viewer />
 			<ProjectTrashDialog />
 			<ProjectSheet />
+			{/* Asks before what can't be taken back (common/confirm.ts), over any page or dialog. */}
+			<Guard name="a dialog">
+				<ConfirmDialog />
+			</Guard>
 			<LoadParts />
 			{/* The page's one popover menu (a message's, a chat's, an agent's…), last in the body as app.js appended it. */}
 			<MenuHost />

@@ -2420,16 +2420,6 @@ export function agentChanges(record, body) {
 }
 
 /**
- * A new agent's tile colour: the first not already on another agent's tile, so each looks its own (as the mockups
- * have them), then round again by how many there are.
- * @param {(string | undefined)[]} used the colours of the agents there are
- */
-export function nextAgentColor(used) {
-	const colors = AGENT_COLORS.filter(Boolean);
-	return colors.find((color) => !used.includes(color)) ?? colors[used.length % colors.length];
-}
-
-/**
  * A server refusal in the form's words (checkAgent's are an API's: lowercase, no stop), by the field it shows under.
  * @param {string} message
  */

@@ -6,15 +6,17 @@ import { createContext, type FormEvent, type ReactNode, useContext, useEffect, u
 import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
-import { useArmed } from "../common/Menu.tsx";
+import { askToConfirm } from "../common/confirm.ts";
 import { handoff, integrationsOpen } from "./boot.ts";
 import { signIn } from "./Connectors.tsx";
+import { CopyRow } from "./CopyRow.tsx";
 import { type IntegrationNotice, type Plugin, type PluginField, type PluginsAnswer, type PluginTool, patternList } from "./types.ts";
 
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
 const TOOL_SETTING_WORDS: Record<string, string> = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
 const CHEVRON = "M8 5l5 5-5 5";
+const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
 const TICK = "M4.5 10.5l3.5 3.5L15.5 6";
 
 /** What the dialog hands its integration parts: the last list, and what happens on its page. */
@@ -223,35 +225,46 @@ function NoticeLine({ plugin, answer }: { plugin: Plugin; answer: PluginsAnswer 
 	);
 }
 
+/** What an integration's page asks before something it can't take back: the dialog's words and its red button's. */
+type Confirm = { title: string; body: string; action: string };
+
 /**
- * A button on an integration's page; a failure shows on its page, then the list reloads. `confirm`: it acts on a second
- * tap within a few seconds, so a stray one doesn't. `run` answering false: leaving for a sign-in page, so no reload.
+ * A button on an integration's page; a failure shows on its page, then the list reloads. `confirm`: asked first in the
+ * app's confirm dialog (a failure then shows there). `run` answering false: leaving for a sign-in page, so no reload.
  */
-function IntegrationButton({ label, run, className = "", confirm = false, disabled = false }: { label: string; run: () => unknown; className?: string; confirm?: boolean; disabled?: boolean }) {
+function IntegrationButton({ label, run, className = "", confirm, disabled = false }: { label: string; run: () => unknown; className?: string; confirm?: Confirm; disabled?: boolean }) {
 	const { shown, setNotice } = useShared();
-	const [armed, arm, disarm] = useArmed();
 	const [busy, setBusy] = useState(false);
+	const go = async () => {
+		setBusy(true);
+		try {
+			if ((await run()) === false) return;
+		} catch (error) {
+			setNotice({ plugin: shown, kind: "fault", text: message(error) });
+		} finally {
+			setBusy(false);
+		}
+		offeredChanged();
+		await reloadIntegrations();
+	};
 	return (
 		<button
 			type="button"
 			className={className || undefined}
 			disabled={disabled || busy}
-			onClick={async () => {
-				if (confirm && !armed) return arm();
-				disarm();
-				setBusy(true);
-				try {
-					if ((await run()) === false) return;
-				} catch (error) {
-					setNotice({ plugin: shown, kind: "fault", text: message(error) });
-				} finally {
-					setBusy(false);
-				}
-				offeredChanged();
-				await reloadIntegrations();
+			onClick={() => {
+				if (!confirm) return void go();
+				askToConfirm({
+					...confirm,
+					run: async () => {
+						await run();
+						offeredChanged();
+						await reloadIntegrations();
+					},
+				});
 			}}
 		>
-			{armed ? `${label}?` : label}
+			{label}
 		</button>
 	);
 }
@@ -263,7 +276,21 @@ function SignInButton({ plugin, label, className = "primary", disabled }: { plug
 
 /** Remove: signed out, off every agent and off the Scout; its keys and settings stay, for adding it again. */
 function RemoveButton({ plugin }: { plugin: Plugin }) {
-	return <IntegrationButton label="Remove" className="danger" confirm run={() => api(`${pluginPath(plugin)}/remove`, { method: "POST" })} />;
+	return (
+		<IntegrationButton
+			label="Remove"
+			className="danger"
+			confirm={{ title: `Remove ${plugin.label}?`, body: removeWords(plugin), action: "Remove" }}
+			run={() => api(`${pluginPath(plugin)}/remove`, { method: "POST" })}
+		/>
+	);
+}
+
+/** What removing it does, and what stays. */
+function removeWords(plugin: Plugin): string {
+	return plugin.auth === "none" || !plugin.connected
+		? "Main and every agent stop using it. Its settings stay, for when you add it again."
+		: `pi-term signs out of ${plugin.label}, and Main and every agent stop using it. Its keys and settings stay, for when you add it again.`;
 }
 
 /** Not added yet: what it would give an agent, and Add. Nothing of it reaches an agent until then. */
@@ -273,8 +300,8 @@ function Intro({ plugin }: { plugin: Plugin }) {
 		<div className="settings-card">
 			<div className="setting">
 				<span className="setting-text">
-					<span>{`What it gives: ${plugin.summary}.`}</span>
-					<small>{`Not added. Nothing uses it, and Main doesn't hear of it, until you add it. Then Main can use it directly, or hand it to a scout.${posts ? " Anything it posts asks you first, every time." : ""}`}</small>
+					<span>Not added yet</span>
+					<small>{`It gives Main ${plugin.summary}. Nothing uses it until you add it; then Main uses it itself or hands it to a scout.${posts ? " Every post asks you first." : ""}`}</small>
 				</span>
 				<AddButton plugin={plugin} />
 			</div>
@@ -289,43 +316,10 @@ function RemoveCard({ plugin }: { plugin: Plugin }) {
 			<div className="setting">
 				<span className="setting-text">
 					<span>{`Remove ${plugin.label}`}</span>
-					<small>{plugin.auth === "none" ? "Takes it off Main and every agent. Its settings stay for next time." : "Signs out and takes it off Main and every agent. Its keys and settings stay for next time."}</small>
+					<small>{removeWords(plugin)}</small>
 				</span>
 				<RemoveButton plugin={plugin} />
 			</div>
-		</div>
-	);
-}
-
-/** A value to paste somewhere else: its name, the value whole, and Copy. */
-function CopyRow({ label, value }: { label: string; value: string }) {
-	const [said, setSaid] = useState("Copy");
-	const code = useRef<HTMLElement>(null);
-	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(timer.current), []);
-	return (
-		<div className="copy-row">
-			<span className="copy-text">
-				<small>{label}</small>
-				<code ref={code}>{value}</code>
-			</span>
-			<button
-				type="button"
-				aria-label={`Copy ${label}`}
-				onClick={async () => {
-					try {
-						await navigator.clipboard.writeText(value);
-						setSaid("Copied");
-					} catch {
-						if (code.current) getSelection()?.selectAllChildren(code.current);
-						setSaid("Select and copy");
-					}
-					clearTimeout(timer.current);
-					timer.current = setTimeout(() => setSaid("Copy"), 2000);
-				}}
-			>
-				{said}
-			</button>
 		</div>
 	);
 }
@@ -334,7 +328,8 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 function OutLink({ label, href }: { label: string; href: string }) {
 	return (
 		<a className="integration-out" href={href} target="_blank" rel="noopener noreferrer">
-			{`${label} ↗`}
+			{label}
+			<Icon path={EXTERNAL_ICON} size={14} />
 		</a>
 	);
 }
@@ -393,8 +388,8 @@ function SetupChecklist({ plugin, answer }: { plugin: Plugin; answer: PluginsAns
 		<ol className="setup-steps">
 			{!canStoreSecrets && (
 				<Step number={1} title="Encryption key" done={false}>
-					<p>pi-term encrypts sign-ins with a key only your Worker has. Run this once in your pi-term folder:</p>
-					<CopyRow label="Command" value={ENCRYPTION_COMMAND} />
+					<p>pi-term encrypts sign-ins with a key only your Worker has. Run this once in your pi-term folder.</p>
+					<CopyRow label="Terminal" value={ENCRYPTION_COMMAND} />
 					<IntegrationButton label="Check again" run={() => undefined} />
 				</Step>
 			)}
@@ -491,10 +486,15 @@ function integrationState(plugin: Plugin): string {
 	return plugin.auth === "oauth2" ? "Not signed in" : "Not connected";
 }
 
-function Line({ words, tone, children }: { words: string; tone: string; children?: ReactNode }) {
+function Line({ words, tone, commands = [], children }: { words: string; tone: string; commands?: string[]; children?: ReactNode }) {
 	return (
 		<div className={`setting integration-line ${tone}`}>
-			<span className="setting-text">{words}</span>
+			<span className="setting-text">
+				<span>{words}</span>
+				{commands.map((command) => (
+					<CopyRow key={command} label="Terminal" value={command} />
+				))}
+			</span>
 			{children}
 		</div>
 	);
@@ -539,8 +539,10 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 						</Line>
 					)
 				)}
-				{connect && !answer.canStoreSecrets && <Line words={`Keys need an encryption key first. Run this once: ${ENCRYPTION_COMMAND}`} tone="warn" />}
-				{connect && answer.canStoreSecrets && plugin.missing.length > 0 && <Line words={`Set ${plugin.missing.join(" and ")} first: npx wrangler secret put ${plugin.missing[0]}`} tone="warn" />}
+				{connect && !answer.canStoreSecrets && <Line words="Keys need an encryption key first. Run this once in your pi-term folder." tone="warn" commands={[ENCRYPTION_COMMAND]} />}
+				{connect && answer.canStoreSecrets && plugin.missing.length > 0 && (
+					<Line words={`Set ${plugin.missing.join(" and ")} as Worker ${plugin.missing.length === 1 ? "secret" : "secrets"} first. Run this in your pi-term folder.`} tone="warn" commands={plugin.missing.map((key) => `npx wrangler secret put ${key}`)} />
+				)}
 				{/* One that needs no sign-in says this of itself; what a provider said of a sign-in is its answer. */}
 				{!plugin.draftOnly && plugin.problem?.reason && <Line words={plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`} tone={plugin.auth === "none" ? "plain" : "fault"} />}
 				{!plugin.draftOnly && plugin.problem?.sunset && <Line words={`${plugin.label} ends this access: ${plugin.problem.sunset}.`} tone="plain" />}
@@ -582,7 +584,16 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 				<div className="settings-card">
 					<div className="setting integration-actions">
 						<IntegrationButton label="Check" run={() => api(`${path}/check`, { method: "POST" })} />
-						<IntegrationButton label={plugin.auth === "oauth2" ? "Sign out" : "Disconnect"} className="danger" confirm run={() => api(`${path}/sign-out`, { method: "POST" })} />
+						<IntegrationButton
+							label={plugin.auth === "oauth2" ? "Sign out" : "Disconnect"}
+							className="danger"
+							confirm={{
+								title: plugin.auth === "oauth2" ? `Sign out of ${plugin.label}?` : `Disconnect ${plugin.label}?`,
+								body: `pi-term forgets ${as === "this account" ? "the account" : as}, and Main can't use ${plugin.label} until you ${plugin.auth === "oauth2" ? "sign in" : "connect"} again. Its keys and settings stay.`,
+								action: plugin.auth === "oauth2" ? "Sign out" : "Disconnect",
+							}}
+							run={() => api(`${path}/sign-out`, { method: "POST" })}
+						/>
 						<RemoveButton plugin={plugin} />
 					</div>
 				</div>
