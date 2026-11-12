@@ -15,8 +15,8 @@ import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 
 /**
- * #composer: the context meter, Working, the tray, the file pickers, the hint, the input and its buttons. Hidden off
- * the chat. Each part reads only what it draws, so a streamed reply re-renders none of it and a keystroke only the input
+ * #composer: the tray, the file pickers, the hint, the input, and under it a row of + and the context meter at one end,
+ * the buttons at the other. Hidden off the chat; while it works, the chat's tail says so (ChatView's Working). Each part reads only what it draws, so a streamed reply re-renders none of it and a keystroke only the input
  * and the buttons that depend on there being something to send.
  */
 export function Composer() {
@@ -29,8 +29,6 @@ export function Composer() {
 	return (
 		// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 		<form id="composer" className={temporary ? "composer composer-temp" : "composer"} autoComplete="off" hidden={tab !== "agent"} onSubmit={onSubmit}>
-			<Meter />
-			<Working />
 			<Tray />
 			{/* The + menu's pickers: photos, the camera, any file. */}
 			<input type="file" id="photos-input" className="attach-input" accept="image/*" multiple hidden ref={pickers.photos} onChange={picked} />
@@ -61,8 +59,24 @@ const Meter = memo(function Meter() {
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
+	// Open, its list floats over the chat (and the approval cards): a tap anywhere else, or Escape, closes it.
+	const ref = useRef<HTMLDetailsElement>(null);
+	useEffect(() => {
+		const away = (event: PointerEvent) => {
+			const el = ref.current;
+			if (el?.open && !el.contains(event.target as Node)) el.open = false;
+		};
+		document.addEventListener("pointerdown", away);
+		return () => document.removeEventListener("pointerdown", away);
+	}, []);
+	const onKeyDown = (event: KeyboardEvent<HTMLDetailsElement>) => {
+		if (event.key !== "Escape" || !event.currentTarget.open) return;
+		event.preventDefault();
+		event.currentTarget.open = false;
+		event.currentTarget.querySelector("summary")?.focus();
+	};
 	return (
-		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined}>
+		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined} ref={ref} onKeyDown={onKeyDown}>
 			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${m.lastModel}` : ""}>{summary}</summary>
 			<ul id="meter-models">
 				<SpendRow label="this chat" amount={money(m.total)} />
@@ -88,16 +102,6 @@ function SpendRow({ label, amount }: { label: string; amount: string }) {
 		</li>
 	);
 }
-
-const Working = memo(function Working() {
-	const busy = useConv((c) => c.busy);
-	return (
-		<div className="working" id="working" hidden={!busy}>
-			<span className="pulse" aria-hidden="true"></span>
-			<span>Working</span>
-		</div>
-	);
-});
 
 /* ---------- The tray: photos and files going with the next message ---------- */
 
@@ -195,7 +199,8 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 		ref.current?.focus();
 		ref.current?.setSelectionRange(at, at);
 	}, [text]);
-	const placeholder = busy ? "Steer the current task, or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : main ? "Message Main" : "Ask anything";
+	// Short enough for a phone's one line.
+	const placeholder = busy ? "Steer this task or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : main ? "Message Main" : "Ask anything";
 	const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 	const pick = (candidate: Candidate) => {
 		if (token === undefined || caret === null) return;
@@ -272,8 +277,9 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 const Actions = memo(function Actions() {
 	const busy = useConv((c) => c.busy);
 	const something = useApp((s) => hasSomething(s.composer.draft));
-	// An arrow either way; while busy it steers, and turns the live color to say so. Idle with nothing to send, the
-	// microphone takes Send's place as the filled button; once there is, Send is back.
+	// Idle, the filled button at the end sends; with nothing to send the microphone takes its place (or, without one, Send
+	// shows it has nothing to send). While busy, Stop is the filled button in Send's place, as ChatGPT's and Claude's are;
+	// once something is typed, Queue and Send (which steers) come in beside it. Neither does anything with an empty draft.
 	return (
 		<div className="actions">
 			{/* Its disabled state is set by what uses it (attaching, a note, compacting), and its expanded state by the menu. */}
@@ -281,16 +287,26 @@ const Actions = memo(function Actions() {
 				<svg className="icon icon-open" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
 				<svg className="icon icon-close" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg>
 			</button>
+			{/* What the chat holds and has cost, beside the +: a quiet line that opens over the composer. */}
+			<Meter />
 			<span className="actions-gap"></span>
 			<Voice hidden={busy || !voiceSupported} primary={!something} />
-			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy} onClick={() => submit(false)}>
+			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 5.5h10M4 10h10M4 14.5h5M14.5 12.5v5M12 15l2.5 2.5L17 15" /></svg>
 			</button>
-			<button type="button" id="stop" className="round" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" /></svg>
-			</button>
-			<button type="submit" id="send" className="round primary" aria-label={busy ? "Steer" : "Send"} title={busy ? "Steer: add this to the current task after its next step" : "Send"} hidden={!busy && voiceSupported && !something}>
+			<button
+				type="submit"
+				id="send"
+				className={busy ? "round" : "round primary"}
+				aria-label={busy ? "Steer" : "Send"}
+				title={busy ? "Steer: add this to the current task after its next step" : "Send"}
+				hidden={!something && (busy || voiceSupported)}
+				disabled={!busy && !something}
+			>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 16V4.5M5 9l5-5 5 5" /></svg>
+			</button>
+			<button type="button" id="stop" className="round primary" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
+				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor" stroke="none" /></svg>
 			</button>
 		</div>
 	);

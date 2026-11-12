@@ -21,17 +21,19 @@ export function AddMenu() {
 	}, [tab]);
 
 	const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].filter((item) => !item.hidden);
-	// Above the + button, its left edges in line; anchored by its bottom, so it needs no measuring before it shows.
+	// Above the composer, clear of its edge, its left edge in line with the + button's; anchored by its bottom, so it
+	// needs no measuring before it shows.
 	const onBeforeToggle = (event: ToggleEvent<HTMLDivElement>) => {
 		const add = addButton.current;
 		if (event.newState !== "open" || !add) return;
 		const at = add.getBoundingClientRect();
+		const top = (add.form ?? add).getBoundingClientRect().top;
 		const menu = event.currentTarget;
 		menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 256))}px`;
 		menu.style.top = "auto";
-		menu.style.bottom = `${innerHeight - at.top + 8}px`;
-		// A short screen (landscape, keyboard up) may not fit every row above the button; the menu scrolls instead.
-		menu.style.maxHeight = `${Math.max(120, at.top - 16)}px`;
+		menu.style.bottom = `${innerHeight - top + 8}px`;
+		// A short screen (landscape, keyboard up) may not fit every row above the composer; the menu scrolls instead.
+		menu.style.maxHeight = `${Math.max(120, top - 16)}px`;
 	};
 	const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
 		const open = event.newState === "open";
