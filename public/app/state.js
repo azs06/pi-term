@@ -944,28 +944,32 @@ export function toolSummary(name, args, names) {
 	return typeof first === "string" ? first : name;
 }
 
+const plural = (n) => (n === 1 ? "" : "s");
+const howOften = (n) => (n === 1 ? "once" : `${n} times`);
+/** Each kind of call's phrase: done (past), and while the burst is still going (present). */
 const TOOL_PHRASES = [
-	[["bash"], (n) => `ran ${n} command${n === 1 ? "" : "s"}`],
-	[["read"], (n) => `read ${n} file${n === 1 ? "" : "s"}`],
-	[["write", "edit"], (n) => `edited ${n} file${n === 1 ? "" : "s"}`],
-	[["grep", "find", "ls"], (n) => `searched files ${n === 1 ? "once" : `${n} times`}`],
-	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`],
-	[["web_fetch"], (n) => `read ${n} web page${n === 1 ? "" : "s"}`],
-	[["helper"], (n) => `${n} helper${n === 1 ? "" : "s"}`],
-	[["ask_main"], (n) => `asked Main ${n === 1 ? "once" : `${n} times`}`],
+	[["bash"], (n) => `ran ${n} command${plural(n)}`, (n) => `running ${n} command${plural(n)}`],
+	[["read"], (n) => `read ${n} file${plural(n)}`, (n) => `reading ${n} file${plural(n)}`],
+	[["write", "edit"], (n) => `edited ${n} file${plural(n)}`, (n) => `editing ${n} file${plural(n)}`],
+	[["grep", "find", "ls"], (n) => `searched files ${howOften(n)}`, (n) => `searching files ${howOften(n)}`],
+	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`, (n) => `${n} web search${n === 1 ? "" : "es"}`],
+	[["web_fetch"], (n) => `read ${n} web page${plural(n)}`, (n) => `reading ${n} web page${plural(n)}`],
+	[["helper"], (n) => `${n} helper${plural(n)}`, (n) => `${n} helper${plural(n)}`],
+	[["ask_main"], (n) => `asked Main ${howOften(n)}`, (n) => `asking Main ${howOften(n)}`],
 ];
 
-/** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style. */
-export function toolGroupSummary(tools) {
+/** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style; "Running 3 commands…" while it goes on. */
+export function toolGroupSummary(tools, live = false) {
 	const counts = new Map();
 	for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
 	const parts = [];
-	for (const [names, phrase] of TOOL_PHRASES) {
+	for (const [names, past, present] of TOOL_PHRASES) {
 		const n = names.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0);
-		if (n > 0) parts.push(phrase(n));
+		if (n > 0) parts.push((live ? present : past)(n));
 		for (const name of names) counts.delete(name);
 	}
-	for (const [name, n] of counts) parts.push(n === 1 ? `used ${name}` : `used ${name} ${n} times`);
+	const used = live ? "using" : "used";
+	for (const [name, n] of counts) parts.push(n === 1 ? `${used} ${name}` : `${used} ${name} ${n} times`);
 	const text = parts.join(", ");
 	const failed = tools.filter((t) => t.status === "done" && t.isError).length;
 	return `${text.charAt(0).toUpperCase()}${text.slice(1)}${failed ? ` · ${failed} failed` : ""}`;
@@ -982,8 +986,8 @@ export function groupTools(items) {
 	}
 	for (const group of out) {
 		if (group.kind !== "tools") continue;
-		group.summary = toolGroupSummary(group.tools);
 		group.active = group.tools.some((t) => t.status !== "done");
+		group.summary = toolGroupSummary(group.tools, group.active);
 		group.failed = group.tools.some((t) => t.status === "done" && t.isError);
 	}
 	return out;

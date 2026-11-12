@@ -3,7 +3,7 @@
  * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
-import { type MouseEvent, memo, useLayoutEffect, useMemo, useRef } from "react";
+import { type MouseEvent, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
@@ -26,6 +26,7 @@ import type {
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
+import { failureReason, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { CHEVRON_RIGHT, peek, SMILE_PLUS } from "./text.ts";
 
 /** One row of the chat, by id. */
@@ -350,29 +351,53 @@ function Tools({ item }: { item: ToolsItem }) {
 	);
 }
 
+/** Each state's node on the group's line: a ring while it starts or waits, a dot while it runs, a check, a cross. */
+const NODES: Record<ToolState, string> = {
+	starting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
+	waiting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
+	running: "M6 2a4 4 0 1 1 0 8a4 4 0 1 1 0-8Z",
+	done: "M2.75 6.25l2.25 2.25 4.25-4.75",
+	failed: "M3.5 3.5l5 5M8.5 3.5l-5 5",
+};
+
 function Tool({ item }: { item: ToolItem }) {
 	const output = item.result ?? item.output ?? "";
-	// "running", not "running on Mac": a call runs on the cloud machine too, while the Mac sleeps.
-	const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running" : "starting";
+	// While this chat waits on an approval, its calls still going wait with it, not "running" (live.ts waitingOnYou).
+	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId));
+	const state = toolState(item.status, Boolean(item.isError), waiting);
+	// A failure's first words, as the result has them, on the line under the call: the raw output stays folded.
+	const reason = state === "failed" ? failureReason(output) : "";
 	// message_agent's receiver by name, from the sidebar's agent rows.
 	const to = item.name === "message_agent" && item.args && typeof (item.args as { to?: unknown }).to === "string" ? (item.args as { to: string }).to.trim() : undefined;
 	const name = useAgentName(to);
 	const details = useRef<HTMLDetailsElement>(null);
-	// Running commands open so their output streams in view; finished ones fold away (a failed one stays open).
-	const open = item.status !== "done" || Boolean(item.isError);
+	// Running commands open so their output streams in view; finished ones fold away, a failed one too (its reason shows).
+	const open = item.status !== "done";
 	useLayoutEffect(() => {
 		if (details.current) details.current.open = open;
 	}, [open]);
+	// A long output scrolls in its box and fades at the cut while there is more below it.
+	const pre = useRef<HTMLPreElement>(null);
+	const [more, setMore] = useState(false);
+	const measure = () => {
+		const el = pre.current;
+		if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+	};
+	useLayoutEffect(measure, [output, open]);
 	return (
-		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))}>
-			<details className="tool-card" ref={details}>
+		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state}>
+			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+				<path d={NODES[state]} />
+			</svg>
+			<details className="tool-card" ref={details} onToggle={measure}>
 				<summary>
 					<span className="tool-name">{item.name}</span>
 					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
-					<span className="tool-state">{stateLabel}</span>
+					<span className="tool-state">{state}</span>
+					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				{/* A call still starting or running with nothing printed yet shows no box: the state on its line says it's working. */}
-				<pre className="tool-output" hidden={!output && item.status !== "done"}>
+				<pre className="tool-output" hidden={!output && item.status !== "done"} ref={pre} onScroll={measure} data-more={more ? "true" : undefined}>
 					{output || "(no output)"}
 				</pre>
 			</details>
