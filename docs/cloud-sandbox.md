@@ -245,7 +245,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
     the machine didn't answer, the save failed, or `CLOUD_WORKSPACE` is off; nothing when nothing was unpushed. A stop
     cut off before its save finished is redone once by its successor alarm; a touch during a stop ends it without a
     destroy. A failed sync is retried after 30 s, backing off to 5 minutes.
-  - Every git command has a timeout (network 15 minutes, behind git's own low-speed limit; local 1 minute), and the
+  - Every git command has a timeout (network 15 minutes, behind git's own low-speed limit; workspace-wide commands such as add 15 minutes, other local ones 1 minute), and the
     runner's media transfers have their own, so a stalled network fails a sync rather than holding it (and every tool
     call waiting on it) forever.
   - A folder in the workspace that is a git repository of its own (a `.git` in it, as the disk says) is never synced

@@ -930,9 +930,9 @@ it("pulls a gitlink's removal without failing on the folder the gitlink left", a
 	git("update-index", "--add", "--cacheinfo", `160000,${subHead(mac.dir)},sub`);
 	git("commit", "--quiet", "-m", "link");
 	git("push", "--quiet", "origin", "HEAD:main");
-	// The cloud machine's pull makes `sub` an empty folder, as git does for a gitlink.
+	// The cloud machine's pull writes nothing for it: a gitlink is never synced (git would make an empty folder).
 	await cloud.sync();
-	expect(cloud.exists("sub")).toBe(true);
+	expect(cloud.exists("sub")).toBe(false);
 	// The Mac takes the gitlink out of the repo; its repository stays as it is.
 	await mac.sync();
 	expect(tree()).toEqual(["a.md"]);

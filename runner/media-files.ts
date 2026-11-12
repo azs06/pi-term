@@ -64,12 +64,14 @@ export async function copyNew(from: string, to: string): Promise<Result<{ size: 
 	let source: FileHandle | undefined;
 	let target: FileHandle | undefined;
 	try {
-		source = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW);
+		// O_NONBLOCK: a pipe swapped in is opened at once, not waited on, and refused below.
+		source = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		const stat = await source.stat();
 		if (!stat.isFile()) return err(new FileError("invalid", `${from} is not a regular file`, from));
 		await mkdir(dirname(to), { recursive: true });
 		target = await open(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, stat.mode & 0o777);
-		for await (const chunk of source.createReadStream({ autoClose: false })) await target.write(chunk as Buffer);
+		// No more than its size when opened: a file still growing is copied as it was, not followed.
+		if (stat.size > 0) for await (const chunk of source.createReadStream({ autoClose: false, start: 0, end: stat.size - 1 })) await target.write(chunk as Buffer);
 		return ok({ size: stat.size });
 	} catch (error) {
 		// Made here (O_EXCL) and cut short (the disk filled, say): a partial copy must not pass for a kept file.

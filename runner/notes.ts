@@ -28,8 +28,15 @@ const RETRY_MAX_MS = 5 * 60_000;
  * machine fetches the whole history at every start, so one cut short for its size would fail on every retry. A stopped
  * git is asked to end (SIGTERM: it removes its lock files then), and killed `killGraceMs` later. Tests shorten these.
  */
-export const gitTiming = { networkMs: 15 * 60_000, localMs: 60_000, killGraceMs: 5_000 };
+export const gitTiming = { networkMs: 15 * 60_000, treeMs: 15 * 60_000, localMs: 60_000, killGraceMs: 5_000 };
 const NETWORK_COMMANDS = new Set(["fetch", "push", "pull", "clone", "ls-remote"]);
+/**
+ * Commands whose work grows with the workspace (hashing every file of a first `add`, writing every file of a
+ * checkout): a slow disk and a large workspace can take minutes, and one cut short would fail on every retry, so
+ * they get `treeMs`, as long as a fetch. git does not wait on locks (it fails at once), so the long limit only
+ * matters for a disk that stalls.
+ */
+const TREE_COMMANDS = new Set(["add", "commit", "status", "checkout", "read-tree", "update-index", "reset", "rm", "diff", "diff-tree", "ls-files", "ls-tree", "merge-tree", "unpack-file"]);
 /** A transfer slower than this many bytes a second for this many seconds is ended by git (curl's low-speed limit). */
 const LOW_SPEED: [string, string][] = [
 	["http.lowSpeedLimit", "1000"],
@@ -230,12 +237,12 @@ export class NotesSync {
 		clearTimeout(timer);
 		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
+		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		// Never synced, so on this machine only: a stop would lose it.
 		if (error === undefined) {
 			const nested = await scanNotes(canonical(this.dir), this.protectedRoots()).then((scan) => scan.nested, () => ["(the workspace could not be read)"]);
 			if (nested.length > 0) error = `${nested.join(", ")}: ${nested.length === 1 ? "a git repository" : "git repositories"} of its own, never synced`;
 		}
-		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		let kept: Partial<NotesFlushed> = {};
 		if (error !== undefined && keep !== undefined) {
 			try {
@@ -347,7 +354,7 @@ export class NotesSync {
 			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
 			// in the index while `add` runs (dropGitlinks).
 			await this.dropGitlinks(git);
-			await git(["add", "--all", "--", ".", ...excluded, ...(await this.nestedOutForAdd(git, scan.nested))]);
+			await git(["add", "--all", "--", ".", ...(await this.addable(git, [...excluded, ...nestedOut(scan.nested)]))]);
 			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
 			// repo would be lost with this machine.
 			// The first add may have recorded a gitlink (a repository that appeared since the scan): an add over one already
@@ -356,10 +363,13 @@ export class NotesSync {
 			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
 				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded()]);
 			}
-			// Whatever the adds took from a repository of its own goes back to the repo's version: one git ignores can't be
-			// left out by pathspec, and one that appeared since the scan (or under .media) was recorded as a gitlink.
-			await this.restoreNested(git, scan.nested);
-			for (const path of await this.dropGitlinks(git)) {
+			// Whatever the adds took from a repository of its own goes back to the repo's version, decided by the disk
+			// (repoAt) rather than a pathspec: one git ignores can't be left out by pathspec, one named in other case on a
+			// disk that ignores case escapes it, and one that appeared since the scan (or under .media) was recorded as a
+			// gitlink.
+			const late = await this.dropGitlinks(git);
+			await this.unstageWhere(git, (path) => repoAt(this.dir, join(this.dir, path)) !== undefined);
+			for (const path of late) {
 				if (!scan.nested.includes(path) && repoAt(this.dir, join(this.dir, path)) !== undefined) skipped.push(`${path} (${NESTED_REPO})`);
 			}
 			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
@@ -831,11 +841,17 @@ export class NotesSync {
 		const removed: string[] = [];
 		// A video the repo stops tracking because it moved to R2 stays: its pointer is in the new commit.
 		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
+		// Gitlinks are never synced (dropGitlinks): one is never written (git would put a folder over whatever is here),
+		// and a file an older runner turned into a gitlink, at or above it, is not deleted here (its folder is a
+		// repository there, not gone): it stays, and is committed again.
+		const links = (await git(["ls-tree", "-r", "-z", to])).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
+		const linked = (path: string) => links.some((link) => path === link || path.startsWith(`${link}/`));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [status, path] = [fields[i], fields[i + 1]];
 			// Nothing is written or deleted in a repository of its own here (as the disk says now, whatever the scan found).
 			if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
+			if (linked(path)) continue;
 			(status === "D" ? removed : update).push(path);
 		}
 		for (let i = 0; i < update.length; i += 200) await git(["checkout", "--quiet", to, "--", ...update.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
@@ -882,24 +898,26 @@ export class NotesSync {
 	}
 
 	/**
-	 * Pathspecs leaving the repositories of their own `roots` out of an `add`, so git doesn't even read their files;
-	 * without the ones git ignores here, since `add` fails on any pathspec, an exclude one too, that names an ignored
-	 * path (restoreNested covers those).
+	 * `excludes` for a `git add`, without the literal ones naming a path git ignores here: `add` fails on any pathspec,
+	 * an exclude one too, that names an ignored path, and it would not add an ignored file anyway (unstageWhere and
+	 * unstage catch a tracked one).
 	 */
-	private async nestedOutForAdd(git: Git, roots: readonly string[]): Promise<string[]> {
-		if (roots.length === 0) return [];
-		const ignored = new Set((await git(["check-ignore", "--no-index", "-z", "--stdin"], { codes: [1], input: roots.map((root) => `${root}\0`).join("") })).split("\0").filter(Boolean));
-		return nestedOut(roots.filter((root) => !ignored.has(root)));
+	private async addable(git: Git, excludes: readonly string[]): Promise<string[]> {
+		const prefix = ":(top,literal,exclude)";
+		const literal = excludes.filter((spec) => spec.startsWith(prefix)).map((spec) => spec.slice(prefix.length));
+		if (literal.length === 0) return [...excludes];
+		const ignored = new Set((await git(["check-ignore", "--no-index", "-z", "--stdin"], { codes: [1], input: literal.map((path) => `${path}\0`).join("") })).split("\0").filter(Boolean));
+		return excludes.filter((spec) => !(spec.startsWith(prefix) && ignored.has(spec.slice(prefix.length))));
 	}
 
-	/** After the adds: whatever is in the index under the repositories of their own `roots` goes back to HEAD's version. */
-	private async restoreNested(git: Git, roots: readonly string[]): Promise<void> {
-		if (roots.length === 0) return;
+	/** Put every staged path `refused` picks back to HEAD's version in the index (out of it, with no HEAD yet). */
+	private async unstageWhere(git: Git, refused: (path: string) => boolean): Promise<void> {
+		const staged = (await git(["diff", "--cached", "--name-only", "-z", "--no-renames"])).split("\0").filter(Boolean).filter(refused);
+		if (staged.length === 0) return;
 		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
-		for (let i = 0; i < roots.length; i += 200) {
-			const paths = roots.slice(i, i + 200).map((root) => `:(top,literal)${root}`);
-			// --no-refresh: no comparing the folders afterwards (a gitlink's, which would look inside it). --force: as in unstage.
-			await git(hasHead ? ["reset", "--quiet", "--no-refresh", "--", ...paths] : ["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...paths]);
+		for (let i = 0; i < staged.length; i += 200) {
+			const paths = staged.slice(i, i + 200).map((path) => `:(top,literal)${path}`);
+			await git(hasHead ? ["reset", "--quiet", "--no-refresh", "--", ...paths] : ["rm", "--cached", "--force", "--quiet", "--", ...paths]);
 		}
 	}
 
@@ -961,7 +979,7 @@ export class NotesSync {
 		};
 		return (args, options) =>
 			new Promise((resolve, reject) => {
-				const limit = NETWORK_COMMANDS.has(args[0]) ? gitTiming.networkMs : gitTiming.localMs;
+				const limit = NETWORK_COMMANDS.has(args[0]) ? gitTiming.networkMs : TREE_COMMANDS.has(args[0]) ? gitTiming.treeMs : gitTiming.localMs;
 				// A group of its own, so a timeout stops the helpers a fetch or push runs (git-remote-https) with it.
 				const child = spawn("git", args, { cwd: options?.cwd ?? this.dir, env: options?.env ? { ...env, ...options.env } : env, detached: true, stdio: [options?.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
 				// A git that exits before reading it all fails by its exit code; the broken pipe alone must not throw.
