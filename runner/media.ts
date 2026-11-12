@@ -72,6 +72,8 @@ export type MediaFiles = {
 	pointerFiles(root: string): Promise<PointerFile[]>;
 	write(path: string, text: string): Promise<void>;
 	remove(path: string): Promise<void>;
+	/** Copy a regular file to a new path (runner/notes.ts `keep`). */
+	copy(from: string, to: string): Promise<void>;
 };
 
 /** What a scan of the notes folder found. Paths are relative to it, with `/`. */
@@ -410,14 +412,19 @@ export function helperFiles(call: (method: HelperMethod, args: unknown[]) => Pro
 			await run("writeFile", [path, text]);
 		},
 		remove: async (path) => void (await run("remove", [path, { force: true }])),
+		copy: async (from, to) => void (await run("copyFile", [from, to])),
 	};
 }
+
+/** A request to the Worker's media API (src/notes/media.ts) is given up after this long. */
+const MEDIA_REQUEST_MS = 60_000;
 
 /** MediaRemote through the Worker, with the runner's credential. */
 export function workerMedia(baseUrl: string, query: { agent: string; runner: string }, headers: () => Record<string, string>): MediaRemote {
 	const url = `${baseUrl.replace(/\/$/, "")}/runner/media?agent=${encodeURIComponent(query.agent)}&runner=${encodeURIComponent(query.runner)}`;
 	const post = async <T>(body: unknown): Promise<T> => {
-		const response = await fetch(url, { method: "POST", headers: { ...headers(), "content-type": "application/json" }, body: JSON.stringify(body) });
+		// Small requests, answered at once: one that hangs must not hold the notes sync (and tool calls behind it).
+		const response = await fetch(url, { method: "POST", headers: { ...headers(), "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(MEDIA_REQUEST_MS) });
 		if (!response.ok) throw new Error(`notes media: HTTP ${response.status}`);
 		const answer = (await response.json()) as T & { error?: string };
 		if (answer.error !== undefined) throw new Error(answer.error);

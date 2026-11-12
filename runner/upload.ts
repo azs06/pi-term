@@ -7,6 +7,16 @@ import type { UploadResult } from "../src/runner/protocol.ts";
 
 /** A part that fails is sent again this many times before the upload gives up. */
 const PART_ATTEMPTS = 3;
+/**
+ * How long one part may take before it is given up (and sent again): a floor, or the part's size at a slow but working
+ * rate, whichever is longer. Per part, so a multi-GB upload is never cut off for its size, while a stalled connection
+ * cannot hold the notes sync, or a save of ~/cloud, forever.
+ */
+export const partTiming = { minMs: 120_000, bytesPerSecond: 128 * 1024 };
+
+function partTimeoutMs(bytes: number): number {
+	return Math.max(partTiming.minMs, Math.ceil((bytes / partTiming.bytesPerSecond) * 1000));
+}
 
 function fileError(error: unknown, path: string): FileError {
 	const code = (error as NodeJS.ErrnoException).code;
@@ -37,7 +47,9 @@ export async function uploadFile(path: string, url: string, partSize: number, si
 			for (let attempt = 1; ; attempt++) {
 				if (signal?.aborted) return err(new FileError("aborted", "the upload was cancelled", path));
 				try {
-					await putPart(url, part, handle, start, end, signal);
+					// The caller's signal alone decides whether to go on: a part that timed out is sent again.
+					const limit = AbortSignal.timeout(partTimeoutMs(end - start));
+					await putPart(url, part, handle, start, end, signal === undefined ? limit : AbortSignal.any([signal, limit]));
 					break;
 				} catch (error) {
 					if (attempt >= PART_ATTEMPTS || signal?.aborted) {

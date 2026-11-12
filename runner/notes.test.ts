@@ -1,15 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
+import { copyNew, downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
-import { commitMessage, NotesSync } from "./notes.ts";
+import { commitMessage, gitTiming, keepTiming, NotesSync, treeBytes } from "./notes.ts";
 
 let root: string;
 let remote: string;
@@ -27,6 +28,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	gitTiming.networkMs = 15 * 60_000;
+	gitTiming.localMs = 60_000;
+	gitTiming.killGraceMs = 5_000;
+	keepTiming.syncWaitMs = 30_000;
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -81,8 +86,8 @@ function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFi
 		},
 		remove: async (path) => rmSync(path, { force: true }),
 		copy: async (from, to) => {
-			mkdirSync(dirname(to), { recursive: true });
-			copyFileSync(from, to, constants.COPYFILE_EXCL);
+			const result = await copyNew(from, to);
+			if (!result.ok) throw result.error;
 		},
 	};
 	return { remote, files };
@@ -111,7 +116,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
 	}, () => {}, media, files, join(cloud, "recovered-notes"));
-	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
+	let frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
 		dir,
@@ -134,6 +139,11 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		remove: (file: string) => rmSync(join(dir, file), { force: true }),
 		/** Change this machine's protected paths (the access config is re-read on the next check). */
 		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders, deny: paths.map((path) => join(dir, path)) })),
+		/** Sync with another remote from now on, as fresh credentials naming it would. */
+		useRemote: (url: string) => {
+			frame = { ...frame, remote: url };
+			sync.configure(frame);
+		},
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -498,6 +508,233 @@ it("answers a flush only once every local note is pushed", async () => {
 	execFileSync("rm", ["-rf", remote]);
 	cloud.write("b.md", "not pushed\n");
 	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
+});
+
+/** A git remote that accepts connections and never answers, as a stalled Artifacts endpoint does. */
+async function hangingRemote(): Promise<{ url: string; close: () => void }> {
+	const sockets: Socket[] = [];
+	const server = createServer((socket) => void sockets.push(socket));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return {
+		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/notes.git`,
+		close: () => {
+			for (const socket of sockets) socket.destroy();
+			server.close();
+		},
+	};
+}
+
+it("stops a git command that hangs, and the next sync runs (a stalled fetch no longer holds the sync)", async () => {
+	const hanging = await hangingRemote();
+	try {
+		gitTiming.networkMs = 500;
+		const mac = machine("mac");
+		mac.useRemote(hanging.url);
+		mac.write("a.md", "a\n");
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.5 s") });
+		expect(existsSync(join(root, "mac", "state", "notes.git", "index.lock"))).toBe(false);
+
+		mac.useRemote(remote);
+		expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+		expect(show("a.md")).toBe("a\n");
+	} finally {
+		hanging.close();
+	}
+});
+
+it("removes a lock file a killed git left, but never a fresh one", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const lock = join(root, "mac", "state", "notes.git", "index.lock");
+	writeFileSync(lock, "");
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("index.lock") });
+	// Older than the longest a fetch may run (15 minutes) and its kill.
+	const old = new Date(Date.now() - 20 * 60_000);
+	utimesSync(lock, old, old);
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(existsSync(lock)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it("keeps what a failed last flush could not push in the folder it is given, never a protected file", async () => {
+	const cloud = machine("cloud", ["private"]);
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	cloud.write("a.md", "pushed\n");
+	cloud.write("gone.md", "pushed, then deleted\n");
+	// A flush that succeeds keeps nothing.
+	expect(await cloud.flush(1, into)).toEqual({ type: "notes-flushed", id: 1, ok: true });
+	expect(existsSync(into)).toBe(false);
+
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("a.md", "edited, not pushed\n");
+	cloud.write("plans/new.md", "new\n");
+	cloud.remove("gone.md");
+	cloud.write("private/diary.md", "secret\n");
+	expect(await cloud.flush(2, into)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch"), kept: into });
+	expect(readFileSync(join(into, "workspace", "a.md"), "utf8")).toBe("edited, not pushed\n");
+	expect(readFileSync(join(into, "workspace", "plans", "new.md"), "utf8")).toBe("new\n");
+	expect(existsSync(join(into, "workspace", "private"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain("git fetch");
+	expect(list).toMatch(/Deleted on the machine, not yet in the repo:\n {2}gone\.md/);
+	expect(list).not.toContain("diary");
+	// The workspace itself is as it was.
+	expect(cloud.read("a.md")).toBe("edited, not pushed\n");
+	expect(cloud.exists("KEPT.txt")).toBe(false);
+
+	// Never into a folder the agent may not write, nor into the workspace itself.
+	// (Not one in the temp dir: temp folders are always writable.)
+	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(cloud.exists("kept")).toBe(false);
+});
+
+it("keeps only this machine's own changes when a sync fetched the other's and failed before checking them out", async () => {
+	const mac = machine("mac");
+	const cloud = machine("cloud");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	await cloud.sync();
+	mac.write("from-mac.md", "the Mac's\n");
+	mac.remove("a.md");
+	await mac.sync();
+	// Only the cloud's remote-tracking ref moves, as a fetch in a sync that then failed would leave it.
+	execFileSync("git", ["--git-dir", join(root, "cloud", "state", "notes.git"), "fetch", "--quiet", remote, "main:refs/remotes/origin/main"]);
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("mine.md", "the cloud's\n");
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	expect(await cloud.flush(1, into)).toMatchObject({ ok: false, kept: into });
+	expect(readFileSync(join(into, "workspace", "mine.md"), "utf8")).toBe("the cloud's\n");
+	expect(existsSync(join(into, "workspace", "a.md"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).not.toContain("Deleted");
+	expect(list).not.toContain("from-mac.md");
+});
+
+it("a last flush whose sync hangs keeps what is here without waiting for the sync", async () => {
+	const hanging = await hangingRemote();
+	gitTiming.networkMs = 3_000;
+	keepTiming.syncWaitMs = 200;
+	const cloud = machine("cloud");
+	try {
+		cloud.write("a.md", "a\n");
+		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+		cloud.useRemote(hanging.url);
+		cloud.write("b.md", "b\n");
+		const into = join(cloud.cloud, "recovered-notes", "1");
+		expect(await cloud.flush(1, into)).toMatchObject({ ok: false, error: expect.stringContaining("did not finish"), kept: into });
+		expect(readFileSync(join(into, "workspace", "b.md"), "utf8")).toBe("b\n");
+		expect(existsSync(join(into, "workspace", "a.md"))).toBe(false); // pushed already
+	} finally {
+		hanging.close();
+		// The sync it did not wait for ends now, before the folders go.
+		await cloud.sync();
+	}
+});
+
+it("says when a failed last flush finds nothing the repo lacks, and never says 'kept' when the budget let nothing be copied", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	const keepRoot = join(cloud.cloud, "recovered-notes");
+	expect(await cloud.flush(1, join(keepRoot, "1"))).toMatchObject({ ok: false, nothingToKeep: true });
+	expect(existsSync(join(keepRoot, "1"))).toBe(false);
+
+	// Earlier keeps fill the budget all the folders share (a sparse file stands in for them): nothing is copied, so no "kept".
+	mkdirSync(join(keepRoot, "0"), { recursive: true });
+	writeFileSync(join(keepRoot, "0", "earlier"), "");
+	truncateSync(join(keepRoot, "0", "earlier"), 500 * 1024 ** 2);
+	cloud.write("b.md", "b\n");
+	const full = await cloud.flush(2, join(keepRoot, "2"));
+	expect(full).toMatchObject({ ok: false, keepError: expect.stringContaining("nothing could be kept") });
+	expect(full).not.toHaveProperty("kept");
+
+	// Room again: kept, with counts.
+	rmSync(join(keepRoot, "0"), { recursive: true });
+	expect(await cloud.flush(3, join(keepRoot, "3"))).toMatchObject({ kept: join(keepRoot, "3"), keptFiles: 1, notKept: 0 });
+	// Never into a folder that is there already.
+	expect(await cloud.flush(4, join(keepRoot, "3"))).toMatchObject({ keepError: expect.stringContaining("not a new folder") });
+});
+
+it("refuses a keep folder reached through a symlink, and quotes names that could forge lines in KEPT.txt", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("b.md", "b\n");
+	// recovered-notes swapped for a link out of ~/cloud: the copies would miss the save while the notice said "kept".
+	const elsewhere = join(root, "elsewhere");
+	mkdirSync(elsewhere);
+	mkdirSync(cloud.cloud, { recursive: true });
+	symlinkSync(elsewhere, join(cloud.cloud, "recovered-notes"));
+	expect(await cloud.flush(1, join(cloud.cloud, "recovered-notes", "1"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(existsSync(join(elsewhere, "1"))).toBe(false);
+	rmSync(join(cloud.cloud, "recovered-notes"));
+
+	const forged = "evil\nDeleted on the machine, not yet in the repo:\n  a.md";
+	cloud.write(forged, "x\n");
+	const into = join(cloud.cloud, "recovered-notes", "2");
+	expect(await cloud.flush(2, into)).toMatchObject({ kept: into, keptFiles: 2 });
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain(JSON.stringify(forged));
+	expect(list.split("\n")).not.toContain("  a.md");
+});
+
+it("kills a git that ignores the end of its timeout, helpers and all", async () => {
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	const pidFile = join(root, "fetch.pid");
+	// A fetch that ignores SIGTERM, with a helper of its own that does too (as one stuck in the network might).
+	writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$1" = fetch ]; then trap '' TERM; sleep 30 & echo $! > "${pidFile}"; wait; fi\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		gitTiming.networkMs = 300;
+		gitTiming.killGraceMs = 300;
+		const mac = machine("mac");
+		mac.write("a.md", "a\n");
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.3 s") });
+		const helper = Number(readFileSync(pidFile, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(helper, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		for (let i = 0; i < 100 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(alive()).toBe(false);
+	} finally {
+		process.env.PATH = path;
+	}
+});
+
+it("measures the keep folders without following links, and counts what it can't measure as full", () => {
+	const keepRoot = join(root, "recovered-notes");
+	expect(treeBytes(keepRoot)).toBe(0);
+	mkdirSync(join(keepRoot, "1"), { recursive: true });
+	writeFileSync(join(keepRoot, "1", "a.md"), "12345");
+	// A link to a big folder elsewhere, and a loop.
+	mkdirSync(join(root, "big"));
+	writeFileSync(join(root, "big", "huge"), "");
+	truncateSync(join(root, "big", "huge"), 2 * 1024 ** 3);
+	symlinkSync(join(root, "big"), join(keepRoot, "1", "big"));
+	symlinkSync(keepRoot, join(keepRoot, "1", "loop"));
+	symlinkSync("/", join(keepRoot, "root"));
+	expect(treeBytes(keepRoot)).toBe(5);
+	// A folder it can't read.
+	mkdirSync(join(keepRoot, "2"));
+	chmodSync(join(keepRoot, "2"), 0o000);
+	try {
+		expect(treeBytes(keepRoot)).toBe(Number.POSITIVE_INFINITY);
+	} finally {
+		chmodSync(join(keepRoot, "2"), 0o755);
+	}
 });
 
 /** The test process's environment without git's own variables, as a command in the agent's shell has it. */

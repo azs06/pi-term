@@ -6,8 +6,10 @@ import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
  * The cloud machine's workspace kept between starts (tracker rank 20): `~/cloud` (the agent's clones, the npm, Go, and
  * uv caches, tools it installed) is packed into one tarball in R2 when the machine stops for idleness, and unpacked
  * when it next starts, before any tool runs. Without it every start was empty, and each task cloned and installed
- * everything again. Notes are not in it: they sync through their own repo. Neither are folder projects
- * (~/cloud/projects): their master copy is in R2 (src/projects/), and each is put back file by file when it is used.
+ * everything again. Notes are not in it: they sync through their own repo (except what a stop could not push, which
+ * the machine copies into ~/cloud/recovered-notes/<time>/ just before this save: runner/notes.ts `keep`). Neither are
+ * folder projects (~/cloud/projects): their master copy is in R2 (src/projects/), and each is put back file by file
+ * when it is used.
  *
  * Git repositories in /tmp are kept too, in a mirror inside ~/cloud (`MIRROR`) that only these saves write, and are
  * put back in /tmp at the next start: the agent's commands still find them where they were, and nothing is ever copied
