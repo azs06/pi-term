@@ -1,14 +1,16 @@
 /*
  * What a tool call printed, under its opened row. pi-term's own notes on the result (a harness block, written for the
  * model) read as notes with a quiet level label instead of tags; the tool's own text stays as it printed it. Every word
- * is kept, and "Show raw" swaps in the result exactly as the model got it.
+ * is kept, and "Show raw" swaps in the result exactly as the model got it. A failed call's line already says why in
+ * plain words (live.ts failureReason), so opened it shows only what the tool itself printed: pi-term's notes, written
+ * to the model, wait behind Show raw (live.ts shownParts).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { outputParts } from "./live.ts";
+import { outputParts, shownParts } from "./live.ts";
 
 const LEVELS = { error: "Error", warn: "Warning", info: "Info" } as const;
 
-export function ToolOutput({ output, status }: { output: string; status: string | undefined }) {
+export function ToolOutput({ output, status, failed = false }: { output: string; status: string | undefined; failed?: boolean }) {
 	const parts = outputParts(output);
 	const [raw, setRaw] = useState(false);
 	// A long output scrolls in its box and fades at the cut while there is more below it.
@@ -25,13 +27,15 @@ export function ToolOutput({ output, status }: { output: string; status: string 
 		row?.addEventListener("toggle", measure);
 		return () => row?.removeEventListener("toggle", measure);
 	}, []);
-	const notes = parts !== undefined && !raw;
+	const shown = parts !== undefined && !raw ? shownParts(parts, failed) : undefined;
+	// A call still starting or running with nothing printed yet shows no box: the state on its line says it's working.
+	// Nor does a failed one whose output is all notes: its line said why.
+	const hidden = (!output && status !== "done") || shown?.length === 0;
 	return (
 		<>
-			{/* A call still starting or running with nothing printed yet shows no box: the state on its line says it's working. */}
-			<pre className={notes ? "tool-output tool-notes" : "tool-output"} hidden={!output && status !== "done"} ref={pre} onScroll={measure} data-more={more ? "true" : undefined}>
-				{notes
-					? parts.map((part, i) =>
+			<pre className={shown ? "tool-output tool-notes" : "tool-output"} hidden={hidden} ref={pre} onScroll={measure} data-more={more ? "true" : undefined}>
+				{shown
+					? shown.map((part, i) =>
 							part.kind === "note" ? (
 								<span key={i} className="tool-note" data-level={part.level}>
 									<span className="tool-level">{LEVELS[part.level]}</span>
@@ -47,7 +51,7 @@ export function ToolOutput({ output, status }: { output: string; status: string 
 			</pre>
 			{parts !== undefined && (
 				<button type="button" className="text-button tool-raw" aria-pressed={raw} onClick={() => setRaw(!raw)}>
-					{raw ? "Show as notes" : "Show raw"}
+					{failed ? (raw ? "Hide raw" : "Show raw") : raw ? "Show as notes" : "Show raw"}
 				</button>
 			)}
 		</>
