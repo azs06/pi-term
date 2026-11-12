@@ -48,8 +48,11 @@ const KEEP_TOTAL_BYTES = 500 * 1024 ** 2;
 /** Inside the keep folder: the kept files, at their paths in the workspace, and the list of what else to know. */
 const KEEP_FILES = "workspace";
 const KEEP_LIST = "KEPT.txt";
-/** A last flush waits this long for the sync before keeping what is here: its answer must reach the agent while it waits. */
-export const keepTiming = { syncWaitMs: 30_000 };
+/**
+ * A last flush waits `syncWaitMs` for the sync before keeping what is here, and the keep copies for at most `copyMs`
+ * (what is left is listed): its answer must reach the agent within its limit (cloudTiming.keepFlushMs, 2 minutes).
+ */
+export const keepTiming = { syncWaitMs: 30_000, copyMs: 60_000 };
 /**
  * The folders found to be git repositories of their own, each with the commit HEAD was at when it was first found
  * (the base its return is merged from: settleNested), in the git dir.
@@ -524,7 +527,12 @@ export class NotesSync {
 		candidates.sort((a, b) => a.size - b.size || a.rel.localeCompare(b.rel));
 		const copied: string[] = [];
 		let total = 0;
+		const deadline = Date.now() + keepTiming.copyMs;
 		for (const { rel, size } of candidates) {
+			if (Date.now() >= deadline) {
+				left.push(`${shown(rel)} (not copied: out of time, the stop could not wait longer)`);
+				continue;
+			}
 			if (total + size > budget) {
 				left.push(
 					`${shown(rel)} (${Math.ceil(size / 1024 ** 2)} MB: past the ${KEEP_MAX_BYTES / 1024 ** 2} MB kept at a stop, or the ${KEEP_TOTAL_BYTES / 1024 ** 2} MB all of ${basename(this.keepRoot)}/ may hold; delete older folders there)`,
@@ -632,7 +640,8 @@ export class NotesSync {
 		const reports: string[] = [];
 		for (const [path, { mode, sha }] of theirs) {
 			const absolute = join(this.dir, path);
-			if (mode === "160000" || this.access.check(absolute, "write") !== undefined) continue;
+			// A repository of its own still inside it (or a folder above made one meanwhile) is left as it is.
+			if (mode === "160000" || this.access.check(absolute, "write") !== undefined || repoAt(this.dir, absolute) !== undefined) continue;
 			const above = this.nonFolderAbove(path);
 			if (above !== undefined) {
 				reports.push(`${path} (not written back from the workspace repo: this machine has the file ${above} in the way)`);
@@ -889,8 +898,8 @@ export class NotesSync {
 		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
 		for (let i = 0; i < roots.length; i += 200) {
 			const paths = roots.slice(i, i + 200).map((root) => `:(top,literal)${root}`);
-			// --quiet: no refresh afterwards, which would compare a gitlink's folder. --force: as in unstage.
-			await git(hasHead ? ["reset", "--quiet", "--", ...paths] : ["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...paths]);
+			// --no-refresh: no comparing the folders afterwards (a gitlink's, which would look inside it). --force: as in unstage.
+			await git(hasHead ? ["reset", "--quiet", "--no-refresh", "--", ...paths] : ["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...paths]);
 		}
 	}
 

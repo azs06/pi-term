@@ -133,6 +133,22 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 	const skipped: string[] = [];
 	const excludes: string[] = [];
 	const nested: string[] = [];
+	// The pointers folder holds no notes, but a repository of its own can be made there too: found, never walked.
+	const repos = async (folder: string): Promise<void> => {
+		let entries: Dirent[];
+		try {
+			entries = await readdir(folder, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory()) continue;
+			const path = join(folder, entry.name);
+			if (excluded.some((root) => path === root || path.startsWith(`${root}${sep}`))) continue;
+			if (holdsRepo(path)) nested.push(relative(dir, path).split(sep).join("/"));
+			else await repos(path);
+		}
+	};
 	const walk = async (folder: string): Promise<void> => {
 		let entries: Dirent[];
 		try {
@@ -145,6 +161,7 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 			if (excluded.some((root) => path === root || path.startsWith(`${root}${sep}`))) continue;
 			const rel = relative(dir, path).split(sep).join("/");
 			if (entry.isDirectory()) {
+				if (rel === POINTERS) await repos(path);
 				if (rel === POINTERS || SKIPPED_DIRS.has(entry.name)) continue;
 				// Not walked: none of it syncs, so none of it is reported but the folder.
 				if (holdsRepo(path)) {
