@@ -20,7 +20,7 @@ const SEEN_KEY = "pi-term.seen";
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 export const STYLE_COLORS: Record<Style, { dark: string; light: string }> = {
-	shadcn: { dark: "#0a0a0a", light: "#ffffff" },
+	shadcn: { dark: "#0d1116", light: "#ffffff" },
 	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
 	chatgpt: { dark: "#212121", light: "#ffffff" },
 	vercel: { dark: "#000000", light: "#ffffff" },
