@@ -284,16 +284,25 @@ function stopAgent(flush: CloudFlush, saved: { saved: boolean; error?: string })
 
 const KEPT: KeptNotes = { folder: "/Users/test/cloud/recovered-notes/x", files: 2, notKept: 0 };
 
-/** The Box's stop state in memory: its mark, and how often a successor was armed. */
+/** The Box's stop state in memory: its mark, how often a successor was armed, whether a touch came, and whether the stop ended. */
 function fresh(mark?: StopMark) {
-	const state = { stored: mark, successors: 0 } as { stored: StopMark | undefined; successors: number };
+	const state = { stored: mark, successors: 0, touches: 0, done: 0 } as { stored: StopMark | undefined; successors: number; touches: number; done: number };
 	return Object.assign(
 		{
 			mark: () => state.stored,
 			set: (next: StopMark) => void (state.stored = next),
 			successor: async () => void state.successors++,
+			touched: () => state.touches > 0,
+			done: async () => void state.done++,
 		} satisfies StopState,
-		{ state },
+		{
+			state,
+			/** A start or a tool call touching the Box, as Box.touch does: the mark goes. */
+			touch: () => {
+				state.touches++;
+				state.stored = undefined;
+			},
+		},
 	);
 }
 
@@ -358,10 +367,10 @@ it("the Box arms a successor before the long waits, and records how far the stop
 	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
 });
 
-it("a successor finishes a stop that was cut off: it tells and destroys, and never flushes, keeps or saves again", async () => {
+it("a successor that already redid a stop cut off only tells and destroys, and never flushes, keeps or saves again", async () => {
 	// Cut off during the save: whether the kept notes were stored is unknown, so the notice names no folder.
 	let stop = stopAgent({ ok: true }, { saved: true });
-	expect(await stopIdle(stop.agent, stop.container, true, fresh({ stage: "saving", unsaved: { reason: "git push: rejected", kept: KEPT } }))).toBe("stopped");
+	expect(await stopIdle(stop.agent, stop.container, true, fresh({ stage: "saving", unsaved: { reason: "git push: rejected", kept: KEPT }, redone: 1 }))).toBe("stopped");
 	expect(stop.calls).toEqual(["unsaved git push: rejected", "destroy"]);
 	// Cut off after the save, before the notice went: it goes now, with the folder.
 	stop = stopAgent({ ok: true }, { saved: true });
@@ -369,7 +378,7 @@ it("a successor finishes a stop that was cut off: it tells and destroys, and nev
 	expect(stop.calls).toEqual([`unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
 	// Cut off before the flush answered: changes may be lost.
 	stop = stopAgent({ ok: true }, { saved: true });
-	expect(await stopIdle(stop.agent, stop.container, false, fresh({ stage: "flushing" }))).toBe("stopped");
+	expect(await stopIdle(stop.agent, stop.container, false, fresh({ stage: "flushing", redone: 1 }))).toBe("stopped");
 	expect(stop.calls).toEqual(["unsaved the stop was cut off before the machine answered", "destroy"]);
 	// Pushed and saved, cut off at the end: nothing to tell.
 	stop = stopAgent({ ok: true }, { saved: true });
@@ -388,6 +397,90 @@ it("an older cloud runner's keep (no counts) is not told as '0 files'", async ()
 	const notices = await runInDurableObject(stub, (_instance, state) => state.storage.kv.get<string[]>("notes-notices"));
 	expect(notices?.at(-1)).toContain("that the repo does not have were kept, saved with ~/cloud");
 	expect(notices?.at(-1)).not.toContain("0 files");
+});
+
+it("a successor redoes a stop cut off before its save finished (a deploy, say), once: the machine may be healthy and its notes unsaved (old finding 3)", async () => {
+	for (const mark of [{ stage: "flushing" }, { stage: "saving", unsaved: { reason: "git push: rejected", kept: KEPT } }] satisfies StopMark[]) {
+		const stop = stopAgent({ ok: true }, { saved: true });
+		const state = fresh(mark);
+		expect(await stopIdle(stop.agent, stop.container, false, state)).toBe("stopped");
+		// As the last try: a failure now keeps what can't be pushed rather than waiting for more tries.
+		expect(stop.calls).toEqual(["flush last", "save", "destroy"]);
+		expect(state.state.successors).toBe(1);
+		expect(state.state.stored).toMatchObject({ redone: 1 });
+		expect(state.state.done).toBe(1);
+	}
+});
+
+it("a touch during a stop is not undone: the machine is not destroyed, and nothing the stop wrote replaces the touch's (old finding 3)", async () => {
+	const state = fresh();
+	const calls: string[] = [];
+	const agent: AgentStub = {
+		cloudBusy: async () => false,
+		flushCloudNotes: async () => {
+			calls.push("flush");
+			return { ok: true };
+		},
+		saveCloudWorkspace: async () => {
+			calls.push("save");
+			state.touch(); // a run picks the machine up while ~/cloud is being saved
+			return { saved: true };
+		},
+		cloudNotesUnsaved: async () => void calls.push("unsaved"),
+	};
+	expect(await stopIdle(agent, { destroy: async () => void calls.push("destroy") }, false, state)).toBe("in use");
+	expect(calls).toEqual(["flush", "save"]);
+	expect(state.state.stored).toBeUndefined();
+	expect(state.state.done).toBe(0);
+	// A touch before the flush answered: not even the retry is armed.
+	const early = fresh();
+	const failing: AgentStub = { ...agent, flushCloudNotes: async () => (early.touch(), { ok: false, error: "git push: rejected" }) };
+	expect(await stopIdle(failing, { destroy: async () => {} }, false, early)).toBe("in use");
+	expect(early.state.stored).toBeUndefined();
+});
+
+it("a stop that ends ends once: the mark and the alarm go only then", async () => {
+	const { agent, container } = stopAgent({ ok: true }, { saved: true });
+	const state = fresh();
+	expect(await stopIdle(agent, container, false, state)).toBe("stopped");
+	expect(state.state.done).toBe(1);
+	const retry = fresh();
+	expect(await stopIdle(stopAgent({ ok: false, error: "x" }, { saved: true }).agent, container, false, retry)).toBe("retry");
+	expect(retry.state.done).toBe(0);
+});
+
+/** A client socket that keeps every notice it is sent. */
+async function client(stub: DurableObjectStub) {
+	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+	const socket = response.webSocket!;
+	socket.accept();
+	const notices: string[] = [];
+	socket.addEventListener("message", (event) => {
+		const message = JSON.parse(event.data as string) as { type: string; message?: string };
+		if (message.type === "notice") notices.push(message.message ?? "");
+	});
+	return notices;
+}
+
+it("tells the user and the agent which folders are git repositories of their own and not synced, once until the list changes", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("notes-nested"));
+	const notices = await client(stub);
+	const mac = await runner(stub, hello("mac", { git }));
+	await mac.until(1);
+	const report = { type: "notes-report", ok: true, pushed: false, conflicts: [], skipped: ["clone (a git repository of its own: not synced)", "big.bin (31 MB, over the 30 MB a note may be; only videos are kept in R2)"] };
+	mac.send(report);
+	for (let i = 0; i < 100 && notices.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	const nested = notices.find((notice) => notice.includes("clone"));
+	expect(nested).toContain("git repositories of their own");
+	expect(nested).toContain("never synced");
+	expect(nested).not.toContain("big.bin");
+	expect(notices.find((notice) => notice.includes("big.bin"))).not.toContain("clone");
+	// The same list again: not told again.
+	mac.send(report);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(notices).toHaveLength(2);
+	const stored = await runInDurableObject(stub, (_instance, state) => state.storage.kv.get<string[]>("notes-notices"));
+	expect(stored?.some((notice) => notice.includes("clone") && notice.includes("never synced"))).toBe(true);
 });
 
 it("does not confirm a flush without a connected cloud machine", async () => {
