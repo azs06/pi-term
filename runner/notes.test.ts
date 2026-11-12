@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -636,6 +636,79 @@ it.skipIf(!caseInsensitive)("never overwrites a note with another machine's note
 	expect(tree()).toEqual(["Note.md", "b.md", "note.md"]);
 	expect(show("Note.md")).toBe("the Mac's\n");
 	expect(show("note.md")).toBe("the other machine's\n");
+});
+
+it("never overwrites a note grown too large for the repo here when another machine edits it (N2)", async () => {
+	const mac = machine("mac");
+	mac.write("data.csv", "small\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	mac.write("data.csv", "MAC BIG ".repeat(4 * 1024 * 1024)); // 32 MB: left out of commits from now on
+	await mac.sync();
+	cloud.write("data.csv", "cloud edit\n");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(readFileSync(join(mac.dir, "data.csv"), "utf8").startsWith("MAC BIG")).toBe(true);
+	await mac.sync();
+	expect(show("data.csv")).toBe("cloud edit\n");
+});
+
+it("never deletes a note grown too large for the repo here when another machine deletes it (N2)", async () => {
+	const mac = machine("mac");
+	mac.write("data.csv", "small\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	mac.write("data.csv", "MAC BIG ".repeat(4 * 1024 * 1024));
+	await mac.sync();
+	cloud.remove("data.csv");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.exists("data.csv")).toBe(true);
+});
+
+it("keeps syncing when a file too large for the repo is one this machine's git ignores (N3)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	ignoreHere("mac", "*.zip");
+	mac.write("big.zip", "");
+	truncateSync(join(mac.dir, "big.zip"), 31 * 1024 * 1024);
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it("keeps syncing when a protected folder is one this machine's git ignores (N3)", async () => {
+	const mac = machine("mac", ["private"]);
+	mac.write("a.md", "a\n");
+	mac.write("private/diary.md", "secret\n");
+	await mac.sync();
+	ignoreHere("mac", "/private");
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it.skipIf(!caseInsensitive)("never uploads a protected folder whose name on disk differs in case from the path the repo has (N1, protected paths)", async () => {
+	const mac = machine("mac", ["Private"]);
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	// Another machine, without that rule, commits private/d.md; the Mac's own folder is Private.
+	const git = otherClone();
+	execFileSync("git", ["-C", join(root, "other"), "config", "core.ignorecase", "false"]);
+	mkdirSync(join(root, "other", "private"));
+	writeFileSync(join(root, "other", "private", "d.md"), "the other machine's\n");
+	git("add", "private/d.md");
+	git("commit", "--quiet", "-m", "add");
+	git("push", "--quiet", "origin", "HEAD:main");
+	mac.write("Private/d.md", "the Mac's secret\n");
+	await mac.sync();
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(show("private/d.md")).toBe("the other machine's\n");
+	expect(mac.read("Private/d.md")).toBe("the Mac's secret\n");
 });
 
 it("answers a flush only once every local note is pushed", async () => {
