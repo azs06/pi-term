@@ -91,10 +91,25 @@ describe("a task list's box", () => {
 	});
 });
 
+describe("a fenced block's language", () => {
+	it("stays on its code element, so the block can be labelled and coloured", () => {
+		expect(sanitize('<pre><code class="language-ts">let a = 1;</code></pre>')).toBe('<pre><code class="language-ts">let a = 1;</code></pre>');
+		expect(sanitize('<pre><code class="language-c++">x</code></pre>')).toContain('class="language-c++"');
+	});
+
+	it("is the only class kept: no other class, and not on any other element", () => {
+		expect(sanitize('<code class="file-share">x</code>')).toBe("<code>x</code>");
+		expect(sanitize('<code class="language-ts file-share">x</code>')).toBe("<code>x</code>");
+		expect(sanitize('<span class="language-ts">x</span>')).toBe("<span>x</span>");
+		expect(sanitize('<pre class="language-ts"><code>x</code></pre>')).toBe("<pre><code>x</code></pre>");
+		expect(sanitize(`<code class="language-${"a".repeat(60)}">x</code>`)).toBe("<code>x</code>");
+	});
+});
+
 describe("Markdown", () => {
 	it("still draws code, tables, details, links and images", () => {
 		const html = draw("```js\nconst a = 1 < 2;\n```\n\n| a | b |\n|:--|--:|\n| 1 | 2 |\n\n<details open><summary>More</summary>inside</details>\n\n[docs](https://example.com/docs) ![chart](https://example.com/a.png) **bold** ~~gone~~");
-		expect(html).toContain("<pre><code>const a = 1 &lt; 2;\n</code></pre>");
+		expect(html).toContain('<pre><code class="language-js">const a = 1 &lt; 2;\n</code></pre>');
 		expect(html).toContain('<th align="left">a</th>');
 		expect(html).toContain('<td align="right">2</td>');
 		expect(html).toContain('<details open=""><summary>More</summary>inside</details>');
