@@ -1111,12 +1111,17 @@ it("policy: another machine's file where this machine has a repository leaves th
 	rmSync(join(cloud.dir, "proj"), { recursive: true });
 	cloud.write("proj", "a file now\n");
 	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
-	expect(await mac.sync()).toMatchObject({ ok: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	// One line for the folder, and nothing else about it.
+	expect(report?.skipped?.filter((line) => line.startsWith("proj"))).toEqual([NOT_SYNCED("proj")]);
 	expect(mac.read("proj/n.md")).toBe("n\n");
 	expect(mac.read("proj/f.txt")).toBe("ho\n");
 	mac.write("b.md", "b\n");
 	await mac.sync();
 	expect(show("proj")).toBe("a file now\n");
+	// The flush names the repository, and only that.
+	expect(await mac.flush(9)).toMatchObject({ ok: false, error: "proj: a git repository of its own, never synced" });
 	expect(existsSync(marker)).toBe(false);
 });
 
