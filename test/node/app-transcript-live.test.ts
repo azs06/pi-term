@@ -38,10 +38,11 @@ it("keeps the tool's own output around the block as output, its own [error] line
 		{ kind: "text", text: "[error] make: *** missing target\nexit 2" },
 		{ kind: "note", level: "info", text: "Ran on the Mac." },
 	]);
-	expect(outputParts(`before\n<harness>\n[warn] Output truncated.\n</harness>\nafter`)).toEqual([
-		{ kind: "text", text: "before" },
-		{ kind: "note", level: "warn", text: "Output truncated." },
-		{ kind: "text", text: "after" },
+	// Only the block that ends the output is pi-term's: one the tool printed before more of its own text is its output.
+	expect(outputParts(`echoed:\n<harness>\n[warn] Output truncated.\n</harness>\nmore output`)).toBeUndefined();
+	expect(outputParts(`echoed:\n<harness>\n[warn] Old.\n</harness>\n<harness>\n[info] Ran on the Mac.\n</harness>\n`)).toEqual([
+		{ kind: "text", text: "echoed:\n<harness>\n[warn] Old.\n</harness>" },
+		{ kind: "note", level: "info", text: "Ran on the Mac." },
 	]);
 });
 
