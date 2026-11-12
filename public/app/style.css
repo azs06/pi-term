@@ -3048,6 +3048,8 @@ button.project-add:hover {
 	border-radius: 0;
 	font-size: 13px;
 	line-height: inherit;
+	/* Go and Makefiles indent with tabs: 4 columns, not the browser's 8. */
+	tab-size: 4;
 }
 
 /*
@@ -3066,6 +3068,8 @@ button.project-add:hover {
 	padding: 0;
 	/* The code scrolls, not the block, so the copy button's reach (below) isn't clipped. */
 	overflow: visible;
+	/* The copy button's z-index orders it within the block, never over the bars the chat scrolls under. */
+	isolation: isolate;
 	line-height: 1.55;
 }
 .code-head {
@@ -3090,6 +3094,8 @@ button.project-add:hover {
 }
 .code-copy {
 	position: relative;
+	/* Above the code's box, which a fade makes a layer of its own: the button's reach (below) stays the button's. */
+	z-index: 1;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -3122,11 +3128,30 @@ button.project-add:hover {
 .code-copy-status:empty {
 	display: none;
 }
-.body pre[data-code-block] > code {
-	display: block;
+/* The box the code scrolls in. The code is an inline-block at least as wide as it, so its own padding goes with a
+   long line to the end of the scroll; a box that can scroll further fades at that side (codeBlocks.ts sets which). */
+.code-scroll {
+	--code-fade: 28px;
 	overflow-x: auto;
-	padding: 12px 16px 14px;
 	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.code-scroll[data-overflow="end"] {
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
+}
+.code-scroll[data-overflow="start"] {
+	-webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to left, #000 calc(100% - var(--code-fade)), transparent);
+}
+.code-scroll[data-overflow="both"] {
+	-webkit-mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
+}
+.body .code-scroll > code {
+	display: inline-block;
+	vertical-align: top;
+	min-width: 100%;
+	padding: 12px 16px 14px;
 	line-height: inherit;
 }
 .tok-keyword {

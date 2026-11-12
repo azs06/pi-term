@@ -40,6 +40,17 @@ export function tokenKind(color: string | undefined): string | undefined {
 	return kind === "string-expression" ? "string" : kind;
 }
 
+/**
+ * Which side(s) a block wider than its box can still be scrolled to, for its edge fade: "end" at the start of the scroll,
+ * "start" at its end, "both" between; undefined for a block that fits (a pixel of rounding is fitting).
+ */
+export function overflowSides(scrollLeft: number, scrollWidth: number, clientWidth: number): "start" | "end" | "both" | undefined {
+	const max = scrollWidth - clientWidth;
+	if (max <= 1) return undefined;
+	const left = Math.abs(scrollLeft);
+	return left <= 1 ? "end" : left >= max - 1 ? "start" : "both";
+}
+
 export type Token = { content: string; color?: string };
 /** One line's text in runs, each with the kind it is coloured as (undefined: the plain foreground). */
 export type Run = [text: string, kind: string | undefined];

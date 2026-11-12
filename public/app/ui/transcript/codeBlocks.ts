@@ -2,11 +2,11 @@
  * A reply's code blocks, finished: a header over each (its language, and a button that copies it), and colours once
  * the block is complete. lib/markdown.ts draws a fenced block as a bare `<pre><code class="language-…">`; this adds
  * the rest to the drawn nodes, built here with DOM calls (nothing is added to the reply's HTML, which stays as
- * sanitized). The header goes inside the `pre`, before its `code`: the transcript's live reply keeps and removes its
- * blocks by their top-level nodes (Rows.tsx LiveBody), and a wrapper around the `pre` would be left behind.
+ * sanitized). The header, and the box the code scrolls in, go inside the `pre`: the transcript's live reply keeps and
+ * removes its blocks by their top-level nodes (Rows.tsx LiveBody), and a wrapper around the `pre` would be left behind.
  */
 import { Lru } from "../../lib/lru.ts";
-import { codeLabel, copyableText, fenceLanguage, highlightable, type Run, runsText, toRuns } from "../../lib/code-blocks.ts";
+import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, type Run, runsText, toRuns } from "../../lib/code-blocks.ts";
 import { CHECK, COPY } from "./text.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -20,7 +20,7 @@ const COPIED_MS = 1600;
  */
 export function enhanceCodeBlocks(root: HTMLElement, pending: readonly Node[] = []): void {
 	for (const pre of root.querySelectorAll<HTMLPreElement>("pre")) {
-		const code = pre.querySelector<HTMLElement>(":scope > code");
+		const code = pre.querySelector<HTMLElement>(":scope > code, :scope > .code-scroll > code");
 		if (!code) continue;
 		if (pre.dataset.codeBlock === undefined) addHeader(pre, code);
 		if (code.dataset.highlighted === undefined && !pending.some((node) => node === pre || node.contains(pre))) highlight(code);
@@ -58,6 +58,58 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	button.addEventListener("click", () => void copy(button, code));
 	head.append(label, button);
 	pre.prepend(head);
+	// The code scrolls sideways in a box of its own, so the header stays put and a long line keeps its right padding at
+	// the end of the scroll (the code is an inline-block at least as wide as the box, style.css).
+	const scroller = document.createElement("div");
+	scroller.className = "code-scroll";
+	code.replaceWith(scroller);
+	scroller.append(code);
+	watchOverflow(code);
+}
+
+/**
+ * A block wider than its box fades at the side(s) it can still scroll to (style.css [data-overflow]). The code's size is
+ * watched (it changes with the box, and when a web font arrives), so a block that fits costs one measurement and no
+ * scroll listener.
+ */
+let sizes: ResizeObserver | undefined;
+
+function watchOverflow(code: HTMLElement): void {
+	if (typeof ResizeObserver === "undefined") return;
+	sizes ??= new ResizeObserver((entries) => {
+		for (const { target } of entries) {
+			// Gone from the page (a streaming block redrawn, a chat closed): let it go.
+			if (!target.isConnected) sizes?.unobserve(target);
+			else if (target.parentElement) markOverflow(target.parentElement);
+		}
+	});
+	sizes.observe(code);
+}
+
+function markOverflow(scroller: HTMLElement): void {
+	const state = overflowSides(scroller.scrollLeft, scroller.scrollWidth, scroller.clientWidth);
+	if (state === undefined) {
+		if (scroller.dataset.overflow !== undefined) {
+			delete scroller.dataset.overflow;
+			scroller.removeEventListener("scroll", onScroll);
+		}
+		return;
+	}
+	if (scroller.dataset.overflow === undefined) scroller.addEventListener("scroll", onScroll, { passive: true });
+	if (scroller.dataset.overflow !== state) scroller.dataset.overflow = state;
+}
+
+/** Scrolled boxes, measured once per frame however many scroll events came. */
+const scrolled = new Set<HTMLElement>();
+let scrollFrame = 0;
+
+function onScroll(event: Event): void {
+	scrolled.add(event.currentTarget as HTMLElement);
+	scrollFrame ||= requestAnimationFrame(() => {
+		scrollFrame = 0;
+		for (const scroller of scrolled) markOverflow(scroller);
+		scrolled.clear();
+	});
 }
 
 const resets = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();

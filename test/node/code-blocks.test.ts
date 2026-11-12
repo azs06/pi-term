@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeLabel, copyableText, fenceLanguage, HIGHLIGHT_LIMIT, highlightable, runsText, tokenKind, toRuns } from "../../public/app/lib/code-blocks.ts";
+import { codeLabel, copyableText, fenceLanguage, HIGHLIGHT_LIMIT, highlightable, overflowSides, runsText, tokenKind, toRuns } from "../../public/app/lib/code-blocks.ts";
 
 // A reply's code blocks (ui/transcript/codeBlocks.ts): the header's language, the text the copy button copies, and
 // Shiki's tokens (its CSS-variables theme, as ui/transcript/highlight.ts asks for them) as runs of one kind each.
@@ -32,6 +32,22 @@ describe("the copy button", () => {
 		expect(copyableText("npm ci\n")).toBe("npm ci");
 		expect(copyableText("a\nb\n\n")).toBe("a\nb\n");
 		expect(copyableText("no newline")).toBe("no newline");
+	});
+});
+
+describe("a block wider than its box", () => {
+	it("fades the side it can still scroll to", () => {
+		expect(overflowSides(0, 900, 600)).toBe("end");
+		expect(overflowSides(150, 900, 600)).toBe("both");
+		expect(overflowSides(300, 900, 600)).toBe("start");
+		// Scroll positions land on fractions of a pixel.
+		expect(overflowSides(299.5, 900, 600)).toBe("start");
+		expect(overflowSides(0.5, 900, 600)).toBe("end");
+	});
+
+	it("doesn't fade a block that fits", () => {
+		expect(overflowSides(0, 600, 600)).toBeUndefined();
+		expect(overflowSides(0, 601, 600)).toBeUndefined();
 	});
 });
 
