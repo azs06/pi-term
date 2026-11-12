@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -103,7 +103,10 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	sync.configure(frame);
 	return {
 		dir,
+		media,
 		reports,
+		/** Cut this machine off from the repo (a remote that isn't there), or back. */
+		offline: (on: boolean) => sync.configure({ ...frame, remote: on ? join(root, "nowhere.git") : remote }),
 		/** Ask for a flush, as the agent does before the cloud machine is stopped, and wait for the answer. */
 		flush: async (id: number) => {
 			sync.configure({ ...frame, sync: true, flush: id });
@@ -482,6 +485,275 @@ it("answers a flush only once every local note is pushed", async () => {
 	execFileSync("rm", ["-rf", remote]);
 	cloud.write("b.md", "not pushed\n");
 	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
+});
+
+/** The test process's environment without git's own variables, as a command in the agent's shell has it. */
+const agentEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
+/**
+ * What a command in the agent's shell can do in the workspace: make a folder a repository of its own (a .git folder,
+ * or a .git file pointing elsewhere) whose config runs a script of the agent's: a clean filter, on any file git compares
+ * there, and core.sshCommand, on a fetch from its remote. Returns the marker that script writes, outside the workspace,
+ * if git ever runs it as the runner.
+ */
+function plantRepo(dir: string, folder: string, gitFile = false): string {
+	const marker = join(root, `ran-${folder.replaceAll("/", "-")}`);
+	const sub = join(dir, folder);
+	mkdirSync(sub, { recursive: true });
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: sub, env: { ...agentEnv(), GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } });
+	git("init", "--quiet", ...(gitFile ? ["--separate-git-dir", join(root, `${folder.replaceAll("/", "-")}-elsewhere.git`)] : []));
+	git("config", "filter.x.clean", `sh -c 'echo clean >> "${marker}"; cat'`);
+	git("config", "core.sshCommand", `sh -c 'echo ssh >> "${marker}"; exit 1'`);
+	git("remote", "add", "origin", "ssh://example.invalid/x");
+	writeFileSync(join(sub, ".gitattributes"), "* filter=x\n");
+	writeFileSync(join(sub, "f.txt"), "hi\n");
+	git("add", "-A");
+	git("commit", "--quiet", "-m", "sub");
+	// Changed since, at the same size but a later time, so a status inside it must compare content (running the filter)
+	// every time, not only when the timing happens to make it.
+	writeFileSync(join(sub, "f.txt"), "ho\n");
+	utimesSync(join(sub, "f.txt"), new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+	rmSync(marker, { force: true }); // the agent's own runs above don't count
+	expect(existsSync(join(sub, ".git"))).toBe(true);
+	return marker;
+}
+
+/**
+ * The commit a planted `sub` is at: a gitlink naming it is one git takes for in step, so it looks inside for changes
+ * (one naming any other commit counts as changed without looking, which would hide the hole these tests are about).
+ */
+const subHead = (dir: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(dir, "sub"), env: agentEnv(), encoding: "utf8" }).trim();
+
+/** git on a machine's own git dir and notes folder, as an older runner's sync left them. */
+const own = (name: string) => (...args: string[]) => execFileSync("git", args, { env: { ...agentEnv(), GIT_DIR: join(root, name, "state", "notes.git"), GIT_WORK_TREE: join(root, name, "notes") }, encoding: "utf8" });
+
+for (const gitFile of [false, true]) {
+	it(`never runs git inside a folder that is a repository of its own (${gitFile ? "a .git file" : "a .git folder"}): its config could run anything as the runner`, async () => {
+		const cloud = machine("cloud");
+		cloud.write("a.md", "a\n");
+		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+		const marker = plantRepo(cloud.dir, "sub", gitFile);
+		// A full sync (which records the gitlink, as always), the local check after a write, and another full sync.
+		expect(await cloud.sync()).toMatchObject({ ok: true });
+		cloud.write("sub/f.txt", "changed again\n");
+		cloud.write("b.md", "b\n");
+		await cloud.sync("local");
+		expect(await cloud.sync()).toMatchObject({ ok: true });
+		expect(existsSync(marker)).toBe(false);
+		// Its files stay out of the repo, and as they are.
+		expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+		expect(cloud.read("sub/f.txt")).toBe("changed again\n");
+	});
+}
+
+it("never runs git inside a gitlink another machine pushed, or one already in the index", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	const marker = plantRepo(cloud.dir, "sub");
+	// Another machine committed `sub` as a gitlink.
+	const other = join(root, "other");
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: other, env: agentEnv(), encoding: "utf8" });
+	execFileSync("git", ["clone", "--quiet", remote, other], { env: agentEnv() });
+	git("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
+	git("commit", "--quiet", "-m", "link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	cloud.write("sub/f.txt", "changed again\n");
+	cloud.write("b.md", "b\n");
+	await cloud.sync("local");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+});
+
+it("never runs git inside a repository that appears between the scan and the add, with a gitlink already in the index", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	// An older runner's sync left `sub` as a gitlink in this machine's index, at the commit the folder will be at (the
+	// same planting elsewhere makes the same commit).
+	plantRepo(join(root, "twin"), "sub");
+	const twin = subHead(join(root, "twin"));
+	own("cloud")("update-index", "--add", "--cacheinfo", `160000,${twin},sub`);
+	rmSync(join(root, "twin"), { recursive: true });
+	// The folder appears after the scan, before the `add` (the media step runs in between).
+	let marker = "";
+	const prepare = cloud.media!.prepare.bind(cloud.media);
+	cloud.media!.prepare = async (scan) => {
+		if (marker === "") marker = plantRepo(cloud.dir, "sub");
+		return prepare(scan);
+	};
+	cloud.write("b.md", "b\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	cloud.write("sub/f.txt", "again\n");
+	await cloud.sync("local");
+	await cloud.sync();
+	expect(marker).not.toBe("");
+	expect(subHead(cloud.dir)).toBe(twin);
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+});
+
+it("syncs a gitlink whose .gitmodules entry has unstaged changes, without running git inside it", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	cloud.write(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n');
+	await cloud.sync();
+	const marker = plantRepo(cloud.dir, "sub");
+	own("cloud")("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
+	writeFileSync(join(cloud.dir, ".gitmodules"), `${readFileSync(join(cloud.dir, ".gitmodules"), "utf8")}# changed\n`);
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(show(".gitmodules")).toContain("# changed");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("never fetches into a gitlink, even one an older runner left and .gitmodules asks to fetch", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	cloud.write(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ssh://example.invalid/x\n\tfetchRecurseSubmodules = true\n');
+	await cloud.sync();
+	const marker = plantRepo(cloud.dir, "sub");
+	// The gitlink in this machine's index and commit, as an older runner left them.
+	own("cloud")("update-index", "--add", "--cacheinfo", `160000,${subHead(cloud.dir)},sub`);
+	own("cloud")("-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "-m", "link");
+	// Another machine moves it on: the fetch brings a commit changing it.
+	const other = join(root, "other");
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: other, env: agentEnv(), encoding: "utf8" });
+	execFileSync("git", ["clone", "--quiet", remote, other], { env: agentEnv() });
+	git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,sub");
+	git("commit", "--quiet", "-m", "move");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("keeps syncing notes the repo tracks in a folder that later becomes a repository of its own, without running git inside it", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "v1\n");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	// `git init` in a synced folder, with a filter: git takes the folder for a plain one (its files are in the index).
+	const marker = join(root, "ran-proj");
+	const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: join(mac.dir, "proj"), env: agentEnv() });
+	git("init", "--quiet");
+	git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+	mac.write("proj/n.md", "v2 from the Mac\n");
+	mac.write("proj/new.md", "new\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(show("proj/n.md")).toBe("v2 from the Mac\n");
+	expect(show("proj/new.md")).toBe("new\n");
+	expect(tree()).not.toContainEqual(expect.stringMatching(/^proj\/\.git(\/|$)/));
+	await cloud.sync();
+	cloud.write("proj/n.md", "v3 from the cloud\n");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/n.md")).toBe("v3 from the cloud\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("pulls a gitlink's removal without failing on the folder the gitlink left", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	plantRepo(mac.dir, "sub");
+	await mac.sync();
+	// The cloud machine's pull makes `sub` an empty folder, as git does for a gitlink.
+	await cloud.sync();
+	expect(cloud.exists("sub")).toBe(true);
+	// The repository is deleted on the Mac: its gitlink leaves the repo.
+	rmSync(join(mac.dir, "sub"), { recursive: true });
+	await mac.sync();
+	expect(tree()).toEqual(["a.md"]);
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(await cloud.sync()).toMatchObject({ ok: true });
+	expect(cloud.read("b.md")).toBe("b\n");
+});
+
+/** git in a repository of the agent's own, as a command in its shell runs it. */
+const agit = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, env: agentEnv(), encoding: "utf8" });
+
+it("never runs git inside a repository named like a video under .media, on a machine's first sync (no commit yet)", async () => {
+	const mac = machine("mac");
+	// A .git file, so `rm --cached` without --force would run `git status` inside it to see whether it is safe to remove.
+	const clip = join(mac.dir, ".media", "clip.mp4");
+	mkdirSync(clip, { recursive: true });
+	const marker = join(root, "ran-clip");
+	agit(clip, "init", "--quiet", "--separate-git-dir", join(root, "clip-elsewhere.git"));
+	agit(clip, "config", "core.fsmonitor", `sh -c 'echo fsmonitor >> "${marker}"'`);
+	agit(clip, "config", "filter.x.clean", `sh -c 'echo clean >> "${marker}"; cat'`);
+	writeFileSync(join(clip, ".gitattributes"), "* filter=x\n");
+	writeFileSync(join(clip, "f.txt"), "hi\n");
+	agit(clip, "add", "-A");
+	agit(clip, "commit", "--quiet", "-m", "x");
+	writeFileSync(join(clip, "f.txt"), "changed\n");
+	rmSync(marker, { force: true });
+	mac.write("a.md", "a\n");
+	// The pointers' own add records it; being named like a video, it is then unstaged, with `rm --cached` (no HEAD yet).
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md"]);
+});
+
+it("never runs git inside a repository under .media: not at the pointers' add, nor at a flush's pointer check", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const marker = plantRepo(mac.dir, ".media/sub");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(await mac.flush(1)).toMatchObject({ ok: true });
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual([".media/sub", "a.md", "b.md"]);
+});
+
+it("never fetches inside a repository whose gitlink both machines replaced, when merging the two (a partial clone)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	const marker = join(root, "ran-partial");
+	/** A repository at `sub` with one commit; `partial` makes it a partial clone whose missing objects come over ssh. */
+	const plant = (dir: string, text: string, partial: boolean) => {
+		const sub = join(dir, "sub");
+		mkdirSync(sub, { recursive: true });
+		agit(sub, "init", "--quiet");
+		writeFileSync(join(sub, "f.txt"), text);
+		agit(sub, "add", "-A");
+		agit(sub, "commit", "--quiet", "-m", text);
+		if (!partial) return;
+		agit(sub, "config", "core.repositoryformatversion", "1");
+		agit(sub, "config", "extensions.partialClone", "origin");
+		agit(sub, "config", "remote.origin.url", "ssh://example.invalid/x");
+		agit(sub, "config", "remote.origin.promisor", "true");
+		agit(sub, "config", "core.sshCommand", `sh -c 'echo ssh >> "${marker}"; exit 1'`);
+	};
+	plant(mac.dir, "X\n", false);
+	await mac.sync();
+	await cloud.sync();
+	// The cloud machine deletes it and makes a new one there.
+	rmSync(join(cloud.dir, "sub"), { recursive: true, force: true });
+	await cloud.sync();
+	plant(cloud.dir, "B\n", false);
+	await cloud.sync();
+	// The Mac, offline, does the same: three commits for `sub` (base, Mac, cloud), and the Mac's lacks the other two.
+	mac.offline(true);
+	rmSync(join(mac.dir, "sub"), { recursive: true, force: true });
+	mac.write("m.md", "m\n");
+	await mac.sync();
+	plant(mac.dir, "A\n", true);
+	await mac.sync();
+	mac.offline(false);
+	expect(await mac.sync()).toMatchObject({ ok: true, conflicts: ["sub"] });
+	expect(existsSync(marker)).toBe(false);
 });
 
 it("writes plain commit messages", () => {
