@@ -498,7 +498,8 @@ export class NotesSync {
 	 */
 	private async unstageHeld(git: Git, holds: readonly Hold[]): Promise<void> {
 		const paths = [...new Set(holds.flatMap((hold) => [hold.path, hold.root]))];
-		for (let i = 0; i < paths.length; i += 200) await git(["reset", "--quiet", "--", ...paths.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
+		// --no-refresh: no comparing folders afterwards (a held folder may be a repository of its own: a gitlink's compare looks inside).
+		for (let i = 0; i < paths.length; i += 200) await git(["reset", "--quiet", "--no-refresh", "--", ...paths.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 	}
 
 	/**
