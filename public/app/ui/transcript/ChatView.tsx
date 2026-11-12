@@ -8,6 +8,7 @@ import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts"
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { BrandMark } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
+import { lastReplyId } from "./actions.ts";
 import { workingLabel } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
@@ -23,6 +24,8 @@ export function ChatView() {
 	const tab = useTab();
 	const epoch = useApp((s) => s.session.epoch);
 	const all = useTranscriptIds();
+	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
+	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
 	const scroller = useStickToBottom(tab, epoch);
 	const tail = useTail(all, epoch, scroller.ref);
 	const ids = tail.ids;
@@ -36,7 +39,7 @@ export function ChatView() {
 			)}
 			<ol id="log" className="log" aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
 				{ids.map((id, i) => (
-					<Row key={keys[i]} id={id} />
+					<Row key={keys[i]} id={id} last={id === lastReply} />
 				))}
 				<Working />
 			</ol>

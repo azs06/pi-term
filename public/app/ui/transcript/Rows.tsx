@@ -3,7 +3,7 @@
  * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
-import { type MouseEvent, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
@@ -25,18 +25,19 @@ import type {
 	UserItem,
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
-import { type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
-import { enhanceCodeBlocks } from "./codeBlocks.ts";
+import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
+import { actionsFor, copyText } from "./actions.ts";
+import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, type ToolState, toolState, waitingOnYou } from "./live.ts";
-import { CHEVRON_RIGHT, peek, SMILE_PLUS } from "./text.ts";
+import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
-/** One row of the chat, by id. */
-export const Row = memo(function Row({ id }: { id: string }) {
+/** One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). */
+export const Row = memo(function Row({ id, last = false }: { id: string; last?: boolean }) {
 	const item = useTranscriptItem(id);
-	return item ? <Item item={item} /> : null;
+	return item ? <Item item={item} last={last} /> : null;
 });
 
-function Item({ item }: { item: TranscriptItem }) {
+function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 	switch (item.kind) {
 		case "user":
 			return <User item={item} />;
@@ -47,7 +48,7 @@ function Item({ item }: { item: TranscriptItem }) {
 		case "agent-ask":
 			return <AgentAsk item={item} />;
 		case "assistant":
-			return <Assistant item={item} />;
+			return <Assistant item={item} last={last} />;
 		case "thinking":
 			return <Thinking item={item} />;
 		case "tools":
@@ -163,7 +164,7 @@ function User({ item }: { item: UserItem }) {
 					))}
 				</div>
 			)}
-			<Reactions item={item} />
+			<MessageActions item={item} last={false} />
 		</li>
 	);
 }
@@ -319,11 +320,11 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 	);
 }
 
-function Assistant({ item }: { item: AssistantItem }) {
+function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 	return (
 		<li className="item assistant" data-live={item.live ? "true" : undefined} {...pressHandlers(item.entry !== undefined ? item : undefined)}>
 			<MarkdownBody text={item.text} live={item.live} />
-			{item.entry !== undefined && <Reactions item={item} />}
+			<MessageActions item={item} last={last} />
 		</li>
 	);
 }
@@ -521,14 +522,19 @@ function ErrorRow({ item }: { item: ErrorItem }) {
 }
 
 /**
- * Under a message: its reactions, and under a reply a button to add one (shown on hover, and always on a touch screen).
- * The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped.
+ * Under a message: its reactions, then its actions (actions.ts actionsFor): Copy and React under a settled reply, Copy
+ * and Edit under the user's own. With a mouse the actions show on hover or keyboard focus, their row's room kept so
+ * nothing moves, and always under the last reply; a phone shows them only there, the rest in the long-press menu
+ * (style.css .message-actions). The agent's reactions on the user's messages are only shown; the user's on a reply take
+ * it back when tapped.
  */
-function Reactions({ item }: { item: MenuItem }) {
+function MessageActions({ item, last }: { item: MenuItem; last: boolean }) {
 	const reactions = item.reactions ?? [];
+	const actions = actionsFor(item);
 	const reply = item.kind === "assistant";
+	if (reactions.length === 0 && actions.length === 0) return null;
 	return (
-		<div className="reactions" hidden={reactions.length === 0 && !reply}>
+		<div className="reactions message-actions" data-last={last ? "true" : undefined}>
 			{reactions.map((r) =>
 				reply && r.user ? (
 					<button key={r.emoji} type="button" className="reaction" data-mine="true" title="Take back your reaction" onClick={() => item.entry !== undefined && react(item.entry, r.emoji, false)}>
@@ -540,17 +546,59 @@ function Reactions({ item }: { item: MenuItem }) {
 					</span>
 				),
 			)}
-			{reply && (
-				<IconButton
-					label="React"
-					path={SMILE_PLUS}
-					className="react-add"
-					onClick={(event) => {
-						// Opened from the keyboard (a click with no pointer): carry on in the menu.
-						openMessageMenu(item, event.currentTarget.getBoundingClientRect(), event.detail === 0 ? "first" : "none");
-					}}
-				/>
+			{actions.length > 0 && (
+				<span className="message-buttons">
+					{actions.includes("copy") && <CopyButton text={copyText(item)} />}
+					{actions.includes("edit") && item.kind === "user" && <IconButton label="Edit and resend as a new message" path={EDIT} className="message-action" onClick={() => editAsNew(item)} />}
+					{actions.includes("react") && (
+						<IconButton
+							label="React"
+							path={SMILE_PLUS}
+							className="message-action react-add"
+							onClick={(event) => {
+								// Opened from the keyboard (a click with no pointer): carry on in the menu.
+								openMessageMenu(item, event.currentTarget.getBoundingClientRect(), event.detail === 0 ? "first" : "none");
+							}}
+						/>
+					)}
+				</span>
 			)}
 		</div>
+	);
+}
+
+/**
+ * Copy: the message's words as written onto the clipboard (codeBlocks.ts copyToClipboard, the code blocks' own), its icon
+ * a check and "Copied" beside it for a moment. When the browser won't copy, the message's text is selected instead, so
+ * the reader's own copy takes it, and the button says so.
+ */
+function CopyButton({ text }: { text: string }) {
+	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+	useEffect(() => {
+		if (state === "idle") return;
+		const timer = setTimeout(() => setState("idle"), COPIED_MS * (state === "copied" ? 1 : 2.5));
+		return () => clearTimeout(timer);
+	}, [state]);
+	const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
+		const button = event.currentTarget;
+		const copied = await copyToClipboard(text);
+		if (!copied) {
+			const body = button.closest(".item")?.querySelector(".body");
+			if (body) {
+				const range = document.createRange();
+				range.selectNodeContents(body);
+				getSelection()?.removeAllRanges();
+				getSelection()?.addRange(range);
+			}
+		}
+		setState(copied ? "copied" : "failed");
+	};
+	return (
+		<button type="button" className="memory-icon message-action message-copy" title="Copy" aria-label="Copy message" data-state={state === "idle" ? undefined : state} onClick={(event) => void onClick(event)}>
+			<Icon path={state === "copied" ? CHECK : COPY} size={20} />
+			<span className="message-copy-status" aria-live="polite">
+				{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy, text selected" : ""}
+			</span>
+		</button>
 	);
 }
