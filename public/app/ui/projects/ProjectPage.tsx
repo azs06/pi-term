@@ -15,10 +15,10 @@ import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { Icon } from "../common/Icon.tsx";
-import { ArmedMenuRow, openMenu } from "../common/Menu.tsx";
+import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
-import { armedRun, openProjectMenu } from "./menu.tsx";
+import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, FOLDER_ICON, MORE_ICON, NEXT_ICON, openCount, ProjectButton, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
@@ -288,14 +288,16 @@ function Instructions({ project }: { project: Project }) {
 				<CardHead title="Instructions">
 					{/* Adding is a + (the app's add actions are), editing what is there the word Edit. */}
 					{saved ? (
-						<TextButton
+						<button
+							type="button"
+							className="ghost"
 							onClick={() => {
 								focus.current = true;
 								startEdit(id);
 							}}
 						>
 							Edit
-						</TextButton>
+						</button>
 					) : (
 						<button
 							type="button"
@@ -399,7 +401,9 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} onToggle={onFold} />
 			<CardHead title="Files">
-				<TextButton onClick={() => pickProjectFiles(id)}>Upload</TextButton>
+				<button type="button" className="ghost" onClick={() => pickProjectFiles(id)}>
+					Upload
+				</button>
 			</CardHead>
 			<div className="project-card-body">
 				{!listed ? (
@@ -407,7 +411,12 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 				) : listed.error !== undefined ? (
 					<p className="project-hint">Could not list the files: {listed.error}</p>
 				) : !listed.files?.length ? (
-					<p className="project-hint">No files yet: upload some, or ask the agent to make them.</p>
+					<div className="page-empty project-empty">
+						<p>Files you upload, and files the agent makes while it works here, are kept in this project.</p>
+						<button type="button" className="ghost" onClick={() => pickProjectFiles(id)}>
+							Upload files
+						</button>
+					</div>
 				) : (
 					<ul className="project-files" aria-label={`Files in ${project.name}`}>
 						{listed.files.map((file) => (
@@ -431,7 +440,18 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 									aria-haspopup="menu"
 									title="Delete"
 									onClick={(event) =>
-										openMenu(<ArmedMenuRow icon={TRASH_ICON} label="Delete" armedLabel="Confirm delete" onConfirm={armedRun(() => api(projectFileUrl(id, file.path), { method: "DELETE" }))} />, event.currentTarget.getBoundingClientRect())
+										openMenu(
+											<MenuRow
+												icon={TRASH_ICON}
+												label="Delete…"
+												className="danger"
+												onClick={() => {
+													closeMenu();
+													askDeleteFile(project, file.path);
+												}}
+											/>,
+											event.currentTarget.getBoundingClientRect(),
+										)
 									}
 								>
 									<Icon path={MORE_ICON} />

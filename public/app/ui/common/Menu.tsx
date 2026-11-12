@@ -131,25 +131,3 @@ export function useArmed(ms = ARMED_MS): [armed: boolean, arm: () => void, disar
 	};
 	return [armed, arm, disarm];
 }
-
-/**
- * A ⋯ menu's destructive row (Remove, Delete): the first tap arms it (it turns red and says `armedLabel`), a second
- * within a few seconds closes the menu and runs `onConfirm` (app.js armedMenuRow; what follows a failure is the caller's).
- */
-export function ArmedMenuRow({ icon, label, armedLabel, onConfirm }: { icon: string; label: string; armedLabel: string; onConfirm: () => void }) {
-	const [armed, arm, disarm] = useArmed();
-	return (
-		<MenuRow
-			icon={icon}
-			label={armed ? armedLabel : label}
-			className="danger"
-			data-armed={armed ? "true" : undefined}
-			onClick={() => {
-				if (!armed) return arm();
-				disarm();
-				closeMenu();
-				onConfirm();
-			}}
-		/>
-	);
-}

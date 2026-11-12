@@ -12,6 +12,7 @@ import { parseMemoryView } from "../../state.js";
 import { app } from "../../store/app.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
 import { buildMemory, type Group, groupMatches, type Item, labelOf, matches, type MemoryLine, type Message, messageCount, type Summary, type ToolItem } from "./memory.ts";
@@ -138,7 +139,7 @@ function messageTarget(item: Message): Target {
 	return { line: item.line, edit: own ? item.text : item.line.text, prefix: own ? `${item.kind}: ` : "", forget: { id: item.id, n: 1 }, noun: "message" };
 }
 
-type Mode = { kind: "view" } | { kind: "correct"; target: Target } | { kind: "forget"; target: Target; what: string } | { kind: "forgetting" };
+type Mode = { kind: "view" } | { kind: "correct"; target: Target } | { kind: "forgetting" };
 
 /** An entry's state while it is corrected or forgotten, and the ⋯ menu that starts either. */
 function useEntry(): { mode: Mode; setMode: (mode: Mode) => void; menu: (button: HTMLElement, rows: { label: string; target: Target; correct?: boolean }[]) => void } {
@@ -150,7 +151,20 @@ function useEntry(): { mode: Mode; setMode: (mode: Mode) => void; menu: (button:
 			const day = (at?: number) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
 			const span = plan.first === plan.last ? day(plan.first) : `${day(plan.first)} – ${day(plan.last)}`;
 			const what = `Erase ${messageCount(plan.messages)} (${span})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}, from the chat and from memory. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
-			setMode({ kind: "forget", target, what });
+			// Confirmed as the app's other deletes are: a dialog with what goes, Cancel and a red Forget.
+			askToConfirm({
+				title: `Forget this ${target.noun}?`,
+				body: what,
+				action: "Forget",
+				run: async () => {
+					try {
+						await memoryApi("/memory/forget", target.forget);
+					} catch (error) {
+						throw new Error(`Not forgotten: ${message(error)}`);
+					}
+					setMode({ kind: "forgetting" });
+				},
+			});
 		} catch (error) {
 			toast("error", `Could not check what would be forgotten: ${message(error)}`);
 		}
@@ -199,10 +213,9 @@ function MoreButton({ label, onOpen }: { label: string; onOpen: (button: HTMLEle
 	);
 }
 
-/** Under an entry while it is corrected or forgotten: the editor, the confirmation, or the restart notice. */
+/** Under an entry while it is corrected or forgotten: the editor, or the restart notice. */
 function EntryPanel({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
 	if (mode.kind === "correct") return <Editor target={mode.target} onDone={() => setMode({ kind: "view" })} />;
-	if (mode.kind === "forget") return <ForgetConfirm what={mode.what} target={mode.target} onCancel={() => setMode({ kind: "view" })} onDone={() => setMode({ kind: "forgetting" })} />;
 	if (mode.kind === "forgetting") return <p className="memory-note">Forgetting. pi-term restarts for a moment once it is idle.</p>;
 	return null;
 }
@@ -398,43 +411,6 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 				</button>
 			</div>
 			<p className="memory-note">The agent reads your words in its place from now on; the summaries above it are written again from them.</p>
-		</div>
-	);
-}
-
-/** What a forget would erase, then Cancel and a red Forget, as the app's other deletes are confirmed. */
-function ForgetConfirm({ what, target, onCancel, onDone }: { what: string; target: Target; onCancel: () => void; onDone: () => void }) {
-	const [busy, setBusy] = useState(false);
-	const [failed, setFailed] = useState<string>();
-	const cancel = useRef<HTMLButtonElement>(null);
-	// Focus lands on Cancel, never on the erase.
-	useEffect(() => cancel.current?.focus(), []);
-	return (
-		<div className="memory-confirm" role="group" aria-label={`Forget this ${target.noun}`}>
-			<p>{what}</p>
-			{failed && <p className="memory-error" role="alert">{failed}</p>}
-			<div className="chat-delete-actions">
-				<button type="button" ref={cancel} disabled={busy} onClick={onCancel}>
-					Cancel
-				</button>
-				<button
-					type="button"
-					className="danger-button"
-					disabled={busy}
-					onClick={async () => {
-						setBusy(true);
-						try {
-							await memoryApi("/memory/forget", target.forget);
-							onDone();
-						} catch (error) {
-							setFailed(`Not forgotten: ${message(error)}`);
-							setBusy(false);
-						}
-					}}
-				>
-					Forget
-				</button>
-			</div>
 		</div>
 	);
 }

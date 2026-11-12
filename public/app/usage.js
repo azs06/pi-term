@@ -1,4 +1,4 @@
-import { money, tokens } from "./state.js";
+import { modelLabel, money, tokens } from "./state.js";
 
 /**
  * The Usage view: what the models cost, by model and by day, drawn from GET /usage (src/usage/ledger.ts). Plain SVG and
@@ -54,6 +54,26 @@ export function stacks(report, metric) {
 	});
 }
 
+/**
+ * A model's name as the picker shows it ("Claude Sonnet 5"), from the server's choices; one the picker doesn't offer
+ * (any more) is its id past the provider. The id itself stays the row's secondary text and tooltip.
+ * @param {{ value: string, label: string }[]} choices
+ * @returns {(id: string) => string}
+ */
+export function modelNamer(choices) {
+	return (id) => (id === OTHER ? "other models" : modelLabel({ choices }, id));
+}
+
+/** No names to hand: each model by its id. */
+const rawName = (id) => (id === OTHER ? "other models" : id);
+
+/** A model's name, its full id as the tooltip (where it differs). */
+function nameSpan(className, id, name) {
+	const span = html("span", className, name(id));
+	if (id !== OTHER && name(id) !== id) span.title = id;
+	return span;
+}
+
 const format = (metric) => (metric === "cost" ? money : tokens);
 
 /**
@@ -89,7 +109,7 @@ function html(name, className, text) {
  * The daily stacked bars. `onPick(day)` is called when a day is clicked or entered. `width` is the room it is drawn in,
  * so its labels keep their size (a fixed width scaled down to a phone's shrank them to a few pixels).
  */
-export function drawChart(report, metric, onPick, width = 640) {
+export function drawChart(report, metric, onPick, width = 640, name = rawName) {
 	const data = stacks(report, metric);
 	const height = 220;
 	const top = 10;
@@ -119,7 +139,7 @@ export function drawChart(report, metric, onPick, width = 640) {
 			const from = y(floor);
 			const to = y(floor + segment.value);
 			const bar = svg("rect", { x, y: to, width: barW, height: Math.max(0.5, from - to), fill: segment.color, class: "usage-bar" });
-			bar.append(svg("title", {}, `${dayLabel(day.day)} · ${segment.model} · ${format(metric)(segment.value)}`));
+			bar.append(svg("title", {}, `${dayLabel(day.day)} · ${name(segment.model)} · ${format(metric)(segment.value)}`));
 			column.append(bar);
 			floor += segment.value;
 		}
@@ -138,7 +158,7 @@ export function drawChart(report, metric, onPick, width = 640) {
 }
 
 /** What one picked day cost, per model. */
-export function dayDetail(report, day, metric) {
+export function dayDetail(report, day, metric, name = rawName) {
 	const found = report.daily.find((d) => d.day === day);
 	const { colorOf } = legend(report.models);
 	const box = html("div", "usage-detail");
@@ -154,7 +174,7 @@ export function dayDetail(report, day, metric) {
 		const li = html("li");
 		const swatch = html("span", "usage-swatch");
 		swatch.style.background = colorOf.get(model) ?? OTHER_COLOR;
-		li.append(swatch, html("span", "usage-name", model), html("span", "usage-num", metric === "cost" ? cost(figures.cost) : `${tokens(figures.tokens)} tokens`));
+		li.append(swatch, nameSpan("usage-name", model, name), html("span", "usage-num", metric === "cost" ? cost(figures.cost) : `${tokens(figures.tokens)} tokens`));
 		list.append(li);
 	}
 	box.append(list);
@@ -180,7 +200,7 @@ function section(title, ...children) {
 }
 
 /** The whole view into `root`. `state` is { days, metric, day }; `on` has what its controls do. */
-export function renderUsage(root, report, state, on) {
+export function renderUsage(root, report, state, on, name = rawName) {
 	const { total, models } = report;
 	const kids = [];
 	const range = html("div", "usage-controls");
@@ -234,21 +254,21 @@ export function renderUsage(root, report, state, on) {
 		const detail = html("div");
 		const pick = (day) => {
 			state.day = day;
-			detail.replaceChildren(dayDetail(report, day, state.metric));
+			detail.replaceChildren(dayDetail(report, day, state.metric, name));
 		};
 		// The card's inner width (the page's, less its padding and border); 640 while the page is hidden.
-		card.append(drawChart(report, state.metric, pick, root.clientWidth > 0 ? Math.max(280, root.clientWidth - 26) : 640));
+		card.append(drawChart(report, state.metric, pick, root.clientWidth > 0 ? Math.max(280, root.clientWidth - 26) : 640, name));
 		const { shown, hasOther } = legend(models);
 		const key = html("ul", "usage-legend");
-		for (const item of [...shown, ...(hasOther ? [{ key: "other models", color: OTHER_COLOR }] : [])]) {
+		for (const item of [...shown, ...(hasOther ? [{ key: OTHER, color: OTHER_COLOR }] : [])]) {
 			const li = html("li");
 			const swatch = html("span", "usage-swatch");
 			swatch.style.background = item.color;
-			li.append(swatch, html("span", "", item.key));
+			li.append(swatch, nameSpan("", item.key, name));
 			key.append(li);
 		}
 		card.append(key, detail);
-		detail.replaceChildren(dayDetail(report, state.day, state.metric));
+		detail.replaceChildren(dayDetail(report, state.day, state.metric, name));
 		kids.push(section("By day", card));
 
 		const colors = legend(models).colorOf;
@@ -267,7 +287,7 @@ export function renderUsage(root, report, state, on) {
 			const onMac = m.cost === 0 && m.listCost > 0;
 			head.append(
 				swatch,
-				html("span", "usage-name", m.model),
+				nameSpan("usage-name", m.model, name),
 				html("span", "usage-num", onMac && !byTokens ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${byTokens ? `${tokens(used(m))} tokens` : modelCost(m.cost)} · ${whole > 0 ? Math.round((amount(m) / whole) * 100) : 0}%`),
 			);
 			const bar = html("div", "usage-share");
@@ -279,6 +299,8 @@ export function renderUsage(root, report, state, on) {
 				? `≈ ${small(m.listCost / m.calls)} a call at API prices`
 				: `${m.calls > 0 ? small(m.cost / m.calls) : "$0"} a call · ${small(perMillion(m))} per million tokens`;
 			const facts = html("p", "sheet-note", `${m.calls} ${m.calls === 1 ? "call" : "calls"} · ${tokens(m.input + m.cacheRead + m.cacheWrite)} in · ${tokens(m.output)} out · ${price}`);
+			// The model's id first in its facts, where its name is another: what the logs and the provider's bill call it.
+			if (name(m.model) !== m.model) facts.prepend(html("span", "usage-model-id", m.model), " · ");
 			li.append(head, bar, facts);
 			table.append(li);
 		}
@@ -301,7 +323,7 @@ export function renderUsage(root, report, state, on) {
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);
-		kids.push(html("p", "sheet-note", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
+		kids.push(html("p", "sheet-note usage-footnote", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
 	}
 	root.replaceChildren(...kids);
 }

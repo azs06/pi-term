@@ -3,6 +3,8 @@ import { type ReactNode, useState } from "react";
 import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { askToConfirm } from "../common/confirm.ts";
+import { askMain } from "./ask.ts";
 import { type JobLine, jobLine, when } from "./when.ts";
 
 type Reminder = { id: string; text: string; at: number };
@@ -35,7 +37,10 @@ function Row({ main, sub, children }: { main: string; sub?: string; children?: R
 	);
 }
 
-/** A row's button: off while it runs and the lists load again; a failure is a notice. */
+/** The lists again, once something on them changed. */
+const reloadToday = () => queryClient.invalidateQueries({ queryKey: qk.today });
+
+/** A row's button (the outline one, a step lower than a form's): off while it runs and the lists load again; a failure is a notice. */
 function Action({ label, run }: { label: string; run: () => Promise<unknown> }) {
 	const [busy, setBusy] = useState(false);
 	return (
@@ -50,7 +55,7 @@ function Action({ label, run }: { label: string; run: () => Promise<unknown> }) 
 				} catch (error) {
 					notify("error", (error as Error).message ?? String(error));
 				}
-				await queryClient.invalidateQueries({ queryKey: qk.today });
+				await reloadToday();
 				setBusy(false);
 			}}
 		>
@@ -59,7 +64,36 @@ function Action({ label, run }: { label: string; run: () => Promise<unknown> }) 
 	);
 }
 
-const Empty = ({ text }: { text: string }) => <li className="today-empty">{text}</li>;
+/**
+ * A list with nothing in it: what it is for, and the one thing that fills it (Main's chat, its composer started with
+ * the words). A list that failed to load says so, with nothing to do.
+ */
+function Empty({ text, action, ask }: { text: string; action?: string; ask?: string }) {
+	return (
+		<li className="today-empty">
+			<span>{text}</span>
+			{action !== undefined && ask !== undefined && (
+				<button type="button" className="ghost" onClick={() => askMain(ask)}>
+					{action}
+				</button>
+			)}
+		</li>
+	);
+}
+
+/** Cancel a reminder, once confirmed: it won't be sent. */
+function cancelReminder(reminder: Reminder, zone: string | undefined): void {
+	askToConfirm({
+		title: "Cancel this reminder?",
+		body: `“${reminder.text}” won't be sent (${when(reminder.at, zone)}).`,
+		action: "Cancel reminder",
+		keep: "Keep it",
+		run: async () => {
+			await api(`/reminders/${reminder.id}`, { method: "DELETE" });
+			await reloadToday();
+		},
+	});
+}
 
 /** #today: reminders, scheduled jobs, notes waiting for the Mac. */
 export function TodayPage() {
@@ -84,11 +118,13 @@ export function TodayPage() {
 						) : pending.length ? (
 							pending.map((r) => (
 								<Row key={r.id} main={r.text} sub={when(r.at, zone)}>
-									<Action label="Cancel" run={() => api(`/reminders/${r.id}`, { method: "DELETE" })} />
+									<button type="button" className="ghost" onClick={() => cancelReminder(r, zone)}>
+										Cancel
+									</button>
 								</Row>
 							))
 						) : (
-							<Empty text="Nothing pending. Ask: remind me at 5 to…" />
+							<Empty text="Reminders Main sets for you wait here until they're due." action="Set a reminder" ask="Remind me at 5pm to " />
 						))}
 				</ul>
 			</section>
@@ -109,7 +145,7 @@ export function TodayPage() {
 								);
 							})
 						) : (
-							<Empty text="No scheduled jobs. Ask for a morning brief or a page watch." />
+							<Empty text="Jobs Main runs on a schedule show here, like a morning brief or a page it watches." action="Schedule a job" ask="Every weekday at 8am, " />
 						))}
 				</ul>
 			</section>
@@ -122,7 +158,7 @@ export function TodayPage() {
 						) : queued.length ? (
 							queued.map((c, i) => <Row key={`${c.at}:${i}`} main={c.text} sub={when(c.at, zone)} />)
 						) : (
-							<Empty text="Notes you save with + → Save as note, or as a voice note, land in workspace/inbox.md." />
+							<Empty text="Notes you save from the chat (+, then Save as note, or a voice note) wait here." action="Write a note" ask="" />
 						))}
 				</ul>
 			</section>

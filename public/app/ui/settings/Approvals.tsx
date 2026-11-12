@@ -5,10 +5,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { askToConfirm } from "../common/confirm.ts";
+import { Icon } from "../common/Icon.tsx";
 import { type BranchRules, branchRulesQuery, grantsQuery, patternList } from "./types.ts";
 
 /** The patterns every repo without its own rules uses, until the server says. */
 const DEFAULTS = ["main", "master", "dev", "develop", "release/*"];
+const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 
 export function ApprovalsSection({ open }: { open: boolean }) {
 	return (
@@ -25,14 +28,17 @@ export function ApprovalsSection({ open }: { open: boolean }) {
 
 function Grants({ open }: { open: boolean }) {
 	const { data } = useQuery(grantsQuery(open));
-	const [revoking, setRevoking] = useState(false);
 	const push = data?.grants?.find((grant) => grant.kind === "push");
-	const revoke = async () => {
-		setRevoking(true);
-		await api("/approval-grants?kind=push", { method: "DELETE" }).catch(() => undefined);
-		setRevoking(false);
-		await queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
-	};
+	const revoke = () =>
+		askToConfirm({
+			title: "Stop allowing plain pushes?",
+			body: "A plain push to another remote asks you first again, until you answer Always on one. Pushes to GitHub still don't ask.",
+			action: "Stop allowing",
+			run: async () => {
+				await api("/approval-grants?kind=push", { method: "DELETE" });
+				await queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
+			},
+		});
 	// With nothing allowed, a line under the section's own (not grey text alone in a card, which reads as a field).
 	return (
 		<>
@@ -45,7 +51,7 @@ function Grants({ open }: { open: boolean }) {
 						<span>Plain pushes are always allowed</span>
 						<small id="grant-push-since">{push ? `Since ${new Date(push.at).toLocaleDateString()}, on your computer and the cloud machine. A force push, a delete, or a push beside other outward commands still asks.` : ""}</small>
 					</span>
-					<button type="button" id="grant-push-revoke" className="danger" disabled={revoking} onClick={revoke}>
+					<button type="button" id="grant-push-revoke" className="danger" onClick={revoke}>
 						Revoke
 					</button>
 				</div>
@@ -103,7 +109,10 @@ function BranchRulesCards({ open }: { open: boolean }) {
 					if (add.current?.open && !field("protect").value) field("protect").value = defaults.join(", ");
 				}}
 			>
-				<summary>Add a repo</summary>
+				<summary>
+					<Icon path={PLUS_ICON} size={16} />
+					Protect a repo's branches
+				</summary>
 				<form id="branch-rules-form" className="connector-form" noValidate ref={form} onSubmit={submit}>
 					<label>
 						Repo
@@ -150,7 +159,18 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 			<button type="button" className="primary" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
 				Save
 			</button>
-			<button type="button" disabled={running === "reset"} onClick={() => run("reset", { method: "DELETE" })}>
+			<button
+				type="button"
+				disabled={running === "reset"}
+				onClick={() =>
+					askToConfirm({
+						title: `Reset ${repo} to the defaults?`,
+						body: `Its own list (${protect.join(", ")}) is deleted, and every repo's defaults protect it instead.`,
+						action: "Reset",
+						run: () => run("reset", { method: "DELETE" }),
+					})
+				}
+			>
 				Reset to defaults
 			</button>
 			<p className="connector-error" role="alert" hidden={failure === undefined}>
