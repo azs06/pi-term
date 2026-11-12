@@ -6,6 +6,7 @@ import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
+import { BrandMark } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
@@ -142,6 +143,8 @@ function Empty() {
 	const title = useConv((c) => c.focus.title);
 	return (
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
+			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
+			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
 			<p id="empty-title" className="empty-title">
 				{{ main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${title || "this agent"} help with?` }[kind]}
 			</p>

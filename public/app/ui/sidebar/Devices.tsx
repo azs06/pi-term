@@ -23,7 +23,7 @@ export const Devices = memo(function Devices() {
 					key={id}
 					icon={DEVICE_ICONS[id] ?? DEVICE_ICONS.mac}
 					name={name}
-					details={[["device-state", !connected ? "…" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep"]]}
+					details={[["device-state", !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep"]]}
 					className="device"
 					data-state={!connected ? "unknown" : runner?.online ? "online" : "offline"}
 					title={runner?.online ? `Tools run on ${runner.hostname}` : id === "mac" ? "Tools are unavailable until your Mac wakes up" : `${name} is off`}

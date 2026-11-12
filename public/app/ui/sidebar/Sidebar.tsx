@@ -6,6 +6,7 @@ import { closeDrawer, setAgentsOpen, setSidebar } from "../../store/persist.ts";
 import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
+import { BrandMark } from "../common/Icon.tsx";
 import { ArtifactsCount } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
 import { ProjectsSection } from "../projects/ProjectsSection.tsx";
@@ -33,7 +34,10 @@ export function Sidebar() {
 			{/* Shut, it is inert: neither focus nor a screen reader's cursor goes into what is off screen. */}
 			<aside id="sidebar" className="sidebar" aria-label="Sidebar" inert={!open} ref={(el) => void (drawerEls.aside = el)}>
 				<div className="sidebar-head">
-					<span className="sidebar-title">PiTerm</span>
+					<span className="sidebar-title">
+						<BrandMark />
+						PiTerm
+					</span>
 					<button type="button" id="sidebar-close" className="icon-button" aria-label="Close menu" title="Close" ref={(el) => void (drawerEls.close = el)} onClick={() => setSidebar(false)}>
 						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
 					</button>
