@@ -32,6 +32,7 @@ afterEach(async () => {
 	gitTiming.localMs = 60_000;
 	gitTiming.killGraceMs = 5_000;
 	keepTiming.syncWaitMs = 30_000;
+	keepTiming.copyMs = 60_000;
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -973,9 +974,15 @@ it("never runs git inside a repository under .media, nor records it", async () =
 	mac.write("a.md", "a\n");
 	await mac.sync();
 	const marker = plantRepo(mac.dir, ".media/sub");
-	expect(await mac.sync()).toMatchObject({ ok: true });
+	const first = await mac.sync();
+	expect(first).toMatchObject({ ok: true });
+	expect(first?.skipped).toContain(".media/sub (a git repository of its own: not synced)");
 	mac.write("b.md", "b\n");
 	expect(await mac.sync()).toMatchObject({ ok: true });
+	// Nothing changed since: no sync goes to the network for it.
+	expect(await mac.sync("local")).toBeUndefined();
+	// A flush's checks never look inside it either; it names it, as on this machine only.
+	expect(await mac.flush(1)).toMatchObject({ ok: false, error: ".media/sub: a git repository of its own, never synced" });
 	expect(existsSync(marker)).toBe(false);
 	expect(tree()).toEqual(["a.md", "b.md"]);
 });
@@ -1226,6 +1233,45 @@ it("policy: a folder that stops being a repository syncs again, and nothing eith
 	await cloud.sync();
 	await mac.sync();
 	expect(mac.read("proj/b.md")).toBe("b, edited on the cloud machine\n");
+});
+
+it("policy: a folder that stops being a repository writes nothing into a repository still inside it", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "a\n");
+	mac.write("proj/vendor/v.md", "v, as both had it\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	const marker = plantRepo(mac.dir, "proj/vendor");
+	mac.write("proj/vendor/v.md", "v, edited on the Mac\n");
+	await mac.sync();
+	cloud.write("proj/vendor/v.md", "v, edited on the cloud machine\n");
+	cloud.write("proj/vendor/new.md", "new on the cloud machine\n");
+	await cloud.sync();
+	await mac.sync();
+	// proj is plain again; proj/vendor is still a repository of its own.
+	rmSync(join(mac.dir, "proj", ".git"), { recursive: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toEqual([NOT_SYNCED("proj/vendor")]);
+	expect(mac.read("proj/vendor/v.md")).toBe("v, edited on the Mac\n");
+	expect(mac.exists("proj/vendor/new.md")).toBe(false);
+	expect(readdirSync(join(mac.dir, "proj", "vendor")).filter((name) => name.includes("(conflict"))).toEqual([]);
+	expect(show("proj/vendor/v.md")).toBe("v, edited on the cloud machine\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a keep that runs out of time lists what it could not copy instead of overrunning the stop", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	plantRepo(cloud.dir, "clone");
+	keepTiming.copyMs = 0;
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	const flushed = await cloud.flush(1, into);
+	expect(flushed).toMatchObject({ ok: false, keepError: expect.stringContaining("out of time") });
+	expect(flushed).not.toHaveProperty("kept");
 });
 
 it("policy: a repository deleted here is not a deletion of the other machine's files under it", async () => {
