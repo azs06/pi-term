@@ -4611,79 +4611,298 @@ button:disabled {
 .memory-head button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-/* Each remembered line a row of the card: the line, then its messages and buttons beneath. */
-.page-list.memory-lines > li {
-	display: grid;
-	align-items: stretch;
-	gap: 6px;
-	padding: 12px 8px 8px 14px;
-}
 /*
- * A remembered line: what kind of message it was in a quiet label (You, Reply, Tool call, Tool result), then its text,
- * cut to four lines with Show all; a tool call's name and arguments in the code type. The text keeps the row's left
- * inset on the right too; the buttons under it carry their own.
+ * Memory (MemoryPage.tsx): what the agent remembers in its own words first, at reading size, then the messages it keeps
+ * word for word, one quiet line an exchange, opened to its messages. An entry's ⋯ shows on hover or focus with a mouse,
+ * always on a touch screen; its editor and its forget's confirmation open under it.
  */
-.memory-text {
-	display: grid;
-	justify-items: start;
-	gap: 2px;
-	min-width: 0;
-	padding-right: 6px;
+.memory-intro {
+	max-width: 62ch;
+}
+.memory-page > .memory-section:first-of-type {
+	margin-top: 16px;
 }
 .memory-kind {
 	font: var(--type-hint);
 	font-weight: 500;
 	color: var(--muted);
 }
-.memory-text > p {
+.memory-note {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0;
+}
+.memory-error {
+	font: var(--type-hint);
+	color: var(--danger);
+	margin: 0;
+}
+.memory-summaries,
+.memory-groups,
+.memory-items {
+	list-style: none;
+}
+.memory-entry,
+.memory-group,
+.memory-item {
+	display: block;
+}
+/* A summary: the agent's words at reading size, how many messages it stands for under them, and its ⋯. */
+.memory-entry {
+	padding: 14px 8px 8px 14px;
+}
+.memory-entry-main {
+	display: grid;
+	gap: 4px;
+	padding-right: 6px;
+}
+.memory-prose {
+	font: 400 15px/1.6 var(--reading);
+	color: var(--text);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.memory-prose.is-pending {
+	color: var(--muted);
+	font-style: italic;
+}
+.memory-entry-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-right: -6px;
+}
+.memory-entry-foot small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+/* Text cut to its lines (--lines), Show all on the line under it without a row of its own. */
+.memory-clamp {
+	display: grid;
+	justify-items: start;
+	min-width: 0;
+}
+.memory-clamp > p {
+	justify-self: stretch;
+}
+.memory-clamp > p[data-clamped] {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--lines, 4);
+	overflow: hidden;
+}
+.memory-clamp > .memory-show {
+	margin-block: 0 -4px;
+}
+@media (pointer: coarse) {
+	/* A finger's 44px, most of it over the text's foot and the space under it rather than a row of its own. */
+	.memory-clamp > .memory-show {
+		margin-block: -10px -12px;
+	}
+}
+/* An entry's ⋯: out of sight until the entry is pointed at or holds focus; always there on a touch screen. */
+.memory-entry-more {
+	min-width: var(--control-h-row);
+	min-height: var(--control-h-row);
+	opacity: 0;
+}
+.memory-entry:hover .memory-entry-more,
+.memory-item:hover .memory-entry-more,
+.memory-entry-more:focus,
+.memory-item-main:focus-within > .memory-entry-more,
+.memory-entry-foot:focus-within > .memory-entry-more {
+	opacity: 1;
+}
+@media (hover: none) {
+	.memory-entry-more {
+		opacity: 1;
+	}
+}
+.memory-entry-more .icon {
+	stroke-width: 2.75;
+}
+/* An exchange, folded: a chevron, what you said (or "On its own"), and what followed in a quiet line under it. */
+.memory-group-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	min-height: 52px;
+	padding: 12px 14px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	font: inherit;
+}
+.memory-group-head:hover {
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.memory-group-head > .memory-chevron {
+	margin-top: 2px;
+}
+.memory-chevron {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--muted);
+	transition: transform 0.15s ease;
+}
+[aria-expanded="true"] > .memory-chevron {
+	transform: rotate(90deg);
+}
+.memory-group-text {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+}
+.memory-group-label {
+	font: var(--type-label);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.memory-group-label > .memory-kind {
+	margin-right: 6px;
+}
+.memory-group-text > small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+/* Opened: its messages in order, set in past the chevron, on faint rules. */
+.memory-items {
+	margin: 0;
+	padding: 0 8px 8px 40px;
+}
+.memory-item {
+	padding: 8px 0;
+}
+.memory-item + .memory-item {
+	border-top: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+.memory-item-main {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 6px;
+	row-gap: 2px;
+	align-items: start;
+}
+.memory-item-main > .memory-kind,
+.memory-item-main > .memory-clamp,
+.memory-item-main > .memory-tool-head {
+	grid-column: 1;
+}
+.memory-item-main > .memory-entry-more {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+}
+.memory-words {
 	font: var(--type-text);
 	color: var(--text);
 	margin: 0;
-	justify-self: stretch;
 	overflow-wrap: anywhere;
 }
-.memory-text > p.memory-code {
+/* A tool call and its result: its name and a few words from its arguments; opened, both as they came. */
+.memory-tool-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: var(--control-h-row);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	font: inherit;
+}
+.memory-tool-icon {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--muted);
+}
+.memory-tool-name {
 	font: var(--type-code);
+	flex: none;
 }
-.memory-text > p.clamped {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 4;
-	overflow: hidden;
-}
-.memory-text > .memory-more {
-	margin-top: 2px;
-	padding: 0 8px;
-}
-.memory-lines li > .sheet-note {
+.memory-tool-brief {
 	font: var(--type-hint);
 	color: var(--muted);
-	padding: 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.memory-lines textarea {
+.memory-tool-head:hover .memory-tool-name {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.memory-tool-detail {
+	display: grid;
+	gap: 4px;
+	margin: 6px 0 4px 24px;
+}
+.memory-code {
+	font: var(--type-code);
+	margin: 0 0 6px;
+	padding: 8px 10px;
+	max-height: 220px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--text);
+	background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
+	border-radius: var(--radius);
+}
+/* Correcting: the line in a box that grows with it, then Save and Cancel; forgetting: what goes, then Cancel and Forget. */
+.memory-editor,
+.memory-confirm {
+	display: grid;
+	gap: 8px;
+	margin-top: 10px;
+}
+.memory-editor textarea {
 	font: var(--type-text);
 	display: block;
 	width: 100%;
+	max-height: 50vh;
 	box-sizing: border-box;
 	resize: vertical;
 	margin: 0;
+	padding: 8px 10px;
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 6px 8px;
 }
-.memory-actions {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex-wrap: wrap;
+/* A summary is corrected in the type it is read in. */
+.memory-entry .memory-editor textarea {
+	font: 400 15px/1.6 var(--reading);
 }
-.memory-actions small {
-	font: var(--type-hint);
+.memory-editor .project-edit-actions {
+	margin-top: 0;
+}
+.memory-confirm > p {
+	font: var(--type-text);
 	color: var(--muted);
-	flex: 1;
-	min-width: 8ch;
+	margin: 0;
+}
+.memory-confirm .chat-delete-actions {
+	margin-top: 0;
+}
+.memory-confirm button {
+	min-height: var(--control-h);
+	padding: 0 14px;
+}
+.memory-confirm .danger-button {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: var(--bg);
 }
 /* Text buttons, like the tree's Refresh. */
 .page-list button {
@@ -4698,23 +4917,6 @@ button:disabled {
 .page-list button:hover {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-/* A cross and a check in place of the text buttons while a row is being corrected or forgotten. */
-.memory-lines button.memory-icon {
-	display: inline-grid;
-	place-items: center;
-	width: var(--control-h-row);
-	height: var(--control-h-row);
-	padding: 0;
-}
-.memory-error {
-	font: var(--type-hint);
-	color: var(--danger);
-	flex: 1;
-	min-width: 8ch;
-}
-.memory-lines button.danger {
-	color: var(--danger);
 }
 button.danger {
 	color: var(--danger);
