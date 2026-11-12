@@ -7,6 +7,7 @@ import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
+import { workingLabel } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -36,10 +37,29 @@ export function ChatView() {
 				{ids.map((id, i) => (
 					<Row key={keys[i]} id={id} />
 				))}
+				<Working />
 			</ol>
 			<Empty />
 			<AgentNext />
 		</div>
+	);
+}
+
+/**
+ * The chat's tail while it is busy: one quiet line under the newest row, from the moment a message is sent until the run
+ * ends, so a chat that is working never looks like one that is idle. A reply that is streaming, or thinking that is,
+ * carries the live mark itself, and the line steps aside (style.css .item.working). Inside the log, so its coming and
+ * going pins the chat like any row; a polite live region, so it is read out once as it appears.
+ */
+function Working() {
+	const busy = useConv((c) => c.busy);
+	const label = useConv((c) => workingLabel(c.approvals, c.focusId));
+	if (!busy) return null;
+	return (
+		<li className="item working" data-waiting={label === "Working" ? undefined : "true"}>
+			<span className="working-dot" aria-hidden="true"></span>
+			<span>{label}</span>
+		</li>
 	);
 }
 

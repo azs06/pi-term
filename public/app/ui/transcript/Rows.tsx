@@ -352,7 +352,8 @@ function Tools({ item }: { item: ToolsItem }) {
 
 function Tool({ item }: { item: ToolItem }) {
 	const output = item.result ?? item.output ?? "";
-	const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running on Mac" : "starting";
+	// "running", not "running on Mac": a call runs on the cloud machine too, while the Mac sleeps.
+	const stateLabel = item.status === "done" ? (item.isError ? "failed" : "done") : item.status === "running" ? "running" : "starting";
 	// message_agent's receiver by name, from the sidebar's agent rows.
 	const to = item.name === "message_agent" && item.args && typeof (item.args as { to?: unknown }).to === "string" ? (item.args as { to: string }).to.trim() : undefined;
 	const name = useAgentName(to);

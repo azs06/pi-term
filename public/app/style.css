@@ -3194,12 +3194,23 @@ button.project-add:hover {
 	font-size: 15px;
 }
 
+/* "Thinking ›" in the muted line a burst of tool calls uses; while it thinks, the live dot leads it (the tail's). */
 .item.thinking summary {
-	font: var(--type-eyebrow);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	font-size: 14px;
 	cursor: pointer;
 	list-style: none;
+}
+.item.thinking summary:hover {
+	color: var(--text);
+}
+@media (pointer: coarse) {
+	.item.thinking summary {
+		min-height: 44px;
+	}
 }
 
 .item.thinking summary::-webkit-details-marker {
@@ -3207,10 +3218,26 @@ button.project-add:hover {
 }
 
 .item.thinking summary::after {
-	content: " +";
+	content: "›";
+	margin-left: -2px;
+	transition: transform 0.15s;
 }
 .item.thinking details[open] summary::after {
-	content: " −";
+	transform: rotate(90deg);
+}
+/* Live only while it is the newest row (the tail follows it): a message that thinks and then writes keeps one dot, at
+   the end of its words. */
+.item.thinking[data-live="true"]:has(+ .item.working) summary {
+	color: var(--text);
+}
+.item.thinking[data-live="true"]:has(+ .item.working) summary::before {
+	content: "";
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: beat 1.6s ease-in-out infinite;
 }
 
 .item.thinking .body {
@@ -3232,11 +3259,14 @@ button.project-add:hover {
 	border: 1.5px solid var(--rule);
 }
 
+/* A call still going carries the accent, still: the chat's tail is the one thing that moves. Starting, a ring; running,
+   filled. */
 .item.tool[data-status="running"]::before,
 .item.tool[data-status="pending"]::before {
 	border-color: var(--live);
+}
+.item.tool[data-status="running"]::before {
 	background: var(--live);
-	animation: beat 1.2s ease-in-out infinite;
 }
 
 .item.tool[data-error="true"]::before {
@@ -3348,8 +3378,14 @@ button.project-add:hover {
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
+/* Its state in grey once it is settled; in the accent only while it is still going (the accent means "working right
+   now"): a question or a hand-off not yet answered, an agent still at work on Main's message. */
 .ask-state {
 	flex: none;
+	color: var(--muted);
+}
+.item:is(.ask, .session, .agent-ask):is([data-status="pending"], [data-status="running"]) .ask-state,
+.item.agent-ask[data-working="true"] .ask-state {
 	color: var(--live);
 }
 .item.ask[data-error="true"] .ask-state {
@@ -3495,15 +3531,23 @@ button.project-add:hover {
 	white-space: nowrap;
 }
 
-.item[data-live="true"] .body::after {
+/*
+ * A reply while it streams: the live dot (the chat's tail's) at the end of its last words, not on a line of its own under
+ * the paragraph. A body that ends in something else (a table, code) carries it after that. Only while it is the newest
+ * row (the tail follows it): words followed by a tool call in the same message leave the dot to the tail.
+ */
+.item[data-live="true"]:has(+ .item.working) .body > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.item[data-live="true"]:has(+ .item.working) .body > :is(ul, ol):last-child > li:last-child::after,
+.item[data-live="true"]:has(+ .item.working) .body:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
 	content: "";
 	display: inline-block;
 	width: 0.5em;
-	height: 1em;
-	margin-left: 2px;
-	vertical-align: text-bottom;
+	height: 0.5em;
+	margin-left: 0.3em;
+	vertical-align: 0.05em;
+	border-radius: 50%;
 	background: var(--live);
-	animation: blink 1s steps(2) infinite;
+	animation: beat 1.6s ease-in-out infinite;
 }
 
 .empty {
@@ -3598,41 +3642,68 @@ button.project-add:hover {
 	gap: 6px;
 }
 
+/* The chat's primary surface: the input first, roomy, with twice a card's corner; its controls in one row under it. */
 .composer {
 	box-sizing: border-box;
-	padding: 12px 10px 8px;
+	padding: 10px;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 6px;
+	gap: 4px;
 	max-width: 760px;
 	width: calc(100% - 2 * var(--gutter));
-	margin: 4px auto calc(10px + env(safe-area-inset-bottom));
+	margin: 4px auto calc(12px + env(safe-area-inset-bottom));
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius-lg);
-	box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+	border-radius: calc(2 * var(--radius-lg));
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -6px rgb(0 0 0 / 0.12);
 }
 
+/* The context meter: a quiet line beside the +, whose list opens over the composer. */
 .meter {
 	font: var(--type-code);
 	color: var(--muted);
-	grid-column: 1 / -1;
 	font-variant-numeric: tabular-nums;
+	min-width: 0;
 }
 .meter summary {
+	display: flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 0 8px;
+	border-radius: 999px;
 	cursor: pointer;
 	list-style: none;
 	width: fit-content;
+	white-space: nowrap;
+}
+.meter summary:hover,
+.meter[open] summary {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 .meter summary::-webkit-details-marker {
 	display: none;
 }
 .meter ul {
+	position: absolute;
+	z-index: 20;
+	left: 0;
+	bottom: calc(100% + 8px);
+	box-sizing: border-box;
+	width: min(480px, 100%);
 	list-style: none;
-	margin: 6px 0 0;
-	padding: 0;
+	margin: 0;
+	padding: 10px 12px;
 	display: grid;
-	gap: 2px;
+	gap: 4px;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	box-shadow: 0 -8px 28px rgb(0 0 0 / 0.18);
+}
+.meter li span:first-child {
+	color: var(--muted);
 }
 .meter li {
 	display: flex;
@@ -3644,15 +3715,36 @@ button.project-add:hover {
 	overflow-wrap: anywhere;
 }
 
-.working {
-	font: var(--type-eyebrow);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-	grid-column: 1 / -1;
+/*
+ * The chat's tail while it is busy (ChatView's Working): the live dot and "Working" under the newest row, from the send
+ * to the run's end. The one thing that moves: a reply or thinking that is streaming carries the dot itself, and the
+ * line steps aside. Waiting on an approval it is not working: a grey ring, still.
+ */
+.item.working {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	color: var(--live);
+	gap: 10px;
+	min-height: 32px;
+	font-size: 14px;
+	color: var(--muted);
+}
+.working-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: beat 1.6s ease-in-out infinite;
+}
+.item.working[data-waiting] .working-dot {
+	background: transparent;
+	border: 1.5px solid var(--muted);
+	box-sizing: border-box;
+	animation: none;
+}
+.item.assistant[data-live="true"] + .item.working,
+.item.thinking[data-live="true"] + .item.working {
+	display: none;
 }
 
 /* Photos waiting to be sent, and photos in the user's messages. */
@@ -3722,14 +3814,6 @@ button.project-add:hover {
 .item .photos img {
 	width: 120px;
 	height: 120px;
-}
-
-.pulse {
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.2s ease-in-out infinite;
 }
 
 textarea {
@@ -3825,14 +3909,15 @@ textarea {
 .composer textarea {
 	background: transparent;
 	border: 0;
-	padding: 4px 8px;
-	min-height: calc(1.45em + 8px);
+	padding: 6px 8px 4px;
+	min-height: calc(1.45em + 10px);
 }
 .composer textarea:focus-visible {
 	outline: none;
 }
+/* Focus darkens the edge; the accent stays for "working right now". */
 .composer:focus-within {
-	border-color: var(--live);
+	border-color: var(--muted);
 }
 textarea::placeholder {
 	color: var(--muted);
@@ -3859,9 +3944,9 @@ textarea::placeholder {
 .round .icon {
 	stroke-width: 2;
 }
-#stop {
-	color: var(--danger);
-	border-color: var(--danger);
+/* Stop is the filled button in Send's place while a task runs (Composer.tsx Actions); Send beside it steers, outlined. */
+#stop:hover {
+	background: color-mix(in srgb, var(--text) 80%, transparent);
 }
 /* +: outlined; tinted, and a cross, while its menu is open. */
 .add[aria-expanded="true"] {
@@ -3907,6 +3992,9 @@ textarea::placeholder {
 	#voice {
 		min-width: 44px;
 	}
+	.meter summary {
+		min-height: 44px;
+	}
 	.bar .icon-button,
 	#sidebar-close {
 		min-width: 44px;
@@ -3936,12 +4024,6 @@ button.primary {
 	background: var(--text);
 	color: var(--bg);
 	border-color: var(--text);
-}
-
-body[data-busy="true"] button.primary {
-	background: var(--live);
-	border-color: var(--live);
-	color: var(--on-live);
 }
 
 button:disabled {
@@ -4232,12 +4314,6 @@ button.primary.danger {
 @keyframes beat {
 	50% {
 		opacity: 0.35;
-	}
-}
-
-@keyframes blink {
-	50% {
-		opacity: 0;
 	}
 }
 
@@ -7272,15 +7348,15 @@ a.setup-chip:hover {
 	color: var(--on-primary);
 }
 
-/* Buttons: primary filled with --primary (green while working: the sheet's busy rule outweighs this one); outlined ones
-   lifted by shadow-xs. The mic keeps its danger outline while recording. */
+/* Buttons: primary filled with --primary (the composer's Stop too, while a task runs); outlined ones lifted by
+   shadow-xs. The mic keeps its danger outline while recording. */
 :where(:root[data-palette="shadcn"]) button.primary,
 :where(:root[data-palette="shadcn"]) #voice.primary:not(.recording) {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
-:where(:root[data-palette="shadcn"]) body:not([data-busy="true"]) button.primary:hover:not(:disabled),
+:where(:root[data-palette="shadcn"]) button.primary:hover:not(:disabled),
 :where(:root[data-palette="shadcn"]) #voice.primary:not(.recording):hover {
 	background: color-mix(in srgb, var(--primary) 80%, transparent);
 }
@@ -7348,17 +7424,29 @@ a.setup-chip:hover {
 	border-radius: 999px;
 }
 
-/* The composer: a card with shadow-sm, ringed while focused. */
+/*
+ * The composer: the screen's primary surface, as ChatGPT's and Claude's are. White and lifted on a light page; on a dark
+ * one a step lighter than the page (a shadow doesn't show on near-black). Focus darkens its edge: --focus, not shadcn's
+ * --ring (#a1a1a1 on white is 2.6:1, under the 3:1 a focus mark needs).
+ */
 :where(:root[data-palette="shadcn"]) .composer {
 	background: var(--surface);
+	background: light-dark(var(--surface), color-mix(in srgb, var(--surface) 25%, var(--surface-2)));
 	border: 1px solid var(--border-strong);
-	border-radius: 16px;
-	box-shadow: var(--shadow-sm);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.14);
 }
-/* The edge takes --focus, not shadcn's --ring: #a1a1a1 on white is 2.6:1, under the 3:1 a focus mark needs. */
 :where(:root[data-palette="shadcn"]) .composer:focus-within {
 	border-color: var(--focus);
-	box-shadow: var(--shadow-sm), 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -8px rgb(0 0 0 / 0.18);
+}
+/* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
+:where(:root[data-palette="shadcn"]) .composer .round.add {
+	background: transparent;
+	box-shadow: none;
+}
+:where(:root[data-palette="shadcn"]) .composer .round.add:hover,
+:where(:root[data-palette="shadcn"]) .composer .round.add[aria-expanded="true"] {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 :where(:root[data-palette="shadcn"]) .approval:not(.approval-gone) {
 	border: 1px solid var(--rule);
