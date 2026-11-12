@@ -121,8 +121,11 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 		try {
 			// Async: the page's server runs in this process, so the shell must not block it.
 			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, dir)]);
+			// What the script said on its way out, so a failure names its reason (no browser port, no connection) and not just a code.
+			let said = "";
+			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
 			const code = await new Promise((resolve) => shell.on("exit", resolve));
-			expect(code).toBe(0);
+			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
 			const png = new Uint8Array(readFileSync(`${dir}/shot.png`));
 			// PNG header: width and height at bytes 16-23.
 			const view = new DataView(png.buffer, png.byteOffset);
