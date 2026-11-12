@@ -224,13 +224,16 @@ export class NotesSync {
 			const skipped = [...scan.skipped, ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files, and the gitlinks in the index (gitlinks).
-			await git(["add", "--all", "--", ".", ...excluded, ...(await this.gitlinks(git, holds))]);
+			await git(["add", "--all", "--", ".", ...(await this.addable(git, excluded)), ...(await this.gitlinks(git, holds))]);
 			// Pointers are staged even where an ignore rule covers them: a video stored in R2 without its pointer in the
 			// repo would be lost with this machine.
 			if (existsSync(join(this.dir, POINTERS)) || (await git(["ls-files", "--", `:(top,literal)${POINTERS}`])).trim() !== "") {
-				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...this.excluded(), ...(await this.gitlinks(git, holds))]);
+				await git(["add", "--all", "--force", "--", `:(top,literal)${POINTERS}`, ...(await this.addable(git, this.excluded())), ...(await this.gitlinks(git, holds))]);
 			}
 			await this.unstageHeld(git, holds);
+			// Whatever of a protected path the adds took anyway goes back: the disk may name its folder in another case
+			// than the pathspec, or git may ignore it (addable). The access rules decide, as everywhere else.
+			await this.unstageWhere(git, (path) => this.access.check(join(this.dir, path), "write") !== undefined);
 			// Then what must not be committed is taken back out: unusable pointers, and anything that got past the rules
 			// (a video or a large file that appeared since the scan).
 			skipped.push(...(await this.unstage(git, stored.unusable)));
@@ -392,9 +395,12 @@ export class NotesSync {
 		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [meta, path] = [fields[i], fields[i + 1]];
-			const [, mode, , , status] = meta.split(" ");
+			const [, mode, , oldSha, status] = meta.split(" ");
 			if (this.access.check(join(this.dir, path), "write") !== undefined) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
+			// A note grown too large for the repo here is left out of every commit: the other machine's edit or deletion
+			// would replace this machine's only copy. The repo keeps the other's version; the scan reports the file.
+			if (status !== "A" && (await this.tooLargeHere(git, path, oldSha))) continue;
 			if (status === "D") removed.push(path);
 			else writes.push({ path, gitlink: mode === "160000", added: status === "A" });
 		}
@@ -433,6 +439,37 @@ export class NotesSync {
 		await git(["read-tree", to]);
 		await git(["update-index", "-q", "--refresh"], { codes: [1] });
 		return holds.filter((hold) => hold.root !== "");
+	}
+
+	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
+	private async tooLargeHere(git: Git, path: string, sha: string): Promise<boolean> {
+		const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
+		if (!stat?.isFile() || stat.size <= MAX_NOTE_BYTES) return false;
+		return (await git(["hash-object", "--no-filters", "--", join(this.dir, path)])).trim() !== sha;
+	}
+
+	/**
+	 * `excludes` for a `git add`, without the literal ones naming a path git ignores here: `add` fails on any pathspec,
+	 * an exclude one too, that names an ignored path, and it would not add an ignored file anyway (unstageWhere and
+	 * unstage catch a tracked one).
+	 */
+	private async addable(git: Git, excludes: readonly string[]): Promise<string[]> {
+		const prefix = ":(top,literal,exclude)";
+		const literal = excludes.filter((spec) => spec.startsWith(prefix)).map((spec) => spec.slice(prefix.length));
+		if (literal.length === 0) return [...excludes];
+		const ignored = new Set((await git(["check-ignore", "--no-index", "-z", "--stdin"], { codes: [1], input: literal.map((path) => `${path}\0`).join("") })).split("\0").filter(Boolean));
+		return excludes.filter((spec) => !(spec.startsWith(prefix) && ignored.has(spec.slice(prefix.length))));
+	}
+
+	/** Put every staged path `refused` picks back to HEAD's version in the index (out of it, with no HEAD yet). */
+	private async unstageWhere(git: Git, refused: (path: string) => boolean): Promise<void> {
+		const staged = (await git(["diff", "--cached", "--name-only", "-z", "--no-renames"])).split("\0").filter(Boolean).filter(refused);
+		if (staged.length === 0) return;
+		const hasHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim() !== "";
+		for (let i = 0; i < staged.length; i += 200) {
+			const paths = staged.slice(i, i + 200).map((path) => `:(top,literal)${path}`);
+			await git(hasHead ? ["reset", "--quiet", "--no-refresh", "--", ...paths] : ["rm", "--cached", "--force", "--quiet", "--", ...paths]);
+		}
 	}
 
 	/** The nearest path above `path` (relative) that is not a folder here (a file, a symlink); none if all are folders. */
@@ -511,6 +548,8 @@ export class NotesSync {
 		const holds = this.holds();
 		const kept: Hold[] = [];
 		for (const hold of holds) {
+			// The entry it was held for is gone from the repo (taken out by a newer rule, say): nothing to hold any more.
+			if ((await git(["rev-parse", "--verify", "--quiet", `HEAD:${hold.path}`], { codes: [1] })).trim() === "") continue;
 			if (hold.root === "") {
 				const head = (await git(["rev-parse", "--verify", "--quiet", `HEAD:${hold.path}`], { codes: [1] })).trim();
 				if (head !== "" && this.access.check(join(this.dir, hold.path), "write") === undefined) await git(["checkout", "--quiet", "HEAD", "--", `:(top,literal)${hold.path}`]);
