@@ -2,6 +2,7 @@
 
 export const SMILE_PLUS = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1.6 1.7 4 1.7 5.6 0M16 1.8v4.4M13.8 4h4.4";
 export const COPY = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
+export const CHECK = "M4.5 10.5l3.5 3.5 7.5-8";
 /** A folded card's chevron (ask cards, an approval's Details). */
 export const CHEVRON_RIGHT = "M8 4l6 6-6 6";
 export const DETAILS = "M7.5 5l5 5-5 5";
