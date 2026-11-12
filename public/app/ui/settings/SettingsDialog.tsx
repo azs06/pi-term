@@ -31,13 +31,17 @@ const THEME_OPTIONS: [Theme, string, string][] = [
 	["light", "Light", ""],
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
+/**
+ * The styles as Settings names them: PiTerm's own first, the others by how they look. The keys stay as devices stored
+ * them (and as index.html's boot script lists them); only the names changed.
+ */
 const STYLE_OPTIONS: [Style, string][] = [
-	["shadcn", "shadcn"],
-	["pi-term", "PiTerm"],
-	["chatgpt", "ChatGPT"],
-	["vercel", "Vercel"],
-	["claude", "Claude"],
-	["macos", "macOS"],
+	["shadcn", "PiTerm"],
+	["pi-term", "Navy"],
+	["chatgpt", "Graphite"],
+	["vercel", "Stark"],
+	["claude", "Warm"],
+	["macos", "Soft"],
 ];
 const CHEVRON = <svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 

@@ -88,7 +88,16 @@
 /*
  * Styles, chosen in Settings: each a palette for dark and for light, and its fonts. On <html> it styles the page; on a
  * Settings card it styles that card's preview. Dark is the default; light follows the system or the chosen mode, as above.
+ * The keys are stored on devices and listed by index.html's boot script, so they keep their old names; what Settings
+ * calls each (SettingsDialog.tsx STYLE_OPTIONS): shadcn is "PiTerm", the default; pi-term is "Navy"; chatgpt is
+ * "Graphite"; vercel is "Stark"; claude is "Warm"; macos is "Soft".
  */
+/* Only PiTerm (shadcn) has a brand accent: a card of another style in Settings doesn't inherit the page's. */
+[data-palette]:not([data-palette="shadcn"]) {
+	--brand: initial;
+	--on-brand: initial;
+}
+/* Navy: the original PiTerm palette. */
 [data-palette="pi-term"] {
 	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
 	--mono: "Martian Mono", ui-monospace, monospace;
@@ -321,9 +330,10 @@
 }
 
 /*
- * shadcn, the default style: shadcn/ui's neutral theme (ui.shadcn.com/docs/theming), its grays cast in PiTerm's ink:
- * the faint blue of the original Prussian-ink-on-paper and navy palette (pi-term, above), kept low enough that every
- * gray still reads as a gray and the ink never becomes a second accent. A white or near-black page, visible 1px edges,
+ * PiTerm, the default style (key shadcn, built on shadcn/ui's neutral theme, ui.shadcn.com/docs/theming): its grays
+ * cast in PiTerm's ink, the faint blue of the original Prussian-ink-on-paper and navy palette (Navy, key pi-term,
+ * above), kept low enough that every gray still reads as a gray; the same ink at full strength is its one accent,
+ * --brand, used in a few marked places (below). A white or near-black page, visible 1px edges,
  * Tailwind's shadow scale on what is raised, and a primary filled with the text's color. Its treatments beyond color
  * (the composer as a card, tabs, switches, the bubble) are at the end of this file, under [data-palette="shadcn"]; what
  * differs between dark and light is a token here, so System mode (no data-theme) gets them too.
@@ -357,7 +367,14 @@
 	--primary: #e1e5ea;
 	--on-primary: #14191f;
 	--ring: #6b727b;
-	--focus: #9ea5af;
+	/*
+	 * PiTerm's accent: its own ink, the hue the grays are cast in, at full strength. It marks what you can act on or
+	 * have chosen (Send with something to send, the focus ring, links in a reply, the row or card that is selected, a
+	 * switch that is on), and nothing else. It is not --live: green still only ever means "working right now".
+	 */
+	--brand: #74a7e8;
+	--on-brand: #0d1116;
+	--focus: var(--brand);
 	/* The user's turn: shadcn's Bubble "secondary" in dark (a near-white block glares on the page), "default" in light.
 	   In dark it sits a clear step above the inset fills (code, cards), so your voice and the reply's still split. */
 	--bubble: #343b44;
@@ -376,8 +393,8 @@
 	--on-live: #0a0a0a;
 	--danger: #ff6467;
 	--added: #7fcf9a;
-	--mine: #60a5fa;
-	--signal: #60a5fa;
+	--mine: var(--brand);
+	--signal: var(--brand);
 	color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -398,7 +415,9 @@
 		--primary: #141b24;
 		--on-primary: #f9fafc;
 		--ring: #9fa5ad;
-		--focus: #6e757f;
+		--brand: #1762b6;
+		--on-brand: #ffffff;
+		--focus: var(--brand);
 		--bubble: var(--primary);
 		--on-bubble: var(--on-primary);
 		--bubble-edge: var(--primary);
@@ -411,8 +430,8 @@
 		--on-live: #ffffff;
 		--danger: #dc2626;
 		--added: #2f6f3a;
-		--mine: #1447e6;
-		--signal: #1447e6;
+		--mine: var(--brand);
+		--signal: var(--brand);
 		color-scheme: light;
 	}
 }
@@ -432,7 +451,9 @@
 	--primary: #141b24;
 	--on-primary: #f9fafc;
 	--ring: #9fa5ad;
-	--focus: #6e757f;
+	--brand: #1762b6;
+	--on-brand: #ffffff;
+	--focus: var(--brand);
 	--bubble: var(--primary);
 	--on-bubble: var(--on-primary);
 	--bubble-edge: var(--primary);
@@ -445,8 +466,8 @@
 	--on-live: #ffffff;
 	--danger: #dc2626;
 	--added: #2f6f3a;
-	--mine: #1447e6;
-	--signal: #1447e6;
+	--mine: var(--brand);
+	--signal: var(--brand);
 	color-scheme: light;
 }
 
@@ -5564,7 +5585,8 @@ a.side-row > * {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--live);
+	/* Each style's accent: PiTerm's own, else the color its working mark takes. */
+	background: var(--brand, var(--live));
 }
 .style-name {
 	font: 500 13px/1 var(--body);
@@ -7983,8 +8005,8 @@ a.setup-chip:hover {
 }
 
 /*
- * shadcn's treatments beyond color (its palette is with the others at the top). Scoped to the style, so the others draw
- * as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
+ * PiTerm's treatments (key shadcn) beyond color (its palette is with the others at the top). Scoped to the style, so
+ * the others draw as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
  * element selector does: the sheet's states (recording, busy, a temporary chat's composer, a settled approval, your own
  * reaction) are more specific and still win, as they do in every other style. Its focus ring is the --focus token.
  */
@@ -8070,8 +8092,46 @@ a.setup-chip:hover {
 }
 :where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
 :where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
-	background: var(--sidebar-accent);
+	background: color-mix(in srgb, var(--brand) 13%, transparent);
 	font-weight: 500;
+}
+
+/*
+ * The accent (--brand), where it is used, and only here: the row on screen (its tint, above, and its icon), Send when
+ * there is something to send, links in a reply, a switch that is on, and the chosen card or tab in a picker. The focus
+ * ring takes it through --focus. A task running is still the green (--live) alone: Stop stays ink, and Send, while a
+ * task runs, is the outlined Steer.
+ */
+:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"] .icon {
+	color: var(--brand);
+}
+:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled) {
+	background: var(--brand);
+	border-color: var(--brand);
+	color: var(--on-brand);
+}
+:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled):hover {
+	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
+}
+:where(:root[data-palette="shadcn"]) .body a {
+	color: var(--brand);
+	text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
+}
+:where(:root[data-palette="shadcn"]) .body a:hover {
+	text-decoration-color: currentColor;
+}
+/* A switch that is on: its track and knob as the switch's own rules draw them, from these two tokens. */
+:where(:root[data-palette="shadcn"]) .switch:checked {
+	--primary: var(--brand);
+	--knob-on: var(--on-brand);
+}
+:where(:root[data-palette="shadcn"]) .style-picker {
+	--picker-ring: var(--brand);
+}
+/* In the theme tray the chosen one's icon (a phone shows them); its word stays the text's color, which the accent on the
+   dark tray's lifted tab would put under 4.5:1. */
+:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) .icon {
+	color: var(--brand);
 }
 :where(:root[data-palette="shadcn"]) .agent-avatar {
 	border-radius: var(--radius);
