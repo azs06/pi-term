@@ -2860,10 +2860,10 @@ button.project-add:hover {
 .item.assistant .body {
 	font-family: var(--reading);
 }
-.item.assistant .body > :first-child {
+.body > :first-child {
 	margin-top: 0;
 }
-.item.assistant .body > :last-child {
+.body > :last-child {
 	margin-bottom: 0;
 }
 
@@ -3031,14 +3031,18 @@ button.project-add:hover {
 
 .body pre {
 	background: var(--surface);
-	padding: 12px;
+	margin: 1em 0;
+	padding: 14px 16px;
 	border-radius: var(--radius-lg);
 	overflow-x: auto;
+	line-height: 1.6;
 }
 
 .body pre code {
 	background: none;
 	padding: 0;
+	font-size: 13px;
+	line-height: inherit;
 }
 
 .body img,
@@ -3076,21 +3080,113 @@ button.project-add:hover {
 	cursor: pointer;
 }
 
+/*
+ * A table is a framed block as wide as its content: rules between rows only, the header quieter than the cells. Wider
+ * than the screen, it scrolls sideways inside its frame.
+ */
 .body table {
 	border-collapse: collapse;
 	display: block;
+	width: fit-content;
+	max-width: 100%;
+	box-sizing: border-box;
 	overflow-x: auto;
+	margin: 1em 0;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	font-size: 0.9em;
+	line-height: 1.45;
 }
 
 .body th,
 .body td {
-	border: 1px solid var(--rule);
-	padding: 4px 8px;
+	border: 0;
+	border-top: 1px solid var(--rule);
+	padding: 8px 14px;
 	text-align: left;
+	vertical-align: top;
 	/* Words stay whole in a cell (the body's "anywhere" would let a column shrink to a letter) and each column keeps
 	   some width: a table wider than the screen scrolls sideways instead. */
 	overflow-wrap: break-word;
 	min-width: 6em;
+}
+.body th {
+	border-top: 0;
+	font-weight: 500;
+	color: var(--muted);
+	background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+/*
+ * A reply's own type: headings step down from the page's, lists keep a filled bullet (the transcript is itself a list,
+ * so the browser would draw a nested list's hollow one), a quote has an edge, and blocks keep the same gap.
+ */
+.body :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1.5em 0 0.5em;
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+.body h1 {
+	font-size: 1.35em;
+}
+.body h2 {
+	font-size: 1.2em;
+}
+.body h3 {
+	font-size: 1.06em;
+}
+.body :is(h4, h5, h6) {
+	font-size: 1em;
+}
+.body p {
+	margin: 0.8em 0;
+}
+.body :is(ul, ol) {
+	margin: 0.8em 0;
+	padding-left: 1.5em;
+}
+.body ul {
+	list-style: disc;
+}
+.body ul ul {
+	list-style: circle;
+}
+.body li {
+	margin: 0.3em 0;
+	padding-left: 0.2em;
+}
+.body li::marker {
+	color: var(--muted);
+}
+.body li > :is(ul, ol) {
+	margin: 0.3em 0;
+}
+.body li > p {
+	margin: 0.3em 0;
+}
+/* A task list's rows carry a checkbox, not a bullet. */
+.body li:has(> input[type="checkbox"]) {
+	list-style: none;
+	margin-left: -1.3em;
+}
+.body blockquote {
+	margin: 1em 0;
+	padding: 2px 0 2px 16px;
+	border-left: 3px solid var(--rule);
+	color: var(--muted);
+}
+.body blockquote > :first-child {
+	margin-top: 0;
+}
+.body blockquote > :last-child {
+	margin-bottom: 0;
+}
+.body hr {
+	margin: 1.6em 0;
+	border: 0;
+	border-top: 1px solid var(--rule);
 }
 
 .item.thinking details {
@@ -3160,12 +3256,11 @@ button.project-add:hover {
 	display: none;
 }
 
+/* A call's line reads as code: the tool's name in ink, what it was given in grey after it. */
 .tool-name {
-	font: var(--type-eyebrow);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
+	font: 500 12px/1.5 var(--mono);
 	flex: none;
-	color: var(--muted);
+	color: var(--text);
 }
 
 .tool-cmd {
@@ -3175,13 +3270,25 @@ button.project-add:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	min-width: 0;
+	color: var(--muted);
 }
 
 .tool-state {
 	flex: none;
 	margin-left: auto;
-	font: 10px/1 var(--mono);
+	font: 11px/1 var(--mono);
 	color: var(--muted);
+}
+/* A finished call says nothing: only one still working, or one that failed, carries a state. */
+.item.tool[data-status="done"][data-error="false"] .tool-state {
+	display: none;
+}
+/* Calls in a burst sit close, as lines of one list. */
+.tool-list > .item.tool {
+	padding: 3px 0;
+}
+.tool-list > .item.tool::before {
+	top: 8px;
 }
 
 .item.tool[data-status="running"] .tool-state {
