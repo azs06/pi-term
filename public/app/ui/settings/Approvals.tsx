@@ -33,21 +33,24 @@ function Grants({ open }: { open: boolean }) {
 		setRevoking(false);
 		await queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
 	};
+	// With nothing allowed, a line under the section's own (not grey text alone in a card, which reads as a field).
 	return (
-		<div className="settings-card">
+		<>
 			<p id="grants-none" className="sheet-note" hidden={Boolean(push)}>
 				Pushes to other remotes, and force pushes, ask first. Answer Always on a plain push to stop asking.
 			</p>
-			<div id="grant-push" className="setting" hidden={!push}>
-				<span className="setting-text">
-					<span>Plain pushes are always allowed</span>
-					<small id="grant-push-since">{push ? `Since ${new Date(push.at).toLocaleDateString()}, on your computer and the cloud machine. A force push, a delete, or a push beside other outward commands still asks.` : ""}</small>
-				</span>
-				<button type="button" id="grant-push-revoke" className="danger" disabled={revoking} onClick={revoke}>
-					Revoke
-				</button>
+			<div className="settings-card" hidden={!push}>
+				<div id="grant-push" className="setting">
+					<span className="setting-text">
+						<span>Plain pushes are always allowed</span>
+						<small id="grant-push-since">{push ? `Since ${new Date(push.at).toLocaleDateString()}, on your computer and the cloud machine. A force push, a delete, or a push beside other outward commands still asks.` : ""}</small>
+					</span>
+					<button type="button" id="grant-push-revoke" className="danger" disabled={revoking} onClick={revoke}>
+						Revoke
+					</button>
+				</div>
 			</div>
-		</div>
+		</>
 	);
 }
 
@@ -144,7 +147,7 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 		<li className="branch-rule">
 			<span className="branch-rule-repo">{repo}</span>
 			<input ref={input} defaultValue={protect.join(", ")} autoComplete="off" spellCheck={false} autoCapitalize="off" aria-label={`Protected branches in ${repo}`} />
-			<button type="button" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
+			<button type="button" className="primary" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
 				Save
 			</button>
 			<button type="button" disabled={running === "reset"} onClick={() => run("reset", { method: "DELETE" })}>

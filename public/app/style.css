@@ -1058,6 +1058,26 @@ a.side-row.session-link[aria-current="page"] {
 .project-files > li + li {
 	border-top: 1px solid var(--rule);
 }
+/* In a card, a file's icon on the card's text edge, as the card's heading is. */
+.project-card .project-file {
+	padding-inline: 0;
+}
+/* On a touch screen the whole row is the name's target (the name alone is a line tall); its buttons stay on top. */
+@media (pointer: coarse) {
+	.project-file {
+		position: relative;
+	}
+	.project-file .project-file-name::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+	}
+	.project-file > button,
+	.project-file > a {
+		position: relative;
+		z-index: 1;
+	}
+}
 .project-file button:not(.project-file-name) {
 	min-height: 40px;
 	padding: 5px 12px;
@@ -1115,8 +1135,8 @@ a.side-row.session-link[aria-current="page"] {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	min-height: 40px;
-	padding: 8px 14px;
+	min-height: var(--control-h);
+	padding: 0 14px;
 	border-radius: 999px;
 	white-space: nowrap;
 }
@@ -1132,6 +1152,8 @@ a.side-row.session-link[aria-current="page"] {
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
 .project-head-more {
+	min-width: var(--control-h);
+	min-height: var(--control-h);
 	border: 1px solid var(--rule);
 	color: var(--text);
 }
@@ -1154,7 +1176,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-card {
 	min-width: 0;
-	padding: 14px 18px;
+	padding: 14px 16px;
 	background: var(--surface);
 	border-radius: var(--radius-lg);
 	font: var(--type-text);
@@ -1215,28 +1237,44 @@ a.side-row.session-link[aria-current="page"] {
 	font: var(--type-section);
 	margin: 0;
 }
-.project-card-head > button:not(.text-button) {
-	min-height: 36px;
-	padding: 6px 12px;
+/* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
+.project-card-head > .project-card-add {
+	min-width: var(--control-h-row);
+	min-height: var(--control-h-row);
+	margin-right: -6px;
 }
 .project-hint {
 	font: var(--type-hint);
 	color: var(--muted);
 	margin: 6px 0 0;
 }
-/* A borderless link-like button: Edit, Show all, Recently deleted. */
-.text-button {
-	min-height: 32px;
-	padding: 4px 6px;
+/*
+ * A text button: Edit, Upload, Show all, Recently deleted, and the agent sheet's Ask Main for one. One look wherever it
+ * is (Today's and Settings' row buttons too): no border or underline, filled when pointed at; its text sits on the
+ * card's edge, the padding reaching past it.
+ */
+.text-button,
+.link-button {
+	font: var(--type-control);
+	min-height: var(--control-h-row);
+	padding: 0 8px;
+	margin-inline: -8px;
 	border: 0;
+	border-radius: var(--radius);
 	background: transparent;
-	color: var(--text);
-	text-decoration: underline;
-	text-decoration-color: var(--rule);
-	text-underline-offset: 3px;
+	color: var(--muted);
+	cursor: pointer;
 }
-.text-button:hover {
-	text-decoration-color: currentColor;
+.text-button:hover,
+.link-button:hover:not(:disabled) {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+@media (pointer: coarse) {
+	.text-button,
+	.link-button {
+		min-width: 44px;
+	}
 }
 .project-instructions-text {
 	margin: 0;
@@ -1255,8 +1293,8 @@ a.side-row.session-link[aria-current="page"] {
 	margin-top: 8px;
 }
 .project-edit-actions button {
-	min-height: 36px;
-	padding: 6px 14px;
+	min-height: var(--control-h);
+	padding: 0 14px;
 }
 .project-card-foot {
 	display: flex;
@@ -1308,7 +1346,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-notes-more {
 	margin-top: 4px;
-	padding-left: 0;
 }
 /* A phone's rows (the folded cards' heads, Recently deleted): hidden on a wide screen, where the cards show in full. */
 .project-fold-toggle {
@@ -1355,7 +1392,7 @@ a.side-row.session-link[aria-current="page"] {
 /* The line over the files, in line with the cards' text. */
 .project-trash #project-trash-note {
 	font: var(--type-hint);
-	padding: 2px 14px 10px;
+	padding: 2px 0 10px;
 }
 /* Each file a card of its own (Settings' surface and corner), with room between them. */
 .trash-cards {
@@ -1471,8 +1508,16 @@ a.side-row.session-link[aria-current="page"] {
 		padding: 0;
 		border-radius: 0;
 	}
+	/* One card of rows: where a style draws card edges, none between the rows (the inset divider is theirs). */
 	#project-files {
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+		border-bottom-width: 0;
+	}
+	#project-notes {
+		border-top-width: 0;
+	}
+	#project-notes:has(+ .project-trash-row:not([hidden])) {
+		border-bottom-width: 0;
 	}
 	/* Between the rows, a divider inset to their text, as a phone's list has it. */
 	#project-notes,
@@ -1563,6 +1608,12 @@ button.project-add:hover {
 .project-sheet > #project-sheet-pick,
 .project-sheet > #project-folder-form {
 	flex: none;
+}
+/* On a phone, the page's 16px gutter (the sheet's own padding is 8px, for its title bar's buttons). */
+@media (max-width: 719px) {
+	.project-sheet > :not(.panel-head) {
+		margin-inline: 8px;
+	}
 }
 .project-sheet-github {
 	flex: 1;
@@ -4284,6 +4335,11 @@ button:disabled {
 .sheet::backdrop {
 	background: rgb(0 0 0 / 0.55);
 }
+/* A dialog takes focus itself on opening (so Tab starts inside it): the box is not a control, so no ring around it all. */
+.sheet:focus-visible,
+.token:focus-visible {
+	outline: none;
+}
 /* A sheet that opens as a page of its own: the whole screen, its content in a reading column in the middle. */
 .sheet.page {
 	position: fixed;
@@ -4319,27 +4375,143 @@ button:disabled {
 	background: var(--bg);
 	border-bottom: 1px solid var(--rule);
 }
+/* The title on the left in every sheet, beside Back when there is one (not pushed to the middle by it). */
 .panel-head h2 {
+	flex: 1;
+	min-width: 0;
 	font: var(--type-page);
 	margin: 0;
 }
+/* A sheet's Back, Edit and Close, and Settings' check-again: a finger's 44px on a touch screen. */
+@media (pointer: coarse) {
+	.panel-head .icon-button,
+	.deploy-check {
+		min-width: 44px;
+		min-height: 44px;
+	}
+}
+/* A page's or section's explaining line: flush with the cards' edge, as the section's heading is, with room under it. */
 .sheet-note {
 	font: var(--type-text);
 	color: var(--muted);
 	margin: 0;
-	padding: 6px 8px;
+	padding: 0 0 10px;
+}
+/*
+ * One height for every field and every outlined or filled button on the pages, in Settings and the sheets: 36px with a
+ * mouse (shadcn's h-9), a finger's 44px on a touch screen. Each region's rules set it (min-height: var(--control-h));
+ * text buttons inside a row are a step lower with a mouse (--control-h-row).
+ */
+:root {
+	--control-h: 36px;
+	--control-h-row: 32px;
+}
+@media (pointer: coarse) {
+	:root {
+		--control-h: 44px;
+		--control-h-row: 44px;
+	}
+}
+/*
+ * The form controls of the pages, Settings and the sheets, drawn by the app rather than the browser (whose dark
+ * checkboxes and radios were solid grey discs, and whose select had its own chevron): a box, a circle and a select
+ * in the inputs' edge and corner, filled with the primary when chosen. The primary is shadcn's; other styles fill
+ * with the text color. The chat's controls (the composer, the bar's model picker) are outside these containers.
+ */
+:is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
+	appearance: none;
+	position: relative;
+	flex: none;
+	display: inline-grid;
+	place-content: center;
+	width: 18px;
+	height: 18px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--bg);
+	/* An edge of 3:1 against the page in every style (the rule tokens are fainter than a control's edge may be). */
+	border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
+	border-radius: 5px;
+	cursor: pointer;
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:not(.switch) {
+	border-radius: 50%;
+}
+/* The Theme and Style pickers' radios stay hidden inside their tiles, which show the choice. */
+.settings :is(.theme-option, .style-option) > input[type="radio"] {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+:is(.page-view, .sheet, .token) input[type="checkbox"]:not(.switch):checked {
+	background: var(--primary, var(--text));
+	border-color: var(--primary, var(--text));
+}
+/* The tick, in the color that reads on the primary. */
+:is(.page-view, .sheet, .token) input[type="checkbox"]:not(.switch):checked::before {
+	content: "";
+	width: 12px;
+	height: 12px;
+	background: var(--on-primary, var(--bg));
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* A radio chosen: its ring in the primary, a dot in its middle. */
+:is(.page-view, .sheet, .token) input[type="radio"]:checked {
+	border-color: var(--primary, var(--text));
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:checked::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--primary, var(--text));
+}
+:is(.page-view, .sheet, .token) :is(input, select, textarea):disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+/* A select: the inputs' look, its chevron drawn in the muted grey that reads on light and dark alike. */
+:is(.page-view, .sheet, .token) select:not([multiple]) {
+	appearance: none;
+	min-height: var(--control-h);
+	padding-right: 32px;
+	color: var(--text);
+	background-color: var(--bg);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23888888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 10px center;
+	background-size: 16px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	cursor: pointer;
+}
+/* A time field's clock and a number's spinners take the page's light or dark, and sit quietly. */
+:is(.page-view, .sheet, .token) input[type="time"]::-webkit-calendar-picker-indicator {
+	opacity: 0.55;
+	cursor: pointer;
+}
+/*
+ * One focus mark for every field: its edge in --focus, two pixels, over its own border (an outline standing off a
+ * bordered field read as a double ring). Buttons, ticks and choices keep the page's ring standing off them.
+ */
+:is(.page-view, .sheet, .token) :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible {
+	outline: 2px solid var(--focus, var(--live));
+	outline-offset: -1px;
+	border-color: var(--focus, var(--live));
 }
 .sheet-filter {
 	font: var(--type-text);
 	display: block;
 	width: 100%;
-	margin: 4px 0 8px;
+	min-height: var(--control-h);
+	margin: 0 0 12px;
 	box-sizing: border-box;
 	color: var(--text);
 	background: transparent;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 8px 10px;
+	padding: 6px 14px;
 }
 .sheet-filter::placeholder {
 	color: var(--muted);
@@ -4396,9 +4568,6 @@ button:disabled {
 		background: transparent;
 		border: 1px solid var(--rule);
 	}
-	.modal .settings-card > .setting {
-		padding-inline: 12px;
-	}
 }
 /* The memory's size, and the button that folds it now. */
 .memory-head {
@@ -4407,18 +4576,21 @@ button:disabled {
 	justify-content: space-between;
 	gap: 12px;
 }
+.memory-head {
+	margin-bottom: 12px;
+}
+.memory-head .sheet-note {
+	padding: 0;
+}
 .memory-head button {
 	font: var(--type-control);
 	flex: none;
-	min-height: 0;
-	padding: 6px 10px;
+	min-height: var(--control-h);
+	padding: 0 12px;
 	border: 1px solid var(--rule);
 }
 .memory-head button:hover {
 	background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-.memory-lines {
-	margin-top: 4px;
 }
 /* Each remembered line a row of the card: the line, then its messages and buttons beneath. */
 .page-list.memory-lines > li {
@@ -4427,11 +4599,42 @@ button:disabled {
 	gap: 6px;
 	padding: 12px 8px 8px 14px;
 }
-.memory-lines li > p:not(.sheet-note) {
+/*
+ * A remembered line: what kind of message it was in a quiet label (You, Reply, Tool call, Tool result), then its text,
+ * cut to four lines with Show all; a tool call's name and arguments in the code type. The text keeps the row's left
+ * inset on the right too; the buttons under it carry their own.
+ */
+.memory-text {
+	display: grid;
+	justify-items: start;
+	gap: 2px;
+	min-width: 0;
+	padding-right: 6px;
+}
+.memory-kind {
+	font: var(--type-hint);
+	font-weight: 500;
+	color: var(--muted);
+}
+.memory-text > p {
 	font: var(--type-text);
 	color: var(--text);
 	margin: 0;
+	justify-self: stretch;
 	overflow-wrap: anywhere;
+}
+.memory-text > p.memory-code {
+	font: var(--type-code);
+}
+.memory-text > p.clamped {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	overflow: hidden;
+}
+.memory-text > .memory-more {
+	margin-top: 2px;
+	padding: 0 8px;
 }
 .memory-lines li > .sheet-note {
 	font: var(--type-hint);
@@ -4451,11 +4654,6 @@ button:disabled {
 	border-radius: var(--radius);
 	padding: 6px 8px;
 }
-/* The composer's focus: the border lights up, no ring standing off it. */
-.memory-lines textarea:focus-visible {
-	outline: none;
-	border-color: var(--live);
-}
 .memory-actions {
 	display: flex;
 	align-items: center;
@@ -4472,8 +4670,8 @@ button:disabled {
 .page-list button {
 	font: var(--type-control);
 	flex: none;
-	min-height: 0;
-	padding: 6px 10px;
+	min-height: var(--control-h-row);
+	padding: 0 10px;
 	border: 0;
 	border-radius: var(--radius);
 	color: var(--muted);
@@ -4486,8 +4684,8 @@ button:disabled {
 .memory-lines button.memory-icon {
 	display: inline-grid;
 	place-items: center;
-	width: 32px;
-	height: 32px;
+	width: var(--control-h-row);
+	height: var(--control-h-row);
 	padding: 0;
 }
 .memory-error {
@@ -4508,13 +4706,28 @@ button.primary.danger {
 	color: var(--bg);
 }
 /* Token dialog (only before Cloudflare Access is set up) */
+/*
+ * The token dialog, and the small confirming dialogs in its look (delete a chat or an agent, leave a temporary chat):
+ * the title, a line in the pages' text size, then the buttons at the foot, Cancel before the action.
+ */
 .token {
 	border: 1px solid var(--rule);
 	border-radius: var(--radius-lg);
 	background: var(--surface);
 	color: var(--text);
-	max-width: min(420px, calc(100vw - 2 * var(--gutter)));
+	width: min(420px, calc(100vw - 2 * var(--gutter)));
+	max-width: none;
 	padding: 20px;
+}
+/* In :where(), so the error's red and a note's hint size (single classes) still win. */
+:where(.token p:not(.token-title)) {
+	font: var(--type-text);
+	color: var(--muted);
+}
+.token code {
+	font: var(--type-code);
+	color: var(--text);
+	overflow-wrap: anywhere;
 }
 
 .token::backdrop {
@@ -4524,18 +4737,28 @@ button.primary.danger {
 .token-title {
 	font: var(--type-page);
 	font-variation-settings: "wdth" 75;
-	margin: 0 0 8px;
+	margin: 0 0 6px;
 }
 
 .token input {
 	font: var(--type-code);
 	width: 100%;
-	padding: 10px;
-	margin: 8px 0 12px;
+	min-height: var(--control-h);
+	padding: 6px 10px;
+	margin: 12px 0 16px;
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
+}
+.token button {
+	min-height: var(--control-h);
+	padding: 0 14px;
+}
+/* Connect at the foot's far edge, where Delete is in the other dialogs. */
+#token-form button[type="submit"] {
+	display: block;
+	margin-left: auto;
 }
 
 .token-error {
@@ -4576,10 +4799,11 @@ button.primary.danger {
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 12px max(var(--gutter), (100% - 760px) / 2) 24px;
+	padding: 20px max(var(--gutter), (100% - 760px) / 2) 32px;
 }
+/* One gap between a page's sections, Settings' too (.settings-body's gap). */
 .page-view > section + section {
-	margin-top: 24px;
+	margin-top: 28px;
 }
 .settings-head small {
 	font: var(--type-hint);
@@ -4614,11 +4838,23 @@ button.primary.danger {
 	color: var(--muted);
 	padding-right: 14px;
 }
-/* A list with nothing in it is not a card (a lone grey line in a box reads as a field to type in): a dashed outline. */
-.settings-card.page-list:has(> .today-empty:only-child) {
+/*
+ * A list with nothing in it is not a card (a lone grey line in a box reads as a field to type in): a dashed outline,
+ * the line in it saying what will show and how to get some. Today's and Memory's lists, Connectors' servers, Artifacts.
+ */
+.settings-card.page-list:has(> .today-empty:only-child),
+.connectors-list.settings-card:has(> .connector-empty:only-child),
+.page-empty {
 	background: transparent;
 	border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent);
 	box-shadow: none;
+}
+.page-empty {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 0;
+	padding: 14px;
+	border-radius: var(--radius-lg);
 }
 
 /*
@@ -5029,11 +5265,11 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-public:hover {
 	background: color-mix(in srgb, var(--text) 9%, var(--surface));
 }
-/* A touch-sized target: the chip's hit area reaches past its border, to 40px tall. */
+/* A touch-sized target: the chip's hit area reaches past its border, to 44px tall. */
 .artifact-public::after {
 	content: "";
 	position: absolute;
-	inset: -8px -6px;
+	inset: -10px -6px;
 }
 /* A long label is cut short here, not on the chip: clipping the chip would clip its hit area too. */
 .artifact-chip-text {
@@ -5054,24 +5290,43 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
+/* A choice of one (Artifacts' kinds, Usage's period and measure): the Theme picker's tray, as wide as its choices. */
 .artifact-filter {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	padding-bottom: 8px;
+	width: fit-content;
+	max-width: 100%;
+	gap: 2px;
+	margin-bottom: 16px;
 }
 .artifact-filter button {
 	font: var(--type-control);
-	min-height: 36px;
+	min-height: calc(var(--control-h) - 6px);
 	padding: 0 12px;
 	border: 0;
 	background: none;
 	color: var(--muted);
 	border-radius: var(--radius);
+	white-space: nowrap;
+}
+.artifact-filter button:hover {
+	color: var(--text);
 }
 .artifact-filter button[aria-pressed="true"] {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.artifact-count {
+	margin-left: 2px;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+/* A finger's 44px for every choice in a tray (the Theme picker's on a phone are taller already). */
+@media (pointer: coarse) {
+	.artifact-filter button,
+	.segmented > button {
+		min-height: 44px;
+	}
 }
 .artifact-grid {
 	list-style: none;
@@ -5132,6 +5387,13 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	right: 2px;
 	bottom: 6px;
 }
+@media (pointer: coarse) {
+	.artifact-card .artifact-more {
+		min-width: 44px;
+		min-height: 44px;
+		bottom: 4px;
+	}
+}
 .message-menu .menu-row.danger,
 .message-menu .menu-row.danger:hover {
 	color: var(--danger);
@@ -5166,13 +5428,21 @@ a.side-row > * {
 .setting > button {
 	font: var(--type-control);
 	flex: none;
-	min-height: 0;
-	padding: 6px 10px;
+	min-height: var(--control-h-row);
+	padding: 0 10px;
 	border: 0;
 	border-radius: var(--radius);
 }
+/* A row's actions are text buttons in every list (Today's, Memory's, a connector's): muted until pointed at. */
+.setting > button:not(.danger, .primary) {
+	color: var(--muted);
+}
 .setting > button:hover {
+	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.setting > button.danger:hover {
+	color: var(--danger);
 }
 /* A setting whose control is too wide to sit beside its name: the control goes under it. */
 .setting-stack {
@@ -5256,17 +5526,38 @@ a.side-row > * {
  */
 .settings-body {
 	display: grid;
-	gap: 22px;
+	gap: 28px;
 	padding: 12px 0 8px;
 }
 .settings-body > section {
 	min-width: 0;
 }
-/* A section's name, small and muted over its card. */
+/*
+ * A section's name over its card, on every page that has sections (Settings, Today, Usage): the section size of the
+ * type scale, flush with the card's edge as the page's column is, so headings, notes and cards share one left edge.
+ */
 .settings-head {
-	font: var(--type-label);
+	font: var(--type-section);
 	color: var(--muted);
-	margin: 0 8px 8px;
+	margin: 0 0 10px;
+}
+/* A heading's explaining line sits with it, as a subtitle. */
+.settings-head + .sheet-note {
+	margin-top: -4px;
+}
+/* On a phone, the page's 16px gutter (the sheet's own padding is 8px, for its title bar's buttons). */
+@media (max-width: 719px) {
+	.settings-body {
+		padding-inline: 8px;
+	}
+	/* The bar names the page already: Approvals' one heading would say it twice. */
+	.settings[data-page="approvals"] #grants-title {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 }
 .settings-card {
 	margin: 0;
@@ -5288,8 +5579,7 @@ a.side-row > * {
 }
 .settings-card > .sheet-note {
 	padding: 12px 14px;
-}
-.settings-nav {
+}.settings-nav {
 	display: none;
 }
 /* One page at a time (app.js sets it): the token sits on General, or on a phone on its own page from the Agent card. */
@@ -5465,12 +5755,17 @@ label.setting {
 		padding: 10px 8px;
 		border-right: 1px solid var(--rule);
 	}
-	.settings-nav .nav-row {
+	/* Hovered or picked, a row keeps its type: only its color and fill change (no shift as the pointer passes). */
+	.settings-nav .nav-row,
+	.settings-nav .nav-row:hover,
+	.settings-nav .nav-row[aria-current="page"] {
 		font: var(--type-label);
 		gap: 10px;
-		min-height: 36px;
+		min-height: var(--control-h);
+		margin: 0;
 		color: var(--muted);
 	}
+	.settings-nav .nav-row:hover,
 	.settings-nav .nav-row[aria-current="page"] {
 		color: var(--text);
 	}
@@ -5506,7 +5801,7 @@ label.setting {
 	}
 	.theme-option {
 		padding: 0 12px;
-		height: 30px;
+		height: calc(var(--control-h) - 6px);
 		align-content: center;
 	}
 	.theme-option .icon {
@@ -5535,13 +5830,25 @@ label.setting {
 .connector-empty {
 	font: var(--type-text);
 	color: var(--muted);
-	padding: 6px 8px;
+	padding: 14px;
+}
+/* A server's row in line with every card's rows. */
+.connector > .setting {
+	min-height: 52px;
+	padding: 8px 8px 8px 14px;
+}
+.connector > .sheet-note {
+	padding: 0 14px 12px;
+}
+.connector > .connector-tools {
+	padding: 0 6px 6px;
 }
 /* One fact a line (where, then whether it is signed in), wrapped rather than cut. */
 .connector > .setting .setting-text small {
 	white-space: pre-line;
 	overflow-wrap: anywhere;
 }
+/* A connector's tools, folded: a muted line with the chevron the other folds use (not the browser's triangle). */
 .connector-tools > summary,
 .connector-add > summary {
 	font: var(--type-hint);
@@ -5549,6 +5856,28 @@ label.setting {
 	padding: 6px 8px;
 	border-radius: var(--radius);
 	cursor: pointer;
+}
+.connector-tools > summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: var(--control-h-row);
+	list-style: none;
+}
+.connector-tools > summary::-webkit-details-marker {
+	display: none;
+}
+.connector-tools > summary::before {
+	content: "";
+	flex: none;
+	width: 12px;
+	height: 12px;
+	background: currentColor;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
+	transition: transform 0.15s ease;
+}
+.connector-tools[open] > summary::before {
+	transform: rotate(90deg);
 }
 /* Add a connector: a row of its card, a chevron at its far end that turns down while the form is open. */
 .connector-add > summary {
@@ -5577,9 +5906,12 @@ label.setting {
 .connector-add[open] > summary::after {
 	transform: rotate(90deg);
 }
-.connector-tools > summary:hover,
-.connector-add > summary:hover {
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+/* Only under a pointer that hovers: a tap would leave an opened form's row filled grey. */
+@media (hover: hover) {
+	.connector-tools > summary:hover,
+	.connector-add > summary:hover {
+		background: color-mix(in srgb, var(--text) 9%, transparent);
+	}
 }
 .connector-tool {
 	display: flex;
@@ -5606,15 +5938,16 @@ label.setting {
 	margin: 0;
 	accent-color: var(--live);
 }
+/* The add forms (a connector, a repo's branches): in line with the card's rows, fields at the one control height. */
 .connector-form {
 	display: grid;
-	gap: 12px;
-	padding: 8px;
+	gap: 14px;
+	padding: 14px;
 }
 .connector-form label {
 	font: var(--type-label);
 	display: grid;
-	gap: 4px;
+	gap: 6px;
 }
 .connector-form input {
 	font: var(--type-text);
@@ -5622,8 +5955,13 @@ label.setting {
 	background: transparent;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 8px 10px;
+	min-height: var(--control-h);
+	padding: 6px 10px;
 	min-width: 0;
+}
+.connector-form button {
+	min-height: var(--control-h);
+	padding: 0 14px;
 }
 .connector-form input:disabled {
 	opacity: 0.45;
@@ -5647,8 +5985,11 @@ label.setting {
  * Settings → Connectors, built in: a row per integration (its tile, name, a line on what it does, where it stands),
  * opening a page of its own: the setup checklist until it is signed in, then its cards.
  */
+/* In line with every card's rows (it sits in a list item, so .settings-card > .setting doesn't reach it). */
 .integration-row {
 	gap: 12px;
+	min-height: 52px;
+	padding: 8px 14px;
 }
 .integration-row .setting-text small {
 	white-space: normal;
@@ -5683,15 +6024,24 @@ label.setting {
 .setting-value.integration-fault {
 	color: var(--danger);
 }
+/* Its cards 10px apart, as every stack of cards in Settings (the grid's gap, not the gap and a card's margin too). */
 .integration-page {
 	display: grid;
-	gap: 14px;
+	gap: 10px;
+}
+.integration-page > .settings-card + .settings-card {
+	margin-top: 0;
+}
+/* Its outlined and filled buttons (Copy, Check again, Save, Sign in) at the one control height. */
+.integration-page button:not(.icon-button, .integration-row, .integration-add, .switch, .segmented > button, .setting > button) {
+	min-height: var(--control-h);
+	padding: 0 14px;
 }
 .integration-head {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 0 4px;
+	margin-bottom: 4px;
 }
 .integration-head > p {
 	font: var(--type-text);
@@ -5711,7 +6061,8 @@ label.setting {
 	color: var(--text);
 	background: var(--bg);
 	border: 1px solid var(--rule);
-	padding: 6px 8px;
+	min-height: var(--control-h);
+	padding: 6px 10px;
 }
 .integration .setting > select,
 .integration .connector-tool select {
@@ -5878,7 +6229,8 @@ a.integration-out:hover {
 	background: var(--bg);
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 8px 10px;
+	min-height: var(--control-h);
+	padding: 6px 10px;
 	min-width: 0;
 }
 .setup-keys input:disabled {
@@ -5912,7 +6264,7 @@ a.integration-out:hover {
 }
 /* In its Settings card, under the defaults: no rule line until a repo is listed. */
 .settings-card > .branch-rules {
-	padding: 6px 6px;
+	padding: 6px 0;
 }
 .settings-card > .branch-rules:empty {
 	display: none;
@@ -5921,8 +6273,8 @@ a.integration-out:hover {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto auto;
 	align-items: center;
-	gap: 4px 8px;
-	padding: 6px 8px;
+	gap: 6px 8px;
+	padding: 6px 14px;
 }
 .branch-rule-repo {
 	grid-column: 1 / -1;
@@ -5935,17 +6287,26 @@ a.integration-out:hover {
 	background: transparent;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
+	min-height: var(--control-h);
 	padding: 6px 10px;
 	min-width: 0;
 }
 .branch-rule button {
 	font: var(--type-control);
-	min-height: 0;
-	padding: 6px 10px;
+	min-height: var(--control-h);
+	padding: 0 10px;
 	border: 0;
 	border-radius: var(--radius);
 }
-.branch-rule button:hover {
+/* Save sends what was typed, so it is the forms' filled button (Add a repo's Save, Connect); Reset is a text button. */
+.branch-rule button.primary {
+	padding: 0 14px;
+}
+.branch-rule button:not(.primary) {
+	color: var(--muted);
+}
+.branch-rule button:not(.primary):hover {
+	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 .branch-rule .connector-error {
@@ -5994,9 +6355,10 @@ a.integration-out:hover {
 .sheet.viewer > .viewer-body[data-kind="text"] {
 	place-items: stretch;
 }
+/* A text file in the title's column: its left edge under the name in the bar, on a phone and on a wide screen. */
 .viewer-text {
 	margin: 0;
-	padding: 12px var(--gutter) calc(16px + env(safe-area-inset-bottom));
+	padding: 16px max(8px, calc((100% - 760px) / 2)) calc(16px + env(safe-area-inset-bottom));
 	overflow: auto;
 	font: var(--type-code);
 	white-space: pre-wrap;
@@ -6012,37 +6374,72 @@ a.integration-out:hover {
 	background: #fff;
 }
 
-/* Usage: the price of the models, by day and by model. The page is a column of cards like Today's. */
+/*
+ * Usage: the price of the models, by day and by model. The page is a column of cards like Today's: the period and
+ * measure, the four figures, then a section each (a heading over its card), the page's gap between them.
+ */
+#usage-body {
+	display: grid;
+	/* No wider than the page: an auto column grows to a long model id, and the page scrolls sideways. */
+	grid-template-columns: minmax(0, 1fr);
+	gap: 28px;
+}
+#usage-status:empty {
+	display: none;
+}
+#usage-body > .sheet-note {
+	padding: 0;
+}
 .usage-controls {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: space-between;
-	gap: 4px 12px;
+	gap: 8px 12px;
 }
+.usage-controls .artifact-filter {
+	margin: 0;
+}
+/* A phone's width holds both trays on one line, a little narrower. */
+@media (max-width: 420px) {
+	.usage-controls .artifact-filter button {
+		padding: 0 9px;
+	}
+}
+/* The four figures: four across, two by two on a phone; figures in tabular digits, so they line up as they change. */
 .usage-stats {
 	list-style: none;
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 10px;
-	margin: 4px 0 16px;
+	margin: -12px 0 0;
 	padding: 0;
+}
+@media (max-width: 559px) {
+	.usage-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 }
 .usage-stats li {
 	display: grid;
-	gap: 2px;
+	gap: 4px;
 	padding: 12px 14px;
 	background: var(--surface);
 	border-radius: var(--radius-lg);
 }
 .usage-stat-value {
 	font: 600 20px/1.2 var(--body);
+	font-variant-numeric: tabular-nums;
 }
 .usage-stat-label {
 	font: var(--type-hint);
 	color: var(--muted);
 }
 .usage-card {
-	padding: 12px 10px 10px;
+	padding: 12px;
+}
+/* The chart, its key and the day picked are one card's parts: no rules between them but the one over the day. */
+.settings-card.usage-card > :not([hidden]) ~ :not([hidden]) {
+	border-top: 0;
 }
 .usage-chart {
 	display: block;
@@ -6057,7 +6454,8 @@ a.integration-out:hover {
 }
 .usage-axis {
 	fill: var(--muted);
-	font: 400 10px var(--mono);
+	font: 400 11px var(--body);
+	font-variant-numeric: tabular-nums;
 }
 .usage-hit {
 	fill: transparent;
@@ -6078,7 +6476,7 @@ a.integration-out:hover {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px 14px;
-	margin: 8px 4px 0;
+	margin: 10px 2px 0;
 	padding: 0;
 	font: var(--type-hint);
 	color: var(--muted);
@@ -6098,9 +6496,12 @@ a.integration-out:hover {
 	border-radius: 3px;
 }
 .usage-detail {
-	margin: 10px 4px 2px;
-	padding-top: 10px;
+	margin: 12px 2px 0;
+	padding-top: 12px;
 	border-top: 1px solid var(--rule);
+}
+.usage-detail > .sheet-note {
+	padding: 0;
 }
 .usage-detail-head {
 	font: var(--type-label);
@@ -6121,18 +6522,26 @@ a.integration-out:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+/* Figures in the page's type with tabular digits (not code), so a column of them lines up. */
 .usage-num {
 	flex: none;
-	font: var(--type-code);
+	font: var(--type-text);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 .page-list > li.usage-model {
 	display: grid;
-	gap: 6px;
+	gap: 8px;
 	padding: 12px 14px;
 }
+.usage-model-head .usage-name {
+	font: var(--type-label);
+}
+/* The facts under a model, in line with its name and bar (not the note's own inset). */
 .usage-model .sheet-note {
+	font: var(--type-hint);
 	margin: 0;
+	padding: 0;
 }
 .usage-share {
 	height: 6px;
@@ -6988,10 +7397,11 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-head .agent-field {
 	flex: 1;
 }
+/* As tall as the name's field beside it. */
 .agent-form .agent-tile {
-	width: 44px;
-	height: 44px;
-	min-height: 44px;
+	width: var(--control-h);
+	height: var(--control-h);
+	min-height: var(--control-h);
 	padding: 0;
 	border: 0;
 	border-radius: 10px;
@@ -7049,9 +7459,9 @@ body:not([data-tab="agent"]) .agent-next {
 	background: transparent;
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
-	padding: 8px 10px;
+	padding: 6px 10px;
 	min-width: 0;
-	min-height: 40px;
+	min-height: var(--control-h);
 	width: 100%;
 	box-sizing: border-box;
 }
@@ -7148,7 +7558,7 @@ body:not([data-tab="agent"]) .agent-next {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px 10px;
-	min-height: 40px;
+	min-height: var(--control-h);
 	font: var(--type-text);
 }
 .agent-runs-choice input[type="radio"] {
@@ -7221,6 +7631,10 @@ body:not([data-tab="agent"]) .agent-next {
 	display: grid;
 	gap: 6px;
 }
+/* The summary's parts (What it's for, Brief from Main, Its notes) are sections: the one section heading of the pages. */
+.agent-summary-purpose .agent-section {
+	font: var(--type-section);
+}
 .agent-summary-purpose p {
 	margin: 0;
 	font: var(--type-text);
@@ -7262,20 +7676,8 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-memory .agent-actions {
 	padding-top: 4px;
 }
-.link-button {
-	font: var(--type-text);
-	color: var(--text);
-	text-decoration: underline;
-	text-underline-offset: 3px;
-	background: transparent;
-	border: 0;
-	padding: 4px 0;
-	min-height: 32px;
-	cursor: pointer;
-}
+/* A text button (.text-button's look, with the projects' rules) that is off: faded, as every off button is. */
 .link-button:disabled {
-	color: var(--muted);
-	text-decoration: none;
 	cursor: default;
 }
 /* As wide as the sheet, whatever a code block's longest line: that scrolls in its own box. */
@@ -7327,8 +7729,8 @@ body:not([data-tab="agent"]) .agent-next {
 	border-top: 1px solid var(--rule);
 }
 .agent-actions button {
-	min-height: 40px;
-	padding: 9px 14px;
+	min-height: var(--control-h);
+	padding: 0 14px;
 }
 .agent-sheet .agent-actions button.primary {
 	background: var(--text);
@@ -7338,6 +7740,18 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-actions .agent-delete-button {
 	color: var(--danger);
 	border-color: var(--danger);
+}
+/* In the dialog on a wide screen too, the form's buttons stay in view at its foot while the fields scroll (as on a phone). */
+@media (min-width: 720px) {
+	.agent-form > .agent-actions {
+		position: sticky;
+		bottom: -20px;
+		z-index: 1;
+		margin-inline: -20px;
+		padding: 12px 20px 20px;
+		margin-bottom: -20px;
+		background: var(--surface);
+	}
 }
 @media (max-width: 719px) {
 	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
@@ -7449,8 +7863,8 @@ body:not([data-tab="agent"]) .agent-next {
 	background: transparent;
 	border: 0;
 	border-radius: 6px;
-	padding: 4px 10px;
-	min-height: 0;
+	padding: 0 10px;
+	min-height: calc(var(--control-h) - 6px);
 	white-space: nowrap;
 }
 .segmented > button[aria-pressed="true"] {
@@ -7488,15 +7902,16 @@ a.setup-chip:hover {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding-right: 14px;
+	padding-right: 8px;
 }
 .integrations-list > li.integration-unadded > .integration-row {
 	flex: 1;
 	min-width: 0;
+	padding-right: 0;
 }
 .integration-add {
-	min-width: 36px;
-	min-height: 36px;
+	min-width: var(--control-h);
+	min-height: var(--control-h);
 }
 
 /* A long chat opens on its newest rows; this brings in the earlier ones (ChatView's useTail). */
@@ -7691,11 +8106,33 @@ a.setup-chip:hover {
 	box-shadow: var(--shadow-lg);
 }
 
-/* Cards (Today, Memory, Settings) and the dialog. */
-:where(:root[data-palette="shadcn"]) .settings-card {
+/*
+ * Cards (Today, Memory, Settings, a project's, Usage's figures, an artifact) and the dialog: one card, its edge and the
+ * smallest shadow, in light as in dark (on a white page the surface alone draws no card at all).
+ */
+:where(:root[data-palette="shadcn"]) .settings-card,
+:where(:root[data-palette="shadcn"]) .project-card,
+:where(:root[data-palette="shadcn"]) .usage-stats li,
+:where(:root[data-palette="shadcn"]) .artifact-card,
+:where(:root[data-palette="shadcn"]) .trash-cards > .project-file,
+:where(:root[data-palette="shadcn"]) .setup-step,
+:where(:root[data-palette="shadcn"]) .integration-notice {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
+}
+/* A phone's Recently deleted row closes the project's card of rows (hidden on a wide screen). */
+:where(:root[data-palette="shadcn"]) .project-trash-row {
+	border: 1px solid var(--rule);
+	border-top: 0;
+	box-shadow: var(--shadow-xs);
+}
+:where(:root[data-palette="shadcn"]) .artifact-card:hover {
+	border-color: var(--border-strong);
+}
+:where(:root[data-palette="shadcn"]) .artifact-preview {
+	background: var(--surface-2);
+	border-bottom-color: var(--rule);
 }
 :where(:root[data-palette="shadcn"]) .settings-head {
 	color: var(--text);
@@ -7708,7 +8145,7 @@ a.setup-chip:hover {
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	:where(:root[data-palette="shadcn"]) .modal .settings-card {
+	:where(:root[data-palette="shadcn"]) .modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
 		background: transparent;
 		box-shadow: none;
 	}
@@ -7734,13 +8171,15 @@ a.setup-chip:hover {
 	color: var(--text);
 	box-shadow: var(--shadow-sm);
 }
-:where(:root[data-palette="shadcn"]) .segmented {
+:where(:root[data-palette="shadcn"]) .segmented,
+:where(:root[data-palette="shadcn"]) .artifact-filter {
 	background: var(--surface-2);
 	border: 0;
 	padding: 3px;
 	border-radius: 10px;
 }
-:where(:root[data-palette="shadcn"]) .segmented > button[aria-pressed="true"] {
+:where(:root[data-palette="shadcn"]) .segmented > button[aria-pressed="true"],
+:where(:root[data-palette="shadcn"]) .artifact-filter button[aria-pressed="true"] {
 	background: var(--pressed);
 	color: var(--text);
 	box-shadow: var(--shadow-sm);

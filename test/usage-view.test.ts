@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { dayLabel, legend, niceMax, OTHER_COLOR, perMillion, SERIES_COLORS, stacks } from "../public/app/usage.js";
+import { columnMoney, dayLabel, legend, niceMax, OTHER_COLOR, perMillion, SERIES_COLORS, small, stacks } from "../public/app/usage.js";
 
 const models = Array.from({ length: 9 }, (_, i) => ({ model: `p/m${i}`, cost: 9 - i, calls: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }));
 
@@ -39,4 +39,18 @@ it("stacks each day's models in legend order, folding the rest into other", () =
 it("prices a million tokens of everything a model used", () => {
 	expect(perMillion({ cost: 0.5, input: 100_000, output: 50_000, cacheRead: 350_000, cacheWrite: 0 })).toBeCloseTo(1);
 	expect(perMillion({ cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(0);
+});
+
+it("writes a column of dollars to the same places", () => {
+	const cents = columnMoney([0.005, 0.0044, 0]);
+	expect([cents(0.005), cents(0.0044), cents(0)]).toEqual(["$0.0050", "$0.0044", "$0"]);
+	const dollars = columnMoney([1.2, 0.4]);
+	expect([dollars(1.2), dollars(0.4)]).toEqual(["$1.20", "$0.40"]);
+	// Dollars beside a sub-cent figure stay at two places; the small one keeps what places it needs.
+	const mixed = columnMoney([12.345, 0.004]);
+	expect([mixed(12.345), mixed(0.004)]).toEqual(["$12.35", "$0.004"]);
+});
+
+it("says a price under a hundredth of a cent is that, not $0.", () => {
+	expect([small(0.000014), small(0.0042), small(0)]).toEqual(["under $0.0001", "$0.0042", "$0"]);
 });

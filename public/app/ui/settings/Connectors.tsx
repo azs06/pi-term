@@ -59,7 +59,7 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 				{note?.text ?? ""}
 			</p>
 			<ul id="connectors-list" className="connectors-list settings-card">
-				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">None yet.</li>}
+				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">None yet. Add one below with its server's URL.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
 		</section>
@@ -116,7 +116,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				{server.source === "settings" && <ConfirmingButton label="Remove" className="danger" onConfirm={() => act(() => api(path, { method: "DELETE" }))} />}
 			</div>
 			{tools === null ? (
-				<p className="sheet-note">Tools not listed yet: tap Refresh.</p>
+				<p className="sheet-note">Tools not listed yet: choose Refresh.</p>
 			) : (
 				<details className="connector-tools" open={connectorsOpen.has(server.name)} onToggle={(event) => (event.currentTarget.open ? connectorsOpen.add(server.name) : connectorsOpen.delete(server.name))}>
 					<summary>{`${tools.length} ${tools.length === 1 ? "tool" : "tools"} · ${tools.filter((tool) => tool.ask).length} ask first`}</summary>

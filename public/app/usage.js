@@ -56,6 +56,21 @@ export function stacks(report, metric) {
 
 const format = (metric) => (metric === "cost" ? money : tokens);
 
+/**
+ * Dollars for a column of figures read against each other: every figure to the same places (money() trims "$0.0050"
+ * to "$0.005" beside "$0.0044"). Four places when the whole column is under a dollar and some of it under a cent, else
+ * two, where a figure too small for two keeps money()'s own ("$0.004" under "$12.35", not "$0.00"). Nothing is "$0".
+ */
+export function columnMoney(values) {
+	const places = Math.max(0, ...values) < 1 && values.some((v) => v > 0 && v < 0.01) ? 4 : 2;
+	return (dollars) => (!dollars ? "$0" : places === 2 && dollars < 0.005 ? money(dollars) : `$${dollars.toFixed(places)}`);
+}
+
+/** A price that may be a tiny fraction of a cent: money() would round it to "$0." (its trailing zeros trimmed). */
+export function small(dollars) {
+	return dollars > 0 && dollars < 0.00005 ? "under $0.0001" : money(dollars);
+}
+
 function svg(name, attributes = {}, text) {
 	const element = document.createElementNS(SVG, name);
 	for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
@@ -70,27 +85,31 @@ function html(name, className, text) {
 	return element;
 }
 
-/** The daily stacked bars. `onPick(day)` is called when a day is clicked or entered. */
-export function drawChart(report, metric, onPick) {
+/**
+ * The daily stacked bars. `onPick(day)` is called when a day is clicked or entered. `width` is the room it is drawn in,
+ * so its labels keep their size (a fixed width scaled down to a phone's shrank them to a few pixels).
+ */
+export function drawChart(report, metric, onPick, width = 640) {
 	const data = stacks(report, metric);
-	const width = 640;
 	const height = 220;
-	const left = metric === "cost" ? 46 : 40;
 	const top = 10;
 	const bottom = 26;
-	const plotW = width - left - 8;
 	const plotH = height - top - bottom;
 	const max = niceMax(Math.max(0, ...data.map((d) => d.total)));
+	const ticks = [0, 1, 2, 3, 4].map((i) => (max / 4) * i);
+	// Room for the longest figure on the left (about 6.5px a character at the axis's 11px).
+	const left = Math.ceil(Math.max(...ticks.map((value) => format(metric)(value).length)) * 6.5) + 10;
+	const plotW = width - left - 8;
 	const y = (value) => top + plotH - (value / max) * plotH;
 	const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, class: "usage-chart", role: "img", "aria-label": `${metric === "cost" ? "Spend" : "Tokens"} per day, by model` });
-	for (let i = 0; i <= 4; i++) {
-		const value = (max / 4) * i;
+	for (const value of ticks) {
 		chart.append(svg("line", { x1: left, x2: width - 8, y1: y(value), y2: y(value), class: "usage-grid" }));
-		chart.append(svg("text", { x: left - 6, y: y(value) + 4, class: "usage-axis", "text-anchor": "end" }, format(metric)(value)));
+		chart.append(svg("text", { x: left - 8, y: y(value) + 4, class: "usage-axis", "text-anchor": "end" }, format(metric)(value)));
 	}
 	const slot = plotW / data.length;
 	const barW = Math.max(2, Math.min(28, slot * 0.72));
-	const every = Math.ceil(data.length / 7);
+	// As many day labels as fit, about one per 80px, never fewer than two.
+	const every = Math.ceil(data.length / Math.max(2, Math.floor(plotW / 80)));
 	data.forEach((day, index) => {
 		const x = left + slot * index + (slot - barW) / 2;
 		let floor = 0;
@@ -112,7 +131,8 @@ export function drawChart(report, metric, onPick) {
 			}
 		});
 		chart.append(column);
-		if (index % every === 0 || index === data.length - 1) chart.append(svg("text", { x: x + barW / 2, y: height - 8, class: "usage-axis", "text-anchor": "middle" }, dayLabel(day.day)));
+		// The last day is always named; a regular label too close before it gives way, so the two don't overlap.
+		if ((index % every === 0 && data.length - 1 - index >= every / 2) || index === data.length - 1) chart.append(svg("text", { x: x + barW / 2, y: height - 8, class: "usage-axis", "text-anchor": "middle" }, dayLabel(day.day)));
 	});
 	return chart;
 }
@@ -128,16 +148,21 @@ export function dayDetail(report, day, metric) {
 	}
 	box.append(html("p", "usage-detail-head", `${dayLabel(day)} · ${money(found.cost)} · ${found.calls} ${found.calls === 1 ? "call" : "calls"} · ${tokens(found.input + found.output + found.cacheRead + found.cacheWrite)} tokens`));
 	const list = html("ul", "usage-detail-list");
-	for (const [model, figures] of Object.entries(found.byModel).sort((a, b) => b[1].cost - a[1].cost)) {
+	const byModel = Object.entries(found.byModel).sort((a, b) => b[1].cost - a[1].cost);
+	const cost = columnMoney(byModel.map(([, figures]) => figures.cost));
+	for (const [model, figures] of byModel) {
 		const li = html("li");
 		const swatch = html("span", "usage-swatch");
 		swatch.style.background = colorOf.get(model) ?? OTHER_COLOR;
-		li.append(swatch, html("span", "usage-name", model), html("span", "usage-num", metric === "cost" ? money(figures.cost) : `${tokens(figures.tokens)} tokens`));
+		li.append(swatch, html("span", "usage-name", model), html("span", "usage-num", metric === "cost" ? cost(figures.cost) : `${tokens(figures.tokens)} tokens`));
 		list.append(li);
 	}
 	box.append(list);
 	return box;
 }
+
+/** Every token a model or source used, cached ones included. */
+const used = (m) => m.input + m.output + m.cacheRead + m.cacheWrite;
 
 /** The effective price of a million tokens of everything the model used, cached ones included. */
 export function perMillion(m) {
@@ -147,13 +172,17 @@ export function perMillion(m) {
 
 const SOURCE_NAMES = { chat: "Your chat", thread: "Other chats", side: "Jobs and helpers", memory: "Memory summaries" };
 
+/** A section of the page: its heading over what it holds. */
+function section(title, ...children) {
+	const box = html("section", "usage-section");
+	box.append(html("h3", "settings-head", title), ...children);
+	return box;
+}
+
 /** The whole view into `root`. `state` is { days, metric, day }; `on` has what its controls do. */
 export function renderUsage(root, report, state, on) {
 	const { total, models } = report;
 	const kids = [];
-	if (total.calls === 0) {
-		kids.push(html("p", "sheet-note", "Nothing recorded in this period yet. Every answer the models give from now on is counted here."));
-	}
 	const range = html("div", "usage-controls");
 	const days = html("div", "artifact-filter");
 	days.setAttribute("role", "group");
@@ -192,6 +221,10 @@ export function renderUsage(root, report, state, on) {
 		stats.append(li);
 	}
 	kids.push(stats);
+	// Where the chart would be, the empty lists' dashed outline (style.css .page-empty).
+	if (total.calls === 0) {
+		kids.push(html("p", "page-empty", "Nothing recorded in this period yet. Every answer the models give from now on is counted here."));
+	}
 	if (total.listCost > 0) {
 		kids.push(html("p", "sheet-note", `Answers through your Mac's own login (your subscription) aren't billed per call, so they count $0 here. At API prices they'd have cost ${money(total.listCost)}.`));
 	}
@@ -203,7 +236,8 @@ export function renderUsage(root, report, state, on) {
 			state.day = day;
 			detail.replaceChildren(dayDetail(report, day, state.metric));
 		};
-		card.append(drawChart(report, state.metric, pick));
+		// The card's inner width (the page's, less its padding and border); 640 while the page is hidden.
+		card.append(drawChart(report, state.metric, pick, root.clientWidth > 0 ? Math.max(280, root.clientWidth - 26) : 640));
 		const { shown, hasOther } = legend(models);
 		const key = html("ul", "usage-legend");
 		for (const item of [...shown, ...(hasOther ? [{ key: "other models", color: OTHER_COLOR }] : [])]) {
@@ -215,11 +249,15 @@ export function renderUsage(root, report, state, on) {
 		}
 		card.append(key, detail);
 		detail.replaceChildren(dayDetail(report, state.day, state.metric));
-		kids.push(html("h3", "settings-head", "By day"), card);
+		kids.push(section("By day", card));
 
-		kids.push(html("h3", "settings-head", "By model"));
 		const colors = legend(models).colorOf;
-		const topCost = Math.max(...models.map((m) => m.cost), 0.0000001);
+		const modelCost = columnMoney(models.map((m) => m.cost));
+		// The share and the bar follow the measure picked: dollars on Price, tokens on Tokens (the chart's too).
+		const byTokens = state.metric === "tokens";
+		const amount = (m) => (byTokens ? used(m) : m.cost);
+		const whole = byTokens ? tokensUsed : total.cost;
+		const top = Math.max(...models.map(amount), 0.0000001);
 		const table = html("ul", "settings-card page-list usage-models");
 		for (const m of models) {
 			const li = html("li", "usage-model");
@@ -230,33 +268,35 @@ export function renderUsage(root, report, state, on) {
 			head.append(
 				swatch,
 				html("span", "usage-name", m.model),
-				html("span", "usage-num", onMac ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${money(m.cost)} · ${total.cost > 0 ? Math.round((m.cost / total.cost) * 100) : 0}%`),
+				html("span", "usage-num", onMac && !byTokens ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${byTokens ? `${tokens(used(m))} tokens` : modelCost(m.cost)} · ${whole > 0 ? Math.round((amount(m) / whole) * 100) : 0}%`),
 			);
 			const bar = html("div", "usage-share");
 			const fill = html("span");
-			fill.style.width = `${Math.max(1, (m.cost / topCost) * 100)}%`;
+			fill.style.width = `${Math.max(1, (amount(m) / top) * 100)}%`;
 			fill.style.background = colors.get(m.model) ?? OTHER_COLOR;
 			bar.append(fill);
 			const price = onMac
-				? `≈ ${money(m.listCost / m.calls)} a call at API prices`
-				: `${m.calls > 0 ? money(m.cost / m.calls) : "$0"} a call · ${money(perMillion(m))} per million tokens`;
+				? `≈ ${small(m.listCost / m.calls)} a call at API prices`
+				: `${m.calls > 0 ? small(m.cost / m.calls) : "$0"} a call · ${small(perMillion(m))} per million tokens`;
 			const facts = html("p", "sheet-note", `${m.calls} ${m.calls === 1 ? "call" : "calls"} · ${tokens(m.input + m.cacheRead + m.cacheWrite)} in · ${tokens(m.output)} out · ${price}`);
 			li.append(head, bar, facts);
 			table.append(li);
 		}
-		kids.push(table);
+		kids.push(section("By model", table));
 
 		if (report.sources.length > 1) {
-			kids.push(html("h3", "settings-head", "By source"));
 			const sources = html("ul", "settings-card page-list usage-models");
+			const sourceCost = columnMoney(report.sources.map((s) => s.cost));
+			// A source's tokens, on Tokens, where the report has them (older ledgers count calls and cost only).
+			const sourceAmount = (s) => (byTokens && s.input !== undefined ? `${tokens(used(s))} tokens` : sourceCost(s.cost));
 			for (const s of report.sources) {
 				const li = html("li", "usage-model");
 				const head = html("div", "usage-model-head");
-				head.append(html("span", "usage-name", SOURCE_NAMES[s.source] ?? s.source), html("span", "usage-num", `${money(s.cost)} · ${s.calls} ${s.calls === 1 ? "call" : "calls"}`));
+				head.append(html("span", "usage-name", SOURCE_NAMES[s.source] ?? s.source), html("span", "usage-num", `${sourceAmount(s)} · ${s.calls} ${s.calls === 1 ? "call" : "calls"}`));
 				li.append(head);
 				sources.append(li);
 			}
-			kids.push(sources);
+			kids.push(section("By source", sources));
 		}
 	}
 	if (report.since !== null) {

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, memo, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { parseMemoryView } from "../../state.js";
 import { app } from "../../store/app.ts";
@@ -87,10 +87,45 @@ export function MemoryPage() {
 
 type RowMode = { kind: "view"; forgetFailed?: string; forgetAsking?: boolean } | { kind: "correct" } | { kind: "forget"; what: string } | { kind: "forgotten" };
 
+/**
+ * What kind of message a line holds, as src/memory/log.ts writes it at its start ("user: …", "talk: …"): said plainly in
+ * a quiet label over the text. A summary of several messages has none.
+ */
+const KINDS: Record<string, string> = { user: "You", talk: "Reply", tool: "Tool call", echo: "Tool result", note: "Note" };
+function memoryKind(text: string): { label?: string; kind?: string; body: string } {
+	const found = text.match(/^(user|talk|tool|echo|note): /);
+	return found ? { label: KINDS[found[1]!], kind: found[1], body: text.slice(found[0].length) } : { body: text };
+}
+
+/** A line's text, cut to four lines with Show all when longer (a tool's arguments run on). */
+function LineText({ text }: { text: string }) {
+	const { label, kind, body } = memoryKind(text);
+	const ref = useRef<HTMLParagraphElement>(null);
+	const [open, setOpen] = useState(false);
+	const [cut, setCut] = useState(false);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1);
+	}, [body, open]);
+	return (
+		<div className="memory-text">
+			{label && <span className="memory-kind">{label}</span>}
+			<p ref={ref} className={`${kind === "tool" ? "memory-code" : ""}${open ? "" : " clamped"}`.trim()}>
+				{body}
+			</p>
+			{(cut || open) && (
+				<button type="button" className="text-button memory-more" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+					{open ? "Show less" : "Show all"}
+				</button>
+			)}
+		</div>
+	);
+}
+
 const MemoryRow = memo(function MemoryRow({ line }: { line: MemoryLine }) {
 	const [mode, setMode] = useState<RowMode>({ kind: "view" });
 	const metaText = line.n === 1 ? `message ${line.id}` : `messages ${line.id}–${line.id + line.n - 1}`;
-	const text = <p>{line.text}</p>;
+	const text = <LineText text={line.text} />;
 
 	async function askForget() {
 		setMode({ kind: "view", forgetAsking: true });
@@ -153,6 +188,14 @@ const MemoryRow = memo(function MemoryRow({ line }: { line: MemoryLine }) {
 function CorrectRow({ line, meta, onDone }: { line: MemoryLine; meta: string; onDone: () => void }) {
 	const [value, setValue] = useState(() => line.text.replace(/^\w+: /, ""));
 	const check = useRef<HTMLButtonElement>(null);
+	const box = useRef<HTMLTextAreaElement>(null);
+	// As tall as its text (whole lines, never one cut in half), up to the cap style.css sets; then it scrolls.
+	useLayoutEffect(() => {
+		const el = box.current;
+		if (!el) return;
+		el.style.height = "auto";
+		el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+	}, [value]);
 	// Esc puts the row back rather than closing the panel; Cmd/Ctrl+Enter saves.
 	const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.key === "Escape") {
@@ -166,7 +209,7 @@ function CorrectRow({ line, meta, onDone }: { line: MemoryLine; meta: string; on
 	};
 	return (
 		<li className="editing">
-			<textarea rows={3} value={value} aria-label="Corrected summary" autoFocus onChange={(event) => setValue(event.target.value)} onKeyDown={keys} />
+			<textarea ref={box} rows={3} value={value} aria-label="Corrected summary" autoFocus onChange={(event) => setValue(event.target.value)} onKeyDown={keys} />
 			<ConfirmBox
 				meta={meta}
 				checkLabel="Save correction"

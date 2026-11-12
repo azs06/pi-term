@@ -39,7 +39,7 @@ export function openProjectMenu(at: HTMLElement): void {
 			<ArmedMenuRow
 				icon={TRASH_ICON}
 				label="Remove project"
-				armedLabel="Tap again to remove"
+				armedLabel="Confirm remove"
 				onConfirm={armedRun(async () => {
 					await api(`/projects/${id}`, { method: "DELETE" });
 					endEdit(id);

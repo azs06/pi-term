@@ -387,29 +387,31 @@ function SetupChecklist({ plugin, answer }: { plugin: Plugin; answer: PluginsAns
 			<p className="integration-hint">{`Always sign in to ${plugin.label} from this same address.`}</p>
 		);
 	const writes = plugin.settings.find((field) => field.key === "writes" && field.type === "boolean");
+	// Counted from 1: the encryption key, when it is still to set up, is step 1 and moves the rest along.
+	const first = canStoreSecrets ? 1 : 2;
 	return (
 		<ol className="setup-steps">
 			{!canStoreSecrets && (
-				<Step number={0} title="Encryption key" done={false}>
+				<Step number={1} title="Encryption key" done={false}>
 					<p>pi-term encrypts sign-ins with a key only your Worker has. Run this once in your pi-term folder:</p>
 					<CopyRow label="Command" value={ENCRYPTION_COMMAND} />
 					<IntegrationButton label="Check again" run={() => undefined} />
 				</Step>
 			)}
-			<Step number={1} title={`Create ${an} ${plugin.label} app`} done={keysSet}>
+			<Step number={first} title={`Create ${an} ${plugin.label} app`} done={keysSet}>
 				{setup.create && <p>{setup.create}</p>}
 				{setup.console && <OutLink label={`Open ${plugin.label} developer console`} href={setup.console} />}
 			</Step>
-			<Step number={2} title="Turn on sign-in for the app" done={false}>
+			<Step number={first + 1} title="Turn on sign-in for the app" done={false}>
 				{setup.signIn && <p>{setup.signIn}</p>}
 				{setup.callback && <CopyRow label="Callback URI" value={setup.callback} />}
 				{setup.website && <CopyRow label="Website URL" value={setup.website} />}
 				{where}
 			</Step>
-			<Step number={3} title="Paste its keys" done={keysSet}>
+			<Step number={first + 2} title="Paste its keys" done={keysSet}>
 				{setup.keys === "env" ? <p>Set as Worker secrets.</p> : <KeysForm plugin={plugin} canStoreSecrets={canStoreSecrets} />}
 			</Step>
-			<Step number={4} title="Sign in" done={false}>
+			<Step number={first + 3} title="Sign in" done={false}>
 				{writes && <PostingCheck plugin={plugin} field={writes} />}
 				<SignInButton plugin={plugin} label={`Sign in with ${plugin.label}`} disabled={!canSignIn(answer, plugin)} />
 				<p className="integration-hint">{`You'll go to ${plugin.label} and come back here.`}</p>
