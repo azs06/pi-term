@@ -22,8 +22,9 @@ import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
- * An untrusted run, one that read an integration's results (Main using one itself) or that a scout's words started (an
- * agent with an integration, src/agents/agents.ts `isScout`: its `agent_report tellMain` or `message_agent` to Main),
+ * An untrusted run, one that read an integration's results (Main using one itself) or a connector's (src/mcp/), or
+ * that a scout's words started (an agent with an integration, src/agents/agents.ts `isScout`: its `agent_report
+ * tellMain` or `message_agent` to Main),
  * and helpers, reports, coding sessions and late approvals that follow from it, asks for everything outward, also what
  * Main does unasked (`untrustedCall`): a plain push to GitHub, a pull request, an app published or deleted, an email to
  * the user, an agent's brief replaced, a connector set to run without approval, an edit of USER.md, an integration's
@@ -1103,7 +1104,7 @@ export class Approvals {
 					async ({ conversationId }) =>
 						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and pi-term refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
 						((await this.deps.untrusted?.(String(conversationId))) === true
-							? " In a run that read an integration's results, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
+							? " In a run that read an integration's results or a connector's, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
 							: ""),
 				),
 			],

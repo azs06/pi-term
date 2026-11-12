@@ -57,7 +57,7 @@ import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS } from "./cloud/box.ts";
-import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, WORKSPACE_KEY, workspaceChanged } from "./cloud/workspace.ts";
+import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
@@ -161,10 +161,15 @@ import {
 const context = BACKGROUND_CONTEXT;
 
 /**
- * A message from Telegram is in the main chat's current run: its answer goes back there. Holds `TelegramReply`; a
- * plain `true` from before it named the conversation means the main chat too.
+ * Before each message's own mark (TELEGRAM_REPLY_PREFIX), one mark for the main chat's current run: a `TelegramReply`,
+ * or a plain `true` from before it named the conversation. Read only to finish what an earlier build left.
  */
 const TELEGRAM_REPLY_KEY = "telegram-reply";
+/**
+ * `telegram-reply:<requestId>`: a message from Telegram, taken into the main chat, awaits its answer there, which goes
+ * back to Telegram. Only the run whose inputs include that request answers it (`claimTelegramReply`). Holds when it came.
+ */
+const TELEGRAM_REPLY_PREFIX = "telegram-reply:";
 /** A helper started by a run an integration's watch woke (`watchWoken`): it asks the user nothing either. */
 const watchWokenKey = (conversationId: number) => `watch-woken:${conversationId}`;
 /** Such a helper's report, by its requestId, into the chat it goes to (the value): the run it starts there asks nothing either. */
@@ -212,6 +217,11 @@ class BadRequest extends Error {
 
 /** How long one alarm invocation waits for the harness to go idle before handing off to the next alarm. */
 const ALARM_SLICE_MS = 10 * 60_000;
+/** How long after a temporary chat failed to end the alarm tries again (`tempsRetryAt`). */
+const TEMPS_RETRY_MS = 60_000;
+/** The alarm's daily sweeps (`sweepDaily`): how often each runs, and how soon one that failed is tried again. */
+const DAY_MS = 86_400_000;
+const SWEEP_RETRY_MS = 3_600_000;
 
 /** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
 export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
@@ -1102,7 +1112,7 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's says which (§18.7), and opens its chat, also when a helper working for it asked.
 					const agent = added.agentId === undefined ? undefined : this.agents.get(added.agentId);
 					const url = this.conversationUrl((agent?.conversationId ?? Number(added.conversationId)) as ConversationId);
-					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url });
+					void this.notify({ ...approvalNotice(added, agent?.name), tag: `approval-${added.id}`, url }).catch((error: unknown) => console.error(`approval push: ${String(error)}`));
 				},
 			});
 			this.clients.pendingApprovals = () => this.pendingWithProposals();
@@ -1178,6 +1188,8 @@ export class AgentDO extends DurableObject<Env> {
 							mcpFetch,
 							// As the approval check decides it: an agent's skips only what its server says is read-only.
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+							// What a connector returns (mail, documents) marks the run that reads it untrusted, as an integration's does.
+							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			this.agentCaps = new AgentCaps({
@@ -1199,7 +1211,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A record is pruned only once its receiver can't read it again: an agent's work held or in a run (its caps
 				// reservation lasts until the input settles), a helper yet to report, or an input queued or placed in Main's.
 				pending: async (requestId, record) => {
-					if (this.background.running().some((run) => `${REPORT_PREFIX}${run.id}` === requestId)) return true;
+					if (this.background.unreported().some((run) => `${REPORT_PREFIX}${run.id}` === requestId)) return true;
 					if (record.to !== "main") return this.agentCaps.pending(record.to, requestId);
 					const submission = await this.root.commit((tx) => tx.submissionByRequest(this.root.id, requestId), context);
 					return submission?.status === "queued" || submission?.status === "placed";
@@ -1737,6 +1749,14 @@ export class AgentDO extends DurableObject<Env> {
 				stopFor: (helper) => this.agentCaps.helperStop(helper),
 				agentFor: helperAgent,
 				keepAlive: () => this.keepAlive(),
+				// Its report is kept and tried again (from the alarm, and at each start): the user hears so once, here.
+				undelivered: (run) => {
+					const chat = (run.deliverTo ?? ROOT_CONVERSATION_ID) as unknown as ConversationId;
+					const message = `Background helper "${run.title}" finished, but its answer could not be put into the chat yet; pi-term keeps trying.`;
+					this.clients.broadcastNotice(message);
+					void this.notify({ title: "Helper's answer delayed", body: message, tag: `helper-undelivered-${run.id}`, url: this.conversationUrl(chat) }).catch((error: unknown) => console.error(`helper push: ${String(error)}`));
+				},
+				alarmBy: (at) => this.alarmBy(at),
 			});
 			this.jobs = new Jobs({
 				kv: ctx.storage.kv,
@@ -2154,6 +2174,8 @@ export class AgentDO extends DurableObject<Env> {
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			if (error instanceof BadRequest) return Response.json({ error: error.message }, { status: error.status });
+			// The path alone: a query can carry a sign-in's state or code.
+			console.error(`${request.method} ${url.pathname}: ${error instanceof Error && error.stack ? error.stack : String(error)}`);
 			return Response.json({ error: String(error) }, { status: 500 });
 		}
 	}
@@ -2457,9 +2479,11 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * An integration's result is going back into a conversation (src/plugins/host.ts `readIn`): from here its run is
-	 * untrusted (`untrusted`, to its end), and `hosts` join those its pages may be fetched from. Main's only: the main chat's run, or
-	 * its helper's or job's task. A dedicated agent keeps the scout profile instead (`SCOUT_REFUSES`), held for good.
+	 * An integration's or a connector's result is going back into a conversation (src/plugins/host.ts `readIn`,
+	 * src/mcp/extension.ts): from here its run is untrusted (`untrusted`, to its end), and `hosts` join those its pages
+	 * may be fetched from. Main's only: a run in the main chat or another chat of the user's (a thread, temporary chat or
+	 * coding session, which hold connectors but never integrations), or its helper's or job's task. A dedicated agent
+	 * keeps the scout profile instead (`SCOUT_REFUSES`), held for good, for an integration; a connector doesn't make it one.
 	 */
 	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
 		const id = Number(conversationId) as unknown as ConversationId;
@@ -2467,7 +2491,9 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const key = untrustedRunKey(id as unknown as number);
 		const before = kv.get<UntrustedRun>(key);
-		if (id === this.root.id) {
+		// A chat of the user's is marked for the run going, by its inputs: one marked for good would ask for every push
+		// there from then on. A helper's or job's conversation is one task, marked whole (below).
+		if (id === this.root.id || this.conversations.userConversation(id) !== undefined) {
 			// A run's inputs, not its task: each of its rounds is a task of its own. A message sent meanwhile joins them.
 			const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
 			const same = before !== undefined && sameRun(before, inputs);
@@ -2485,11 +2511,14 @@ export class AgentDO extends DurableObject<Env> {
 		return sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String)) ? mark : undefined;
 	}
 
-	/** The main chat's run ended: its mark goes, unless a run after it has already made its own. */
+	/**
+	 * A chat's run ended: its mark goes, unless a run after it has already made its own. Only a mark kept by a run's inputs
+	 * (a chat of the user's); a helper's or job's is its whole task's.
+	 */
 	private async untrustedRunEnded(id: ConversationId): Promise<void> {
 		const key = untrustedRunKey(id as unknown as number);
 		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
-		if (mark === undefined) return;
+		if (mark?.inputs === undefined) return;
 		if (!sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
 	}
 
@@ -2527,7 +2556,8 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A helper Main waited for answered (or stopped): one marked untrusted (it read an integration, or its parent was)
 	 * marks the main chat's run in turn, with the hosts its results linked to, as its answer goes in. The main chat's only:
-	 * only Main's helpers hold integrations, and another chat would keep the mark for good.
+	 * only Main's helpers hold integrations, and no helper holds connectors, so another chat's helper brings back nothing
+	 * its parent's run didn't already read (a thread's run is marked by what it read itself, `readIn`).
 	 */
 	private async helperReturned(helper: ConversationId, parent: ConversationId): Promise<void> {
 		if (parent !== this.root.id || this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) !== true) return;
@@ -3684,13 +3714,13 @@ export class AgentDO extends DurableObject<Env> {
 				if (!this.cloudUnrestored()) this.ctx.storage.kv.put(CLOUD_UP_KEY, Date.now());
 				// Its ~/cloud is restored now, even for a hello that came after its start gave up waiting: it is ready
 				// (and a failed start or wake is cleared) only after that.
-				void this.readyCloud();
+				void this.readyCloud().catch((error: unknown) => console.error(`cloud machine not readied: ${String(error)}`));
 			}
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId === DEFAULT_RUNNER) {
-				await this.jobs.macConnected();
+				await this.jobs.macConnected().catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 				await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
-				void this.captures.flush();
+				void this.captures.flush().catch((error: unknown) => console.error(`capture: ${String(error)}`));
 			}
 			return;
 		}
@@ -3719,7 +3749,7 @@ export class AgentDO extends DurableObject<Env> {
 		link.handle(hello);
 		this.clients.broadcastRunners();
 		if (runnerId === DEFAULT_RUNNER && models?.some((model) => !previous.models?.includes(model))) {
-			await this.jobs.macConnected();
+			await this.jobs.macConnected().catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 			await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 		}
 	}
@@ -4101,14 +4131,36 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async sweepTemps(): Promise<void> {
 		const now = Date.now();
-		for (const { id } of this.conversations.liveTemps()) {
-			// Read again: ending the one before awaited, and meanwhile this one may have been kept, shown or ended.
-			const temp = this.conversations.live(id);
-			if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
-			if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
-			else await this.endChat(id).catch((error: unknown) => console.warn(`temporary chat ${id} not ended: ${String(error)}`));
+		// After a sweep that failed, none until its retry time (the alarm fires every second or so during a run).
+		if (now < this.tempsRetryAt) return;
+		let failed = false;
+		try {
+			for (const { id } of this.conversations.liveTemps()) {
+				// Read again: ending the one before awaited, and meanwhile this one may have been kept, shown or ended.
+				const temp = this.conversations.live(id);
+				if (temp?.kind !== "temp" || temp.expiresAt === undefined || temp.expiresAt > now) continue;
+				if (this.clients.focused(id as unknown as ConversationId)) this.conversations.refresh(id);
+				else
+					await this.endChat(id).catch((error: unknown) => {
+						failed = true;
+						console.warn(`temporary chat ${id} not ended, again in ${TEMPS_RETRY_MS / 1000} s: ${String(error)}`);
+					});
+			}
+		} catch (error) {
+			failed = true;
+			throw error;
+		} finally {
+			if (failed) this.tempsRetryAt = Date.now() + TEMPS_RETRY_MS;
 		}
 	}
+
+	/**
+	 * Not before this are temporary chats swept again, or the alarm brought back for them, after a sweep that failed
+	 * (a chat that would not end, or a throw anywhere in it): a deadline left past would otherwise bring the alarm back
+	 * at once, again and again. One time for all of them: the others wait that minute too. Kept in memory: a restart
+	 * tries once at once.
+	 */
+	private tempsRetryAt = 0;
 
 	/** When the purge next asks for a restart: none when nothing is queued, or its tries are spent. */
 	private purgeDue(): number | undefined {
@@ -6179,16 +6231,18 @@ export class AgentDO extends DurableObject<Env> {
 	/** A one-time URL the cloud machine fetches a saved copy (or delta) from. */
 	private workspaceUrl(key: string): string {
 		const token = randomId(32);
-		this.ctx.storage.kv.put(`workspace-token:${token}`, { expires: Date.now() + 10 * 60_000, key });
+		this.ctx.storage.kv.put(`${WORKSPACE_TOKEN_PREFIX}${token}`, { expires: Date.now() + 10 * 60_000, key });
 		return `${this.env.PUBLIC_URL!.replace(/\/$/, "")}/runner/workspace/${token}?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
 	}
 
 	private async serveWorkspace(token: string): Promise<Response> {
-		const grant = this.ctx.storage.kv.get<{ expires: number; key: string }>(`workspace-token:${token}`);
+		const grant = this.ctx.storage.kv.get<{ expires: number; key: string }>(`${WORKSPACE_TOKEN_PREFIX}${token}`);
+		// Used up once presented, whether served or refused: an expired one would otherwise stay (sweepWorkspaceTokens
+		// takes those never presented).
+		if (grant !== undefined) this.ctx.storage.kv.delete(`${WORKSPACE_TOKEN_PREFIX}${token}`);
 		// (A token from before deltas is a bare expiry: refused, and the restore that asked for it reports so.)
-		if (typeof grant !== "object" || grant.expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
+		if (typeof grant !== "object" || grant === null || grant.expires < Date.now() || this.env.FILES === undefined) return new Response("unknown or expired", { status: 404 });
 		if (grant.key !== WORKSPACE_KEY && !grant.key.startsWith(DELTA_PREFIX)) return new Response("unknown or expired", { status: 404 });
-		this.ctx.storage.kv.delete(`workspace-token:${token}`);
 		const object = await this.env.FILES.get(grant.key);
 		if (object === null) return new Response("no saved ~/cloud", { status: 404 });
 		return new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } });
@@ -6335,22 +6389,46 @@ export class AgentDO extends DurableObject<Env> {
 	 * loses is cancelled, and no timer survives it: a pending timer would keep the object from hibernating.
 	 */
 	async alarm(): Promise<void> {
-		this.harness.resume();
+		// Each step before the reminders is guarded too: one that throws must not cost this firing its reminders, jobs
+		// and tickers.
+		try {
+			this.harness.resume();
+		} catch (error) {
+			console.error(`alarm: resume: ${String(error)}`);
+		}
 		// Temporary chats left (docs/threads.md §7), then the purge of deleted ones, if it is time to restart for it.
 		await this.sweepTemps().catch((error) => console.error(`temporary chats: ${String(error)}`));
-		this.checkPurge();
+		try {
+			this.checkPurge();
+		} catch (error) {
+			console.error(`purge check: ${String(error)}`);
+		}
+		const files = this.env.FILES;
 		// Old attachments go once a day (src/attachments.ts).
-		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("attachments-pruned") ?? 0) > 86_400_000) {
-			this.ctx.storage.kv.put("attachments-pruned", Date.now());
-			void pruneAttachments(this.env.FILES).catch((error) => console.error(`attachments: ${String(error)}`));
-		}
+		if (files) this.sweepDaily("attachments-pruned", "attachments", () => pruneAttachments(files));
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
-		if (this.env.FILES && Date.now() - (this.ctx.storage.kv.get<number>("projects-swept") ?? 0) > 86_400_000) {
-			this.ctx.storage.kv.put("projects-swept", Date.now());
-			void sweepProjects(this.env.FILES, this.ctx.storage.kv).catch((error) => console.error(`projects: ${String(error)}`));
+		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
+		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), saved
+		// ~/cloud tokens never fetched (src/cloud/workspace.ts), and Telegram messages' reply marks a week old (a run that
+		// never answered, aborted say).
+		this.sweepDaily("upkeep-done", "storage upkeep", () => {
+			const kv = this.ctx.storage.kv;
+			this.usage.prune(Date.now());
+			sweepWorkspaceTokens(kv, Date.now());
+			for (const [key, at] of kv.list<number>({ prefix: TELEGRAM_REPLY_PREFIX })) if (typeof at !== "number" || at < Date.now() - 7 * DAY_MS) kv.delete(key);
+		});
+		try {
+			this.memory.pump();
+		} catch (error) {
+			console.error(`memory: ${String(error)}`);
 		}
-		this.memory.pump();
 		await this.reminders.fireDue().catch((error) => console.error(`reminders: ${String(error)}`));
+		// Background helpers' reports that could not be delivered yet (src/helpers/background.ts); not waited for.
+		try {
+			this.background.redeliverDue();
+		} catch (error) {
+			console.error(`background helpers: ${String(error)}`);
+		}
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
@@ -6389,9 +6467,36 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
+	/** The daily sweeps (sweepDaily) going now, so the firings meanwhile (one a second during a run) start no second one. */
+	private readonly sweeping = new Set<string>();
+
+	/**
+	 * From the alarm: a once-a-day sweep, stamped under `key` once it has succeeded, and not waited for (a slow bucket
+	 * listing must not hold up the alarm's other work). One that fails is tried again in an hour, not a day; one cut off
+	 * by a restart, at the next alarm.
+	 */
+	private sweepDaily(key: string, what: string, sweep: () => unknown): void {
+		const kv = this.ctx.storage.kv;
+		if (this.sweeping.has(key) || Date.now() - (kv.get<number>(key) ?? 0) <= DAY_MS) return;
+		this.sweeping.add(key);
+		void Promise.resolve()
+			.then(sweep)
+			.then(
+				() => kv.put(key, Date.now()),
+				(error: unknown) => {
+					console.error(`${what}: ${String(error)}`);
+					kv.put(key, Date.now() - DAY_MS + SWEEP_RETRY_MS);
+				},
+			)
+			.catch((error: unknown) => console.error(`${what}: ${String(error)}`))
+			.finally(() => this.sweeping.delete(key));
+	}
+
 	/** When the next scheduled job, reminder or ticker poll is due, or the next sweep of integrations' caches. */
 	private nextDue(): number | undefined {
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), this.conversations.nextExpiry(), this.purgeDue(), this.agentCaps.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
+		const expiry = this.conversations.nextExpiry();
+		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
@@ -6486,6 +6591,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pushes: PushMessage[] = [];
 		const replies: string[] = [];
 		const tagged: { answer: string; inputs: string[] }[] = [];
+		const mainRuns: { answer: string; inputs: string[] }[] = [];
 		for (const event of events) {
 			if (event.type === "message_end" && event.entry.kind === "pi.assistant") {
 				const content = (event.entry.model?.[0] as { content?: unknown } | undefined)?.content;
@@ -6498,21 +6604,22 @@ export class AgentDO extends DurableObject<Env> {
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
-				if (main) void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
+				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
 				this.lastAnswer.delete(conversationId);
-				// Asked from Telegram: the answer goes back there, whoever else is watching. Only the main chat's run ends it.
-				const reply = this.ctx.storage.kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
-				const fromTelegram = main && (reply === true || reply?.conversationId === conversationId);
-				if (fromTelegram) this.ctx.storage.kv.delete(TELEGRAM_REPLY_KEY);
-				if (answer && fromTelegram) replies.push(answer);
+				// Asked from Telegram (one of its inputs came from there, below): the answer goes back there, whoever else is watching.
+				if (answer && main) mainRuns.push({ answer, inputs: event.inputs.map(String) });
 				// Main tagged from another chat (src/agents/mentions.ts): its answer goes there too, and the push opens that chat.
 				if (answer && main && this.mentionInputs(event.inputs).length > 0) tagged.push({ answer, inputs: event.inputs.map(String) });
 				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
 				else if (answer && main && !this.clients.viewing(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
 			}
+		}
+		for (const { answer, inputs } of mainRuns) {
+			const fromTelegram = await this.claimTelegramReply(inputs).catch((error: unknown) => (console.warn(`telegram reply: ${String(error)}`), false));
+			if (fromTelegram) replies.push(answer);
 		}
 		for (const message of messages) await this.notify(message);
 		for (const { answer, inputs } of tagged) {
@@ -6615,10 +6722,45 @@ export class AgentDO extends DurableObject<Env> {
 			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
 			return;
 		}
-		this.ctx.storage.kv.put(TELEGRAM_REPLY_KEY, { conversationId: this.root.id, requestId: `telegram:${incoming.updateId}` } satisfies TelegramReply);
-		await this.root.submit({ type: "input", content: incoming.text, requestId: `telegram:${incoming.updateId}` }, context);
+		const requestId = `telegram:${incoming.updateId}`;
+		// Marked before it is submitted, so its run's end finds the mark. Not again for a resend (the Worker answers 500 for
+		// a failure, even one after the submit landed): its run may have ended already, and the mark would stay.
+		const known = await this.root.commit((tx) => tx.submissionByRequest(this.root.id, requestId), context);
+		if (known === undefined) this.ctx.storage.kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
+		await this.root.submit({ type: "input", content: incoming.text, requestId }, context);
 		await this.keepAlive();
-		await this.confirmProposals(incoming.text, `telegram:${incoming.updateId}`);
+		await this.confirmProposals(incoming.text, requestId);
+	}
+
+	/**
+	 * Whether a main-chat run with these inputs answers a message from Telegram: one of them is a Telegram request with
+	 * its mark still there (taken now, so its answer goes once). Matched by request id, so a mark never sends another
+	 * run's answer (one from the app, a job) to Telegram, and messages sent back to back each get their own answer.
+	 */
+	private async claimTelegramReply(inputs: readonly string[]): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const legacy = kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
+		// An earlier build's mark for "the current run", from before marks named their message: taken by this run, once.
+		if (legacy === true) {
+			kv.delete(TELEGRAM_REPLY_KEY);
+			return true;
+		}
+		const marked = kv.list({ prefix: TELEGRAM_REPLY_PREFIX, limit: 1 })[Symbol.iterator]().next().done === false;
+		if (!marked && legacy === undefined) return false;
+		let claimed = false;
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId === undefined || !requestId.startsWith("telegram:")) continue;
+			if (kv.get(`${TELEGRAM_REPLY_PREFIX}${requestId}`) !== undefined) {
+				kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
+				claimed = true;
+			}
+			if (legacy?.requestId === requestId) {
+				kv.delete(TELEGRAM_REPLY_KEY);
+				claimed = true;
+			}
+		}
+		return claimed;
 	}
 
 	private async keepAlive(): Promise<void> {

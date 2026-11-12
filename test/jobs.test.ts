@@ -185,6 +185,25 @@ describe("scheduled jobs", () => {
 		expect(body.proposals).toHaveLength(1);
 	});
 
+	it("an \"approve\" that confirmed nothing (none waiting) and is resent later, with one waiting, still confirms nothing", async () => {
+		const stub = agent("jobs-replay-unanswered");
+		const propose = (title: string) => fauxAssistantMessage([fauxToolCall("schedule", { action: "propose", title, prompt: "Tell me.", every_minutes: 15, watch_url: "https://status.example.com" })], { stopReason: "toolUse" });
+		main.setResponses([fauxAssistantMessage("Nothing to approve."), propose("One"), fauxAssistantMessage("ok"), fauxAssistantMessage("ok")]);
+		const send = async (text: string, requestId: string) => {
+			const sent = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text, requestId }) });
+			await call(stub, `/wait?submission=${sent.body.submissionId}`);
+		};
+		await send("approve", "early");
+		await send("watch one", "w");
+		expect((await call(stub, "/jobs")).body.proposals).toHaveLength(1);
+		// The same request again (a page replaying what it never heard acknowledged): the submission is deduplicated, and
+		// the approval is not considered a second time.
+		await send("approve", "early");
+		const body = (await call(stub, "/jobs")).body;
+		expect(body.jobs).toHaveLength(0);
+		expect(body.proposals).toHaveLength(1);
+	});
+
 	it("runs in its own conversation, gated, and reports into the main chat only when there is news", async () => {
 		const stub = agent("jobs-gated");
 		let seen: { system: string; tools: string[]; input: string } | undefined;

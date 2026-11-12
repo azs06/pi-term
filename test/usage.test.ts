@@ -1,11 +1,11 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { callFrom, UsageLedger } from "../src/usage/ledger.ts";
+import { callFrom, MAX_REPORT_DAYS, UsageLedger, USAGE_KEEP_MS } from "../src/usage/ledger.ts";
 
 function withStorage(fn: (storage: DurableObjectStorage) => void) {
 	return runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.newUniqueId()), (_instance, state) => fn(state.storage));
@@ -198,4 +198,71 @@ it("records which conversation each of the agent's calls was for: the main chat'
 		{ source: "chat", conversation_id: 1 },
 		{ source: "side", conversation_id: side },
 	]);
+});
+
+it("lets go of calls older than any report reaches, and no report changes for it", async () => {
+	await withStorage((storage) => {
+		const ledger = new UsageLedger(storage);
+		const DAY = 24 * HOUR;
+		ledger.record(call(0, "a/m", 1));
+		ledger.record(call(MAX_REPORT_DAYS * 24 - 24, "a/m", 2));
+		ledger.record({ ...call(0, "a/m", 4), at: NOW - USAGE_KEEP_MS + DAY });
+		ledger.record({ ...call(0, "a/m", 8), at: NOW - USAGE_KEEP_MS - DAY });
+		const before = ledger.report(MAX_REPORT_DAYS, "Asia/Dhaka", NOW);
+		expect(before.total).toMatchObject({ calls: 2, cost: 3 });
+		expect(ledger.prune(NOW)).toBe(1);
+		expect(ledger.count()).toBe(3);
+		expect(ledger.prune(NOW)).toBe(0);
+		// The longest report counts what it did; only `since` (the oldest kept) moves, still before the report's first day.
+		const after = ledger.report(MAX_REPORT_DAYS, "Asia/Dhaka", NOW);
+		expect({ ...after, since: null }).toEqual({ ...before, since: null });
+		expect(after.since).toBe(NOW - USAGE_KEEP_MS + DAY);
+	});
+});
+
+it("prunes the ledger from the daily upkeep in the alarm", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("usage-prune"));
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	await inside(stub, async (instance, state) => {
+		instance.usage.record({ ...call(0, "a/m", 1), at: Date.now() - USAGE_KEEP_MS - HOUR });
+		instance.usage.record({ ...call(0, "a/m", 1), at: Date.now() - HOUR });
+		state.storage.kv.delete("upkeep-done");
+		await state.storage.setAlarm(Date.now() + 3_600_000);
+	});
+	expect(await runDurableObjectAlarm(stub)).toBe(true);
+	expect(await inside(stub, (instance, state) => [instance.usage.count(), typeof state.storage.kv.get("upkeep-done")])).toEqual([1, "number"]);
+});
+
+it("stamps a daily sweep once it succeeds, starts none twice, and tries a failed one again in an hour", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("usage-sweep-daily"));
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+	await inside(stub, async (instance, state) => {
+		const kv = state.storage.kv;
+		let finish!: () => void;
+		let fail!: (error: Error) => void;
+		let runs = 0;
+		const slow = () => {
+			runs++;
+			return new Promise<void>((resolve, reject) => ((finish = resolve), (fail = reject)));
+		};
+		instance.sweepDaily("test-swept", "test", slow);
+		instance.sweepDaily("test-swept", "test", slow);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		// Not stamped while it runs, and not started a second time meanwhile.
+		expect([runs, kv.get("test-swept")]).toEqual([1, undefined]);
+		fail(new Error("bucket down"));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		// Failed: due again an hour from now, not a day.
+		const rewound = kv.get<number>("test-swept")!;
+		expect(Math.abs(rewound - (Date.now() - 86_400_000 + 3_600_000))).toBeLessThan(1_000);
+		instance.sweepDaily("test-swept", "test", slow);
+		expect(runs).toBe(1);
+		kv.put("test-swept", rewound - 3_600_000);
+		instance.sweepDaily("test-swept", "test", slow);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(runs).toBe(2);
+		finish();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(Math.abs(kv.get<number>("test-swept")! - Date.now())).toBeLessThan(1_000);
+	});
 });

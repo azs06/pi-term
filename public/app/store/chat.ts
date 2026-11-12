@@ -130,6 +130,9 @@ export function releaseHeld(message: Frame): void {
 	}
 	const held = protocol.heldForChat.get(message.requestId) ?? [];
 	if (message.kind !== "thread" && message.kind !== "temp") return returnHeld(message.requestId);
+	// The temporary chat made: its id known before what waited for it is sent (trackTemp sets the same once this
+	// `opened` is taken), so the device never keeps those messages as ones to replay (store/unsent.ts).
+	if (temp !== undefined && message.kind === "temp" && message.requestId === temp.request && message.requestId === protocol.lastOpen && message.conversationId !== undefined) setTemp({ ...temp, id: message.conversationId });
 	protocol.heldForChat.delete(message.requestId);
 	for (const m of held) send({ ...m, conversationId: message.conversationId });
 }

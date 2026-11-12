@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { DELTA_PREFIX, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, WORKSPACE_KEY, workspaceChanged } from "../src/cloud/workspace.ts";
+import { DELTA_PREFIX, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "../src/cloud/workspace.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
@@ -138,5 +138,29 @@ describe("the workspace download", () => {
 		expect([...new Uint8Array(await (await stub.fetch("https://agent/runner/workspace/delta")).arrayBuffer())]).toEqual([4]);
 		expect((await stub.fetch("https://agent/runner/workspace/other-key")).status).toBe(404);
 		expect((await stub.fetch("https://agent/runner/workspace/other")).status).toBe(404);
+	});
+
+	it("lets go of a token refused as expired, and sweeps those never fetched", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("workspace-tokens"));
+		const run = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T) => Promise<T>;
+		await run(stub, (_instance, state) => {
+			const kv = state.storage.kv;
+			kv.put("workspace-token:expired", { expires: Date.now() - 1, key: WORKSPACE_KEY });
+			kv.put("workspace-token:bare", Date.now() + 60_000);
+		});
+		expect((await stub.fetch("https://agent/runner/workspace/expired")).status).toBe(404);
+		expect((await stub.fetch("https://agent/runner/workspace/bare")).status).toBe(404);
+		const left = await run(stub, (_instance, state) => {
+			const kv = state.storage.kv;
+			const now = Date.now();
+			const keys = () => Array.from(kv.list({ prefix: WORKSPACE_TOKEN_PREFIX }), ([key]) => key).sort();
+			const refused = keys();
+			kv.put("workspace-token:stale", { expires: now - 60_000, key: WORKSPACE_KEY });
+			kv.put("workspace-token:old-bare", now - 60_000);
+			kv.put("workspace-token:live", { expires: now + 60_000, key: WORKSPACE_KEY });
+			kv.put("project-token:x", { expires: now - 60_000 });
+			return { refused, swept: sweepWorkspaceTokens(kv, now), kept: keys(), other: kv.get("project-token:x") !== undefined };
+		});
+		expect(left).toEqual({ refused: [], swept: 2, kept: ["workspace-token:live"], other: true });
 	});
 });

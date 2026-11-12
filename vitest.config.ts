@@ -19,6 +19,8 @@ function testConfig(): string {
 	delete config.ai;
 	delete config.browser;
 	delete config.send_email;
+	// Workers Logs mean nothing locally, and the pool's wrangler doesn't know `redact_query_string` (it warns).
+	delete config.observability;
 	config.compatibility_date = "2026-08-15";
 	config.durable_objects.bindings = config.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
 	delete config.$schema;
@@ -31,7 +33,10 @@ function testConfig(): string {
 
 export default defineConfig({
 	// Tests never use the keys in .dev.vars: with ANTHROPIC_API_KEY or OPENAI_API_KEY set, a test could call Claude or
-	// OpenAI for real, on the user's credit.
-	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } } })],
-	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], testTimeout: 20_000 },
+	// OpenAI for real, on the user's credit. RUNNER_AGENTS names the objects tests reach through the Worker's runner paths
+	// (src/index.ts `agentStub`), each test its own; every other name is refused there, as in production.
+	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNNER_AGENTS: "email-forged,git-route,git-push,git-branch-rules,git-ci-approval" } } })],
+	// On a CI runner (2 slow cores) a timing wait can lapse (a fake cloud start not seen within its 5 s): a test gets two more
+	// tries there, none locally, where a failure should show.
+	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], testTimeout: 20_000, retry: process.env.CI ? 2 : 0 },
 });

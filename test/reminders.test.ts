@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { entryToMessages } from "../src/memory/log.ts";
-import { parseLocal, REMINDER_KIND } from "../src/reminders/reminders.ts";
+import { parseLocal, REMINDER_KIND, reminderRetry, Reminders } from "../src/reminders/reminders.ts";
 
 describe("reminder times", () => {
 	it("reads local wall-clock time in the zone", () => {
@@ -20,6 +20,64 @@ describe("reminder times", () => {
 	it("is remembered as pi-term's words", () => {
 		const entry = { kind: REMINDER_KIND, data: { reminderId: "r1", text: "Call the bank", at: 0 } } as never;
 		expect(entryToMessages(entry)).toEqual([{ kind: "talk", text: "(reminder the user asked for, delivered on its own) Call the bank" }]);
+	});
+});
+
+describe("a reminder that fails to deliver", () => {
+	it("is tried again later, never at once and never given up on, while the others are delivered", async () => {
+		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.newUniqueId()), async (_instance, state) => {
+			let now = Date.UTC(2026, 10, 1, 9, 0);
+			const delivered: string[] = [];
+			const failing = new Set(["Stuck", "Flaky"]);
+			const root = {
+				submit: async (submission: { entry: { data: { text: string } }; requestId: string }) => {
+					if (failing.has(submission.entry.data.text)) throw new Error("storage hiccup");
+					delivered.push(submission.requestId);
+				},
+			};
+			const reminders = new Reminders({ kv: state.storage.kv, root: () => root as never, timeZone: "UTC", alarmBy: async () => {}, now: () => now });
+			const first = await reminders.add("First", now + 1_000);
+			const stuck = await reminders.add("Stuck", now + 2_000);
+			const flaky = await reminders.add("Flaky", now + 3_000);
+			const last = await reminders.add("Last", now + 4_000);
+			now += 10_000;
+			await reminders.fireDue();
+			// The two after a failing one are delivered all the same, in this pass.
+			expect(delivered).toEqual([`reminder:${first.id}`, `reminder:${last.id}`]);
+			expect(reminders.list().map((r) => [r.text, r.attempts])).toEqual([["Stuck", 1], ["Flaky", 1]]);
+			// The next alarm for them is a minute out, not now.
+			expect(reminders.nextDue()).toBe(now + reminderRetry.firstMs);
+			await reminders.fireDue();
+			expect(reminders.list().map((r) => r.attempts)).toEqual([1, 1]);
+
+			// Flaky gets through on its retry, under the same request id (so a write that did land isn't posted twice).
+			failing.delete("Flaky");
+			now += reminderRetry.firstMs;
+			await reminders.fireDue();
+			expect(delivered.at(-1)).toBe(`reminder:${flaky.id}`);
+			expect(reminders.list().map((r) => [r.text, r.attempts])).toEqual([["Stuck", 2]]);
+			// Each wait twice the last, up to an hour, and it is never given up on.
+			expect(reminders.nextDue()).toBe(now + 2 * reminderRetry.firstMs);
+			const waits: number[] = [];
+			for (let attempt = 3; attempt <= 20; attempt++) {
+				now = reminders.nextDue()!;
+				await reminders.fireDue();
+				waits.push(reminders.nextDue()! - now);
+			}
+			expect(waits.slice(0, 4)).toEqual([4, 8, 16, 32].map((n) => n * reminderRetry.firstMs));
+			expect(waits.at(-1)).toBe(reminderRetry.mostMs);
+			expect(Math.max(...waits)).toBe(reminderRetry.mostMs);
+			expect(reminders.list().map((r) => [r.text, r.attempts])).toEqual([["Stuck", 20]]);
+			expect(delivered).not.toContain(`reminder:${stuck.id}`);
+			// Once delivery works again it goes out, once.
+			failing.delete("Stuck");
+			now = reminders.nextDue()!;
+			await reminders.fireDue();
+			await reminders.fireDue();
+			expect(delivered.filter((id) => id === `reminder:${stuck.id}`)).toHaveLength(1);
+			expect(reminders.list()).toEqual([]);
+			expect(reminders.nextDue()).toBeUndefined();
+		});
 	});
 });
 

@@ -23,7 +23,9 @@ export function chunks(text: string, size = 4000): string[] {
 export function incomingText(update: unknown, chatId: string): { updateId: number; text: string } | { updateId: number; other: string } | undefined {
 	const u = update as { update_id?: number; message?: { chat?: { id?: number | string; type?: string }; text?: string; photo?: unknown; voice?: unknown; document?: unknown } };
 	const message = u?.message;
-	if (typeof u?.update_id !== "number" || message === undefined) return undefined;
+	// Anything not a message object (null, say) is an update to ignore: thrown on, the Worker's 500 would have Telegram
+	// send it again and again.
+	if (typeof u?.update_id !== "number" || typeof message !== "object" || message === null) return undefined;
 	if (String(message.chat?.id) !== chatId || message.chat?.type !== "private") return undefined;
 	if (typeof message.text === "string" && message.text.trim() !== "") return { updateId: u.update_id, text: message.text };
 	return { updateId: u.update_id, other: message.photo ? "photo" : message.voice ? "voice message" : message.document ? "file" : "message" };

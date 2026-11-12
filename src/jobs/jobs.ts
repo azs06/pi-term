@@ -331,10 +331,15 @@ export class Jobs {
 		const answered = this.deps.kv.get<string[]>("job-answered") ?? [];
 		if (requestId !== undefined && answered.includes(requestId)) return undefined;
 		const proposals = this.proposals();
-		let given = trimmed.match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
-		if (given === undefined && /^(approve|approved|confirm)\.?$/i.test(trimmed) && proposals.length === 1) given = proposals[0]?.code;
+		const coded = trimmed.match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+		const bare = /^(approve|approved|confirm)\.?$/i.test(trimmed);
+		// Any approval is considered once per request ID, whether it confirmed anything or not: a bare "approve" sent while
+		// none or several waited, resent later (a client replays what it never heard acknowledged, a reload later too),
+		// would otherwise approve whichever single proposal waits by then, one the user never saw. Only messages shaped
+		// as approvals are recorded, so the last ANSWERED_KEPT of those, not of every message, are remembered.
+		if ((coded !== undefined || bare) && requestId !== undefined) this.deps.kv.put("job-answered", [...answered, requestId].slice(-ANSWERED_KEPT));
+		const given = coded ?? (bare && proposals.length === 1 ? proposals[0]?.code : undefined);
 		if (given === undefined) return undefined;
-		if (requestId !== undefined) this.deps.kv.put("job-answered", [...answered, requestId].slice(-ANSWERED_KEPT));
 		const proposal = proposals.find((p) => p.code === given);
 		this.deps.kv.put("job-proposals", proposals.filter((p) => p !== proposal));
 		this.deps.onProposals?.();

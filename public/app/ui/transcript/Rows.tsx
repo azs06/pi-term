@@ -26,6 +26,7 @@ import type {
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
+import { enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { CHEVRON_RIGHT, peek, SMILE_PLUS } from "./text.ts";
 
@@ -94,8 +95,16 @@ function MarkdownBody({ text, live }: { text: string; live: boolean }) {
 }
 
 function SettledBody({ text }: { text: string }) {
-	const html = useMarkdown(text);
-	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+	return <HtmlBody html={useMarkdown(text)} />;
+}
+
+/** A .body of finished HTML, its code blocks given their header and colours (codeBlocks.ts). */
+function HtmlBody({ html }: { html: string }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		if (ref.current) enhanceCodeBlocks(ref.current);
+	}, [html]);
+	return <div className="body" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function LiveBody({ text, live }: { text: string; live: boolean }) {
@@ -112,6 +121,7 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 		const was = drawn.current;
 		if (!live && was.map((block) => block.html).join("") === blocks[0]) {
 			drawn.current = [{ html: blocks[0], nodes: was.flatMap((block) => block.nodes) }];
+			enhanceCodeBlocks(el);
 			return;
 		}
 		let kept = 0;
@@ -126,6 +136,8 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 			next.push({ html, nodes });
 		}
 		drawn.current = next;
+		// The last block's code may still be growing: its header now, its colours once it is done.
+		enhanceCodeBlocks(el, live ? (next.at(-1)?.nodes ?? []) : []);
 	}, [text, live, appsUrl, formerUrls]);
 	return <div className="body" ref={ref} />;
 }
@@ -471,8 +483,7 @@ function Card({ item }: { item: CardItem | LinkCardItem }) {
 }
 
 function JobBody({ text }: { text: string }) {
-	const html = useMarkdown(text);
-	return <div className="body" dangerouslySetInnerHTML={{ __html: html }} />;
+	return <HtmlBody html={useMarkdown(text)} />;
 }
 
 function CardBody({ item }: { item: CardItem | LinkCardItem }) {

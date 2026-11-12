@@ -1,6 +1,10 @@
+import { readCapped } from "../web/extension.ts";
+
 /**
  * A small MCP client over Streamable HTTP (MCP 2025-06-18): initialize, list tools, call a tool. Answers come as JSON or
- * as a server-sent event stream; either way the JSON-RPC answer with the request's id is taken.
+ * as a server-sent event stream; either way the JSON-RPC answer with the request's id is taken. Requests carry the
+ * connector's credential, so a redirect is followed only to the same server (scheme, host and port), and an answer is
+ * read up to MAX_BODY_BYTES, as the plugin host holds an integration's requests (src/plugins/host.ts).
  */
 
 export type McpServerConfig = {
@@ -42,6 +46,15 @@ export type McpCallResult = { readonly content?: readonly { type: string; text?:
 
 const PROTOCOL_VERSION = "2025-06-18";
 const TIMEOUT_MS = 60_000;
+/**
+ * Largest answer read; more fails the request. Above the plugin host's 2 MB: a tool's image or file comes back inline
+ * as base64 (shown to the model only as `[image]`), so a legitimate answer can be a few megabytes.
+ */
+export const MAX_BODY_BYTES = 10 * 1024 * 1024;
+/** Characters of a server's own error text kept (a JSON-RPC error's message); an HTTP error's body keeps its first 200. */
+const ERROR_CHARS = 500;
+/** Same-server redirects followed for one request (a trailing slash added, say); more fails it. */
+const MAX_REDIRECTS = 3;
 
 /** Parse the JSON-RPC message answering `id` from a response body (JSON, or SSE `data:` lines). */
 export function rpcAnswer(body: string, contentType: string, id: number): { result?: unknown; error?: { message?: string; code?: number } } | undefined {
@@ -79,9 +92,29 @@ export class McpHttpError extends Error {
 		readonly status: number,
 		/** The 401's `WWW-Authenticate` header: where to sign in (src/mcp/oauth.ts). */
 		readonly challenge?: string,
+		/** The message quotes the server's answer (its body), not only pi-term's words (a redirect refused, an answer too big). */
+		readonly quoted = false,
 	) {
 		super(message);
 	}
+}
+
+/** The server answered with a JSON-RPC error: its message is the server's words. */
+export class McpServerError extends Error {}
+
+/**
+ * pi-term's own refusal, in its own words and quoting nothing the server sent: a redirect not followed, an answer
+ * too big or none, a timeout, the server not reached. The plugin host's `PluginRefused`, for connectors.
+ */
+export class McpRefused extends Error {}
+
+/**
+ * Whether a failure's message may carry the server's words (which may quote what it read for the call, a document's
+ * text). Fail-closed, as the plugin host marks for anything but its own refusals (`PluginRefused`): every failure
+ * counts but pi-term's own (`McpRefused`) and an HTTP error whose body wasn't kept (only its status is said).
+ */
+export function quotesServer(error: unknown): boolean {
+	return !(error instanceof McpRefused) && !(error instanceof McpHttpError && !error.quoted);
 }
 
 export class McpClient {
@@ -109,15 +142,53 @@ export class McpClient {
 		};
 	}
 
+	/**
+	 * POST to the server's URL. A redirect is never left to fetch, which would take the credential wherever it points:
+	 * a 307 or 308 to the same server (scheme, host and port) is sent again there, method and body kept, as MCP needs
+	 * (some servers add a trailing slash); anything else, another host above all, fails in pi-term's own words.
+	 */
+	private async post(body: string, token: string | undefined, signal: AbortSignal): Promise<Response> {
+		const origin = new URL(this.config.url).origin;
+		let url = this.config.url;
+		for (let hops = 0; ; hops++) {
+			let response: Response;
+			try {
+				response = await this.fetcher(url, { method: "POST", headers: this.headers(token), body, redirect: "manual", signal });
+			} catch (error) {
+				throw this.unreached(error);
+			}
+			if (response.status < 300 || response.status > 399) return response;
+			await response.body?.cancel().catch(() => {});
+			const location = response.headers.get("location");
+			const target = location === null ? null : URL.parse(location, url);
+			const same = target !== null && target.origin === origin;
+			if ((response.status === 307 || response.status === 308) && same && hops < MAX_REDIRECTS) {
+				url = target.href;
+				continue;
+			}
+			throw new McpRefused(`${this.config.name}: HTTP ${response.status}: ${this.redirectRefused(response.status, target, same)}`);
+		}
+	}
+
+	/** Why a redirect wasn't followed, in pi-term's words (a target's host or URL, parsed, is all of the server's it keeps). */
+	private redirectRefused(status: number, target: URL | null, same: boolean): string {
+		if (target === null) return "the server redirected the request without a usable Location, and pi-term doesn't follow it";
+		if (!same) return `the server redirected the request to another host (${target.host}), and pi-term follows a redirect only to the same server, so the connector's URL may need updating in Settings`;
+		if (status === 307 || status === 308) return `the server redirected the request more than ${MAX_REDIRECTS} times, and pi-term stopped following it`;
+		if (status === 301 || status === 302 || status === 303) return `the server redirected the request to ${target.href}, and following an HTTP ${status} would turn the POST into a GET, so pi-term doesn't: set the connector's URL to ${target.href} in Settings`;
+		return `the server answered with a redirect pi-term doesn't follow; the connector's URL may need updating in Settings`;
+	}
+
+	/** The server not reached, or its answer not read whole: pi-term's words, with the runtime's reason's name only. */
+	private unreached(error: unknown): McpRefused {
+		const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+		return new McpRefused(`${this.config.name}: ${timeout ? `no answer within ${TIMEOUT_MS / 1000} s` : `couldn't reach the server (${error instanceof Error ? error.name : "error"})`}`);
+	}
+
 	private async rpc(method: string, params: unknown): Promise<unknown> {
 		const id = this.nextId++;
-		const send = (token: string | undefined) =>
-			this.fetcher(this.config.url, {
-				method: "POST",
-				headers: this.headers(token),
-				body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			});
+		const signal = AbortSignal.timeout(TIMEOUT_MS);
+		const send = (token: string | undefined) => this.post(JSON.stringify({ jsonrpc: "2.0", id, method, params }), token, signal);
 		const token = await this.token();
 		let response = await send(token);
 		// An expired sign-in: once more, if renewing gives another token.
@@ -130,21 +201,31 @@ export class McpClient {
 		}
 		const session = response.headers.get("mcp-session-id");
 		if (session) this.session = session;
-		const body = await response.text();
+		let read: { bytes: Uint8Array; cut: boolean };
+		try {
+			read = await readCapped(response, MAX_BODY_BYTES);
+		} catch (error) {
+			throw this.unreached(error);
+		}
+		const { bytes, cut } = read;
+		if (cut) throw new McpRefused(`${this.config.name}: the answer to ${method} was over ${MAX_BODY_BYTES / 1024 / 1024} MB, more than pi-term reads`);
+		const body = new TextDecoder().decode(bytes);
 		// A web page's HTML says nothing useful in an error message.
 		if (!response.ok) {
-			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${/^\s*</.test(body) ? "" : ` ${body.slice(0, 200)}`}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+			const quoted = !/^\s*</.test(body) && body.trim() !== "";
+			throw new McpHttpError(`${this.config.name}: HTTP ${response.status}${quoted ? ` ${body.slice(0, 200)}` : ""}`, response.status, response.headers.get("www-authenticate") ?? undefined, quoted);
 		}
 		const answer = rpcAnswer(body, response.headers.get("content-type") ?? "", id);
-		if (answer === undefined) throw new Error(`${this.config.name}: no answer to ${method}`);
-		if (answer.error) throw new Error(`${this.config.name}: ${answer.error.message ?? "error"}`);
+		if (answer === undefined) throw new McpRefused(`${this.config.name}: no answer to ${method}`);
+		if (answer.error) throw new McpServerError(`${this.config.name}: ${String(answer.error.message ?? "error").slice(0, ERROR_CHARS)}`);
 		return answer.result;
 	}
 
 	private async ready(): Promise<void> {
 		if (this.initialized) return;
 		await this.rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "pi-term", version: "1" } });
-		await this.fetcher(this.config.url, { method: "POST", headers: this.headers(await this.token()), body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).catch(() => undefined);
+		const sent = await this.post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), await this.token(), AbortSignal.timeout(TIMEOUT_MS)).catch(() => undefined);
+		await sent?.body?.cancel().catch(() => {});
 		this.initialized = true;
 	}
 

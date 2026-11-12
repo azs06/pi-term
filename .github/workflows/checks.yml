@@ -1,0 +1,34 @@
+# Typecheck and tests on every pull request and every push to main. Checks only: deploys stay with Cloudflare Workers
+# Builds (on merge to main), which this doesn't gate. Read-only token, no secrets: it runs code from the agent's PRs.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    # Linux is enough: the macOS sandbox (sandbox-exec) tests in runner/ skip themselves off macOS.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      # Workers Builds installs with npm 10.9.2: a lock file written by npm 11 that npm 10 can't `npm ci` fails here first.
+      - run: npm install -g npm@10.9.2
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
