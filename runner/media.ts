@@ -21,7 +21,8 @@ import type { Destination, HashedFile, PointerFile } from "./media-files.ts";
  * kept beside it as `<name> (conflict <hash>).<ext>`. Nothing is lost.
  *
  * Other files git should not carry are skipped and reported, uploaded nowhere: package caches and build output
- * (`node_modules`, `.npm`, ...), and any other file over MAX_NOTE_BYTES.
+ * (`node_modules`, `.npm`, ...), and any other file over MAX_NOTE_BYTES. A folder that is a git repository of its own
+ * is never synced at all (runner/notes.ts): its videos are neither stored, fetched nor deleted (repoAt).
  *
  * File contents, pointers included, are read and written by the confined file helper (runner/media-files.ts): the notes
  * folder is the agent's, so a symlink there must not lead the runner outside it. Pointers are the agent's to edit too,
@@ -72,6 +73,8 @@ export type MediaFiles = {
 	pointerFiles(root: string): Promise<PointerFile[]>;
 	write(path: string, text: string): Promise<void>;
 	remove(path: string): Promise<void>;
+	/** Copy a regular file to a new path (runner/notes.ts `keep`). */
+	copy(from: string, to: string): Promise<void>;
 };
 
 /** What a scan of the notes folder found. Paths are relative to it, with `/`. */
@@ -81,6 +84,8 @@ export type Scan = {
 	readonly skipped: readonly string[];
 	/** Pathspecs leaving out what `git add` should not take: ALWAYS_EXCLUDED, and the oversized files found. */
 	readonly excludes: readonly string[];
+	/** Folders that are git repositories of their own (repoAt), not walked: NotesSync never syncs them. */
+	readonly nested: readonly string[];
 };
 
 /** The pointers folder, read: what each video's pointer says, and what could not be used. Keys are video paths. */
@@ -95,11 +100,55 @@ export type Pointers = {
 	readonly problems: string[];
 };
 
+/** How a folder that is a git repository of its own is reported: one line for the folder, nothing for what is in it. */
+export const NESTED_REPO = "a git repository of its own: not synced";
+
+/** Whether `folder` holds a `.git` entry (a folder, a file pointing elsewhere, or a link), as the disk says. */
+function holdsRepo(folder: string): boolean {
+	try {
+		return lstatSync(join(folder, ".git"), { throwIfNoEntry: false }) !== undefined;
+	} catch {
+		return false; // not a folder
+	}
+}
+
+/**
+ * The folder at or above `path` (absolute, inside `dir`) that is a git repository of its own, relative to `dir` with
+ * `/`; none if there is none. `dir` itself never counts: a `.git` at the workspace's root is not a repository in it.
+ * Read from the disk each time, never from the index, so what another machine committed there changes nothing.
+ */
+export function repoAt(dir: string, path: string): string | undefined {
+	const rel = relative(dir, path);
+	if (rel === "" || rel.startsWith("..")) return undefined;
+	const parts = rel.split(sep);
+	for (let i = 1; i <= parts.length; i++) {
+		if (holdsRepo(join(dir, ...parts.slice(0, i)))) return parts.slice(0, i).join("/");
+	}
+	return undefined;
+}
+
 /** Walk the notes folder without following symlinks, leaving out `excluded` (absolute: the protected paths). */
 export async function scanNotes(dir: string, excluded: readonly string[]): Promise<Scan> {
 	const videos = new Map<string, Local>();
 	const skipped: string[] = [];
 	const excludes: string[] = [];
+	const nested: string[] = [];
+	// The pointers folder holds no notes, but a repository of its own can be made there too: found, never walked.
+	const repos = async (folder: string): Promise<void> => {
+		let entries: Dirent[];
+		try {
+			entries = await readdir(folder, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory()) continue;
+			const path = join(folder, entry.name);
+			if (excluded.some((root) => path === root || path.startsWith(`${root}${sep}`))) continue;
+			if (holdsRepo(path)) nested.push(relative(dir, path).split(sep).join("/"));
+			else await repos(path);
+		}
+	};
 	const walk = async (folder: string): Promise<void> => {
 		let entries: Dirent[];
 		try {
@@ -112,7 +161,13 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 			if (excluded.some((root) => path === root || path.startsWith(`${root}${sep}`))) continue;
 			const rel = relative(dir, path).split(sep).join("/");
 			if (entry.isDirectory()) {
+				if (rel === POINTERS) await repos(path);
 				if (rel === POINTERS || SKIPPED_DIRS.has(entry.name)) continue;
+				// Not walked: none of it syncs, so none of it is reported but the folder.
+				if (holdsRepo(path)) {
+					nested.push(rel);
+					continue;
+				}
 				await walk(path);
 			} else if (entry.isFile()) {
 				let stat;
@@ -130,7 +185,7 @@ export async function scanNotes(dir: string, excluded: readonly string[]): Promi
 		}
 	};
 	await walk(dir);
-	return { videos, skipped, excludes: [...ALWAYS_EXCLUDED, ...excludes] };
+	return { videos, skipped, excludes: [...ALWAYS_EXCLUDED, ...excludes], nested };
 }
 
 /** Where the losing side of a conflicted video is kept: `clips/talk (conflict 1a2b3c4d).mp4`. */
@@ -156,7 +211,8 @@ export class MediaSync {
 		this.statePath = statePath;
 		this.files = files;
 		this.remote = remote;
-		this.check = check;
+		// A video in a git repository of its own is left as it is, like a protected one: never synced either way.
+		this.check = (path, mode) => check(path, mode) ?? (repoAt(dir, path) !== undefined ? `${path} is in a git repository of its own` : undefined);
 	}
 
 	/** Whether local videos differ from what was last in step (a cheap check: sizes and times only). */
@@ -410,14 +466,19 @@ export function helperFiles(call: (method: HelperMethod, args: unknown[]) => Pro
 			await run("writeFile", [path, text]);
 		},
 		remove: async (path) => void (await run("remove", [path, { force: true }])),
+		copy: async (from, to) => void (await run("copyFile", [from, to])),
 	};
 }
+
+/** A request to the Worker's media API (src/notes/media.ts) is given up after this long. */
+const MEDIA_REQUEST_MS = 60_000;
 
 /** MediaRemote through the Worker, with the runner's credential. */
 export function workerMedia(baseUrl: string, query: { agent: string; runner: string }, headers: () => Record<string, string>): MediaRemote {
 	const url = `${baseUrl.replace(/\/$/, "")}/runner/media?agent=${encodeURIComponent(query.agent)}&runner=${encodeURIComponent(query.runner)}`;
 	const post = async <T>(body: unknown): Promise<T> => {
-		const response = await fetch(url, { method: "POST", headers: { ...headers(), "content-type": "application/json" }, body: JSON.stringify(body) });
+		// Small requests, answered at once: one that hangs must not hold the notes sync (and tool calls behind it).
+		const response = await fetch(url, { method: "POST", headers: { ...headers(), "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(MEDIA_REQUEST_MS) });
 		if (!response.ok) throw new Error(`notes media: HTTP ${response.status}`);
 		const answer = (await response.json()) as T & { error?: string };
 		if (answer.error !== undefined) throw new Error(answer.error);

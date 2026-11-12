@@ -1,14 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { FromRunner, NotesFlushed, NotesFrame, NotesReport } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
+import { copyNew, downloadFile, hashFile, readPointerFiles } from "./media-files.ts";
 import { type MediaFiles, type MediaRemote, MediaSync } from "./media.ts";
-import { commitMessage, NotesSync } from "./notes.ts";
+import { commitMessage, gitTiming, keepTiming, NotesSync, treeBytes } from "./notes.ts";
 
 let root: string;
 let remote: string;
@@ -18,13 +20,19 @@ let r2: Map<string, Buffer>;
 const author = { name: "Test User", email: "test@example.com" };
 
 beforeEach(async () => {
-	root = await mkdtemp(join(tmpdir(), "pi-term-notes-"));
+	// Canonical (the temp dir is reached through a symlink on macOS): a keep folder must be named as it is.
+	root = realpathSync(await mkdtemp(join(tmpdir(), "pi-term-notes-")));
 	remote = join(root, "remote.git");
 	r2 = new Map();
 	execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
 });
 
 afterEach(async () => {
+	gitTiming.networkMs = 15 * 60_000;
+	gitTiming.localMs = 60_000;
+	gitTiming.killGraceMs = 5_000;
+	keepTiming.syncWaitMs = 30_000;
+	keepTiming.copyMs = 60_000;
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -78,6 +86,10 @@ function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFi
 			writeFileSync(path, text);
 		},
 		remove: async (path) => rmSync(path, { force: true }),
+		copy: async (from, to) => {
+			const result = await copyNew(from, to);
+			if (!result.ok) throw result.error;
+		},
 	};
 	return { remote, files };
 }
@@ -89,7 +101,13 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const state = join(root, name, "state");
 	mkdirSync(state, { recursive: true });
 	const config = join(root, name, "access.jsonc");
-	writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: deny.map((path) => join(dir, path)) }));
+	// ~/cloud's stand-in: where a failed last flush keeps what was not pushed.
+	const cloud = join(root, name, "cloud");
+	const folders = [
+		{ path: dir, access: "read-write" },
+		{ path: cloud, access: "read-write" },
+	];
+	writeFileSync(config, JSON.stringify({ folders, deny: deny.map((path) => join(dir, path)) }));
 	const control = new AccessControl(config, state);
 	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
 	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
@@ -98,18 +116,19 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
 		if (frame.type === "notes-report") reports.push(frame);
 		if (frame.type === "notes-flushed") flushed.push(frame);
-	}, () => {}, media);
-	const frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
+	}, () => {}, media, files, join(cloud, "recovered-notes"));
+	let frame: NotesFrame = { type: "notes", remote, token: "art_v2_secret?token", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: false };
 	sync.configure(frame);
 	return {
 		dir,
 		media,
+		cloud,
 		reports,
 		/** Cut this machine off from the repo (a remote that isn't there), or back. */
 		offline: (on: boolean) => sync.configure({ ...frame, remote: on ? join(root, "nowhere.git") : remote }),
-		/** Ask for a flush, as the agent does before the cloud machine is stopped, and wait for the answer. */
-		flush: async (id: number) => {
-			sync.configure({ ...frame, sync: true, flush: id });
+		/** Ask for a flush, as the agent does before the cloud machine is stopped (the last with `keep`), and wait for the answer. */
+		flush: async (id: number, keep?: string) => {
+			sync.configure({ ...frame, sync: true, flush: id, ...(keep !== undefined && { keep }) });
 			for (let i = 0; i < 500 && !flushed.some((f) => f.id === id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
 			return flushed.find((f) => f.id === id);
 		},
@@ -120,7 +139,12 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		exists: (file: string) => existsSync(join(dir, file)),
 		remove: (file: string) => rmSync(join(dir, file), { force: true }),
 		/** Change this machine's protected paths (the access config is re-read on the next check). */
-		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }], deny: paths.map((path) => join(dir, path)) })),
+		protect: (paths: string[]) => writeFileSync(config, JSON.stringify({ folders, deny: paths.map((path) => join(dir, path)) })),
+		/** Sync with another remote from now on, as fresh credentials naming it would. */
+		useRemote: (url: string) => {
+			frame = { ...frame, remote: url };
+			sync.configure(frame);
+		},
 		read: (file: string) => readFileSync(join(dir, file), "utf8"),
 		sync: async (mode: "local" | "remote" = "remote") => {
 			const before = reports.length;
@@ -722,6 +746,233 @@ it("answers a flush only once every local note is pushed", async () => {
 	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
 });
 
+/** A git remote that accepts connections and never answers, as a stalled Artifacts endpoint does. */
+async function hangingRemote(): Promise<{ url: string; close: () => void }> {
+	const sockets: Socket[] = [];
+	const server = createServer((socket) => void sockets.push(socket));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return {
+		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/notes.git`,
+		close: () => {
+			for (const socket of sockets) socket.destroy();
+			server.close();
+		},
+	};
+}
+
+it("stops a git command that hangs, and the next sync runs (a stalled fetch no longer holds the sync)", async () => {
+	const hanging = await hangingRemote();
+	try {
+		gitTiming.networkMs = 500;
+		const mac = machine("mac");
+		mac.useRemote(hanging.url);
+		mac.write("a.md", "a\n");
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.5 s") });
+		expect(existsSync(join(root, "mac", "state", "notes.git", "index.lock"))).toBe(false);
+
+		mac.useRemote(remote);
+		expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+		expect(show("a.md")).toBe("a\n");
+	} finally {
+		hanging.close();
+	}
+});
+
+it("removes a lock file a killed git left, but never a fresh one", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const lock = join(root, "mac", "state", "notes.git", "index.lock");
+	writeFileSync(lock, "");
+	mac.write("b.md", "b\n");
+	expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("index.lock") });
+	// Older than the longest a fetch may run (15 minutes) and its kill.
+	const old = new Date(Date.now() - 20 * 60_000);
+	utimesSync(lock, old, old);
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(existsSync(lock)).toBe(false);
+	expect(tree()).toEqual(["a.md", "b.md"]);
+});
+
+it("keeps what a failed last flush could not push in the folder it is given, never a protected file", async () => {
+	const cloud = machine("cloud", ["private"]);
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	cloud.write("a.md", "pushed\n");
+	cloud.write("gone.md", "pushed, then deleted\n");
+	// A flush that succeeds keeps nothing.
+	expect(await cloud.flush(1, into)).toEqual({ type: "notes-flushed", id: 1, ok: true });
+	expect(existsSync(into)).toBe(false);
+
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("a.md", "edited, not pushed\n");
+	cloud.write("plans/new.md", "new\n");
+	cloud.remove("gone.md");
+	cloud.write("private/diary.md", "secret\n");
+	expect(await cloud.flush(2, into)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch"), kept: into });
+	expect(readFileSync(join(into, "workspace", "a.md"), "utf8")).toBe("edited, not pushed\n");
+	expect(readFileSync(join(into, "workspace", "plans", "new.md"), "utf8")).toBe("new\n");
+	expect(existsSync(join(into, "workspace", "private"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain("git fetch");
+	expect(list).toMatch(/Deleted on the machine, not yet in the repo:\n {2}gone\.md/);
+	expect(list).not.toContain("diary");
+	// The workspace itself is as it was.
+	expect(cloud.read("a.md")).toBe("edited, not pushed\n");
+	expect(cloud.exists("KEPT.txt")).toBe(false);
+
+	// Never into a folder the agent may not write, nor into the workspace itself.
+	// (Not one in the temp dir: temp folders are always writable.)
+	expect(await cloud.flush(3, "/usr/pi-term-kept")).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(await cloud.flush(4, join(cloud.dir, "kept"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(cloud.exists("kept")).toBe(false);
+});
+
+it("keeps only this machine's own changes when a sync fetched the other's and failed before checking them out", async () => {
+	const mac = machine("mac");
+	const cloud = machine("cloud");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	await cloud.sync();
+	mac.write("from-mac.md", "the Mac's\n");
+	mac.remove("a.md");
+	await mac.sync();
+	// Only the cloud's remote-tracking ref moves, as a fetch in a sync that then failed would leave it.
+	execFileSync("git", ["--git-dir", join(root, "cloud", "state", "notes.git"), "fetch", "--quiet", remote, "main:refs/remotes/origin/main"]);
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("mine.md", "the cloud's\n");
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	expect(await cloud.flush(1, into)).toMatchObject({ ok: false, kept: into });
+	expect(readFileSync(join(into, "workspace", "mine.md"), "utf8")).toBe("the cloud's\n");
+	expect(existsSync(join(into, "workspace", "a.md"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).not.toContain("Deleted");
+	expect(list).not.toContain("from-mac.md");
+});
+
+it("a last flush whose sync hangs keeps what is here without waiting for the sync", async () => {
+	const hanging = await hangingRemote();
+	gitTiming.networkMs = 3_000;
+	keepTiming.syncWaitMs = 200;
+	const cloud = machine("cloud");
+	try {
+		cloud.write("a.md", "a\n");
+		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+		cloud.useRemote(hanging.url);
+		cloud.write("b.md", "b\n");
+		const into = join(cloud.cloud, "recovered-notes", "1");
+		expect(await cloud.flush(1, into)).toMatchObject({ ok: false, error: expect.stringContaining("did not finish"), kept: into });
+		expect(readFileSync(join(into, "workspace", "b.md"), "utf8")).toBe("b\n");
+		expect(existsSync(join(into, "workspace", "a.md"))).toBe(false); // pushed already
+	} finally {
+		hanging.close();
+		// The sync it did not wait for ends now, before the folders go.
+		await cloud.sync();
+	}
+});
+
+it("says when a failed last flush finds nothing the repo lacks, and never says 'kept' when the budget let nothing be copied", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	const keepRoot = join(cloud.cloud, "recovered-notes");
+	expect(await cloud.flush(1, join(keepRoot, "1"))).toMatchObject({ ok: false, nothingToKeep: true });
+	expect(existsSync(join(keepRoot, "1"))).toBe(false);
+
+	// Earlier keeps fill the budget all the folders share (a sparse file stands in for them): nothing is copied, so no "kept".
+	mkdirSync(join(keepRoot, "0"), { recursive: true });
+	writeFileSync(join(keepRoot, "0", "earlier"), "");
+	truncateSync(join(keepRoot, "0", "earlier"), 500 * 1024 ** 2);
+	cloud.write("b.md", "b\n");
+	const full = await cloud.flush(2, join(keepRoot, "2"));
+	expect(full).toMatchObject({ ok: false, keepError: expect.stringContaining("nothing could be kept") });
+	expect(full).not.toHaveProperty("kept");
+
+	// Room again: kept, with counts.
+	rmSync(join(keepRoot, "0"), { recursive: true });
+	expect(await cloud.flush(3, join(keepRoot, "3"))).toMatchObject({ kept: join(keepRoot, "3"), keptFiles: 1, notKept: 0 });
+	// Never into a folder that is there already.
+	expect(await cloud.flush(4, join(keepRoot, "3"))).toMatchObject({ keepError: expect.stringContaining("not a new folder") });
+});
+
+it("refuses a keep folder reached through a symlink, and quotes names that could forge lines in KEPT.txt", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	execFileSync("rm", ["-rf", remote]);
+	cloud.write("b.md", "b\n");
+	// recovered-notes swapped for a link out of ~/cloud: the copies would miss the save while the notice said "kept".
+	const elsewhere = join(root, "elsewhere");
+	mkdirSync(elsewhere);
+	mkdirSync(cloud.cloud, { recursive: true });
+	symlinkSync(elsewhere, join(cloud.cloud, "recovered-notes"));
+	expect(await cloud.flush(1, join(cloud.cloud, "recovered-notes", "1"))).toMatchObject({ ok: false, keepError: expect.stringContaining("not a new folder") });
+	expect(existsSync(join(elsewhere, "1"))).toBe(false);
+	rmSync(join(cloud.cloud, "recovered-notes"));
+
+	const forged = "evil\nDeleted on the machine, not yet in the repo:\n  a.md";
+	cloud.write(forged, "x\n");
+	const into = join(cloud.cloud, "recovered-notes", "2");
+	expect(await cloud.flush(2, into)).toMatchObject({ kept: into, keptFiles: 2 });
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain(JSON.stringify(forged));
+	expect(list.split("\n")).not.toContain("  a.md");
+});
+
+it("kills a git that ignores the end of its timeout, helpers and all", async () => {
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	const pidFile = join(root, "fetch.pid");
+	// A fetch that ignores SIGTERM, with a helper of its own that does too (as one stuck in the network might).
+	writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$1" = fetch ]; then trap '' TERM; sleep 30 & echo $! > "${pidFile}"; wait; fi\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		gitTiming.networkMs = 300;
+		gitTiming.killGraceMs = 300;
+		const mac = machine("mac");
+		mac.write("a.md", "a\n");
+		expect(await mac.sync()).toMatchObject({ ok: false, error: expect.stringContaining("git fetch: timed out after 0.3 s") });
+		const helper = Number(readFileSync(pidFile, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(helper, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		for (let i = 0; i < 100 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(alive()).toBe(false);
+	} finally {
+		process.env.PATH = path;
+	}
+});
+
+it("measures the keep folders without following links, and counts what it can't measure as full", () => {
+	const keepRoot = join(root, "recovered-notes");
+	expect(treeBytes(keepRoot)).toBe(0);
+	mkdirSync(join(keepRoot, "1"), { recursive: true });
+	writeFileSync(join(keepRoot, "1", "a.md"), "12345");
+	// A link to a big folder elsewhere, and a loop.
+	mkdirSync(join(root, "big"));
+	writeFileSync(join(root, "big", "huge"), "");
+	truncateSync(join(root, "big", "huge"), 2 * 1024 ** 3);
+	symlinkSync(join(root, "big"), join(keepRoot, "1", "big"));
+	symlinkSync(keepRoot, join(keepRoot, "1", "loop"));
+	symlinkSync("/", join(keepRoot, "root"));
+	expect(treeBytes(keepRoot)).toBe(5);
+	// A folder it can't read.
+	mkdirSync(join(keepRoot, "2"));
+	chmodSync(join(keepRoot, "2"), 0o000);
+	try {
+		expect(treeBytes(keepRoot)).toBe(Number.POSITIVE_INFINITY);
+	} finally {
+		chmodSync(join(keepRoot, "2"), 0o755);
+	}
+});
+
 /** The test process's environment without git's own variables, as a command in the agent's shell has it. */
 const agentEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 
@@ -768,15 +1019,17 @@ for (const gitFile of [false, true]) {
 		cloud.write("a.md", "a\n");
 		expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
 		const marker = plantRepo(cloud.dir, "sub", gitFile);
-		// A full sync (which records the gitlink, as always), the local check after a write, and another full sync.
-		expect(await cloud.sync()).toMatchObject({ ok: true });
+		// A full sync, the local check after a write, and another full sync.
+		const first = await cloud.sync();
+		expect(first).toMatchObject({ ok: true });
+		expect(first?.skipped).toContain("sub (a git repository of its own: not synced)");
 		cloud.write("sub/f.txt", "changed again\n");
 		cloud.write("b.md", "b\n");
 		await cloud.sync("local");
 		expect(await cloud.sync()).toMatchObject({ ok: true });
 		expect(existsSync(marker)).toBe(false);
-		// Its files stay out of the repo, and as they are.
-		expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+		// Neither its files nor an entry for it reach the repo, and its files stay as they are.
+		expect(tree()).toEqual(["a.md", "b.md"]);
 		expect(cloud.read("sub/f.txt")).toBe("changed again\n");
 	});
 }
@@ -799,7 +1052,9 @@ it("never runs git inside a gitlink another machine pushed, or one already in th
 	await cloud.sync("local");
 	expect(await cloud.sync()).toMatchObject({ ok: true });
 	expect(existsSync(marker)).toBe(false);
-	expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+	// The gitlink leaves the repo; the folder here is left as it is.
+	expect(tree()).toEqual(["a.md", "b.md"]);
+	expect(cloud.read("sub/f.txt")).toBe("changed again\n");
 });
 
 it("never runs git inside a repository that appears between the scan and the add, with a gitlink already in the index", async () => {
@@ -827,10 +1082,10 @@ it("never runs git inside a repository that appears between the scan and the add
 	expect(marker).not.toBe("");
 	expect(subHead(cloud.dir)).toBe(twin);
 	expect(existsSync(marker)).toBe(false);
-	expect(tree()).toEqual(["a.md", "b.md", "sub"]);
+	expect(tree()).toEqual(["a.md", "b.md"]);
 });
 
-it("syncs a gitlink whose .gitmodules entry has unstaged changes, without running git inside it", async () => {
+it("drops a gitlink whose .gitmodules entry has unstaged changes, without running git inside it", async () => {
 	const cloud = machine("cloud");
 	cloud.write("a.md", "a\n");
 	cloud.write(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n');
@@ -840,6 +1095,7 @@ it("syncs a gitlink whose .gitmodules entry has unstaged changes, without runnin
 	writeFileSync(join(cloud.dir, ".gitmodules"), `${readFileSync(join(cloud.dir, ".gitmodules"), "utf8")}# changed\n`);
 	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
 	expect(show(".gitmodules")).toContain("# changed");
+	expect(own("cloud")("ls-files", "--stage")).not.toContain("160000");
 	expect(existsSync(marker)).toBe(false);
 });
 
@@ -863,29 +1119,37 @@ it("never fetches into a gitlink, even one an older runner left and .gitmodules 
 	expect(existsSync(marker)).toBe(false);
 });
 
-it("keeps syncing notes the repo tracks in a folder that later becomes a repository of its own, without running git inside it", async () => {
+it("stops syncing a synced folder once it becomes a repository of its own, and deletes nothing on either side", async () => {
 	const mac = machine("mac");
 	mac.write("proj/n.md", "v1\n");
 	mac.write("a.md", "a\n");
 	await mac.sync();
 	const cloud = machine("cloud");
 	await cloud.sync();
-	// `git init` in a synced folder, with a filter: git takes the folder for a plain one (its files are in the index).
+	// `git init` in a synced folder, with a filter.
 	const marker = join(root, "ran-proj");
 	const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: join(mac.dir, "proj"), env: agentEnv() });
 	git("init", "--quiet");
 	git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+	writeFileSync(join(mac.dir, "proj", ".gitattributes"), "* filter=x\n");
 	mac.write("proj/n.md", "v2 from the Mac\n");
 	mac.write("proj/new.md", "new\n");
-	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
-	expect(show("proj/n.md")).toBe("v2 from the Mac\n");
-	expect(show("proj/new.md")).toBe("new\n");
-	expect(tree()).not.toContainEqual(expect.stringMatching(/^proj\/\.git(\/|$)/));
+	mac.write("b.md", "b\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(report?.skipped).toContain("proj (a git repository of its own: not synced)");
+	// Not synced from here: not the edit, not the new file, and not a deletion.
+	expect(show("proj/n.md")).toBe("v1\n");
+	expect(tree()).toEqual(["a.md", "b.md", "proj/n.md"]);
 	await cloud.sync();
+	expect(cloud.read("proj/n.md")).toBe("v1\n");
+	// Nor synced into: the other machine's edit stays in the repo and is not written over the Mac's.
 	cloud.write("proj/n.md", "v3 from the cloud\n");
 	await cloud.sync();
 	expect(await mac.sync()).toMatchObject({ ok: true });
-	expect(mac.read("proj/n.md")).toBe("v3 from the cloud\n");
+	expect(mac.read("proj/n.md")).toBe("v2 from the Mac\n");
+	await mac.sync();
+	expect(show("proj/n.md")).toBe("v3 from the cloud\n");
 	expect(existsSync(marker)).toBe(false);
 });
 
@@ -896,14 +1160,18 @@ it("pulls a gitlink's removal without failing on the folder the gitlink left", a
 	const cloud = machine("cloud");
 	await cloud.sync();
 	plantRepo(mac.dir, "sub");
-	await mac.sync();
-	// The cloud machine's pull makes `sub` an empty folder, as git does for a gitlink.
+	// An older runner on another machine pushed `sub` as a gitlink.
+	const git = otherClone();
+	git("update-index", "--add", "--cacheinfo", `160000,${subHead(mac.dir)},sub`);
+	git("commit", "--quiet", "-m", "link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	// The cloud machine's pull writes nothing for it: a gitlink is never synced (git would make an empty folder).
 	await cloud.sync();
-	expect(cloud.exists("sub")).toBe(true);
-	// The repository is deleted on the Mac: its gitlink leaves the repo.
-	rmSync(join(mac.dir, "sub"), { recursive: true });
+	expect(cloud.exists("sub")).toBe(false);
+	// The Mac takes the gitlink out of the repo; its repository stays as it is.
 	await mac.sync();
 	expect(tree()).toEqual(["a.md"]);
+	expect(mac.exists("sub/f.txt")).toBe(true);
 	expect(await cloud.sync()).toMatchObject({ ok: true });
 	mac.write("b.md", "b\n");
 	await mac.sync();
@@ -936,17 +1204,22 @@ it("never runs git inside a repository named like a video under .media, on a mac
 	expect(tree()).toEqual(["a.md"]);
 });
 
-it("never runs git inside a repository under .media: not at the pointers' add, nor at a flush's pointer check", async () => {
+it("never runs git inside a repository under .media, nor records it", async () => {
 	const mac = machine("mac");
 	mac.write("a.md", "a\n");
 	await mac.sync();
 	const marker = plantRepo(mac.dir, ".media/sub");
-	expect(await mac.sync()).toMatchObject({ ok: true });
+	const first = await mac.sync();
+	expect(first).toMatchObject({ ok: true });
+	expect(first?.skipped).toContain(".media/sub (a git repository of its own: not synced)");
 	mac.write("b.md", "b\n");
 	expect(await mac.sync()).toMatchObject({ ok: true });
-	expect(await mac.flush(1)).toMatchObject({ ok: true });
+	// Nothing changed since: no sync goes to the network for it.
+	expect(await mac.sync("local")).toBeUndefined();
+	// A flush's checks never look inside it either; it names it, as on this machine only.
+	expect(await mac.flush(1)).toMatchObject({ ok: false, error: ".media/sub: a git repository of its own, never synced" });
 	expect(existsSync(marker)).toBe(false);
-	expect(tree()).toEqual([".media/sub", "a.md", "b.md"]);
+	expect(tree()).toEqual(["a.md", "b.md"]);
 });
 
 it("holds a repository of this machine's where another machine put a file, without running git inside it", async () => {
@@ -1014,8 +1287,469 @@ it("never fetches inside a repository whose gitlink both machines replaced, when
 	plant(mac.dir, "A\n", true);
 	await mac.sync();
 	mac.offline(false);
-	expect(await mac.sync()).toMatchObject({ ok: true, conflicts: ["sub"] });
+	expect(await mac.sync()).toMatchObject({ ok: true, conflicts: [] });
 	expect(existsSync(marker)).toBe(false);
+});
+
+/**
+ * The policy for a git repository of its own inside the workspace (a folder holding a `.git` folder, file or link, as
+ * the disk says, never the index): it is never synced, either way, and the sync report says so. The cases below are
+ * the state table in the pull request, one test each.
+ */
+
+const NOT_SYNCED = (path: string) => `${path} (a git repository of its own: not synced)`;
+
+it("policy: a new repository of its own is never synced, nothing about it reaches the repo, and the report says so each sync", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	const marker = plantRepo(cloud.dir, "clone");
+	cloud.write("clone/notes.md", "inside the clone\n");
+	cloud.write("clone/clip.mp4", "a video inside the clone\n");
+	cloud.write("clone/big.bin", "x".repeat(31 * 1024 * 1024));
+	const first = await cloud.sync();
+	expect(first).toMatchObject({ ok: true });
+	// One line for the folder: its videos and large files are not reported as the workspace's.
+	expect(first?.skipped).toEqual([NOT_SYNCED("clone")]);
+	expect(tree()).toEqual(["a.md"]);
+	expect(r2.size).toBe(0);
+	// Nothing changed since: the local check finds nothing to do, and a full sync says it again.
+	expect(await cloud.sync("local")).toBeUndefined();
+	expect((await cloud.sync())?.skipped).toEqual([NOT_SYNCED("clone")]);
+	expect(cloud.read("clone/notes.md")).toBe("inside the clone\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a pull never writes into or deletes from a repository of this machine's, and never starts syncing it (old finding 1)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const marker = plantRepo(mac.dir, "clone");
+	await mac.sync();
+	// The other machine has a plain folder there, and syncs files in it.
+	const cloud = machine("cloud");
+	await cloud.sync();
+	cloud.write("clone/f.txt", "the cloud's f\n");
+	cloud.write("clone/x.md", "the cloud's x\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toContain(NOT_SYNCED("clone"));
+	expect(mac.read("clone/f.txt")).toBe("ho\n"); // as plantRepo left it
+	expect(mac.exists("clone/x.md")).toBe(false);
+	// The Mac's own edits there never sync, now that the index holds entries under it.
+	mac.write("clone/f.txt", "the Mac's f\n");
+	mac.write("clone/mine.md", "the Mac's own\n");
+	await mac.sync();
+	await mac.sync();
+	expect(show("clone/f.txt")).toBe("the cloud's f\n");
+	expect(tree()).toEqual(["a.md", "clone/f.txt", "clone/x.md"]);
+	// A deletion there on the other machine deletes nothing here.
+	await cloud.sync();
+	cloud.remove("clone/f.txt");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("clone/f.txt")).toBe("the Mac's f\n");
+	expect(tree()).toEqual(["a.md", "clone/x.md"]);
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: another machine's file where this machine has a repository leaves the repository alone, and the repo keeps the file (old finding 4)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "n\n");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	// The Mac makes the synced folder a repository; the cloud machine replaces the folder with a file.
+	const marker = plantRepo(mac.dir, "proj");
+	rmSync(join(cloud.dir, "proj"), { recursive: true });
+	cloud.write("proj", "a file now\n");
+	expect(await cloud.sync()).toMatchObject({ ok: true, pushed: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	// One line for the folder, and nothing else about it.
+	expect(report?.skipped?.filter((line) => line.startsWith("proj"))).toEqual([NOT_SYNCED("proj")]);
+	expect(mac.read("proj/n.md")).toBe("n\n");
+	expect(mac.read("proj/f.txt")).toBe("ho\n");
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(show("proj")).toBe("a file now\n");
+	// The flush names the repository, and only that.
+	expect(await mac.flush(9)).toMatchObject({ ok: false, error: "proj: a git repository of its own, never synced" });
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a gitlink an older runner pushed, then replaced with a file, leaves this machine's repository alone (old finding 4)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const marker = plantRepo(mac.dir, "sub");
+	const git = otherClone();
+	git("update-index", "--add", "--cacheinfo", `160000,${subHead(mac.dir)},sub`);
+	git("commit", "--quiet", "-m", "link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	await mac.sync();
+	git("pull", "--quiet", "--no-rebase", "origin", "main");
+	git("rm", "--cached", "--quiet", "--ignore-unmatch", "sub"); // gone already if the Mac pushed its removal
+	writeFileSync(join(root, "other", "sub"), "a file where the gitlink was\n");
+	git("add", "sub");
+	git("commit", "--quiet", "-m", "file");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("sub/f.txt")).toBe("ho\n");
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(show("sub")).toBe("a file where the gitlink was\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a repository at the same path on both machines: neither syncs it, and no conflict comes of it", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	const macMarker = plantRepo(mac.dir, "sub");
+	writeFileSync(join(mac.dir, "sub", "only-mac.md"), "the Mac's\n");
+	const cloudSub = join(cloud.dir, "sub");
+	mkdirSync(cloudSub);
+	agit(cloudSub, "init", "--quiet");
+	writeFileSync(join(cloudSub, "only-cloud.md"), "the cloud's\n");
+	agit(cloudSub, "add", "-A");
+	agit(cloudSub, "commit", "--quiet", "-m", "cloud");
+	for (let i = 0; i < 2; i++) {
+		mac.write(`m${i}.md`, "m\n");
+		const fromMac = await mac.sync();
+		cloud.write(`c${i}.md`, "c\n");
+		const fromCloud = await cloud.sync();
+		expect(fromMac).toMatchObject({ ok: true, conflicts: [] });
+		expect(fromCloud).toMatchObject({ ok: true, conflicts: [] });
+		expect(fromCloud?.skipped).toContain(NOT_SYNCED("sub"));
+	}
+	expect(await mac.sync()).toMatchObject({ ok: true, conflicts: [] });
+	expect(tree().filter((path) => path.startsWith("sub"))).toEqual([]);
+	expect(mac.exists("sub/only-cloud.md")).toBe(false);
+	expect(cloud.exists("sub/only-mac.md")).toBe(false);
+	expect(agit(cloudSub, "log", "--format=%s")).toBe("cloud\n");
+	expect(existsSync(macMarker)).toBe(false);
+});
+
+it("policy: a folder that stops being a repository syncs again, and nothing either machine had is lost", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "a, as both had it\n");
+	mac.write("proj/b.md", "b, as both had it\n");
+	mac.write("proj/e.md", "e, as both had it\n");
+	mac.write("proj/gone.md", "deleted on the Mac while apart\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	await mac.sync();
+	// While it is a repository on the Mac, both machines change things in it.
+	cloud.write("proj/a.md", "a, edited on the cloud machine\n");
+	cloud.write("proj/c.md", "c, new on the cloud machine\n");
+	cloud.write("proj/e.md", "e, edited on the cloud machine\n");
+	await cloud.sync();
+	mac.write("proj/b.md", "b, edited on the Mac\n");
+	mac.write("proj/d.md", "d, new on the Mac\n");
+	mac.write("proj/e.md", "e, edited on the Mac\n");
+	mac.remove("proj/gone.md");
+	await mac.sync();
+	expect(mac.exists("proj/c.md")).toBe(false);
+	// Then it is a plain folder again.
+	rmSync(join(mac.dir, "proj", ".git"), { recursive: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(report?.skipped).toEqual([expect.stringMatching(/^proj\/e\.md \(/)]);
+	await cloud.sync();
+	for (const m of [mac, cloud]) {
+		// Changed on one side only while apart: that side's version, as a merge would have it.
+		expect(m.read("proj/a.md")).toBe("a, edited on the cloud machine\n");
+		expect(m.read("proj/b.md")).toBe("b, edited on the Mac\n");
+		expect(m.read("proj/c.md")).toBe("c, new on the cloud machine\n");
+		expect(m.read("proj/d.md")).toBe("d, new on the Mac\n");
+		expect(m.exists("proj/gone.md")).toBe(false);
+		// Changed on both: both kept, the repo's version beside the Mac's.
+		const copies = readdirSync(join(m.dir, "proj")).filter((name) => name.includes("(conflict"));
+		expect(copies).toEqual([expect.stringMatching(/^e \(conflict [0-9a-f]{8}\)\.md$/)]);
+		expect(m.read("proj/e.md")).toBe("e, edited on the Mac\n");
+		expect(m.read(`proj/${copies[0]}`)).toBe("e, edited on the cloud machine\n");
+	}
+	// From then on it is a synced folder as any other.
+	cloud.write("proj/b.md", "b, edited on the cloud machine\n");
+	await cloud.sync();
+	await mac.sync();
+	expect(mac.read("proj/b.md")).toBe("b, edited on the cloud machine\n");
+});
+
+it("policy: a folder that stops being a repository writes nothing into a repository still inside it", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "a\n");
+	mac.write("proj/vendor/v.md", "v, as both had it\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	const marker = plantRepo(mac.dir, "proj/vendor");
+	mac.write("proj/vendor/v.md", "v, edited on the Mac\n");
+	await mac.sync();
+	cloud.write("proj/vendor/v.md", "v, edited on the cloud machine\n");
+	cloud.write("proj/vendor/new.md", "new on the cloud machine\n");
+	await cloud.sync();
+	await mac.sync();
+	// proj is plain again; proj/vendor is still a repository of its own.
+	rmSync(join(mac.dir, "proj", ".git"), { recursive: true });
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toEqual([NOT_SYNCED("proj/vendor")]);
+	expect(mac.read("proj/vendor/v.md")).toBe("v, edited on the Mac\n");
+	expect(mac.exists("proj/vendor/new.md")).toBe(false);
+	expect(readdirSync(join(mac.dir, "proj", "vendor")).filter((name) => name.includes("(conflict"))).toEqual([]);
+	expect(show("proj/vendor/v.md")).toBe("v, edited on the cloud machine\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a keep that runs out of time lists what it could not copy instead of overrunning the stop", async () => {
+	const cloud = machine("cloud");
+	cloud.write("a.md", "a\n");
+	await cloud.sync();
+	plantRepo(cloud.dir, "clone");
+	keepTiming.copyMs = 0;
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	const flushed = await cloud.flush(1, into);
+	expect(flushed).toMatchObject({ ok: false, keepError: expect.stringContaining("out of time") });
+	expect(flushed).not.toHaveProperty("kept");
+});
+
+it("policy: a repository deleted here is not a deletion of the other machine's files under it", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "n\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	await mac.sync();
+	cloud.write("proj/c.md", "c\n");
+	await cloud.sync();
+	await mac.sync();
+	rmSync(join(mac.dir, "proj"), { recursive: true });
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(tree()).toEqual(["proj/c.md", "proj/n.md"]);
+	expect(mac.read("proj/c.md")).toBe("c\n");
+	expect(mac.read("proj/n.md")).toBe("n\n");
+	await cloud.sync();
+	expect(cloud.read("proj/c.md")).toBe("c\n");
+});
+
+it("policy: a folder's return from being a repository, cut short, is finished at the next sync instead of committed as deleted", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "n\n");
+	await mac.sync();
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	await mac.sync();
+	rmSync(join(mac.dir, "proj"), { recursive: true });
+	const lock = join(root, "mac", "state", "notes.git", "index.lock");
+	writeFileSync(lock, ""); // the restore's checkout fails
+	expect(await mac.sync()).toMatchObject({ ok: false });
+	rmSync(lock);
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/n.md")).toBe("n\n");
+	expect(tree()).toEqual(["proj/n.md"]);
+});
+
+it("policy: a repository git ignores here is still never synced, and the sync does not fail on it", async () => {
+	const mac = machine("mac");
+	mac.write("proj/n.md", "n\n");
+	await mac.sync();
+	ignoreHere("mac", "/clone\n/proj");
+	const marker = plantRepo(mac.dir, "clone");
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	mac.write("proj/n.md", "edited in a repository git ignores\n");
+	mac.write("b.md", "b\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(report?.skipped).toEqual(expect.arrayContaining([NOT_SYNCED("clone"), NOT_SYNCED("proj")]));
+	expect(tree()).toEqual(["b.md", "proj/n.md"]);
+	expect(show("proj/n.md")).toBe("n\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it("policy: a video in a folder that becomes a repository is neither stored, fetched, nor deleted there", async () => {
+	const mac = machine("mac");
+	mac.write("proj/clip.mp4", "the first cut\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	expect(cloud.read("proj/clip.mp4")).toBe("the first cut\n");
+	agit(join(mac.dir, "proj"), "init", "--quiet");
+	await mac.sync();
+	// The other machine edits the video: its new pointer arrives, but the video is not fetched into the repository here.
+	cloud.write("proj/clip.mp4", "the cloud's cut\n");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/clip.mp4")).toBe("the first cut\n");
+	// The Mac's own edit there is not stored, nor its pointer changed.
+	mac.write("proj/clip.mp4", "the Mac's cut\n");
+	await mac.sync();
+	expect(JSON.parse(show(".media/proj/clip.mp4.json")).sha256).toBe(createHash("sha256").update("the cloud's cut\n").digest("hex"));
+	expect([...r2.values()].map(String)).not.toContain("the Mac's cut\n");
+	// Deleted on the other machine: not deleted here.
+	await cloud.sync();
+	cloud.remove("proj/clip.mp4");
+	await cloud.sync();
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/clip.mp4")).toBe("the Mac's cut\n");
+});
+
+/** Whether the test folders' disk ignores case (macOS by default), where two names differing only in case are one file. */
+const caseIgnored = (() => {
+	const probe = join(tmpdir(), `pi-term-case-${process.pid}-Probe`);
+	writeFileSync(probe, "");
+	try {
+		return existsSync(probe.replace(/Probe$/, "probe"));
+	} finally {
+		rmSync(probe, { force: true });
+	}
+})();
+
+/** Rename a synced folder only in case on a disk that ignores case, as `mv proj Proj` does there. */
+const renameInCase = (dir: string, from: string, to: string) => {
+	execFileSync("mv", [join(dir, from), join(dir, `${to}.tmp`)]);
+	execFileSync("mv", [join(dir, `${to}.tmp`), join(dir, to)]);
+};
+
+it.skipIf(!caseIgnored)("policy: a synced folder renamed only in case and made a repository uploads nothing of it on the first sync (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "orig\n");
+	await mac.sync();
+	renameInCase(mac.dir, "proj", "Proj");
+	plantRepo(mac.dir, "Proj");
+	writeFileSync(join(mac.dir, "Proj", "a.md"), "the Mac's, in a repository of its own\n");
+	rmSync(join(mac.dir, "Proj", "f.txt"));
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(show("proj/a.md")).toBe("orig\n");
+});
+
+it.skipIf(!caseIgnored)("policy: another machine's edit under a folder that is a repository here in other case is neither reverted nor written here (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "orig\n");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	renameInCase(mac.dir, "proj", "Proj");
+	const marker = plantRepo(mac.dir, "Proj");
+	writeFileSync(join(mac.dir, "Proj", "a.md"), "the Mac's, in a repository of its own\n");
+	await mac.sync();
+	cloud.write("proj/a.md", "cloud edit\n");
+	await cloud.sync();
+	await mac.sync();
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(show("proj/a.md")).toBe("cloud edit\n");
+	expect(mac.read("Proj/a.md")).toBe("the Mac's, in a repository of its own\n");
+	await cloud.sync();
+	expect(cloud.read("proj/a.md")).toBe("cloud edit\n");
+	expect(existsSync(marker)).toBe(false);
+});
+
+it.skipIf(!caseIgnored)("policy: another machine's new file under a folder that is a repository here in other case is not deleted from the repo (N1)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	plantRepo(mac.dir, "Proj");
+	await mac.sync();
+	const git = otherClone();
+	mkdirSync(join(root, "other", "proj"), { recursive: true });
+	writeFileSync(join(root, "other", "proj", "new.md"), "the other machine's\n");
+	git("add", "proj/new.md");
+	git("commit", "--quiet", "-m", "add");
+	git("push", "--quiet", "origin", "HEAD:main");
+	await mac.sync();
+	mac.write("b.md", "b\n");
+	await mac.sync();
+	expect(tree()).toContain("proj/new.md");
+	expect(mac.exists("Proj/new.md")).toBe(false);
+});
+
+it("policy: an older runner turning a synced folder into a gitlink deletes nothing here, and the files stay in the repo (N4)", async () => {
+	const mac = machine("mac");
+	mac.write("proj/a.md", "a in proj\n");
+	mac.write("x.md", "x\n");
+	await mac.sync();
+	const git = otherClone();
+	git("rm", "--quiet", "-r", "--cached", "proj");
+	git("update-index", "--add", "--cacheinfo", `160000,${"2".repeat(40)},proj`);
+	git("commit", "--quiet", "-m", "an older runner: proj is a repository there");
+	git("push", "--quiet", "origin", "HEAD:main");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("proj/a.md")).toBe("a in proj\n");
+	await mac.sync();
+	expect(tree()).toEqual(["proj/a.md", "x.md"]);
+});
+
+it("policy: an older runner's gitlink where this machine has a plain file leaves the file, and nothing about it stays reported (N5)", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	ignoreHere("mac", "/sub");
+	mac.write("sub", "the Mac's own file\n");
+	const git = otherClone();
+	git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
+	git("commit", "--quiet", "-m", "an older runner's link");
+	git("push", "--quiet", "origin", "HEAD:main");
+	await mac.sync();
+	await mac.sync();
+	const third = await mac.sync();
+	expect(mac.read("sub")).toBe("the Mac's own file\n");
+	expect(third?.skipped ?? []).toEqual([]);
+	expect(tree()).toEqual(["a.md"]);
+	expect(await mac.flush(5)).toMatchObject({ ok: true });
+});
+
+it("policy: a keep never waits on a pipe or a file that keeps growing", async () => {
+	const dir = join(root, "copy");
+	mkdirSync(dir);
+	execFileSync("mkfifo", [join(dir, "pipe")]);
+	expect(await copyNew(join(dir, "pipe"), join(dir, "out", "pipe"))).toMatchObject({ ok: false });
+	expect(existsSync(join(dir, "out", "pipe"))).toBe(false);
+});
+
+it("policy: a .git at the workspace's own root does not stop the workspace syncing", async () => {
+	const mac = machine("mac");
+	mkdirSync(join(mac.dir, ".git"), { recursive: true });
+	writeFileSync(join(mac.dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+	mac.write("a.md", "a\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true });
+	expect(report?.skipped ?? []).toEqual([]);
+	expect(tree()).toEqual(["a.md"]);
+});
+
+it("policy: a cloud stop with a repository of its own is not confirmed, and the last try keeps its files without running git in it (old finding 2)", async () => {
+	const cloud = machine("cloud", ["clone/secret"]);
+	cloud.write("a.md", "a\n");
+	expect(await cloud.flush(1)).toMatchObject({ ok: true });
+	const marker = plantRepo(cloud.dir, "clone");
+	cloud.write("clone/notes.md", "only on the cloud machine\n");
+	cloud.write("clone/node_modules/pkg/index.js", "module.exports = 1;\n");
+	cloud.write("clone/secret/key.txt", "protected\n");
+	// Everything the repo can take is pushed, but the clone is on this machine only.
+	expect(await cloud.flush(2)).toMatchObject({ ok: false, error: expect.stringContaining("clone") });
+	const into = join(cloud.cloud, "recovered-notes", "1");
+	expect(await cloud.flush(3, into)).toMatchObject({ ok: false, kept: into });
+	// Its bytes, its own git data included, so its commits are kept too.
+	expect(readFileSync(join(into, "workspace", "clone", "notes.md"), "utf8")).toBe("only on the cloud machine\n");
+	expect(readFileSync(join(into, "workspace", "clone", "f.txt"), "utf8")).toBe("ho\n");
+	expect(existsSync(join(into, "workspace", "clone", ".git", "HEAD"))).toBe(true);
+	expect(existsSync(join(into, "workspace", "clone", "node_modules"))).toBe(false);
+	expect(existsSync(join(into, "workspace", "clone", "secret"))).toBe(false);
+	const list = readFileSync(join(into, "KEPT.txt"), "utf8");
+	expect(list).toContain("clone/node_modules/");
+	expect(list).not.toContain("secret");
+	expect(existsSync(marker)).toBe(false);
+	expect(tree()).toEqual(["a.md"]);
 });
 
 it("writes plain commit messages", () => {

@@ -134,7 +134,22 @@ export type NotesFrame = {
 	readonly sync: boolean;
 	/** Sync now, then answer with a `notes-flushed` of this id saying whether every local note is pushed. */
 	readonly flush?: number;
+	/**
+	 * With `flush`, the last before the cloud machine is stopped: if it fails, copy what the repo does not have into this
+	 * folder (absolute, in ~/cloud, which is saved when the machine stops; the workspace is not), and answer with `kept`.
+	 */
+	readonly keep?: string;
 };
+
+/**
+ * The last flush before a stop when the agent could not get fresh credentials (an Artifacts outage, say): sync with
+ * what the runner holds and keep, as a `notes` frame's `flush` and `keep` would. It carries no `id`: a runner too old
+ * to know it takes it for a call, and its "unknown method" answer then matches no call of the agent's.
+ */
+export type NotesKeepFrame = { readonly type: "notes-keep"; readonly flush: number; readonly keep: string };
+
+/** Where a stop keeps workspace changes it could not push, relative to the home folder: a folder per stop, by time. */
+export const RECOVERED_NOTES = "cloud/recovered-notes";
 
 export type NotesRequest = { readonly type: "notes-request" };
 
@@ -175,7 +190,20 @@ export type SkillSummary = { readonly name: string; readonly description: string
 export type SkillsFrame = { readonly type: "skills"; readonly skills: readonly SkillSummary[] };
 
 /** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
-export type NotesFlushed = { readonly type: "notes-flushed"; readonly id: number; readonly ok: boolean; readonly error?: string };
+export type NotesFlushed = {
+	readonly type: "notes-flushed";
+	readonly id: number;
+	readonly ok: boolean;
+	readonly error?: string;
+	/** The `keep` folder, once what the repo lacks is copied there; absent when nothing differed, or the copy failed (`keepError`). */
+	readonly kept?: string;
+	/** With `kept`: the files copied there, and how many that differ were not (KEPT.txt says why). */
+	readonly keptFiles?: number;
+	readonly notKept?: number;
+	/** The keep found nothing here that the repo lacks: nothing is lost with the machine. */
+	readonly nothingToKeep?: boolean;
+	readonly keepError?: string;
+};
 
 export type NotesReport = {
 	readonly type: "notes-report";
@@ -244,7 +272,7 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 /** Drop the model providers' per-session caches: after a forget, they may hold forgotten prompts. */
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | ResetSessionsFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

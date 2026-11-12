@@ -238,8 +238,22 @@ parser split off, so tool output must redact tokens (the build will pass them on
     access rules hold: a path the agent may not write on that machine is neither uploaded nor written by a pull, and
     the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
   - Before an idle stop, the Box asks the cloud machine to push its workspace and waits for its confirmation
-    (asking again each minute, up to 5 times); if it never confirms, the machine is stopped and the agent tells the user
-    changes to the workspace may be lost. A failed sync is retried after 30 s, backing off to 5 minutes.
+    (asking again each minute, up to 5 times). If the last try fails, the machine copies what the repo lacks into
+    `~/cloud/recovered-notes/<time>/` (at most 200 MB a stop and 500 MB in all, through the confined file helper)
+    before the stop's save of `~/cloud`, and the agent tells the user where it is and how much was kept; also in an
+    Artifacts outage (a keep-only frame, without credentials). It says changes may be lost when nothing could be kept,
+    the machine didn't answer, the save failed, or `CLOUD_WORKSPACE` is off; nothing when nothing was unpushed. A stop
+    cut off before its save finished is redone once by its successor alarm; a touch during a stop ends it without a
+    destroy. A failed sync is retried after 30 s, backing off to 5 minutes.
+  - Every git command has a timeout (network 15 minutes, behind git's own low-speed limit; workspace-wide commands such as add 15 minutes, other local ones 1 minute), and the
+    runner's media transfers have their own, so a stalled network fails a sync rather than holding it (and every tool
+    call waiting on it) forever.
+  - A folder in the workspace that is a git repository of its own (a `.git` in it, as the disk says) is never synced
+    and is reported: nothing of it is added, a pull writes and deletes nothing in it, and the repo keeps the other
+    machine's version there. When it stops being one it is merged back from where it was when it became one (both
+    versions kept where both changed). On the cloud machine it counts as unpushed, and a stop's keep copies its bytes.
+    git never runs inside one: no gitlink is in the index while `add` runs, every status and diff ignores submodules,
+    and fetch and push don't recurse.
   - No credentials are handed out until the Mac has reported the user's git identity, so commits are never anonymous.
 
 ## Build phases (each its own commit on this branch, tests first)

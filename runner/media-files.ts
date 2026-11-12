@@ -19,6 +19,12 @@ export type PointerFile = { readonly rel: string; readonly size: number; readonl
 /** Pointer files are tiny; anything larger is not one, and is not read. */
 export const MAX_POINTER_BYTES = 4096;
 
+/**
+ * A download that receives nothing for this long is given up (and tried again at the next sync): a stalled transfer
+ * would otherwise hold the notes sync, and every tool call waiting on it, forever. Tests shorten it.
+ */
+export const mediaTiming = { stallMs: 60_000 };
+
 function fileError(error: unknown, path: string): FileError {
 	const code = (error as NodeJS.ErrnoException).code;
 	const kind = code === "ENOENT" ? "not_found" : code === "EACCES" || code === "EPERM" ? "permission_denied" : code === "ELOOP" ? "invalid" : "unknown";
@@ -47,6 +53,37 @@ export async function hashFile(path: string): Promise<Result<HashedFile, FileErr
 		return err(fileError(error, path));
 	} finally {
 		await handle.close().catch(() => {});
+	}
+}
+
+/**
+ * Copy the regular file at `from` to `to`, a new file (its folders made as needed): never over anything already there,
+ * and never through a symlink at either path. For keeping the workspace's unpushed notes (runner/notes.ts `keep`).
+ */
+export async function copyNew(from: string, to: string): Promise<Result<{ size: number }, FileError>> {
+	let source: FileHandle | undefined;
+	let target: FileHandle | undefined;
+	try {
+		// O_NONBLOCK: a pipe swapped in is opened at once, not waited on, and refused below.
+		source = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		const stat = await source.stat();
+		if (!stat.isFile()) return err(new FileError("invalid", `${from} is not a regular file`, from));
+		await mkdir(dirname(to), { recursive: true });
+		target = await open(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, stat.mode & 0o777);
+		// No more than its size when opened: a file still growing is copied as it was, not followed.
+		if (stat.size > 0) for await (const chunk of source.createReadStream({ autoClose: false, start: 0, end: stat.size - 1 })) await target.write(chunk as Buffer);
+		return ok({ size: stat.size });
+	} catch (error) {
+		// Made here (O_EXCL) and cut short (the disk filled, say): a partial copy must not pass for a kept file.
+		if (target !== undefined) {
+			await target.close().catch(() => {});
+			target = undefined;
+			await rm(to, { force: true }).catch(() => {});
+		}
+		return err(fileError(error, to));
+	} finally {
+		await source?.close().catch(() => {});
+		await target?.close().catch(() => {});
 	}
 }
 
@@ -97,19 +134,29 @@ export async function readPointerFiles(root: string): Promise<Result<PointerFile
 export async function downloadFile(url: string, path: string, expected: HashedFile, destination: Destination, signal?: AbortSignal): Promise<Result<HashedFile, FileError>> {
 	const temp = join(dirname(path), `.${basename(path)}.download-${randomBytes(6).toString("hex")}`);
 	let handle: FileHandle | undefined;
+	// Given up after mediaTiming.stallMs without a byte, not after a fixed time for the whole file (a video can be large).
+	const stall = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const rearm = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => stall.abort(new Error(`download stalled: nothing for ${mediaTiming.stallMs / 1000} s`)), mediaTiming.stallMs);
+	};
 	try {
 		await mkdir(dirname(path), { recursive: true });
 		handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
-		const response = await fetch(url, { signal });
+		rearm();
+		const response = await fetch(url, { signal: signal === undefined ? stall.signal : AbortSignal.any([signal, stall.signal]) });
 		if (!response.ok || response.body === null) throw new Error(`download failed: HTTP ${response.status}`);
 		const hash = createHash("sha256");
 		let size = 0;
 		for await (const chunk of response.body) {
+			rearm();
 			hash.update(chunk);
 			size += chunk.length;
 			if (size > expected.size) throw new Error(`download is larger than the expected ${expected.size} bytes`);
 			await handle.write(chunk);
 		}
+		clearTimeout(timer);
 		await handle.close();
 		handle = undefined;
 		const sha256 = hash.digest("hex");
@@ -128,5 +175,7 @@ export async function downloadFile(url: string, path: string, expected: HashedFi
 		await handle?.close().catch(() => {});
 		await rm(temp, { force: true }).catch(() => {});
 		return err(fileError(error, path));
+	} finally {
+		clearTimeout(timer);
 	}
 }
