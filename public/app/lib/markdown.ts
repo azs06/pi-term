@@ -1,15 +1,17 @@
 /*
- * Markdown as the app draws it: marked (strikethrough only with double tildes), sanitized by DOMPurify, then
- * `enhance`d (machine images through /file, media players, share controls, setup chips, links at current addresses).
+ * Markdown as the app draws it: marked (strikethrough only with double tildes), sanitized by DOMPurify (lib/purify.ts,
+ * lib/sanitize.ts: no form controls, classes, ids, styles or data attributes from the model), then `enhance`d (machine images through
+ * /file, media players, share controls, setup chips, links at current addresses).
  * The HTML is set with dangerouslySetInnerHTML; the controls `enhance` adds are answered by the document-level
  * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
  */
-import DOMPurify from "dompurify";
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
 import { setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders } from "../store/queries.ts";
 import { Lru } from "./lru.ts";
+import { createSanitizer } from "./purify.ts";
+import { appRequest, shareRequest } from "./sanitize.ts";
 
 // Strikethrough only with double tildes: the agent writes paths like ~/workspace/a.gif, and single-tilde strikethrough would
 // strike out everything between two of them. (A tokenizer returning undefined, not false, means no match.)
@@ -34,6 +36,15 @@ const notesMarked = new Marked(doubleTildes, {
 	},
 });
 
+/** lib/purify.ts's sanitizer, made on first use: it needs the page's window. */
+let sanitizer: ((html: string) => string) | undefined;
+
+/** HTML as lib/sanitize.ts allows it. */
+function sanitize(html: string): string {
+	sanitizer ??= createSanitizer(window);
+	return sanitizer(html);
+}
+
 /** Finished messages by their text (the same words draw the same HTML): the most recent 500. */
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
@@ -52,7 +63,7 @@ export function markdown(text: string, { live = false } = {}): string {
 	if (live) return liveBlocks(text).join("");
 	let html = markdownCache.get(text);
 	if (html === undefined) {
-		html = enhance(DOMPurify.sanitize(marked.parse(text) as string));
+		html = enhance(sanitize(marked.parse(text) as string));
 		markdownCache.set(text, html);
 	}
 	return html;
@@ -91,14 +102,14 @@ export function liveBlocks(text: string): string[] {
 const isSpace = (block: Token | Token[] | undefined): boolean => !Array.isArray(block) && block?.type === "space";
 
 function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string {
-	return enhance(DOMPurify.sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
+	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
 /** Notes and briefs: as markdown(), with HTML shown as written. */
 export function notesMarkdown(text: string): string {
 	let html = notesCache.get(text);
 	if (html === undefined) {
-		html = enhance(DOMPurify.sanitize(notesMarked.parse(text) as string));
+		html = enhance(sanitize(notesMarked.parse(text) as string));
 		notesCache.set(text, html);
 	}
 	return html;
@@ -200,7 +211,8 @@ export function opensInNewTab(href: string): boolean {
 }
 
 /**
- * After sanitizing: images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
+ * After sanitizing, with DOM calls, so nothing here comes from the model's HTML (which keeps no classes or data
+ * attributes): images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
  * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones,
  * and a link to another site opens in a new tab (opensInNewTab).
@@ -276,18 +288,20 @@ export function enhance(html: string): string {
 
 /**
  * The controls `enhance` draws, answered wherever they are (main.tsx, once): a shared file's public link, an app's
- * public link, and machine media that can't load saying so instead of showing a broken icon.
+ * public link, and machine media that can't load saying so instead of showing a broken icon. The sanitizer leaves the
+ * model no buttons, classes or data attributes to forge one with; the request is still checked (lib/sanitize.ts), so a
+ * control that names something other than a file id or an app name, or an action of its own, sends nothing.
  */
 export function installContentHandlers(): void {
 	/** The share control: a public link is made (and copied) or removed only when the user asks. */
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-share-action]") : null;
 		const box = button?.closest<HTMLElement>(".file-share");
-		if (!button || !box) return;
+		const request = shareRequest(box?.dataset.fileId, button?.dataset.shareAction);
+		if (!button || !box || request === undefined) return;
 		button.disabled = true;
 		try {
-			const method = button.dataset.shareAction === "share" ? "POST" : "DELETE";
-			const response = await fetch(`/share/${box.dataset.fileId}`, { method, headers: authHeaders() });
+			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
 			const state = (await response.json()) as { error?: string; public?: boolean; url?: string };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
 			box.replaceChildren();
@@ -314,13 +328,12 @@ export function installContentHandlers(): void {
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-app-action]") : null;
 		const box = button?.closest<HTMLElement>(".file-share");
-		if (!button || !box) return;
+		const action = button?.dataset.appAction;
+		const request = appRequest(box?.dataset.appName, action);
+		if (!button || !box || request === undefined) return;
 		button.disabled = true;
 		try {
-			const action = button.dataset.appAction;
-			const method = action === "status" ? "GET" : action === "unshare" ? "DELETE" : "POST";
-			const path = action === "status" ? "" : "/public";
-			const response = await fetch(`/apps/${box.dataset.appName}${path}`, { method, headers: authHeaders() });
+			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
 			const state = (await response.json()) as { error?: string; publicUrl?: string; publicVersion?: number; version?: number };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
 			box.replaceChildren();

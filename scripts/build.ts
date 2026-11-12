@@ -3,17 +3,20 @@
  * (public/app/main.tsx, React) is bundled with its npm libraries; the large parts a load rarely shows first
  * (public/app/ui/later.ts), the diff renderer and the file trees split off and loaded on first use or when idle; the
  * stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a browser can keep
- * them; the service worker, icon and manifest are copied as they are, at the same paths.
+ * them; the service worker, icon and manifest are copied as they are, at the same paths. The page's inline script must
+ * be one the Worker's Content-Security-Policy allows by its hash (src/app-shell.ts), or the build stops.
  *
  * The app before React was one imperative file, public/app/app.js, with its markup in public/index.html; it is gone
  * (last at beeb2b5), and the comments that cite "app.js" with a line number mean that version.
  *
  * Wrangler runs this before `wrangler dev` and `wrangler deploy` (its `build` block), so Workers Builds runs it too.
  */
+import { createHash } from "node:crypto";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { SHELL_SCRIPT_HASHES } from "../src/app-shell.ts";
 import { staleReason } from "./runner-image.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
@@ -59,8 +62,25 @@ export async function build(outdir = `${root}dist`): Promise<void> {
 			page = page.replace(`\t<script type="module" src="${path}"></script>\n`, (tag) => preloads.join("") + tag);
 		}
 	}
+	const blocked = blockedInlineCode(page);
+	if (blocked.length > 0) throw new Error(`build: index.html has ${blocked.join(", ")}; the page's Content-Security-Policy would block it`);
 	await writeFile(`${outdir}/index.html`, page);
 	await Promise.all(COPIED.map((file) => cp(`${root}public/${file}`, `${outdir}/${file}`)));
+}
+
+/**
+ * What in a page the Worker's policy (src/app-shell.ts) would block: an inline script whose hash isn't in
+ * SHELL_SCRIPT_HASHES, and any inline handler (`onload="…"`), which no hash allows.
+ */
+export function blockedInlineCode(page: string): string[] {
+	const blocked: string[] = [];
+	for (const [, attributes, code] of page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+		if (/\ssrc\s*=/i.test(attributes ?? "")) continue;
+		const hash = `sha256-${createHash("sha256").update(code ?? "").digest("base64")}`;
+		if (!SHELL_SCRIPT_HASHES.includes(hash)) blocked.push(`an inline script not in SHELL_SCRIPT_HASHES (${hash})`);
+	}
+	for (const [, handler] of page.matchAll(/<[a-z][^>]*?\s(on[a-z]+)\s*=/gi)) blocked.push(`an inline ${handler} handler`);
+	return blocked;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

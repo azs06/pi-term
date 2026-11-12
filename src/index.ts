@@ -13,6 +13,7 @@ import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from 
 import { GIT_RUN_HEADER } from "./runner/protocol.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
+import { shellResponse } from "./app-shell.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
@@ -260,7 +261,7 @@ export default {
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
 			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/");
-		if (!isData && !accessConfigured(env)) return env.ASSETS.fetch(request);
+		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
@@ -293,7 +294,8 @@ export default {
 			if (env.FILES === undefined || !env.APPS_URL) return Response.json({ error: "apps are not set up" }, { status: 404 });
 			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length));
 		}
-		return env.ASSETS.fetch(request);
+		// The app's own files: the page with its Content-Security-Policy (src/app-shell.ts).
+		return shellResponse(await env.ASSETS.fetch(request), url);
 	},
 } satisfies ExportedHandler<Env>;
 
