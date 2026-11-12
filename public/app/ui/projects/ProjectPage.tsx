@@ -24,6 +24,8 @@ import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 
+const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+
 /** On a phone: the page's cards unfolded. */
 type Fold = "files" | "notes";
 
@@ -284,14 +286,30 @@ function Instructions({ project }: { project: Project }) {
 		return (
 			<>
 				<CardHead title="Instructions">
-					<TextButton
-						onClick={() => {
-							focus.current = true;
-							startEdit(id);
-						}}
-					>
-						{saved ? "Edit" : "Add"}
-					</TextButton>
+					{/* Adding is a + (the app's add actions are), editing what is there the word Edit. */}
+					{saved ? (
+						<TextButton
+							onClick={() => {
+								focus.current = true;
+								startEdit(id);
+							}}
+						>
+							Edit
+						</TextButton>
+					) : (
+						<button
+							type="button"
+							className="icon-button project-card-add"
+							aria-label={`Add instructions for ${project.name}`}
+							title="Add instructions"
+							onClick={() => {
+								focus.current = true;
+								startEdit(id);
+							}}
+						>
+							<Icon path={PLUS_ICON} />
+						</button>
+					)}
 				</CardHead>
 				{saved ? <p className="project-instructions-text">{saved}</p> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
 				{hint}
@@ -381,9 +399,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} onToggle={onFold} />
 			<CardHead title="Files">
-				<button type="button" onClick={() => pickProjectFiles(id)}>
-					Upload
-				</button>
+				<TextButton onClick={() => pickProjectFiles(id)}>Upload</TextButton>
 			</CardHead>
 			<div className="project-card-body">
 				{!listed ? (

@@ -24,6 +24,7 @@ import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.t
 
 /** Settings' pages: one at a time (style.css shows only the sections whose data-page names it). */
 type Page = "general" | "connectors" | "approvals" | "token" | "integration";
+const PAGE_TITLES: Record<Page, string> = { general: "Settings", connectors: "Connectors", approvals: "Approvals", token: "Access token", integration: "Connectors" };
 
 const THEME_OPTIONS: [Theme, string, string][] = [
 	["system", "System", "M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7.5 16.5h5M10 13.5v3"],
@@ -144,7 +145,8 @@ export function SettingsDialog() {
 						<path d="M12.5 4.5L7 10l5.5 5.5" />
 					</svg>
 				</button>
-				<h2 id="settings-title">{plugin ? plugin.label : "Settings"}</h2>
+				{/* On a phone a page opened from General is named in the bar, beside Back (the list names it on a wide screen). */}
+				<h2 id="settings-title">{plugin ? plugin.label : !wide && page !== "general" ? PAGE_TITLES[page] : "Settings"}</h2>
 				<button type="button" id="settings-close" className="icon-button" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 						<path d="M5 5l10 10M15 5L5 15" />

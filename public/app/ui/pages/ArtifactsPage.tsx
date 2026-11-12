@@ -80,16 +80,17 @@ export function ArtifactsPage() {
 	const cards = artifacts.filter((item) => artifactKind === "all" || item.kind === artifactKind);
 	return (
 		<section id="artifacts" className="page-view" aria-label="Artifacts" hidden={!shown}>
-			<div id="artifacts-filter" className="artifact-filter" role="group" aria-label="Show">
+			{/* Nothing to filter yet: no "All 0" over an empty page. */}
+			<div id="artifacts-filter" className="artifact-filter" role="group" aria-label="Show" hidden={artifacts.length === 0}>
 				{shown &&
 					ARTIFACT_KINDS.filter(([kind]) => kind === "all" || count(kind) > 0).map(([kind, label]) => (
 						<button key={kind} type="button" aria-pressed={artifactKind === kind} onClick={() => setArtifactKind(kind)}>
-							{`${label} ${count(kind)}`}
+							{label} <span className="artifact-count">{count(kind)}</span>
 						</button>
 					))}
 			</div>
-			<p id="artifacts-empty" className="sheet-note" hidden={artifacts.length > 0}>
-				Apps the agent builds and files it shares show up here.
+			<p id="artifacts-empty" className="page-empty" hidden={artifacts.length > 0}>
+				Apps the agent builds and files it shares show up here. Ask: make me a page that…
 			</p>
 			{/* Drawn only while the page shows, as before: the sidebar's count is all a hidden page needs. */}
 			<ul id="artifacts-grid" className="artifact-grid">
