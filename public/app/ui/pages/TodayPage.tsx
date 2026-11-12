@@ -3,9 +3,10 @@ import { type ReactNode, useState } from "react";
 import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { type JobLine, jobLine, when } from "./when.ts";
 
 type Reminder = { id: string; text: string; at: number };
-type Job = { id: string; title: string; summary: string; status: string };
+type Job = JobLine;
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
 type Today = {
@@ -21,12 +22,6 @@ const todayQuery = {
 		return { reminders, jobs, inbox };
 	},
 };
-
-function localWhen(at: number, timeZone?: string): string {
-	const date = new Date(at);
-	const sameDay = date.toDateString() === new Date().toDateString();
-	return date.toLocaleString([], { timeZone, ...(sameDay ? {} : { weekday: "short", day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
-}
 
 function Row({ main, sub, children }: { main: string; sub?: string; children?: ReactNode }) {
 	return (
@@ -88,7 +83,7 @@ export function TodayPage() {
 							<Empty text="Couldn't load reminders." />
 						) : pending.length ? (
 							pending.map((r) => (
-								<Row key={r.id} main={r.text} sub={localWhen(r.at, zone)}>
+								<Row key={r.id} main={r.text} sub={when(r.at, zone)}>
 									<Action label="Cancel" run={() => api(`/reminders/${r.id}`, { method: "DELETE" })} />
 								</Row>
 							))
@@ -107,7 +102,7 @@ export function TodayPage() {
 							list.map((job) => {
 								const paused = job.status === "paused";
 								return (
-									<Row key={job.id} main={job.title} sub={job.summary.slice(job.summary.indexOf(":") + 1).trim()}>
+									<Row key={job.id} main={job.title} sub={jobLine(job, zone)}>
 										{!paused && <Action label="Run" run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
 										<Action key={paused ? "resume" : "pause"} label={paused ? "Resume" : "Pause"} run={() => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" })} />
 									</Row>
@@ -125,7 +120,7 @@ export function TodayPage() {
 						(!data.inbox ? (
 							<Empty text="Couldn't load the inbox." />
 						) : queued.length ? (
-							queued.map((c, i) => <Row key={`${c.at}:${i}`} main={c.text} sub={localWhen(c.at, zone)} />)
+							queued.map((c, i) => <Row key={`${c.at}:${i}`} main={c.text} sub={when(c.at, zone)} />)
 						) : (
 							<Empty text="Notes you save with + → Save as note, or as a voice note, land in workspace/inbox.md." />
 						))}

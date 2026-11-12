@@ -147,7 +147,7 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 		<li className="branch-rule">
 			<span className="branch-rule-repo">{repo}</span>
 			<input ref={input} defaultValue={protect.join(", ")} autoComplete="off" spellCheck={false} autoCapitalize="off" aria-label={`Protected branches in ${repo}`} />
-			<button type="button" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
+			<button type="button" className="primary" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
 				Save
 			</button>
 			<button type="button" disabled={running === "reset"} onClick={() => run("reset", { method: "DELETE" })}>

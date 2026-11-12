@@ -161,6 +161,9 @@ export function dayDetail(report, day, metric) {
 	return box;
 }
 
+/** Every token a model or source used, cached ones included. */
+const used = (m) => m.input + m.output + m.cacheRead + m.cacheWrite;
+
 /** The effective price of a million tokens of everything the model used, cached ones included. */
 export function perMillion(m) {
 	const used = m.input + m.output + m.cacheRead + m.cacheWrite;
@@ -250,7 +253,11 @@ export function renderUsage(root, report, state, on) {
 
 		const colors = legend(models).colorOf;
 		const modelCost = columnMoney(models.map((m) => m.cost));
-		const topCost = Math.max(...models.map((m) => m.cost), 0.0000001);
+		// The share and the bar follow the measure picked: dollars on Price, tokens on Tokens (the chart's too).
+		const byTokens = state.metric === "tokens";
+		const amount = (m) => (byTokens ? used(m) : m.cost);
+		const whole = byTokens ? tokensUsed : total.cost;
+		const top = Math.max(...models.map(amount), 0.0000001);
 		const table = html("ul", "settings-card page-list usage-models");
 		for (const m of models) {
 			const li = html("li", "usage-model");
@@ -261,11 +268,11 @@ export function renderUsage(root, report, state, on) {
 			head.append(
 				swatch,
 				html("span", "usage-name", m.model),
-				html("span", "usage-num", onMac ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${modelCost(m.cost)} · ${total.cost > 0 ? Math.round((m.cost / total.cost) * 100) : 0}%`),
+				html("span", "usage-num", onMac && !byTokens ? `Mac login · ≈ ${money(m.listCost)} at API prices` : `${byTokens ? `${tokens(used(m))} tokens` : modelCost(m.cost)} · ${whole > 0 ? Math.round((amount(m) / whole) * 100) : 0}%`),
 			);
 			const bar = html("div", "usage-share");
 			const fill = html("span");
-			fill.style.width = `${Math.max(1, (m.cost / topCost) * 100)}%`;
+			fill.style.width = `${Math.max(1, (amount(m) / top) * 100)}%`;
 			fill.style.background = colors.get(m.model) ?? OTHER_COLOR;
 			bar.append(fill);
 			const price = onMac
@@ -280,10 +287,12 @@ export function renderUsage(root, report, state, on) {
 		if (report.sources.length > 1) {
 			const sources = html("ul", "settings-card page-list usage-models");
 			const sourceCost = columnMoney(report.sources.map((s) => s.cost));
+			// A source's tokens, on Tokens, where the report has them (older ledgers count calls and cost only).
+			const sourceAmount = (s) => (byTokens && s.input !== undefined ? `${tokens(used(s))} tokens` : sourceCost(s.cost));
 			for (const s of report.sources) {
 				const li = html("li", "usage-model");
 				const head = html("div", "usage-model-head");
-				head.append(html("span", "usage-name", SOURCE_NAMES[s.source] ?? s.source), html("span", "usage-num", `${sourceCost(s.cost)} · ${s.calls} ${s.calls === 1 ? "call" : "calls"}`));
+				head.append(html("span", "usage-name", SOURCE_NAMES[s.source] ?? s.source), html("span", "usage-num", `${sourceAmount(s)} · ${s.calls} ${s.calls === 1 ? "call" : "calls"}`));
 				li.append(head);
 				sources.append(li);
 			}

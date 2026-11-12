@@ -51,7 +51,11 @@ export function MenuHost() {
 		if (!el || seq === 0) return;
 		const { width, height } = el.getBoundingClientRect();
 		const margin = 8;
-		const left = Math.min(Math.max(margin, at.left), innerWidth - width - margin);
+		// Inside the page's gutter at the sides (16px on a phone), as everything else on the page is; a menu that would
+		// run past the right edge ends under its button's right edge instead of its left.
+		const side = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter")) || 16;
+		const start = at.left + width > innerWidth - side ? at.right - width : at.left;
+		const left = Math.min(Math.max(side, start), innerWidth - width - side);
 		const top = at.bottom + margin + height <= innerHeight - margin ? at.bottom + margin : Math.max(margin, at.top - margin - height);
 		el.style.left = `${left}px`;
 		el.style.top = `${top}px`;

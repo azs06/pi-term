@@ -1392,7 +1392,7 @@ a.side-row.session-link[aria-current="page"] {
 /* The line over the files, in line with the cards' text. */
 .project-trash #project-trash-note {
 	font: var(--type-hint);
-	padding: 2px 14px 10px;
+	padding: 2px 0 10px;
 }
 /* Each file a card of its own (Settings' surface and corner), with room between them. */
 .trash-cards {
@@ -1608,6 +1608,12 @@ button.project-add:hover {
 .project-sheet > #project-sheet-pick,
 .project-sheet > #project-folder-form {
 	flex: none;
+}
+/* On a phone, the page's 16px gutter (the sheet's own padding is 8px, for its title bar's buttons). */
+@media (max-width: 719px) {
+	.project-sheet > :not(.panel-head) {
+		margin-inline: 8px;
+	}
 }
 .project-sheet-github {
 	flex: 1;
@@ -4055,7 +4061,10 @@ button:disabled {
 	background: var(--bg);
 	border-bottom: 1px solid var(--rule);
 }
+/* The title on the left in every sheet, beside Back when there is one (not pushed to the middle by it). */
 .panel-head h2 {
+	flex: 1;
+	min-width: 0;
 	font: var(--type-page);
 	margin: 0;
 }
@@ -4088,6 +4097,94 @@ button:disabled {
 		--control-h: 44px;
 		--control-h-row: 44px;
 	}
+}
+/*
+ * The form controls of the pages, Settings and the sheets, drawn by the app rather than the browser (whose dark
+ * checkboxes and radios were solid grey discs, and whose select had its own chevron): a box, a circle and a select
+ * in the inputs' edge and corner, filled with the primary when chosen. The primary is shadcn's; other styles fill
+ * with the text color. The chat's controls (the composer, the bar's model picker) are outside these containers.
+ */
+:is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
+	appearance: none;
+	position: relative;
+	flex: none;
+	display: inline-grid;
+	place-content: center;
+	width: 18px;
+	height: 18px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--bg);
+	/* An edge of 3:1 against the page in every style (the rule tokens are fainter than a control's edge may be). */
+	border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
+	border-radius: 5px;
+	cursor: pointer;
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:not(.switch) {
+	border-radius: 50%;
+}
+/* The Theme and Style pickers' radios stay hidden inside their tiles, which show the choice. */
+.settings :is(.theme-option, .style-option) > input[type="radio"] {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+:is(.page-view, .sheet, .token) input[type="checkbox"]:not(.switch):checked {
+	background: var(--primary, var(--text));
+	border-color: var(--primary, var(--text));
+}
+/* The tick, in the color that reads on the primary. */
+:is(.page-view, .sheet, .token) input[type="checkbox"]:not(.switch):checked::before {
+	content: "";
+	width: 12px;
+	height: 12px;
+	background: var(--on-primary, var(--bg));
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* A radio chosen: its ring in the primary, a dot in its middle. */
+:is(.page-view, .sheet, .token) input[type="radio"]:checked {
+	border-color: var(--primary, var(--text));
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:checked::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--primary, var(--text));
+}
+:is(.page-view, .sheet, .token) :is(input, select, textarea):disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+/* A select: the inputs' look, its chevron drawn in the muted grey that reads on light and dark alike. */
+:is(.page-view, .sheet, .token) select:not([multiple]) {
+	appearance: none;
+	min-height: var(--control-h);
+	padding-right: 32px;
+	color: var(--text);
+	background-color: var(--bg);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23888888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 10px center;
+	background-size: 16px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	cursor: pointer;
+}
+/* A time field's clock and a number's spinners take the page's light or dark, and sit quietly. */
+:is(.page-view, .sheet, .token) input[type="time"]::-webkit-calendar-picker-indicator {
+	opacity: 0.55;
+	cursor: pointer;
+}
+/*
+ * One focus mark for every field: its edge in --focus, two pixels, over its own border (an outline standing off a
+ * bordered field read as a double ring). Buttons, ticks and choices keep the page's ring standing off them.
+ */
+:is(.page-view, .sheet, .token) :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible {
+	outline: 2px solid var(--focus, var(--live));
+	outline-offset: -1px;
+	border-color: var(--focus, var(--live));
 }
 .sheet-filter {
 	font: var(--type-text);
@@ -4188,13 +4285,42 @@ button:disabled {
 	gap: 6px;
 	padding: 12px 8px 8px 14px;
 }
-/* The line keeps the row's left inset on the right too; the buttons under it carry their own. */
-.memory-lines li > p:not(.sheet-note) {
+/*
+ * A remembered line: what kind of message it was in a quiet label (You, Reply, Tool call, Tool result), then its text,
+ * cut to four lines with Show all; a tool call's name and arguments in the code type. The text keeps the row's left
+ * inset on the right too; the buttons under it carry their own.
+ */
+.memory-text {
+	display: grid;
+	justify-items: start;
+	gap: 2px;
+	min-width: 0;
+	padding-right: 6px;
+}
+.memory-kind {
+	font: var(--type-hint);
+	font-weight: 500;
+	color: var(--muted);
+}
+.memory-text > p {
 	font: var(--type-text);
 	color: var(--text);
 	margin: 0;
-	padding-right: 6px;
+	justify-self: stretch;
 	overflow-wrap: anywhere;
+}
+.memory-text > p.memory-code {
+	font: var(--type-code);
+}
+.memory-text > p.clamped {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	overflow: hidden;
+}
+.memory-text > .memory-more {
+	margin-top: 2px;
+	padding: 0 8px;
 }
 .memory-lines li > .sheet-note {
 	font: var(--type-hint);
@@ -4213,11 +4339,6 @@ button:disabled {
 	border: 1px solid var(--rule);
 	border-radius: var(--radius);
 	padding: 6px 8px;
-}
-/* The composer's focus: the border lights up, no ring standing off it. */
-.memory-lines textarea:focus-visible {
-	outline: none;
-	border-color: var(--live);
 }
 .memory-actions {
 	display: flex;
@@ -5004,8 +5125,16 @@ a.side-row > * {
 	border: 0;
 	border-radius: var(--radius);
 }
+/* A row's actions are text buttons in every list (Today's, Memory's, a connector's): muted until pointed at. */
+.setting > button:not(.danger, .primary) {
+	color: var(--muted);
+}
 .setting > button:hover {
+	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.setting > button.danger:hover {
+	color: var(--danger);
 }
 /* A setting whose control is too wide to sit beside its name: the control goes under it. */
 .setting-stack {
@@ -5837,7 +5966,7 @@ a.integration-out:hover {
 	grid-template-columns: minmax(0, 1fr) auto auto;
 	align-items: center;
 	gap: 6px 8px;
-	padding: 6px 8px 6px 14px;
+	padding: 6px 14px;
 }
 .branch-rule-repo {
 	grid-column: 1 / -1;
@@ -5861,7 +5990,15 @@ a.integration-out:hover {
 	border: 0;
 	border-radius: var(--radius);
 }
-.branch-rule button:hover {
+/* Save sends what was typed, so it is the forms' filled button (Add a repo's Save, Connect); Reset is a text button. */
+.branch-rule button.primary {
+	padding: 0 14px;
+}
+.branch-rule button:not(.primary) {
+	color: var(--muted);
+}
+.branch-rule button:not(.primary):hover {
+	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 .branch-rule .connector-error {
@@ -7296,6 +7433,18 @@ body:not([data-tab="agent"]) .agent-next {
 	color: var(--danger);
 	border-color: var(--danger);
 }
+/* In the dialog on a wide screen too, the form's buttons stay in view at its foot while the fields scroll (as on a phone). */
+@media (min-width: 720px) {
+	.agent-form > .agent-actions {
+		position: sticky;
+		bottom: -20px;
+		z-index: 1;
+		margin-inline: -20px;
+		padding: 12px 20px 20px;
+		margin-bottom: -20px;
+		background: var(--surface);
+	}
+}
 @media (max-width: 719px) {
 	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
 	.agent-limit-grid {
@@ -7664,10 +7813,6 @@ a.setup-chip:hover {
 :where(:root[data-palette="shadcn"]) .artifact-preview {
 	background: var(--surface-2);
 	border-bottom-color: var(--rule);
-}
-/* A tick or a choice in a form is the primary's, not the accent's (that means "working right now"). */
-:where(:root[data-palette="shadcn"]) :is(.agent-check, .agent-runs-choice, .connector-tool, .setup-check, .integration) input:is([type="checkbox"], [type="radio"]) {
-	accent-color: var(--primary);
 }
 :where(:root[data-palette="shadcn"]) .settings-head {
 	color: var(--text);

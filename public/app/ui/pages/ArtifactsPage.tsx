@@ -134,7 +134,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					aria-label={`Open the public version of ${item.name}${older ? `, v${older.published}, older than the current v${older.current}` : ""}`}
 					title={older ? `The public link shows v${older.published}; the private one is the current v${older.current}` : "Open the public version"}
 				>
-					<span className="artifact-chip-text">{older ? `Public v${older.published} · older` : "Public"}</span>
+					<span className="artifact-chip-text">{older ? `Public shows v${older.published} of ${older.current}` : "Public"}</span>
 					<Icon path={EXTERNAL_ICON} />
 				</a>
 			) : (
@@ -190,7 +190,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 		if (deletingNow.has(key)) return;
 		if (!armed) {
 			arm();
-			toast("info", `Tap Delete again to delete ${item.name}.`);
+			toast("info", `Choose Confirm delete to delete ${item.name}.`);
 			return;
 		}
 		disarm();
@@ -242,7 +242,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 					}
 				}}
 			/>
-			<MenuRow icon={TRASH_ICON} label={armed ? "Tap again to delete" : "Delete"} className="danger" data-armed={armed ? "true" : undefined} onClick={() => void remove()} />
+			<MenuRow icon={TRASH_ICON} label={armed ? "Confirm delete" : "Delete"} className="danger" data-armed={armed ? "true" : undefined} onClick={() => void remove()} />
 		</>
 	);
 }

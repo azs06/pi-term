@@ -116,7 +116,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				{server.source === "settings" && <ConfirmingButton label="Remove" className="danger" onConfirm={() => act(() => api(path, { method: "DELETE" }))} />}
 			</div>
 			{tools === null ? (
-				<p className="sheet-note">Tools not listed yet: tap Refresh.</p>
+				<p className="sheet-note">Tools not listed yet: choose Refresh.</p>
 			) : (
 				<details className="connector-tools" open={connectorsOpen.has(server.name)} onToggle={(event) => (event.currentTarget.open ? connectorsOpen.add(server.name) : connectorsOpen.delete(server.name))}>
 					<summary>{`${tools.length} ${tools.length === 1 ? "tool" : "tools"} · ${tools.filter((tool) => tool.ask).length} ask first`}</summary>

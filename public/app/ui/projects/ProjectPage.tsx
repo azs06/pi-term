@@ -431,7 +431,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 									aria-haspopup="menu"
 									title="Delete"
 									onClick={(event) =>
-										openMenu(<ArmedMenuRow icon={TRASH_ICON} label="Delete" armedLabel="Tap again to delete" onConfirm={armedRun(() => api(projectFileUrl(id, file.path), { method: "DELETE" }))} />, event.currentTarget.getBoundingClientRect())
+										openMenu(<ArmedMenuRow icon={TRASH_ICON} label="Delete" armedLabel="Confirm delete" onConfirm={armedRun(() => api(projectFileUrl(id, file.path), { method: "DELETE" }))} />, event.currentTarget.getBoundingClientRect())
 									}
 								>
 									<Icon path={MORE_ICON} />
