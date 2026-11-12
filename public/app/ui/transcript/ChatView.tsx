@@ -50,10 +50,14 @@ export function ChatView() {
 }
 
 /**
- * The chat's tail while it is busy: one quiet line under the newest row, from the moment a message is sent until the run
- * ends, so a chat that is working never looks like one that is idle. A reply that is streaming, or thinking that is,
- * carries the live mark itself, and the line steps aside (style.css .item.working). Inside the log, so its coming and
- * going pins the chat like any row; a polite live region, so it is read out once as it appears.
+ * The chat's tail while it is busy: one quiet line under the newest row, on the reply's left edge, from the moment a
+ * message is sent until the run ends, so a chat that is working never looks like one that is idle. "Working" shimmers;
+ * "Waiting for your approval" is still (style.css .live-label). A reply that is streaming, or thinking that is, carries
+ * the live mark itself, and the line steps aside. Inside the log, so its coming and going pins the chat like any row; a
+ * polite live region, so it is read out once as it appears.
+ *
+ * No elapsed time: the store knows only that a run is going (run_start and a snapshot's run carry its inputs, not when
+ * it began), and this device's clock at the frame would be wrong after a reload.
  */
 function Working() {
 	const busy = useConv((c) => c.busy);
@@ -61,8 +65,7 @@ function Working() {
 	if (!busy) return null;
 	return (
 		<li className="item working" data-waiting={label === "Working" ? undefined : "true"}>
-			<span className="working-dot" aria-hidden="true"></span>
-			<span>{label}</span>
+			<span className="live-label">{label}</span>
 		</li>
 	);
 }

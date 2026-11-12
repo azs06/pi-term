@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { failureReason, outputParts, toolState, waitingOnYou, workingLabel } from "../../public/app/ui/transcript/live.ts";
+import { failureReason, outputParts, shortTime, shownParts, summaryParts, toolState, waitingOnYou, workingLabel } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -13,11 +13,44 @@ it("tells a call's states apart: starting, running, waiting on the user, done, f
 it("takes a failure's reason from the first line of its result, tags and level off, to its first sentence", () => {
 	const harness =
 		"<harness>\n[error] No machine is available: the cloud machine failed to start at 2026-11-12T08:38:59.802Z (the Box binding has no container configured) and the computer is asleep. pi-term does not try the cloud machine again by itself: tell the user.\n[info] Ran on the cloud machine.\n</harness>";
-	expect(failureReason(harness)).toBe("No machine is available: the cloud machine failed to start at 2026-11-12T08:38:59.802Z (the Box binding has no container configured) and the computer is asleep.");
+	const clock = (at: number) => `[${new Date(at).toISOString().slice(11, 16)}]`;
+	expect(failureReason(harness, clock)).toBe("No machine is available: the cloud machine failed to start at [08:38] (the Box binding has no container configured) and the computer is asleep.");
 	expect(failureReason("ENOENT: no such file or directory, open 'nope/missing.md'")).toBe("ENOENT: no such file or directory, open 'nope/missing.md'");
 	expect(failureReason("\n\n  Command exited with code 2\nmore")).toBe("Command exited with code 2");
 	expect(failureReason("")).toBe("");
 	expect(failureReason("<harness></harness>")).toBe("");
+});
+
+it("says an ISO time in a failure's reason as a clock time, and leaves other numbers as written", () => {
+	const clock = (at: number) => `at:${at}`;
+	expect(failureReason("Timed out at 2026-11-12T08:38:59+06:00.", clock)).toBe(`Timed out at at:${Date.parse("2026-11-12T08:38:59+06:00")}.`);
+	expect(failureReason("Started 2026-11-12T08:38Z, gave up.", clock)).toBe(`Started at:${Date.parse("2026-11-12T08:38Z")}, gave up.`);
+	// A date with no time, and a time with no zone, aren't a moment: kept.
+	expect(failureReason("No log for 2026-11-12 or 2026-11-12T08:38:59.", clock)).toBe("No log for 2026-11-12 or 2026-11-12T08:38:59.");
+});
+
+it("says a time today as a clock time, and on another day with its date", () => {
+	const now = new Date(2026, 10, 12, 18, 0).getTime();
+	const today = shortTime(new Date(2026, 10, 12, 14, 38).getTime(), now);
+	expect(today).toMatch(/14:38|2:38/);
+	expect(today).not.toMatch(/Nov/);
+	expect(shortTime(new Date(2026, 10, 11, 14, 38).getTime(), now)).toMatch(/^11 Nov|^Nov 11/);
+});
+
+it("shows a failed call's own output opened, its notes to the model only behind Show raw", () => {
+	const parts = outputParts(`make: *** No rule to make target 'dist'.\nStop.\n${HARNESS}`) ?? [];
+	expect(shownParts(parts, true)).toEqual([{ kind: "text", text: "make: *** No rule to make target 'dist'.\nStop." }]);
+	// All notes: nothing to show under the line that already says why.
+	expect(shownParts(outputParts(HARNESS) ?? [], true)).toEqual([]);
+	// A call that didn't fail keeps every part, its notes read as notes.
+	expect(shownParts(parts, false)).toEqual(parts);
+});
+
+it("cuts a burst's summary into its words and the failed count, which alone takes the danger colour", () => {
+	expect(summaryParts("Ran 1 command, read 1 file, used remind · 2 failed", 2)).toEqual({ words: "Ran 1 command, read 1 file, used remind", state: "2 failed" });
+	expect(summaryParts("Ran 1 command", 0)).toEqual({ words: "Ran 1 command", state: "" });
+	// A count that doesn't match the summary's (a call still settling): the line as it is, nothing coloured.
+	expect(summaryParts("Ran 1 command · 1 failed", 2)).toEqual({ words: "Ran 1 command · 1 failed", state: "" });
 });
 
 // As pi-durable renders a result's diagnostics (harness/tool.js renderDiagnostics), after the tool's own text, unjoined.

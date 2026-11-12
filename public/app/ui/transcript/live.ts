@@ -23,20 +23,43 @@ export function toolState(status: string | undefined, isError: boolean, waiting:
 	return status === "running" ? "running" : "starting";
 }
 
+/** An ISO 8601 time as a result writes it ("2026-11-12T08:38:59.802Z"). */
+const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/g;
+
+/** A time as the chat says it: "14:38" today, "12 Nov, 14:38" on another day (this device's clock and locale). */
+export function shortTime(at: number, now = Date.now()): string {
+	const date = new Date(at);
+	const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 /**
  * What a failed call's row says under it: the first line of its result with any markup tags and a leading level tag
- * ("[error]") taken off, cut at its first sentence. The result's own words only; "" when it has none.
+ * ("[error]") taken off, cut at its first sentence, an ISO time in it said as a clock time (`time`). The result's own
+ * words only; "" when it has none. The rest, notes to the model included, stays behind Show raw (ToolOutput.tsx).
  */
-export function failureReason(output: string): string {
+export function failureReason(output: string, time: (at: number) => string = shortTime): string {
 	const line = output
 		.replace(/<\/?[a-z][\w-]*>/gi, "")
 		.split("\n")
 		.map((l) => l.trim())
 		.find(Boolean);
 	if (!line) return "";
-	const words = line.replace(/^\[[a-z]+\]\s*/i, "");
+	const words = line.replace(/^\[[a-z]+\]\s*/i, "").replace(ISO_TIME, (iso) => {
+		const at = Date.parse(iso);
+		return Number.isNaN(at) ? iso : time(at);
+	});
 	const sentence = /^(.+?[.!?])(?=\s|$)/.exec(words)?.[1] ?? words;
 	return sentence.length > 300 ? `${sentence.slice(0, 299)}…` : sentence;
+}
+
+/**
+ * A burst's summary cut for drawing: its words, and the "2 failed" state.js toolGroupSummary ends it with (after " · ")
+ * when `failed` of its calls failed, so only the state carries the danger colour. `state` is "" when none failed.
+ */
+export function summaryParts(summary: string, failed: number): { words: string; state: string } {
+	const suffix = ` · ${failed} failed`;
+	return failed > 0 && summary.endsWith(suffix) ? { words: summary.slice(0, -suffix.length), state: suffix.slice(3) } : { words: summary, state: "" };
 }
 
 /** A piece of a call's output as its opened card draws it: the tool's own text, or one of pi-term's notes with its level. */
@@ -69,6 +92,15 @@ export function outputParts(output: string): OutputPart[] | undefined {
 		else if (line.trim()) parts.push({ kind: "text", text: line });
 	}
 	return parts;
+}
+
+/**
+ * What an opened call shows of its output's parts: every part, or for a failed call only the tool's own text. A failed
+ * call's line already says why in plain words (failureReason), and pi-term's notes are written to the model ("tell the
+ * user…"), so they wait behind Show raw; what the command itself printed stays in view.
+ */
+export function shownParts(parts: readonly OutputPart[], failed: boolean): OutputPart[] {
+	return failed ? parts.filter((part) => part.kind === "text") : [...parts];
 }
 
 /** The tail's words: the agent working, or waiting for the user's answer on a card above the composer. */

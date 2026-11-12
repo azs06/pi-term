@@ -28,7 +28,7 @@ import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
-import { failureReason, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { failureReason, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
@@ -334,26 +334,40 @@ function Thinking({ item }: { item: ThinkingItem }) {
 	return (
 		<li className="item thinking" data-live={item.live ? "true" : undefined}>
 			<details>
-				<summary>Thinking</summary>
+				<summary>
+					<span className="live-label">Thinking</span>
+				</summary>
 				<div className="body">{item.text}</div>
 			</details>
 		</li>
 	);
 }
 
-/** A burst of tool calls is one muted line; tap it for the calls, each foldable as before. */
+/**
+ * A burst of tool calls is one muted line on the reply's left edge; tap it for the calls, each foldable as before. Only
+ * its "· 2 failed" takes the danger colour, as only a failed call's state word and cross do.
+ */
 function Tools({ item }: { item: ToolsItem }) {
 	const details = useRef<HTMLDetailsElement>(null);
 	// Open while a call runs; once they are done it stays as it was (open, unless the user folded it).
 	useLayoutEffect(() => {
 		if (item.active && details.current) details.current.open = true;
 	}, [item.active]);
+	const { words, state } = summaryParts(item.summary, item.tools.filter((tool) => tool.status === "done" && tool.isError).length);
 	return (
 		<li className="item tools" data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
 				<summary>
-					<span>{item.active ? `${item.summary}…` : item.summary}</span>
-					<span className="rule"></span>
+					<span>
+						{words}
+						{state && (
+							<>
+								{" · "}
+								<span className="tool-group-failed">{state}</span>
+							</>
+						)}
+						{item.active ? "…" : ""}
+					</span>
 				</summary>
 				<ol className="tool-list">
 					{item.tools.map((tool) => (
@@ -402,7 +416,7 @@ function Tool({ item }: { item: ToolItem }) {
 					<span className="tool-state">{state}</span>
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
-				<ToolOutput output={output} status={item.status} />
+				<ToolOutput output={output} status={item.status} failed={state === "failed"} />
 			</details>
 		</li>
 	);
