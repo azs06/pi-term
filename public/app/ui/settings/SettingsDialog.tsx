@@ -27,13 +27,22 @@ import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.t
 /** Settings' pages: one at a time (style.css shows only the sections whose data-page names it). */
 type Page = "general" | "connectors" | "approvals" | "token" | "integration";
 const PAGE_TITLES: Record<Page, string> = { general: "Settings", connectors: "Connectors", approvals: "Approvals", token: "Access token", integration: "Connectors" };
+/** The page shown, as a wide screen's header says it after "Settings" (the list on the left names it too). */
+const SECTION_NAMES: Record<Page, string> = { ...PAGE_TITLES, general: "General" };
 
 const THEME_OPTIONS: [Theme, string, string][] = [
 	["system", "System", "M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7.5 16.5h5M10 13.5v3"],
 	["light", "Light", ""],
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
-const CHEVRON = <svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
+/** The status dot's four states (the sidebar's rows, the chat's state line, Today's running block), as the legend says them. */
+const DOT_MEANINGS: [string, string, string][] = [
+	["turn", "Your turn", "Ready, or waiting for your answer"],
+	["live", "Working", "An agent is busy right now"],
+	["failed", "Failed", "A run stopped with an error"],
+	["paused", "Asleep", "Paused, or the machine is off"],
+];
+const CHEVRON =<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 
 export function SettingsDialog() {
 	const open = usePageOpen("settings");
@@ -141,7 +150,9 @@ export function SettingsDialog() {
 					</svg>
 				</button>
 				{/* On a phone a page opened from General is named in the bar, beside Back (the list names it on a wide screen). */}
-				<h2 id="settings-title">{plugin ? plugin.label : !wide && page !== "general" ? PAGE_TITLES[page] : "Settings"}</h2>
+				<h2 id="settings-title">{wide ? "Settings" : plugin ? plugin.label : page !== "general" ? PAGE_TITLES[page] : "Settings"}</h2>
+				{/* A wide screen's header, as every page's: the title, then the page shown, muted. */}
+				{wide && <p className="page-summary settings-summary">{plugin ? `Connectors · ${plugin.label}` : SECTION_NAMES[page]}</p>}
 				<button type="button" id="settings-close" className="icon-button" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 						<path d="M5 5l10 10M15 5L5 15" />
@@ -199,6 +210,22 @@ export function SettingsDialog() {
 									</fieldset>
 								</div>
 							</div>
+						</section>
+						{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
+						<section data-page="general" aria-labelledby="dots-title">
+							<h3 id="dots-title" className="settings-head">
+								What the status dot means
+							</h3>
+							<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
+							<ul className="dot-legend">
+								{DOT_MEANINGS.map(([tone, name, meaning]) => (
+									<li key={tone}>
+										<span className={`page-dot ${tone}`} aria-hidden="true"></span>
+										<span className="dot-legend-name">{name}</span>
+										<small>{meaning}</small>
+									</li>
+								))}
+							</ul>
 						</section>
 						<AlertsSection />
 						<ExperimentalSection />

@@ -20,6 +20,7 @@ import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
 import { MemoryPage } from "./pages/MemoryPage.tsx";
+import { PageActionsSlot, PageSummarySlot } from "./pages/PageHead.tsx";
 import { TodayPage } from "./pages/TodayPage.tsx";
 import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
@@ -149,12 +150,15 @@ export function App() {
 						{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
 						<ChatStatus />
 						<ViewTitle />
+						{/* A page's summary after its title, and its actions at the far end (pages/PageHead.tsx): the one page header. */}
+						<PageSummarySlot />
 					</div>
 					<div className="bar-end">
 						{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
 						<ProjectChip />
 						{/* Only while this page is off the line: the machines themselves are under Devices in the sidebar. */}
 						<ConnectionChip />
+						<PageActionsSlot />
 						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
 						<BarProjectMore />
 						<TreeRefresh />

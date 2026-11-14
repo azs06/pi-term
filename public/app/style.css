@@ -825,11 +825,6 @@ a.side-row.session-link[aria-current="page"] {
  * An added project's page (#p/<id>): wider than the other views' reading column, for its two columns of cards (Settings'
  * cards: the surface, the larger corner). Its head: the icon, the name over where it lives, Open in chat and ⋯.
  */
-/* (.page-view sets the reading column's padding later in this file: two classes, so this wider one holds.) */
-.page-view.project-page {
-	padding-inline: max(var(--gutter), (100% - 1080px) / 2);
-	padding-top: 20px;
-}
 .project-head {
 	display: flex;
 	align-items: center;
@@ -1208,8 +1203,8 @@ a.side-row.session-link[aria-current="page"] {
 		padding-top: 22vh;
 	}
 }
-@media (min-width: 720px) {
-	/* The page has the name as its heading: the bar doesn't repeat it. */
+@media (min-width: 720px) and (max-width: 959px) {
+	/* The page has the name as its heading: the bar doesn't repeat it (a computer's bar is the page's header). */
 	body[data-tab="project"] .view-title {
 		display: none;
 	}
@@ -4550,39 +4545,6 @@ button:disabled {
 		border: 1px solid var(--rule);
 	}
 }
-/* The memory's size, and the button that folds it now. */
-.memory-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-}
-.memory-head {
-	margin-bottom: 12px;
-}
-/* On a phone the bar names the page already. */
-@media (max-width: 719px) {
-	.memory-page > .page-title {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
-}
-.memory-head .sheet-note {
-	padding: 0;
-}
-.memory-head button {
-	font: var(--type-control);
-	flex: none;
-	min-height: var(--control-h);
-	padding: 0 12px;
-	border: 1px solid var(--rule);
-}
-.memory-head button:hover {
-	background: color-mix(in srgb, var(--text) 9%, transparent);
-}
 /*
  * Memory (MemoryPage.tsx): what the agent remembers in its own words first, at reading size, then the messages it keeps
  * word for word, one quiet line an exchange, opened to its messages. An entry's ⋯ shows on hover or focus with a mouse,
@@ -4993,7 +4955,8 @@ button.primary.danger {
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 20px max(var(--gutter), (100% - 760px) / 2) 32px;
+	/* The one page grid (the pages block at the end of this file): the same box on every page. */
+	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) 40px;
 }
 /* One gap between a page's sections, Settings' too (.settings-body's gap). */
 .page-view > section + section {
@@ -5029,51 +4992,96 @@ button.primary.danger {
 }
 
 /*
- * Today: the date as the page's title, then one thing first, Next up (when, in words, at the page's largest size, then
- * what), then the rest by day as a plain list with the time in a column of its own. On a wide page the inbox sits
- * beside, a quieter column behind a hairline; on a phone it follows.
+ * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
+ * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
+ * mono, and paused jobs. The notes waiting for Main in the rail.
  */
 #today {
 	container: today / inline-size;
-	padding-inline: max(var(--gutter), (100% - 1040px) / 2);
-}
-/* A page's title at its top (Today's date, Memory): the page's one 20px line, above everything it holds. */
-.page-title {
-	font: var(--type-page);
-	margin: 4px 0 18px;
-}
-.today-layout {
-	display: grid;
-	gap: 36px;
-	align-items: start;
-}
-@container today (min-width: 860px) {
-	.today-layout {
-		grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
-		gap: 48px;
-	}
-	.today-side {
-		border-left: 1px solid var(--rule);
-		padding-left: 24px;
-		min-height: 160px;
-	}
 }
 .today-main {
+	display: flex;
+	flex-direction: column;
+	gap: 30px;
+}
+/* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
+.today-now {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 16px;
+	padding: 16px 18px;
+	border-radius: var(--radius-lg);
+	background: var(--side);
+	color: var(--side-ink);
+}
+.today-now-text {
+	flex: 1 1 280px;
 	min-width: 0;
 }
-.today-next {
-	padding: 18px 20px 18px;
-	border-radius: var(--radius-lg);
-	background: color-mix(in srgb, var(--text) 4.5%, transparent);
+.today-now-text p {
+	margin: 0;
+	overflow-wrap: anywhere;
 }
-.today-next-label {
-	font: var(--type-hint);
-	font-weight: 500;
-	color: var(--muted);
-	margin: 0 0 4px;
+.today-now-state {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font: 500 14px/1.4 var(--body);
+}
+.today-now-title {
+	font: 600 17px/1.4 var(--body);
+	margin-top: 4px !important;
+}
+.today-now-detail {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--side-muted);
+}
+.today-now-actions {
+	display: flex;
+	gap: 8px;
+}
+.today-now :is(button.ghost.today-action) {
+	background: transparent;
+	color: var(--side-ink);
+	border-color: var(--side-muted);
+}
+.today-now button.ghost.today-action:hover:not(:disabled) {
+	background: var(--side-sel);
+}
+.today-now button.ghost.today-action:focus-visible {
+	outline-color: var(--side-ink);
+}
+/* The status dot (Settings.dc.html's legend): green working, hollow paused; always beside its word. */
+.page-dot {
+	display: inline-block;
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--amber);
+}
+.page-dot.live {
+	background: var(--live-mark);
+}
+.page-dot.paused {
+	background: transparent;
+	border: 1.5px solid currentColor;
+}
+/* Next up: when, in words, then the time in the mono; what, and its detail; the actions level with them. */
+.today-next-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-next-item > p {
+	grid-column: 1;
+	margin: 0;
 }
 .today-next-when {
-	font: var(--type-page);
+	font: 600 20px/1.3 var(--body);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
@@ -5081,31 +5089,17 @@ button.primary.danger {
 	margin: 0;
 }
 .today-next-time {
-	font: var(--type-label);
-	font-weight: 400;
+	font: semi-condensed 400 13px/1.3 var(--mono);
 	color: var(--muted);
-	font-variant-numeric: tabular-nums;
 }
 .today-next-text {
-	font: var(--type-label);
-	font-size: 17px;
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	margin: 10px 0 0;
+	font: 500 16px/1.45 var(--body);
+	margin-top: 8px !important;
 	overflow-wrap: anywhere;
 }
-.today-next-text .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 2px;
-	color: var(--muted);
-}
 .today-next-detail {
-	font: var(--type-hint);
+	font: 400 13.5px/1.45 var(--body);
 	color: var(--muted);
-	margin: 2px 0 0 26px;
 	overflow-wrap: anywhere;
 }
 .today-next-actions {
@@ -5114,45 +5108,31 @@ button.primary.danger {
 	gap: 8px;
 	margin-top: 16px;
 }
-/* On a wide page the actions stand at the panel's far edge, level with what they act on. */
-.today-next-item {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	column-gap: 16px;
-}
-.today-next-item > p {
-	grid-column: 1;
-}
 .today-next-item .today-next-actions {
 	grid-column: 2;
 	grid-row: 1 / span 3;
 	align-self: end;
 	margin: 0;
 }
+.today-next-empty {
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-next-empty .today-next-when {
+	font-size: 17px;
+}
 .today-next-empty p:not(.today-next-when) {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 6px 0 0;
 	max-width: 52ch;
 }
 .today-failed {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
-	margin: 16px 0 0;
+	margin: 0;
 }
-/* A day's name over its rows: small and quiet, so the rows carry the page. */
-.today-later {
-	margin-top: 8px;
-}
-.today-day {
-	margin-top: 24px;
-}
-.today-day-name {
-	font: var(--type-hint);
-	font-weight: 600;
-	color: var(--muted);
-	margin: 0 0 6px;
-}
+/* The rows: ruled above, the time in a 76px column, the words, the actions at the far edge. */
 .today-list,
 .today-notes {
 	list-style: none;
@@ -5161,41 +5141,37 @@ button.primary.danger {
 }
 .today-row {
 	display: grid;
-	grid-template-columns: 72px 18px minmax(0, 1fr) auto;
-	column-gap: 12px;
-	align-items: start;
-	padding: 11px 0;
-}
-/* Every row ruled above, the first under its day's name too: one rhythm, whether a day has one row or five. */
-.today-row,
-.today-notes > li + li {
+	grid-template-columns: 76px minmax(0, 1fr) auto;
+	column-gap: 16px;
+	align-items: center;
+	padding: 12px 0;
 	border-top: 1px solid var(--rule);
 }
-.today-time.quiet {
-	font: var(--type-hint);
-	color: var(--muted);
-	padding-top: 2px;
-}
-/* The group with no day: as far from the last day as the days are from each other. */
-.today-idle {
-	margin-top: 28px;
-}
 .today-time {
-	font: var(--type-label);
-	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-.today-kind {
+.today-time.quiet {
+	font: 400 13.5px/1.4 var(--body);
 	color: var(--muted);
-	padding-top: 1px;
 }
-.today-kind .icon {
-	width: 18px;
-	height: 18px;
+.today-text {
+	font: 500 15px/1.4 var(--body);
+	min-width: 0;
+	display: grid;
+	gap: 2px;
+	overflow-wrap: anywhere;
+}
+.today-text small {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--muted);
 }
 .today-actions {
 	display: flex;
-	gap: 6px;
+	gap: 8px;
 	align-self: center;
 }
 .today-action {
@@ -5203,74 +5179,61 @@ button.primary.danger {
 	align-items: center;
 	gap: 6px;
 }
-:is(.page-view, .settings) button.ghost.today-action {
-	padding: 0 10px 0 8px;
-}
+/* Words on a computer's buttons (Today.dc.html); a phone's are 44px icons, their words kept for a screen reader. */
 .today-action .icon {
-	width: 16px;
-	height: 16px;
+	display: none;
+	width: 18px;
+	height: 18px;
 }
+/* The rail: each note ruled above, its words then when it was saved, in the mono. */
 .today-side {
-	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 14px;
 }
-.today-side-head {
-	font: var(--type-label);
-	font-weight: 600;
-	margin: 0 0 6px;
+.today-side > h2 {
+	margin: 0;
 }
-.today-side-head small {
-	font: var(--type-hint);
-	color: var(--muted);
-	margin-left: 6px;
+.today-notes {
+	align-self: stretch;
 }
 .today-notes > li {
 	display: flex;
-	gap: 10px;
-	padding: 10px 0;
+	flex-direction: column;
+	gap: 2px;
+	padding: 11px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 15px/1.45 var(--body);
+	overflow-wrap: anywhere;
 }
-.today-notes .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 1px;
+.today-notes small {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	color: var(--muted);
 }
 .today-side-note {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 0;
 }
 .today-side-note p {
 	margin: 0 0 12px;
 }
-/* A phone: the time over a narrower column and no kind mark; the actions are 44px icons beside the words, never under them. */
+/* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {
-	.today-next {
+	.today-now {
 		padding: 16px;
 	}
 	.today-next-item {
 		display: block;
 	}
-	.today-next-detail {
-		margin-left: 0;
-	}
 	.today-next-item .today-next-actions {
 		margin-top: 14px;
 	}
-	.today-next-text .icon {
-		display: none;
-	}
 	.today-row {
-		grid-template-columns: 62px minmax(0, 1fr) auto;
+		grid-template-columns: 64px minmax(0, 1fr) auto;
 		column-gap: 10px;
 		padding: 8px 0;
-	}
-	.today-kind {
-		display: none;
-	}
-	.today-time,
-	.today-text {
-		padding-top: 4px;
 	}
 	.today-actions {
 		gap: 0;
@@ -5282,10 +5245,10 @@ button.primary.danger {
 		padding: 0;
 		justify-content: center;
 		border-color: transparent;
+		background: transparent;
 	}
 	.today-actions .today-action .icon {
-		width: 18px;
-		height: 18px;
+		display: block;
 	}
 	.today-actions .today-action-label {
 		position: absolute;
@@ -5832,9 +5795,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	}
 }
 /* A gallery wider than the reading column: the previews are the page. */
-#artifacts {
-	padding-inline: max(var(--gutter), (100% - 1120px) / 2);
-}
 .artifact-grid {
 	list-style: none;
 	display: grid;
@@ -6247,29 +6207,28 @@ a.side-row > * {
 	align-items: center;
 	gap: 6px;
 }
+/* The status dot only where it has a meaning: green while it builds, red when it failed; otherwise the word alone. */
 .deploy-state::before {
+	display: none;
 	width: 8px;
 	height: 8px;
 	content: "";
-	background: var(--muted);
 	border-radius: 50%;
 }
-/* A build row is a link to it: not underlined, as the other rows aren't. Green as a diff's added lines, in every style. */
+/* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
 .deploy-build {
 	text-decoration: none;
-}
-.deploy-build[data-state="success"] .deploy-state::before {
-	background: var(--added);
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
 }
 .deploy-build[data-state="failed"] .deploy-state::before {
+	display: block;
 	background: var(--danger);
 }
-.deploy-build[data-state="in_progress"] .deploy-state::before,
-.deploy-build[data-state="queued"] .deploy-state::before {
-	background: var(--signal);
+.deploy-build[data-state="in_progress"] .deploy-state::before {
+	display: block;
+	background: var(--live-mark);
 }
 .deploy-check {
 	display: inline-grid;
@@ -7195,71 +7154,67 @@ a.integration-out:hover {
 }
 
 /*
- * Usage: the price of the models, by day and by model. The page is a column of cards like Today's: the period and
- * measure, the four figures, then a section each (a heading over its card), the page's gap between them.
+ * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
+ * then a table per model; the sources and the footnote in the rail. The page's palette only: ink, muted, and nothing
+ * else on the chart.
  */
 #usage-body {
-	display: grid;
-	/* No wider than the page: an auto column grows to a long model id, and the page scrolls sideways. */
-	grid-template-columns: minmax(0, 1fr);
+	display: flex;
+	flex-direction: column;
 	gap: 28px;
 }
 #usage-status:empty {
 	display: none;
 }
-#usage-body > .sheet-note {
-	padding: 0;
+#usage-rail {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
 }
-.usage-controls {
+/* The figures: the first large, the rest beside it, wrapping on a phone. */
+.usage-figures {
 	display: flex;
 	flex-wrap: wrap;
-	justify-content: space-between;
-	gap: 8px 12px;
+	align-items: baseline;
+	gap: 12px 44px;
 }
-.usage-controls .artifact-filter {
-	margin: 0;
+.usage-figure {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
 }
-/* A phone's width holds both trays on one line, a little narrower. */
-@media (max-width: 420px) {
-	.usage-controls .artifact-filter button {
-		padding: 0 9px;
-	}
-}
-/* The four figures: four across, two by two on a phone; figures in tabular digits, so they line up as they change. */
-.usage-stats {
-	list-style: none;
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 10px;
-	margin: -12px 0 0;
-	padding: 0;
-}
-@media (max-width: 559px) {
-	.usage-stats {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-.usage-stats li {
-	display: grid;
-	gap: 4px;
-	padding: 12px 14px;
-	background: var(--surface);
-	border-radius: var(--radius-lg);
-}
-.usage-stat-value {
-	font: 600 20px/1.2 var(--body);
-	font-variant-numeric: tabular-nums;
-}
-.usage-stat-label {
-	font: var(--type-hint);
+.usage-figure-label {
+	font: 400 14px/1.4 var(--body);
 	color: var(--muted);
 }
-.usage-card {
-	padding: 12px;
+.usage-figure-value {
+	font: 500 17px/2 var(--body);
 }
-/* The chart, its key and the day picked are one card's parts: no rules between them but the one over the day. */
-.settings-card.usage-card > :not([hidden]) ~ :not([hidden]) {
-	border-top: 0;
+.usage-figure-value .mono {
+	font: semi-condensed 500 15px/2 var(--mono);
+}
+.usage-figure:not(.big) > .usage-figure-value:not(:has(*)) {
+	font: semi-condensed 500 17px/2 var(--mono);
+}
+.usage-figure.big .usage-figure-value {
+	font: semi-condensed 600 34px/1.3 var(--mono);
+}
+.usage-note,
+.usage-footnote {
+	font: 400 13.5px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
+}
+.usage-note .mono {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--text);
+}
+/* The chart: ink bars on the page's rules, the axis in the mono. */
+.usage-figure-chart {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
 }
 .usage-chart {
 	display: block;
@@ -7270,118 +7225,139 @@ a.integration-out:hover {
 .usage-grid {
 	stroke: var(--rule);
 	stroke-width: 1;
-	opacity: 0.55;
+}
+.usage-base {
+	stroke: var(--edge);
+	stroke-width: 1;
 }
 .usage-axis {
+	font: semi-condensed 400 11.5px var(--mono);
 	fill: var(--muted);
-	font: 400 11px var(--body);
-	font-variant-numeric: tabular-nums;
+}
+.usage-axis.picked {
+	fill: var(--text);
+	font-weight: 600;
 }
 .usage-hit {
 	fill: transparent;
-	cursor: pointer;
-}
-.usage-day:hover .usage-hit,
-.usage-day:focus-visible .usage-hit {
-	fill: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .usage-day {
+	cursor: pointer;
 	outline: none;
 }
 .usage-bar {
-	rx: 1.5;
+	fill: var(--ink-2);
 }
-.usage-legend {
-	list-style: none;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 14px;
-	margin: 10px 2px 0;
-	padding: 0;
-	font: var(--type-hint);
-	color: var(--muted);
+.usage-day:hover .usage-bar {
+	fill: var(--text);
 }
-.usage-legend li,
-.usage-detail-list li,
-.usage-model-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
+.usage-day.picked .usage-bar {
+	fill: var(--text);
+	stroke: var(--bg);
+	stroke-width: 2px;
+	paint-order: stroke;
+	outline: 2px solid var(--text);
+	outline-offset: 1px;
 }
-.usage-swatch {
-	flex: none;
-	width: 10px;
-	height: 10px;
-	border-radius: 3px;
+.usage-day:focus-visible .usage-hit {
+	fill: none;
+	stroke: var(--focus);
+	stroke-width: 2px;
 }
+/* The day picked: a sentence, then each model's part of it. */
 .usage-detail {
-	margin: 12px 2px 0;
-	padding-top: 12px;
-	border-top: 1px solid var(--rule);
-}
-.usage-detail > .sheet-note {
-	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 }
 .usage-detail-head {
-	font: var(--type-label);
-	margin: 0 0 6px;
+	font: 400 14px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
+}
+.usage-detail-head .mono {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--text);
 }
 .usage-detail-list {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	display: grid;
-	gap: 4px;
-	font: var(--type-text);
+	max-width: 440px;
 }
-.usage-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.usage-detail-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 6px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 14px/1.4 var(--body);
+}
+.usage-detail-list .mono {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-/* Figures in the page's type with tabular digits (not code), so a column of them lines up. */
-.usage-num {
-	flex: none;
-	font: var(--type-text);
-	font-variant-numeric: tabular-nums;
+/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
+.usage-table {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+}
+.usage-table:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+.page-table {
+	width: 100%;
+	border-collapse: collapse;
+	font: 400 14.5px/1.4 var(--body);
+}
+.page-table th {
+	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
+	text-align: left;
+	padding: 8px 12px 8px 0;
+	border-bottom: 1px solid var(--edge);
+	white-space: nowrap;
 }
-.page-list > li.usage-model {
-	display: grid;
-	gap: 8px;
-	padding: 12px 14px;
+.page-table td {
+	padding: 9px 12px 9px 0;
+	border-bottom: 1px solid var(--rule);
+	vertical-align: top;
 }
-.usage-model-head .usage-name {
-	font: var(--type-label);
+.page-table :is(th, td).n {
+	text-align: right;
 }
-/* The model's id, first in its facts: what the logs and the provider's bill call it. */
-.usage-model-id {
+.page-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.page-table td.mono {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	white-space: nowrap;
+}
+.usage-model {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 12ch;
+}
+#usage-body .usage-table .page-table {
+	min-width: 520px;
+}
+.usage-model-id.mono {
+	font: semi-condensed 400 11.5px/1.4 var(--mono);
+	color: var(--muted);
 	overflow-wrap: anywhere;
 }
-/* Where the counting starts and what it leaves out: a footnote, at the metadata's size. */
-.usage-footnote {
-	font: var(--type-hint);
-	margin-top: 24px;
+.usage-section {
+	min-width: 0;
 }
-/* The facts under a model, in line with its name and bar (not the note's own inset). */
-.usage-model .sheet-note {
-	font: var(--type-hint);
-	margin: 0;
-	padding: 0;
-}
-.usage-share {
-	height: 6px;
-	border-radius: 3px;
-	background: color-mix(in srgb, var(--text) 9%, transparent);
-	overflow: hidden;
-}
-.usage-share > span {
-	display: block;
-	height: 100%;
-	border-radius: 3px;
+@media (max-width: 600px) {
+	.usage-figures {
+		gap: 10px 28px;
+	}
+	.usage-figure.big {
+		flex-basis: 100%;
+	}
 }
 
 /*
@@ -9218,7 +9194,6 @@ button.primary:hover:not(:disabled),
  */
 .settings-card,
 .project-card,
-.usage-stats li,
 .artifact-card,
 .trash-cards > .project-file,
 .setup-step,
@@ -9266,34 +9241,85 @@ button.primary:hover:not(:disabled),
 	background: var(--scrim);
 }
 
-/* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
-.theme-picker {
-	background: var(--surface-2);
-	padding: 3px;
-	border-radius: 10px;
-}
-.theme-option {
-	border-radius: var(--radius);
-	border: 1px solid transparent;
-}
-.theme-option:has(:checked) {
-	background: var(--pressed);
-	border-color: var(--pressed-edge);
-	color: var(--text);
-	box-shadow: var(--shadow-sm);
-}
+/*
+ * Segmented choices (pt.css .seg): one outlined group as wide as its choices, the choice made filled in ink (selection
+ * is ink, never amber). Settings' Theme, Artifacts' kinds, Usage's period and measure, a file's Table and Source, an
+ * integration's Used by.
+ */
+.theme-picker,
 .segmented,
 .artifact-filter {
-	background: var(--surface-2);
-	border: 0;
-	padding: 3px;
-	border-radius: 10px;
+	display: inline-flex;
+	flex: none;
+	flex-wrap: nowrap;
+	width: fit-content;
+	max-width: 100%;
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: var(--radius);
+	overflow: hidden;
 }
-.segmented > button[aria-pressed="true"],
-.artifact-filter button[aria-pressed="true"] {
-	background: var(--pressed);
+.theme-option,
+.segmented > button,
+.artifact-filter > button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: auto;
+	min-height: 34px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
 	color: var(--text);
-	box-shadow: var(--shadow-sm);
+	font: 400 14px/1 var(--body);
+	white-space: nowrap;
+	box-shadow: none;
+}
+.theme-option:hover:not(:has(:checked)),
+.segmented > button:hover:not([aria-pressed="true"]),
+.artifact-filter > button:hover:not([aria-pressed="true"]) {
+	background: var(--surface-2);
+	color: var(--text);
+}
+.theme-option:has(:checked),
+.segmented > button[aria-pressed="true"],
+.artifact-filter > button[aria-pressed="true"] {
+	background: var(--text);
+	color: var(--bg);
+	font-weight: 500;
+	box-shadow: none;
+}
+.theme-option .icon {
+	display: none;
+}
+.artifact-filter > button .artifact-count {
+	color: inherit;
+	opacity: 0.8;
+	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+/* Inside the group's clipped edge, the focus ring is drawn inward; on the ink choice, in the page's colour. */
+.theme-option:has(:focus-visible),
+.segmented > button:focus-visible,
+.artifact-filter > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -4px;
+}
+.theme-option:has(:checked:focus-visible),
+.segmented > button[aria-pressed="true"]:focus-visible,
+.artifact-filter > button[aria-pressed="true"]:focus-visible {
+	outline-color: var(--bg);
+}
+@media (pointer: coarse) {
+	.theme-option,
+	.segmented > button,
+	.artifact-filter > button {
+		min-height: 44px;
+	}
 }
 
 /*
@@ -9681,6 +9707,552 @@ button.primary:hover:not(:disabled),
 }
 .approval-folded > .icon:last-child {
 	color: var(--muted);
+}
+
+/* ========================================================================================================================
+ * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
+ * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
+ * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. The grid: a lead column (760px at
+ * most) and an optional rail (260 to 340px) beside it, wrapping under it when there is no room, in one box as wide as
+ * both, the same gutters and section spacing on every page.
+ * ===================================================================================================================== */
+:root {
+	--page-x: 16px;
+	--page-top: 20px;
+	--page-lead: 760px;
+	--page-rail: 340px;
+	--page-gap: 56px;
+	--page-max: calc(var(--page-lead) + var(--page-gap) + var(--page-rail));
+}
+@media (min-width: 720px) {
+	:root {
+		--page-x: 24px;
+		--page-top: 28px;
+	}
+}
+@media (min-width: 960px) {
+	:root {
+		--page-x: 40px;
+		--page-top: 32px;
+	}
+}
+
+/* The header: the summary after the title, muted, cut to fit; a machine's value (a path) in the mono. */
+.page-summary {
+	min-width: 0;
+	margin: 0 0 0 10px;
+	font: 400 14px/1.3 var(--body);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.page-summary:empty,
+.page-actions:empty {
+	display: none;
+}
+.page-summary-text.mono {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+}
+.page-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+@media (min-width: 960px) {
+	/* The chat's header height exactly: its rule drawn under it, not added to it. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"]) .bar {
+		position: relative;
+		z-index: 2;
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+	.bar-center:has(> .page-summary:not(:empty)) {
+		flex: 0 1 auto;
+	}
+	.bar .page-actions {
+		margin-right: 8px;
+	}
+}
+/* Narrower: the summary and the actions on one line over the page. */
+.page-head-inline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin: -4px 0 20px;
+}
+.page-head-inline .page-summary {
+	flex: 1 1 auto;
+	margin: 0;
+	white-space: normal;
+}
+.page-head-inline .page-actions {
+	flex-wrap: wrap;
+	margin-left: auto;
+}
+
+/* The header's and the pages' buttons: one outlined control, 36px (a finger's 44px on a touch screen). */
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	border: 1px solid var(--edge);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--text);
+	font: 500 14px/1 var(--body);
+}
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost:hover:not(:disabled) {
+	background: var(--surface-2);
+}
+/* A destructive one keeps its red words and edge. */
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
+	color: var(--danger);
+	border-color: var(--danger);
+}
+:is(.page-actions, .page-view) button.ghost.page-icon-button {
+	display: inline-grid;
+	place-items: center;
+	width: max(36px, var(--control-h-row));
+	padding: 0;
+}
+.page-icon-button .icon {
+	width: 18px;
+	height: 18px;
+}
+
+/* The grid: a lead column and a rail beside it, the rail under it once there is no room for both. */
+.page-grid {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 36px var(--page-gap);
+}
+.page-lead {
+	flex: 999 1 460px;
+	max-width: var(--page-lead);
+	min-width: 0;
+}
+.page-rail {
+	flex: 1 1 260px;
+	max-width: var(--page-rail);
+	min-width: 0;
+}
+@media (max-width: 719px) {
+	.page-grid {
+		gap: 28px;
+	}
+	.page-rail {
+		max-width: none;
+	}
+}
+/* A page with no rail: its lead alone, at the lead's width. */
+.page-solo > * {
+	max-width: var(--page-lead);
+}
+/* A section's name over what it holds: one size on every page. */
+:is(.page-view, .settings) :is(.settings-head, .page-sec-head) {
+	font: 600 14px/1.4 var(--body);
+	color: var(--text);
+	margin: 0 0 8px;
+	padding: 0;
+}
+.page-view > section + section {
+	margin-top: 30px;
+}
+
+/* Files: the folders as the grid's rail on the left, the file in the lead; each scrolls on its own. */
+@media (min-width: 720px) {
+	.files-panes {
+		grid-template-columns: minmax(220px, 260px) minmax(0, var(--page-lead));
+		justify-content: start;
+		column-gap: var(--page-gap);
+		padding-inline: max(var(--page-x), (100% - var(--page-max)) / 2);
+	}
+	.files-tree {
+		padding: var(--page-top) 0 40px;
+		border-right: 0;
+	}
+	.files-view {
+		padding: var(--page-top) 0 40px;
+	}
+	.files-panel[data-alone] .files-panes {
+		grid-template-columns: minmax(0, var(--page-lead));
+	}
+}
+@media (min-width: 720px) and (max-width: 959px) {
+	.files-panes {
+		column-gap: 32px;
+	}
+}
+
+/* A project's page: its work in the lead, the agent's notes in the rail. */
+@media (min-width: 720px) {
+	.project-grid {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 36px var(--page-gap);
+	}
+	.project-grid > .project-col {
+		flex: 999 1 460px;
+		max-width: var(--page-lead);
+	}
+	.project-grid > #project-notes {
+		flex: 1 1 260px;
+		max-width: var(--page-rail);
+		min-width: 0;
+	}
+}
+
+/* Artifacts (Artifacts.dc.html): the kinds as one segmented choice, then the tiles on the grid, three across on a
+   computer: a preview on the inset fill, then the name and what and when, under a rule. */
+#artifacts .artifact-filter {
+	margin-bottom: 20px;
+}
+#artifacts .artifact-grid {
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: 20px;
+}
+#artifacts .artifact-card {
+	--preview-h: 140px;
+	border: 1px solid var(--rule);
+	border-radius: 10px;
+	box-shadow: none;
+	background: var(--bg);
+}
+#artifacts .artifact-card:hover {
+	border-color: var(--edge);
+}
+#artifacts .artifact-card:has(.artifact-card-link:focus-visible) {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+#artifacts .artifact-card-link:focus-visible {
+	outline: none;
+}
+#artifacts .artifact-preview {
+	border-radius: 9px 9px 0 0;
+	background: var(--surface-2);
+	border-bottom: 1px solid var(--rule);
+}
+#artifacts .artifact-card .artifact-text {
+	gap: 2px;
+	padding: 11px 44px 12px 14px;
+}
+#artifacts .artifact-name {
+	font: 500 15px/1.4 var(--body);
+}
+#artifacts :is(.artifact-meta, .artifact-hint) {
+	font: 400 13px/1.45 var(--body);
+	color: var(--muted);
+}
+@media (max-width: 600px) {
+	#artifacts .artifact-grid {
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: 12px;
+	}
+	#artifacts .artifact-card {
+		--preview-h: 124px;
+	}
+}
+
+/* Files (Files.dc.html): the tree's selection in neutral ink, the file's name over its facts, then the file. */
+.folders-tree {
+	--trees-selected-bg-override: var(--text);
+	--trees-selected-fg-override: var(--bg);
+	--trees-selected-focused-border-color-override: var(--text);
+	--trees-focus-ring-color-override: var(--text);
+	--trees-fg-muted-override: var(--muted);
+}
+.files-view-head {
+	flex-wrap: wrap;
+	column-gap: 12px;
+	row-gap: 2px;
+}
+@media (min-width: 960px) {
+	.files-view-head .files-path {
+		flex: 0 1 auto;
+		font: 600 20px/1.3 var(--body);
+		color: var(--text);
+	}
+	.files-view-head {
+		align-items: baseline;
+		margin-bottom: 14px;
+	}
+}
+.files-facts {
+	margin: 0;
+	font: 400 14px/1.4 var(--body);
+	color: var(--muted);
+}
+.files-facts .mono {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
+}
+.files-facts-sep {
+	margin: 0 3px;
+}
+.files-view:has(.files-pick) .files-facts {
+	display: none;
+}
+/* A file's line (its table's size, or Markdown) beside Table / Source. */
+.file-read-bar > .file-note {
+	font: 400 13.5px/1.4 var(--body);
+	color: var(--muted);
+}
+/* A table (pt.css table.t): heads in the muted voice over a control's edge, rows on the page's rules, figures in the
+   mono at the right; it scrolls inside its box when it is wider or longer than the page. */
+.file-table {
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
+}
+.file-table table {
+	font: 400 14.5px/1.4 var(--body);
+}
+.file-table :is(th, td) {
+	padding: 9px 16px 9px 0;
+}
+.file-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.file-table th {
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+	background: var(--bg);
+	border-bottom: 1px solid var(--edge);
+}
+.file-table td.num {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+}
+.file-table tbody tr:last-child td {
+	border-bottom: 1px solid var(--rule);
+}
+
+/* Memory, Settings and a project's page: rows on the page's rules (pt.css .set), not on cards; every row ruled above,
+   flush with the section's name. */
+:is(.memory-page, .settings) .settings-card {
+	background: none;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	overflow: visible;
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]) {
+	border-top: 1px solid var(--rule);
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
+	border-bottom: 1px solid var(--rule);
+}
+.settings .settings-card > .setting {
+	min-height: 0;
+	padding: 14px 0;
+}
+.settings .settings-card > .sheet-note {
+	padding: 12px 0;
+}
+.settings .settings-card + .settings-card {
+	margin-top: 16px;
+}
+.settings .setting-text small {
+	font: 400 13.5px/1.45 var(--body);
+}
+.memory-page .memory-section,
+.memory-page > .memory-section:first-of-type {
+	margin-top: 30px;
+}
+.memory-page .memory-intro {
+	font: 400 15px/1.55 var(--body);
+	color: var(--muted);
+	padding: 0;
+	margin: 0 0 16px;
+}
+.memory-page .memory-entry {
+	padding: 14px 0 8px;
+}
+.memory-page .memory-group-head {
+	padding: 12px 0;
+}
+.memory-page .memory-group-head:hover {
+	background: none;
+}
+.memory-page .memory-group-head:hover .memory-group-text {
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
+}
+.memory-page .memory-items {
+	padding-left: 24px;
+}
+
+/* A project's page on a computer: its sections as the pages' sections (a name over ruled rows), not cards. */
+@media (min-width: 720px) {
+	.project-page .project-card {
+		padding: 0;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.project-page .project-col {
+		display: flex;
+		flex-direction: column;
+		gap: 30px;
+	}
+	.project-page .project-card-head {
+		min-height: 0;
+		margin: 0 0 8px;
+	}
+	.project-page .project-card-head h2 {
+		font: 600 14px/1.4 var(--body);
+	}
+	.project-page #project-notes.project-card {
+		border-left: 0;
+		padding: 0;
+	}
+}
+/* Open in the chat is a state of the chat, not work going on: no green tint or dot, at any width. */
+.project-open-button.is-open {
+	border-color: var(--text);
+	background: var(--surface-2);
+	color: var(--text);
+}
+.project-open-button .project-open-dot {
+	display: none;
+}
+
+/* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page
+   shown, the pages listed on the left as the grid's rail, the rows in the lead. */
+@media (min-width: 720px) {
+	.settings {
+		--modal-width: 1080px;
+		--modal-height: min(calc(100dvh - 64px), 860px);
+	}
+	.sheet.settings[open] {
+		background: var(--bg);
+	}
+	.sheet.settings > .panel-head {
+		justify-content: flex-start;
+		gap: 0;
+		min-height: 54px;
+		padding: 8px 8px 6px 24px;
+		background: var(--bg);
+		border-bottom: 1px solid var(--rule);
+	}
+	.sheet.settings > .panel-head h2 {
+		flex: none;
+		font: 600 16px/1.2 var(--body);
+	}
+	.sheet.settings > .panel-head .settings-summary {
+		flex: 1 1 auto;
+	}
+	.sheet.settings > .settings-layout {
+		grid-template-columns: minmax(180px, 220px) minmax(0, var(--page-lead));
+		column-gap: 48px;
+		padding: 0 24px 0 24px;
+	}
+	.settings-nav {
+		padding: 28px 0;
+		border-right: 0;
+	}
+	.settings-nav .nav-row .icon {
+		display: none;
+	}
+	.settings-nav .nav-row,
+	.settings-nav .nav-row:hover,
+	.settings-nav .nav-row[aria-current="page"] {
+		font: 400 15px/1.3 var(--body);
+		min-height: 36px;
+		padding: 8px 10px;
+		border-radius: 6px;
+		color: var(--text);
+	}
+	.settings-nav .nav-row:hover {
+		background: var(--surface-2);
+	}
+	.settings-nav .nav-row[aria-current="page"] {
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 500;
+	}
+	.settings-body {
+		gap: 30px;
+		padding: 28px 0 40px;
+	}
+}
+/* Settings' other rows (a built-in connector, Connect a server) in line with the rows above them. */
+.settings :is(.integration-row, .connector-add > summary) {
+	padding-left: 0;
+	padding-right: 0;
+}
+/* A pull request whose checks passed is ready, not working: in ink here (green means working), its state in words. */
+.project-page .pr-ready :is(.pr-icon, .pr-state) {
+	color: var(--text);
+}
+
+/* Settings' legend of the status dot: each state on the machine's graphite, the dot beside its word. */
+.dot-legend {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+	margin: 12px 0 0;
+	padding: 0;
+}
+.dot-legend li {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 4px 8px;
+	padding: 12px 14px;
+	border-radius: var(--radius);
+	background: var(--side);
+	color: var(--side-ink);
+}
+.dot-legend-name {
+	font: 500 15px/1.4 var(--body);
+}
+.dot-legend small {
+	grid-column: 1 / -1;
+	font: 400 13px/1.4 var(--body);
+	color: var(--side-muted);
+}
+.dot-legend .page-dot.failed {
+	background: #ff6b5e;
+}
+@media (max-width: 719px) {
+	.dot-legend {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+/* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
+:is(.page-actions, .project-page) .project-head-more,
+.project-page .session-task,
+.settings .connector-add :is(input, textarea, select) {
+	border-color: var(--edge);
+}
+.settings button.danger {
+	border-color: var(--danger);
+}
+@media (min-width: 720px) {
+	/* The header's rule drawn under it, not added to it: the chat header's 54px exactly. */
+	.sheet.settings > .panel-head {
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+}
+/* A row that is itself a button (a phone's Connectors, Approvals): its rule a line drawn on it, not a control's edge. */
+.settings .settings-card > button.setting:not([hidden]) {
+	border: 0;
+	box-shadow: inset 0 1px 0 var(--rule);
+}
+.settings .settings-card > button.setting:not([hidden]):last-child {
+	box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule);
+}
+/* A machine's value inside a line of words (a branch, a PR's number, a size): the mono, a step smaller. */
+.project-page :is(.session-meta, .project-file small) .mono {
+	font: semi-condensed 400 0.92em/1 var(--mono);
 }
 
 /* ==========================================================================================================================

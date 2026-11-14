@@ -24,8 +24,13 @@ type Files = {
 	view: "tree" | "file";
 	/** The file being shown. */
 	path?: string;
+	/** Its size and when it last changed, as its folder's listing gave them (a file opened before its folder listed has none). */
+	facts?: FileFacts;
 	body: FileBody;
 };
+
+/** A file's size in bytes and when it last changed (ms), from its folder's listing. */
+export type FileFacts = { size?: number; modified?: number };
 
 export const files = createStore<Files>(() => ({ view: "tree", listed: false, body: { kind: "pick" } }));
 
@@ -69,7 +74,7 @@ function treeState(text: string): HTMLDivElement {
  */
 let folders: FileTree | undefined;
 const foldersMount = Object.assign(document.createElement("div"), { className: "changed-tree folders-tree" });
-type FolderEntry = { path: string; kind: "root" | "directory" | "file"; sub?: string } | { path?: undefined; kind: "note"; sub?: undefined };
+type FolderEntry = { path: string; kind: "root" | "directory" | "file"; sub?: string; facts?: FileFacts } | { path?: undefined; kind: "note"; sub?: undefined; facts?: undefined };
 /** Tree path → { path, kind: "root" | "directory" | "file" | "note", sub? }. */
 const folderKeys = new Map<string, FolderEntry>();
 /** Folders whose entries are loaded or loading, by tree path. */
@@ -98,6 +103,8 @@ async function makeFolders(): Promise<FileTree> {
 	const tree = new FileTree({
 		paths: [],
 		density: "compact",
+		// The file types' icons in the text's grey, not their own colours: colour on a page says a state, never a kind.
+		icons: { colored: false },
 		// The roots in the server's order (the workspace first); below them folders first, then by name.
 		sort: (a, b) => (a.depth === 0 && b.depth === 0 ? order(a.path) - order(b.path) : a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.basename.localeCompare(b.basename)),
 		renderRowDecoration: ({ item }) => {
@@ -146,7 +153,7 @@ async function loadFolder(key: string): Promise<void> {
 		const result = await browseApi<BrowseFolder>({ path });
 		rows = result.entries.flatMap((entry) => {
 			if (entry.kind === "directory") return placeholder(`${key}${entry.name}/`, { path: entry.path, kind: "directory" });
-			folderKeys.set(`${key}${entry.name}`, { path: entry.path, kind: "file" });
+			folderKeys.set(`${key}${entry.name}`, { path: entry.path, kind: "file", facts: { size: entry.size, modified: entry.mtimeMs } });
 			return [`${key}${entry.name}`];
 		});
 		const note = !rows.length ? "Empty folder" : result.more ? "… more not shown" : undefined;
@@ -227,7 +234,8 @@ async function showFile(path: string): Promise<void> {
 	const media = MEDIA_FILE.test(path);
 	// Side by side on a wide screen; on a phone the file takes the panel, with a way back to the folders.
 	const fromTree = Boolean(treeList.current?.contains(document.activeElement));
-	flushSync(() => files.setState({ path, body: media ? { kind: "media", path } : { kind: "note", text: "Loading…" }, view: "file" }));
+	const facts = [...folderKeys.values()].find((entry) => entry.kind === "file" && entry.path === path)?.facts;
+	flushSync(() => files.setState({ path, facts, body: media ? { kind: "media", path } : { kind: "note", text: "Loading…" }, view: "file" }));
 	if (fromTree && !mediaQuery(MEDIA.twoPanes).matches) filesPath.current?.focus();
 	if (media) return;
 	try {

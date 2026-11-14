@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobDetail, jobLine, when } from "../../public/app/ui/pages/when.ts";
+import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobDetail, jobLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
 
 // Thu 12 Nov 2026, 15:12 in Dhaka (UTC+6).
 const now = Date.UTC(2026, 10, 12, 9, 12);
@@ -85,4 +85,28 @@ it("orders reminders and jobs' next runs into one list, with running jobs first 
 		["Today", 4],
 		["Tomorrow", 1],
 	]);
+});
+
+it("shows a job in the running block only while it runs: one waiting for the Mac stays in the list", () => {
+	const job = (id: string, extra: Partial<JobLine>): JobLine => ({ id, title: id, summary: "", status: "active", ...extra });
+	const jobs = [job("running", { running: true, nextAt: now + 3_600_000 }), job("waiting", { waitingSince: now - 60_000, nextAt: now - 120_000 }), job("later", { nextAt: now + 7_200_000 })];
+	const { upcoming } = agenda([{ id: "r1", text: "soon", at: now + 600_000 }], jobs, now);
+	const { running, rest } = splitRunning(upcoming);
+	expect(running.map((j) => j.id)).toEqual(["running"]);
+	expect(rest.map((item) => (item.kind === "job" ? item.job.id : item.reminder.id))).toEqual(["waiting", "r1", "later"]);
+	expect(splitRunning([])).toEqual({ running: [], rest: [] });
+});
+
+it("says Running now first in the running block, then what the job does and how it last went", () => {
+	const job: JobLine = {
+		id: "j3",
+		title: "Check flight prices to Osaka",
+		summary: 'j3: "Check flight prices to Osaka", every 6 hours, runs every time; web only; next',
+		status: "active",
+		running: true,
+		nextAt: now + 4 * 3_600_000,
+		last: { at: Date.UTC(2026, 10, 12, 7, 42), outcome: "ok" },
+	};
+	expect(runningLine(job, zone, now, "en-US")).toBe("Running now · every 6 hours, runs every time · web only · last ok 1:42 PM");
+	expect(runningLine({ ...job, summary: "j3: something else" }, zone, now, "en-US")).toBe("Running now · something else");
 });

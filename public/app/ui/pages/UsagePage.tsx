@@ -3,13 +3,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { modelNamer, renderUsage } from "../../usage.js";
+import { PageHead } from "./PageHead.tsx";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
 type UsageReport = { days: string[]; [field: string]: unknown };
 /** What usage.js renderUsage draws by: the period, the measure, and the day picked (it sets `day` on a tap). */
 type UsageView = { days: number; metric: string; day?: string };
 
-/** #usage: what the models cost, by model and by day (usage.js draws it). */
+const PERIODS = [7, 30, 90];
+const METRICS: [string, string][] = [
+	["cost", "Price"],
+	["tokens", "Tokens"],
+];
+
+/** #usage: what the models cost, by day, by model and by source (usage.js draws it); the period and measure in the header. */
 export function UsagePage() {
 	const shown = useTab() === "usage";
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
@@ -21,7 +28,8 @@ export function UsagePage() {
 	const name = useMemo(() => modelNamer(choices), [choices]);
 	// Mutable, as usage.js keeps the picked day in it between draws.
 	const view = useRef<UsageView>({ days, metric });
-	const body = useRef<HTMLDivElement>(null);
+	const lead = useRef<HTMLDivElement>(null);
+	const rail = useRef<HTMLElement>(null);
 	// Asked afresh each time the page shows. Only the period on screen draws (it is the key), and the last report stays
 	// drawn while another period loads, as before.
 	const { data: report, error, isFetching } = useQuery({
@@ -35,26 +43,40 @@ export function UsagePage() {
 	const drawn = useRef(false);
 
 	useEffect(() => {
-		if (!report || !body.current) return;
+		if (!report || !lead.current || !rail.current) return;
 		drawn.current = true;
 		view.current.days = days;
 		view.current.metric = metric;
 		// Today is picked first: it is the day most likely to be asked about.
-		view.current.day ??= report.days.at(-1);
-		renderUsage(body.current, report, view.current, {
-			days: (n: number) => {
-				view.current.day = undefined;
-				setDays(n);
-			},
-			metric: (key: string) => setMetric(key),
-		}, name);
+		if (!view.current.day || !report.days.includes(view.current.day)) view.current.day = report.days.at(-1);
+		renderUsage(lead.current, rail.current, report, view.current, name);
 	}, [report, metric, name]);
 
 	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (
 		<section id="usage" className="page-view" aria-label="Usage" hidden={!shown}>
+			{/* The period and the measure: the page's choices, in its header. */}
+			<PageHead shown={shown}>
+				<div className="artifact-filter" role="group" aria-label="Period">
+					{PERIODS.map((n) => (
+						<button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>
+							{n} days
+						</button>
+					))}
+				</div>
+				<div className="artifact-filter" role="group" aria-label="Show">
+					{METRICS.map(([key, label]) => (
+						<button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}>
+							{label}
+						</button>
+					))}
+				</div>
+			</PageHead>
 			<p id="usage-status" className="sheet-note">{status}</p>
-			<div id="usage-body" ref={body}></div>
+			<div className="page-grid">
+				<div id="usage-body" className="page-lead" ref={lead}></div>
+				<aside id="usage-rail" className="page-rail" aria-label="By source" ref={rail} hidden></aside>
+			</div>
 		</section>
 	);
 }
