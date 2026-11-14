@@ -203,7 +203,10 @@ function section(title, ...children) {
 	return box;
 }
 
-/** A table: its heads (`n` for a figure's column, right-aligned), then rows of cells (a string, or a node). */
+/**
+ * A table: its heads (`n` for a figure's column, right-aligned; `aside` for one worked out from the others, which a
+ * phone leaves out so the table fits its width), then rows of cells (a string, or a node).
+ */
 function table(label, heads, rows) {
 	const wrap = html("div", "usage-table");
 	wrap.setAttribute("role", "region");
@@ -211,8 +214,8 @@ function table(label, heads, rows) {
 	wrap.tabIndex = 0;
 	const t = html("table", "page-table");
 	const head = html("tr");
-	for (const [text, figure] of heads) {
-		const th = html("th", figure ? "n" : "", text);
+	for (const [text, figure, aside] of heads) {
+		const th = html("th", [figure && "n", aside && "aside"].filter(Boolean).join(" "), text);
 		th.scope = "col";
 		head.append(th);
 	}
@@ -222,7 +225,7 @@ function table(label, heads, rows) {
 	for (const row of rows) {
 		const tr = html("tr");
 		row.forEach((cell, i) => {
-			const td = html("td", heads[i][1] ? "n mono" : "");
+			const td = html("td", [heads[i][1] && "n mono", heads[i][2] && "aside"].filter(Boolean).join(" "));
 			td.append(cell);
 			tr.append(td);
 		});
@@ -307,7 +310,8 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 			const share = (byTokens ? tokensUsed : total.cost) > 0 ? `${Math.round((amount(m) / (byTokens ? tokensUsed : total.cost)) * 100)}%` : "0%";
 			return [who, String(m.calls), tokens(used(m)), call, spent, share];
 		});
-		const heads = [["Model"], ["Calls", true], ["Tokens", true], ["A call", true], [models.some((m) => m.cost === 0 && m.listCost > 0) ? "Spent (≈ at API prices)" : "Spent", true], [byTokens ? "Of tokens" : "Of spend", true]];
+		// What a call costs and each model's share are worked out from the other columns: a phone leaves them out.
+		const heads = [["Model"], ["Calls", true], ["Tokens", true], ["A call", true, true], [models.some((m) => m.cost === 0 && m.listCost > 0) ? "Spent (≈ at API prices)" : "Spent", true], [byTokens ? "Of tokens" : "Of spend", true, true]];
 		kids.push(section(`By model, last ${state.days} days`, table("By model", heads, rows)));
 	}
 	lead.replaceChildren(...kids);
