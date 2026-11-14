@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
-import { clock, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
+import { clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
 
 beforeEach(() => {
 	resetBridge({ schedule: () => {} });
@@ -54,4 +54,15 @@ it("sends nothing for an empty draft, and no images field without photos", () =>
 	const [sent] = [...protocol.outbox.values()];
 	expect(sent).not.toHaveProperty("images");
 	expect(sent).toMatchObject({ steer: false, text: "hi" });
+});
+
+it("says what a message does while the task waits on the user's answer: it is read after it, it answers nothing", () => {
+	const idle = { busy: false, waiting: false, temporary: false, main: true };
+	expect(composerPlaceholder({ ...idle, busy: true, waiting: true })).toBe("Steer or queue for after your answer");
+	expect(composerPlaceholder({ ...idle, busy: true })).toBe("Steer this task or queue a follow-up");
+	// A card waiting for this chat but no task running (a helper's): a message is an ordinary one.
+	expect(composerPlaceholder({ ...idle, waiting: true })).toBe("Message Main");
+	expect(composerPlaceholder({ ...idle, main: false, agentTitle: "Inbox" })).toBe("Message Inbox");
+	expect(composerPlaceholder({ ...idle, temporary: true })).toBe("Message Main (temporary)");
+	expect(composerPlaceholder({ ...idle, main: false })).toBe("Ask anything");
 });
