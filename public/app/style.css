@@ -4272,7 +4272,7 @@ button {
 	border-radius: var(--radius);
 	padding: 12px 14px;
 	cursor: pointer;
-	border: 1px solid var(--rule);
+	border: 1px solid var(--edge);
 	background: transparent;
 	color: var(--text);
 	min-height: 44px;
@@ -4484,7 +4484,7 @@ button:disabled {
 	box-sizing: border-box;
 	color: var(--text);
 	background: transparent;
-	border: 1px solid var(--rule);
+	border: 1px solid var(--edge);
 	border-radius: var(--radius);
 	padding: 6px 14px;
 }
@@ -8089,10 +8089,6 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 a.agent-row {
 	text-decoration: none;
-}
-.agent-item[data-state="paused"] .agent-name,
-.agent-item[data-state="paused"] .agent-avatar {
-	opacity: 0.6;
 }
 /* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
