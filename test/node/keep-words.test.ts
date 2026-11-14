@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { wordRuns } from "../../public/app/ui/common/KeepWords.tsx";
+import { wordRuns } from "../../public/app/ui/common/wordRuns.ts";
 
 it("keeps each hyphenated word whole and leaves the rest as it is, so a title wraps at spaces only", () => {
 	expect(wordRuns("Call the ryokan about late check-in")).toEqual([
