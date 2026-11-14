@@ -704,9 +704,10 @@ a.side-row.session-link[aria-current="page"] {
 .pr-meta {
 	font: var(--type-hint);
 }
-/* The state's tone, on the icon and the words: green for ready, red for failed; merged in the text color. */
+/* The state's tone, on the icon and the words: red for failed; ready (checks passed) and merged in the text color, since
+   green means an agent is working. The state is in words beside it. */
 .pr-ready :is(.pr-icon, .pr-state) {
-	color: var(--added);
+	color: var(--text);
 }
 .pr-failed :is(.pr-icon, .pr-state) {
 	color: var(--danger);
@@ -769,19 +770,12 @@ a.side-row.session-link[aria-current="page"] {
 		margin-block: -11px;
 	}
 }
+/* Open in the chat says so in words, without a dot: a dot is an agent's state, and green means working. */
 .project-open {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
 	color: var(--text);
-}
-/* Open in the chat: a green dot (--added, green in every style; the accent means "working right now"). */
-.project-open::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--added);
 }
 .project-file {
 	min-height: 52px;
@@ -10191,11 +10185,6 @@ button.primary:hover:not(:disabled),
 	padding-left: 0;
 	padding-right: 0;
 }
-/* A pull request whose checks passed is ready, not working: in ink here (green means working), its state in words. */
-.project-page .pr-ready :is(.pr-icon, .pr-state) {
-	color: var(--text);
-}
-
 /* Settings' legend of the status dot: each state on the machine's graphite, the dot beside its word. */
 .dot-legend {
 	list-style: none;
