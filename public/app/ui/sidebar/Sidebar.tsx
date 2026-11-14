@@ -1,4 +1,4 @@
-import { memo, useEffect } from "react";
+import { memo, useEffect, useRef } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useShallow, useTab } from "../../store/hooks.ts";
@@ -7,6 +7,7 @@ import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark } from "../common/Icon.tsx";
+import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
 import { ProjectsSection } from "../projects/ProjectsSection.tsx";
@@ -65,8 +66,11 @@ export function Sidebar() {
 
 /** The sidebar's lists, each kept by its own part of the store: opening and closing it draws none of them again. */
 const SidebarLists = memo(function SidebarLists() {
+	// Scrolled, rows pass under the brand's header and over Settings: their edges fade there (style.css).
+	const scroll = useRef<HTMLDivElement>(null);
+	useScrollEdges(scroll, true);
 	return (
-		<div className="sidebar-scroll">
+		<div className="sidebar-scroll" ref={scroll}>
 			{/*
 				Agents (docs/threads.md §17): one row per agent, as a messenger lists conversations. Main is the first, and
 				the user's dedicated agents follow it. With Settings → Experimental → Multiple chats per agent on, Main's row opens onto its

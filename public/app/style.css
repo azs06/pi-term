@@ -8815,6 +8815,17 @@ a.setup-chip:hover {
 .sidebar-scroll {
 	gap: 22px;
 }
+/* Rows scrolled under the header (or with more below, over Settings) fade out at that edge instead of being sliced
+   (Sidebar.tsx sets the attributes as it scrolls). */
+.sidebar-scroll[data-scrolled] {
+	mask-image: linear-gradient(to bottom, transparent, #000 28px);
+}
+.sidebar-scroll[data-more-below] {
+	mask-image: linear-gradient(to top, transparent, #000 28px);
+}
+.sidebar-scroll[data-scrolled][data-more-below] {
+	mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
 .sidebar :is(.sidebar-section, .agent-list, .agent-rows, .sidebar-nav) {
 	gap: 2px;
 }
