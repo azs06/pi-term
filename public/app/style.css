@@ -3807,6 +3807,14 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	margin: 0 0 8px;
 }
+/* "Your turn" with its amber dot: on the page's white the dot carries an ink edge (amber's own on near-black). */
+.empty-title .status-dot {
+	width: 10px;
+	height: 10px;
+	margin-right: 10px;
+	vertical-align: 0.08em;
+	box-shadow: 0 0 0 1.5px var(--go-edge);
+}
 /* Main's empty chat: the mark over its first words. */
 .brand-mark.empty-mark {
 	display: block;
@@ -3839,7 +3847,8 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	text-align: left;
 	background: transparent;
-	border: 1px solid var(--rule);
+	/* A control's edge, 3:1 on the page: the rule's grey was a hairline nobody could see as a button. */
+	border: 1px solid var(--edge);
 	border-radius: var(--radius-lg);
 	cursor: pointer;
 }
@@ -9540,10 +9549,55 @@ button.primary:hover:not(:disabled),
 .approval-what {
 	font: 600 16.5px/1.4 var(--body);
 }
-/* Whole, never cut behind a fade: the strip scrolls a long one. */
+/*
+ * A card that is taller than the strip gives way in one place only: what Approve lets happen (or an opened card's body)
+ * scrolls in its own box, so the header, the question and the choices stay whole and nothing slides under them. The
+ * strip is a column, and the open card's slot may shrink to its height; every other part keeps its own. While there is
+ * more below, the box's foot fades out (ApprovalCards.tsx sets data-more-below), so no line reads as cut mid-glyph; at
+ * its end it is whole. When even the fixed parts and a few lines of the box don't fit (the keyboard up on a phone), the
+ * card itself scrolls, its choices held at its foot: nothing is ever cut off out of reach.
+ */
+.approvals {
+	display: flex;
+	flex-direction: column;
+}
+.approval-slot {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval-slot:has(> div:not([hidden])) {
+	flex: 0 1 auto;
+}
+.approval-slot > div {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+}
+.approval > * {
+	flex: none;
+}
+.approval > :is(.approval-command, .approval-body) {
+	flex: 0 1 auto;
+	/* It gives way down to about five lines (fewer on a short screen), never below; a shorter one stays whole
+	   (scrollEdges.ts measures it). */
+	min-height: min(var(--content-height, 0px), 100px, 12dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.approval > :is(.approval-command, .approval-body)[data-more-below] {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
 .approval-command {
 	max-height: none;
-	overflow: visible;
 	background: var(--surface-2);
 	color: var(--text);
 	font: semi-condensed 400 12.5px/1.6 var(--mono);
@@ -9752,5 +9806,283 @@ button.primary:hover:not(:disabled),
 	}
 	.face-preview {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/*
+ * ---------- The phone (up to 640px wide): the redesign's phone screens ----------
+ * Everything here is inside the phone query, so the desktop look is untouched. 640px is where the bar's pieces already
+ * take their phone form (the temporary toggle as a round icon, the agent's tile gone).
+ */
+.bar-new-chat {
+	display: none;
+}
+@media (max-width: 640px) {
+	/*
+	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
+	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
+	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
+	 * (Settings, a file, the recently deleted files) carries the same bar; the agent's settings keep theirs.
+	 */
+	.bar,
+	.sheet.page:not(.agent-sheet) > .panel-head {
+		--bg: var(--side);
+		--surface: var(--side);
+		--surface-2: var(--side-sel);
+		--text: var(--side-ink);
+		--muted: var(--side-muted);
+		--rule: rgb(255 255 255 / 0.1);
+		--edge: #6f7680;
+		--border-strong: var(--edge);
+		--primary: var(--side-ink);
+		--on-primary: var(--side);
+		--brand: var(--side-ink);
+		--focus: var(--side-ink);
+		--live: #3ddc84;
+		--live-mark: #3ddc84;
+		--danger: #ff8a7f;
+		color-scheme: dark;
+		color: var(--text);
+	}
+	body[data-tab] .bar {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 4px;
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+		background: var(--side);
+		border-bottom: 0;
+		box-shadow: none;
+	}
+	.bar-start,
+	.bar-end {
+		margin: 0;
+	}
+	/* Icons in the bar's ink, not muted: they are its controls. 44px each (a finger's). */
+	.bar .icon-button,
+	.bar .temp-toggle:not([aria-pressed="true"]) {
+		color: var(--text);
+	}
+	.bar .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	/* The drawer's views have the drawer for the way back, as the mock-up's and the ChatGPT app's pages do; a project's
+	   page keeps its Back. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
+		display: none;
+	}
+	.bar .project-chip {
+		border-color: var(--edge);
+	}
+	.bar-new-chat {
+		display: inline-grid;
+	}
+	/* A page's name: on the left after the menu, at the bar's title size. */
+	.bar .view-title {
+		font: 600 17px/1.2 var(--body);
+		padding-left: 4px;
+	}
+
+	/*
+	 * On the chat the title is the agent's name over its model, in the machine's mono (PhoneApproval.dc.html). The model's
+	 * line is the picker: its box reaches up under the name, so the whole title is one 44px target for it (Main's name
+	 * lets a tap through; an agent's opens its menu, above it).
+	 */
+	body[data-tab="agent"]:not([data-thread]) .bar-center {
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		gap: 0;
+		padding-left: 4px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
+		position: relative;
+		z-index: 1;
+		max-width: 100%;
+		padding-left: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent:not([data-agent]) {
+		pointer-events: none;
+	}
+	/* An agent's name is a button with a hover fill: its padding keeps the words in line with the model's. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
+		padding-left: 6px;
+	}
+	/* A thread's bare header: its model in the machine's mono too, under the name. */
+	body[data-thread] .bar .model select {
+		font: semi-condensed 400 12px/1.3 var(--mono);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-name {
+		font: 600 16px/1.25 var(--body);
+		max-width: none;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
+		flex: 0 1 auto;
+		min-width: 0;
+		font: 400 13px/1.25 var(--body);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model {
+		max-width: 100%;
+		margin-top: -22px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select {
+		font: semi-condensed 400 12px/1.3 var(--mono);
+		color: var(--muted);
+		height: 44px;
+		min-height: 44px;
+		max-width: calc(100% + 6px);
+		/* 6px either side of the words, so the focus ring clears them; the words stay under the name. */
+		margin-left: -6px;
+		padding: 22px 18px 0 6px;
+		border-radius: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:hover {
+		background: transparent;
+		color: var(--text);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model::after {
+		top: auto;
+		bottom: 3px;
+		right: 2px;
+		width: 12px;
+		height: 12px;
+	}
+	/* Focus on the picker rings the title it stands for, in the bar's ink. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 0;
+		border-radius: var(--radius);
+	}
+
+	/* A page over the chat: the same graphite bar, its title at the bar's size, its Back and Close 44px. */
+	.sheet.page:not(.agent-sheet) > .panel-head {
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding-top: calc(6px + env(safe-area-inset-top));
+		padding-bottom: 6px;
+		padding-right: max(6px, env(safe-area-inset-right));
+		background: var(--side);
+		border-bottom: 0;
+	}
+	.sheet.page:not(.agent-sheet) > .panel-head h2 {
+		font: 600 17px/1.2 var(--body);
+		color: var(--text);
+	}
+	.sheet.page:not(.agent-sheet) > .panel-head .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+		color: var(--text);
+	}
+
+	/*
+	 * The chat's foot: an approval card and the composer together take about half the screen at most, so the chat stays
+	 * in view above them (the card's request scrolls in its box; see the approval card above). With the keyboard up the
+	 * strip keeps room for a few lines of the request rather than shrinking it away. The composer sits just clear of the
+	 * home indicator, not a full gap above it.
+	 */
+	.approvals {
+		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
+		max-height: min(max(38dvh, 280px), calc(100dvh - 190px));
+	}
+	.composer {
+		margin-bottom: max(10px, env(safe-area-inset-bottom));
+	}
+
+	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" with its dot, what happens next, then the app's own
+	   starters as a row of outlined buttons that wraps; the composer under them, ready. */
+	.empty {
+		max-width: none;
+		margin: 12dvh 0 0;
+		padding: 0 4px;
+		text-align: left;
+	}
+	.brand-mark.empty-mark {
+		width: 48px;
+		height: 48px;
+		margin: 0 0 20px;
+	}
+	.empty-title {
+		font: 600 28px/1.2 var(--body);
+		letter-spacing: -0.01em;
+		margin: 0 0 10px;
+	}
+	.empty-title .status-dot {
+		width: 12px;
+		height: 12px;
+		margin-right: 12px;
+		vertical-align: 0.1em;
+	}
+	#empty-text {
+		font: 400 16px/1.5 var(--body);
+		color: var(--muted);
+		margin: 0;
+	}
+	.starters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		max-width: none;
+		margin: 24px 0 0;
+	}
+	.starter {
+		width: auto;
+		min-height: 44px;
+		padding: 0 14px;
+		font: 500 14px/1.2 var(--body);
+		border-color: var(--edge);
+		border-radius: var(--radius);
+	}
+
+	/*
+	 * A destructive confirm (common/ConfirmDialog.tsx) as a bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet
+	 * is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
+	 * the way out, each the sheet's full width. Escape, the way out, or a tap on the scrim above it cancels; focus stays in
+	 * it (a modal dialog). No grab handle: the sheet has no drag.
+	 */
+	dialog.confirm-dialog {
+		inset: auto 0 0;
+		width: 100%;
+		max-width: none;
+		max-height: calc(100dvh - 48px);
+		margin: 0;
+		overflow-y: auto;
+		padding: 22px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: 16px 16px 0 0;
+		background: var(--bg);
+	}
+	.confirm-dialog .token-title {
+		font: 600 18px/1.3 var(--body);
+		font-variation-settings: normal;
+		margin: 0 0 6px;
+	}
+	.confirm-dialog p:not(.token-title) {
+		font: 400 15px/1.5 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		gap: 10px;
+		margin-top: 20px;
+	}
+	.confirm-dialog .chat-delete-actions button {
+		min-height: 48px;
+		font: 500 16px/1 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions .ghost {
+		background: var(--bg);
+		border: 1px solid var(--edge);
+		color: var(--text);
+	}
+	.confirm-dialog .danger-button {
+		background: var(--bg);
+		border: 1px solid var(--danger);
+		color: var(--danger);
+		font-weight: 600;
 	}
 }

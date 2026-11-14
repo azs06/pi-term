@@ -25,7 +25,7 @@ import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { ChatBack, ChatMore, ChatTitle, ConnectionChip, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
+import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -162,6 +162,8 @@ export function App() {
 						<TempToggle />
 						{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}
 						<ChatMore />
+						{/* On a phone, with threads on: New chat with Main, last, under the thumb (the docked sidebar has Main's +). */}
+						<BarNewChat />
 					</div>
 				</header>
 			</Guard>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { MAIN_CONVERSATION, threadHeader } from "../../state.js";
+import { MAIN_CONVERSATION, newChatInBar, threadHeader } from "../../state.js";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import { app } from "../../store/app.ts";
@@ -12,6 +12,7 @@ import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
 import { useShownSession } from "../projects/Bar.tsx";
 import { openChanges } from "../../store/changes.ts";
+import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
 
 /*
@@ -35,6 +36,23 @@ export function SidebarToggle() {
 			onClick={toggleSidebar}
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
+		</button>
+	);
+}
+
+/**
+ * #bar-new-chat: a new chat with Main from the phone's top bar, at its right end as the ChatGPT and Claude apps have it
+ * (style.css shows it on a phone only; the docked sidebar has Main's + instead). Only where New chat exists: with
+ * Settings → Experimental → Multiple chats per agent on, on the chat (state.js newChatInBar).
+ */
+export function BarNewChat() {
+	const tab = useTab();
+	const threads = useApp((s) => s.prefs.threadsOn);
+	const kind = useConv((c) => c.focus.kind);
+	if (!newChatInBar({ tab, threads, kind })) return null;
+	return (
+		<button type="button" id="bar-new-chat" className="icon-button bar-new-chat" aria-label="New chat with Main" title="New chat with Main" onClick={() => newChat()}>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
 		</button>
 	);
 }
