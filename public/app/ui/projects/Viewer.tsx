@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { authHeaders } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { local, useLocal } from "./data.ts";
+import { FileText } from "./FileText.tsx";
 import { type Kind, viewerKind } from "./viewing.ts";
 
 /** Closed, it lets go of the file, so a video stops playing. */
@@ -48,20 +49,28 @@ function Media({ url, name, kind }: { url: string; name: string; kind: Kind | un
 	return <iframe src={url} title={name} />;
 }
 
-/** Text is read here and shown as text, in the app's own type, whatever the browser would do with the file. */
+/**
+ * Text is read here and shown in the app's own type, whatever the browser would do with the file: Markdown drawn, CSV
+ * as a table, the rest as written (FileText).
+ */
 function TextFile({ url, name }: { url: string; name: string }) {
-	const [text, setText] = useState("Loading…");
+	const [text, setText] = useState<{ read: string } | { note: string }>({ note: "Loading…" });
 	useEffect(() => {
 		let gone = false;
 		fetch(url, { headers: authHeaders() })
 			.then((response) => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
 			.then(
-				(read) => !gone && setText(read),
-				(error: unknown) => !gone && setText(`Could not load ${name} (${error instanceof Error ? error.message : String(error)}).`),
+				(read) => !gone && setText({ read }),
+				(error: unknown) => !gone && setText({ note: `Could not load ${name} (${error instanceof Error ? error.message : String(error)}).` }),
 			);
 		return () => {
 			gone = true;
 		};
 	}, [url, name]);
-	return <pre className="viewer-text">{text}</pre>;
+	// The file on a sheet of its own (on a wide screen), its left edge under the title's.
+	return (
+		<div className="viewer-text">
+			<div className="viewer-doc">{"read" in text ? <FileText name={name} text={text.read} /> : <p className="file-note">{text.note}</p>}</div>
+		</div>
+	);
 }

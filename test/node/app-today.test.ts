@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { jobLine, when } from "../../public/app/ui/pages/when.ts";
+import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobDetail, jobLine, when } from "../../public/app/ui/pages/when.ts";
 
 // Thu 12 Nov 2026, 15:12 in Dhaka (UTC+6).
 const now = Date.UTC(2026, 10, 12, 9, 12);
@@ -26,4 +26,63 @@ it("draws a job's line from its fields, not the server's own times", () => {
 	expect(jobLine({ ...job, status: "paused", last: undefined }, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · paused");
 	// A summary in another shape is shown as it came, past its id.
 	expect(jobLine({ ...job, summary: "j1: something else" }, zone, now, "en-US")).toBe("something else");
+	// Today's list shows the time in its own column and paused jobs under Paused: neither is said again.
+	expect(jobDetail(job, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · last ok 8:00 AM");
+	expect(jobDetail({ ...job, status: "paused" }, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · last ok 8:00 AM");
+	expect(jobDetail({ ...job, running: true }, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · running now · last ok 8:00 AM");
+});
+
+it("says when Next up comes in words: minutes and hours while close, then the day and the time", () => {
+	const at = (h: number, m = 0) => now + h * 3_600_000 + m * 60_000;
+	expect(fromNow(now - 60_000, zone, now, "en-US")).toBe("now");
+	expect(fromNow(now + 10_000, zone, now, "en-US")).toBe("now");
+	expect(fromNow(at(0, 1), zone, now, "en-US")).toBe("in 1 minute");
+	expect(fromNow(at(0, 25), zone, now, "en-US")).toBe("in 25 minutes");
+	expect(fromNow(at(1), zone, now, "en-US")).toBe("in 1 hour");
+	expect(fromNow(at(2, 3), zone, now, "en-US")).toBe("in 2 hours");
+	// Later today (15:12 now): the time itself.
+	expect(fromNow(at(6, 18), zone, now, "en-US")).toBe("today 9:30 PM");
+	// Tomorrow is the next calendar day in the agent's zone, not 24 hours on: 9:00 tomorrow is under 18 hours away.
+	expect(fromNow(Date.UTC(2026, 10, 13, 3, 0), zone, now, "en-US")).toBe("tomorrow 9:00 AM");
+	expect(fromNow(Date.UTC(2026, 10, 13, 3, 0), zone, now, "en-GB")).toMatch(/^tomorrow 0?9:00$/);
+	// Just after midnight, a few hours on is still counted in hours.
+	expect(fromNow(Date.UTC(2026, 10, 12, 19, 0), zone, Date.UTC(2026, 10, 12, 17, 0), "en-US")).toBe("in 2 hours");
+	expect(fromNow(Date.UTC(2026, 10, 18, 13, 0), zone, now, "en-US")).toBe("Wednesday 7:00 PM");
+	expect(fromNow(Date.UTC(2026, 10, 25, 3, 0), zone, now, "en-US")).toBe("Nov 25, 9:00 AM");
+});
+
+it("heads Today with the date, and names each day of the list", () => {
+	expect(dayHeading(zone, now, "en-US")).toBe("Thursday, November 12");
+	// 23:30 UTC on the 12th is already Friday the 13th in Dhaka.
+	expect(dayHeading(zone, Date.UTC(2026, 10, 12, 23, 30), "en-US")).toBe("Friday, November 13");
+	expect(dayLabel(now + 3_600_000, zone, now, "en-US")).toBe("Today");
+	expect(dayLabel(now - 3_600_000, zone, now, "en-US")).toBe("Today");
+	expect(dayLabel(Date.UTC(2026, 10, 12, 19, 0), zone, now, "en-US")).toBe("Tomorrow");
+	expect(dayLabel(Date.UTC(2026, 10, 18, 13, 0), zone, now, "en-US")).toBe("Wednesday, Nov 18");
+	expect(daysFrom(Date.UTC(2026, 11, 1, 3, 0), zone, now)).toBe(19);
+	expect(clock(Date.UTC(2026, 10, 13, 3, 0), zone, "en-US")).toBe("9:00 AM");
+});
+
+it("orders reminders and jobs' next runs into one list, with running jobs first and paused ones apart", () => {
+	const job = (id: string, extra: Partial<JobLine>): JobLine => ({ id, title: id, summary: "", status: "active", ...extra });
+	const reminders = [
+		{ id: "r1", text: "later", at: now + 5 * 3_600_000 },
+		{ id: "r2", text: "soon", at: now + 600_000 },
+	];
+	const jobs = [
+		job("tomorrow", { nextAt: now + 20 * 3_600_000 }),
+		job("paused", { status: "paused", nextAt: now + 60_000 }),
+		job("running", { running: true, nextAt: now + 6 * 3_600_000 }),
+		job("waiting", { waitingSince: now - 600_000, nextAt: now - 900_000 }),
+		job("unscheduled", {}),
+	];
+	const { upcoming, idle } = agenda(reminders, jobs, now);
+	expect(upcoming.map((item) => (item.kind === "job" ? item.job.id : item.reminder.id))).toEqual(["waiting", "running", "r2", "r1", "tomorrow"]);
+	expect(idle.map((j) => j.id)).toEqual(["paused", "unscheduled"]);
+	expect(agenda([], [], now)).toEqual({ upcoming: [], idle: [] });
+	const days = byDay(upcoming, zone, now, "en-US");
+	expect(days.map((d) => [d.label, d.items.length])).toEqual([
+		["Today", 4],
+		["Tomorrow", 1],
+	]);
 });

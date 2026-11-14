@@ -6,7 +6,7 @@
  */
 import { local } from "./data.ts";
 
-export const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", csv: "text/plain", log: "text/plain" };
+export const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", markdown: "text/plain", csv: "text/plain", tsv: "text/plain", log: "text/plain" };
 
 export type Kind = "image" | "video" | "audio" | "frame" | "text";
 
@@ -14,8 +14,18 @@ export type Kind = "image" | "video" | "audio" | "frame" | "text";
 export function viewerKind(type: string): Kind | undefined {
 	if (/^(image|video|audio)\//.test(type)) return type.split("/")[0] as Kind;
 	if (type === "application/pdf") return "frame";
-	if (type.startsWith("text/plain")) return "text";
+	if (/^text\/(plain|markdown|csv|tab-separated-values)\b/.test(type)) return "text";
 	return undefined;
+}
+
+/**
+ * How a text file reads: Markdown drawn as a reply is, CSV and TSV as a table, anything else as written. By its name:
+ * the server sends Markdown and CSV as text/plain.
+ */
+export function textMode(name: string): "markdown" | "table" | "text" {
+	if (/\.(md|markdown)$/i.test(name)) return "markdown";
+	if (/\.(csv|tsv|tab)$/i.test(name)) return "table";
+	return "text";
 }
 
 let seq = 0;

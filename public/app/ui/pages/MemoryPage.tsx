@@ -60,7 +60,10 @@ export function MemoryPage() {
 
 	const stats = isFetching && !data ? "Loading…" : error ? `Could not load memory: ${message(error)}` : data && data.messages > 0 ? `Built from ${messageCount(data.messages)} · ${Math.max(1, Math.round(data.bytes / 1024))} KB` : "";
 	return (
-		<section id="memory" className="page-view memory-page" aria-label="Memory" hidden={!shown}>
+		<section id="memory" className="page-view memory-page" aria-labelledby="memory-title" hidden={!shown}>
+			<h1 id="memory-title" className="page-title">
+				Memory
+			</h1>
 			<div className="memory-head" hidden={empty}>
 				<p id="memory-stats" className="sheet-note">{stats}</p>
 				<button

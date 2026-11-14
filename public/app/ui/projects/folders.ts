@@ -7,14 +7,13 @@
 import type { FileTree, FileTreeDirectoryHandle } from "@pierre/trees";
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { markdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { authHeaders } from "../../store/queries.ts";
 import { clickedFile, loadTrees, TREE_CSS } from "./trees.tsx";
 import type { BrowseFile, BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 
-/** What the file pane shows: the picker's prompt, a line, a media file's link, a Markdown file, or text. */
-export type FileBody = { kind: "pick" } | { kind: "note"; text: string } | { kind: "media"; path: string } | { kind: "doc"; html: string } | { kind: "text"; text: string };
+/** What the file pane shows: the picker's prompt, a line, a media file's link, or a text file (FileText: Markdown drawn, CSV as a table). */
+export type FileBody = { kind: "pick" } | { kind: "note"; text: string } | { kind: "media"; path: string } | { kind: "text"; text: string };
 
 type Files = {
 	/** The machine the folders are on, while a listing says so. */
@@ -234,7 +233,7 @@ async function showFile(path: string): Promise<void> {
 	try {
 		const { text } = await browseApi<BrowseFile>({ path, read: "1" });
 		if (shownPath !== path) return;
-		files.setState({ body: /\.(md|markdown)$/i.test(path) ? { kind: "doc", html: markdown(text) } : { kind: "text", text } });
+		files.setState({ body: { kind: "text", text } });
 	} catch (error) {
 		if (shownPath === path) filesMessage(`Can't show this file: ${errorText(error)}`);
 	}
