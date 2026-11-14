@@ -1,12 +1,13 @@
 /*
- * A reply's code blocks, finished: a header over each (its language, and a button that copies it), and colours once
+ * A reply's code blocks, finished: a header over each (its language, a button that wraps long lines in every block and
+ * one that copies it), and colours once
  * the block is complete. lib/markdown.ts draws a fenced block as a bare `<pre><code class="language-…">`; this adds
  * the rest to the drawn nodes, built here with DOM calls (nothing is added to the reply's HTML, which stays as
  * sanitized). The header, and the box the code scrolls in, go inside the `pre`: the transcript's live reply keeps and
  * removes its blocks by their top-level nodes (Rows.tsx LiveBody), and a wrapper around the `pre` would be left behind.
  */
 import { Lru } from "../../lib/lru.ts";
-import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, type Run, runsText, toRuns } from "../../lib/code-blocks.ts";
+import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, readCodeWrap, type Run, runsText, toRuns, writeCodeWrap } from "../../lib/code-blocks.ts";
 import { CHECK, COPY } from "./text.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -56,7 +57,19 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	status.setAttribute("aria-live", "polite");
 	button.append(icon(COPY), status);
 	button.addEventListener("click", () => void copy(button, code));
-	head.append(label, button);
+	// Wrap: long lines wrap instead of scrolling sideways, in every block, remembered on this device (lib/code-blocks.ts).
+	const wrap = document.createElement("button");
+	wrap.type = "button";
+	wrap.className = "code-copy code-wrap";
+	wrap.title = "Wrap long lines";
+	wrap.setAttribute("aria-label", "Wrap long lines");
+	wrap.setAttribute("aria-pressed", String(codeWrap()));
+	wrap.append(icon(WRAP));
+	wrap.addEventListener("click", () => setCodeWrap(!codeWrap(), wrap));
+	const tools = document.createElement("span");
+	tools.className = "code-tools";
+	tools.append(wrap, button);
+	head.append(label, tools);
 	pre.prepend(head);
 	// The code scrolls sideways in a box of its own, so the header stays put and a long line keeps its right padding at
 	// the end of the scroll (the code is an inline-block at least as wide as the box, style.css).
@@ -65,6 +78,34 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	code.replaceWith(scroller);
 	scroller.append(code);
 	watchOverflow(code);
+}
+
+/** Lines that wrap at the box's edge and turn back: the Wrap button's icon. */
+const WRAP = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
+
+/** Whether blocks wrap, read from this device once and kept here (streamed blocks are drawn afresh on every delta). */
+let wrapped: boolean | undefined;
+
+function codeWrap(): boolean {
+	if (wrapped === undefined) {
+		wrapped = readCodeWrap(() => localStorage);
+		document.documentElement.toggleAttribute("data-code-wrap", wrapped);
+	}
+	return wrapped;
+}
+
+/**
+ * Every block wraps, or none does (style.css :root[data-code-wrap]); each Wrap button says which. Blocks above the one
+ * tapped grow or shrink with it: the chat is scrolled by as much, so the tapped button stays under the finger.
+ */
+function setCodeWrap(wrap: boolean, tapped: HTMLElement): void {
+	const scroller = tapped.closest<HTMLElement>(".scroller");
+	const before = tapped.getBoundingClientRect().top;
+	wrapped = wrap;
+	writeCodeWrap(() => localStorage, wrap);
+	document.documentElement.toggleAttribute("data-code-wrap", wrap);
+	for (const button of document.querySelectorAll(".code-wrap")) button.setAttribute("aria-pressed", String(wrap));
+	if (scroller) scroller.scrollTop += tapped.getBoundingClientRect().top - before;
 }
 
 /**

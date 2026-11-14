@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeLabel, copyableText, fenceLanguage, HIGHLIGHT_LIMIT, highlightable, overflowSides, runsText, tokenKind, toRuns } from "../../public/app/lib/code-blocks.ts";
+import { CODE_WRAP_KEY, codeLabel, copyableText, fenceLanguage, HIGHLIGHT_LIMIT, highlightable, overflowSides, readCodeWrap, runsText, tokenKind, toRuns, writeCodeWrap } from "../../public/app/lib/code-blocks.ts";
 
 // A reply's code blocks (ui/transcript/codeBlocks.ts): the header's language, the text the copy button copies, and
 // Shiki's tokens (its CSS-variables theme, as ui/transcript/highlight.ts asks for them) as runs of one kind each.
@@ -115,5 +115,46 @@ describe("colouring", () => {
 				["typeof", "keyword"],
 			],
 		]);
+	});
+});
+
+describe("wrapping long lines, remembered on this device", () => {
+	const memory = () => {
+		const map = new Map<string, string>();
+		return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k), map };
+	};
+
+	it("is off until chosen, then kept, and cleared when turned off", () => {
+		const store = memory();
+		expect(readCodeWrap(() => store)).toBe(false);
+		writeCodeWrap(() => store, true);
+		expect(store.map.get(CODE_WRAP_KEY)).toBe("1");
+		expect(readCodeWrap(() => store)).toBe(true);
+		writeCodeWrap(() => store, false);
+		expect(store.map.has(CODE_WRAP_KEY)).toBe(false);
+		expect(readCodeWrap(() => store)).toBe(false);
+	});
+
+	it("reads as off, and writes nothing, where storage is blocked or refuses", () => {
+		const blocked = () => {
+			throw new DOMException("The operation is insecure.", "SecurityError");
+		};
+		expect(readCodeWrap(blocked)).toBe(false);
+		expect(() => writeCodeWrap(blocked, true)).not.toThrow();
+		const refuses = {
+			getItem: () => {
+				throw new Error("denied");
+			},
+			setItem: () => {
+				throw new Error("QuotaExceededError");
+			},
+			removeItem: () => {
+				throw new Error("denied");
+			},
+		};
+		expect(readCodeWrap(() => refuses)).toBe(false);
+		expect(() => writeCodeWrap(() => refuses, true)).not.toThrow();
+		expect(() => writeCodeWrap(() => refuses, false)).not.toThrow();
+		expect(readCodeWrap(() => undefined)).toBe(false);
 	});
 });
