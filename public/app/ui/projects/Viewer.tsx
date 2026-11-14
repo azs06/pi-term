@@ -67,5 +67,10 @@ function TextFile({ url, name }: { url: string; name: string }) {
 			gone = true;
 		};
 	}, [url, name]);
-	return <div className="viewer-text">{"read" in text ? <FileText name={name} text={text.read} /> : <p className="file-note">{text.note}</p>}</div>;
+	// The file on a sheet of its own (on a wide screen), its left edge under the title's.
+	return (
+		<div className="viewer-text">
+			<div className="viewer-doc">{"read" in text ? <FileText name={name} text={text.read} /> : <p className="file-note">{text.note}</p>}</div>
+		</div>
+	);
 }

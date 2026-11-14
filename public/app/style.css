@@ -863,6 +863,12 @@ body[data-tab="project"] {
 .files-panel[data-alone] .files-view {
 	display: none;
 }
+/* A phone showing a file: Folders is the one way back (the bar's back to the chat would make two). */
+@media (max-width: 719px) {
+	body:has(.files-panel:not([hidden])[data-view="file"]) #view-back {
+		display: none;
+	}
+}
 .files-panel[data-alone] .files-tree {
 	display: block;
 	border-right: 0;
@@ -1266,7 +1272,6 @@ a.side-row.session-link[aria-current="page"] {
 .session-task {
 	flex: 1;
 	min-width: 0;
-	resize: vertical;
 	font: var(--type-text);
 	color: var(--text);
 	background: var(--bg);
@@ -1350,11 +1355,23 @@ a.side-row.session-link[aria-current="page"] {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+/* The instructions and a new session's task grow with what is typed (no grip in the corner); past their cap they scroll. */
 .project-instructions {
 	display: block;
 	font: var(--type-text);
 	max-height: 50vh;
-	resize: vertical;
+}
+.project-instructions,
+.session-task {
+	resize: none;
+	field-sizing: content;
+}
+.project-instructions {
+	min-height: calc(5lh + 18px);
+}
+.session-task {
+	min-height: calc(2lh + 18px);
+	max-height: 40vh;
 }
 .project-edit-actions {
 	display: flex;
@@ -4757,6 +4774,16 @@ button:disabled {
 .memory-head {
 	margin-bottom: 12px;
 }
+/* On a phone the bar names the page already. */
+@media (max-width: 719px) {
+	.memory-page > .page-title {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
 .memory-head .sheet-note {
 	padding: 0;
 }
@@ -5230,7 +5257,8 @@ button.primary.danger {
 	container: today / inline-size;
 	padding-inline: max(var(--gutter), (100% - 1040px) / 2);
 }
-.today-head h1 {
+/* A page's title at its top (Today's date, Memory): the page's one 20px line, above everything it holds. */
+.page-title {
 	font: var(--type-page);
 	margin: 4px 0 18px;
 }
@@ -5343,7 +5371,7 @@ button.primary.danger {
 	font: var(--type-hint);
 	font-weight: 600;
 	color: var(--muted);
-	margin: 0 0 2px;
+	margin: 0 0 6px;
 }
 .today-list,
 .today-notes {
@@ -5358,9 +5386,19 @@ button.primary.danger {
 	align-items: start;
 	padding: 11px 0;
 }
-.today-row + .today-row,
+/* Every row ruled above, the first under its day's name too: one rhythm, whether a day has one row or five. */
+.today-row,
 .today-notes > li + li {
 	border-top: 1px solid var(--rule);
+}
+.today-time.quiet {
+	font: var(--type-hint);
+	color: var(--muted);
+	padding-top: 2px;
+}
+/* The group with no day: as far from the last day as the days are from each other. */
+.today-idle {
+	margin-top: 28px;
 }
 .today-time {
 	font: var(--type-label);
@@ -5449,13 +5487,6 @@ button.primary.danger {
 	}
 	.today-kind {
 		display: none;
-	}
-	/* A paused job has no time: its words take the time's column too. */
-	.today-row.untimed .today-time {
-		display: none;
-	}
-	.today-row.untimed .today-text {
-		grid-column: 1 / 3;
 	}
 	.today-time,
 	.today-text {
@@ -7296,32 +7327,87 @@ a.integration-out:hover {
 .sheet.viewer > .viewer-body[data-kind="text"] {
 	place-items: stretch;
 }
-/* A text file in the title's column: its left edge under the name in the bar, on a phone and on a wide screen. A table
-   takes a wider column, and scrolls inside its own box (its header row stays), so the page around it holds still. */
+/*
+ * A text file: a document on a sheet of its own, in a measure (a table's wider), on a faintly tinted field. One left edge
+ * for the title in the bar, the file's line and switch, and the file: the bar's padding is the sheet's edge plus its
+ * inset (--doc-pad). A table scrolls inside its own box (its header row stays), so the page around it holds still. On a
+ * phone the sheet is the screen: no edge, the gutter's inset.
+ */
+.sheet.viewer:has(.viewer-text) {
+	--measure: 860px;
+	--doc-pad: 44px;
+	padding: 0;
+}
+.sheet.viewer:has(.file-read[data-file="table"]) {
+	--measure: 1120px;
+	--doc-pad: 24px;
+}
+.sheet.viewer:has(.viewer-text) > .panel-head {
+	margin: 0;
+	padding-left: max(var(--gutter), calc((100% - var(--measure)) / 2 + var(--doc-pad)));
+	padding-right: max(calc(var(--gutter) - 8px), calc((100% - var(--measure)) / 2 + var(--doc-pad) - 8px));
+}
 .viewer-text {
 	margin: 0;
-	padding: 16px max(8px, calc((100% - 760px) / 2)) calc(16px + env(safe-area-inset-bottom));
+	padding: 24px max(var(--gutter), calc((100% - var(--measure)) / 2)) calc(32px + env(safe-area-inset-bottom));
 	overflow: auto;
 	display: flex;
 	flex-direction: column;
+	background: color-mix(in srgb, var(--text) 3%, var(--bg));
 }
-.viewer-text:has(> .file-read[data-mode="table"]) {
-	padding-inline: max(8px, calc((100% - 1120px) / 2));
+.viewer-doc {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 28px var(--doc-pad) 40px;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
 }
-.viewer-text > .file-read {
-	flex: 1 0 auto;
+/* A table (not its Source) fits the screen's height and scrolls inside. */
+.viewer-doc:has(> .file-read[data-mode="table"]) {
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 20px var(--doc-pad) var(--doc-pad);
+}
+.viewer-doc > .file-read {
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
 }
-.viewer-text > .file-read[data-mode="table"] {
-	flex: 0 1 auto;
+.viewer-doc .file-table {
+	border-radius: var(--radius);
 }
-/* A text file, read (FileText.tsx): Rendered or Table, and Source, at its top right; then the file. */
+@media (max-width: 719px) {
+	.sheet.viewer:has(.viewer-text) {
+		--doc-pad: 0px;
+	}
+	.sheet.viewer:has(.file-read[data-file="table"]) {
+		--doc-pad: 0px;
+	}
+	.viewer-text {
+		padding-top: 16px;
+		background: none;
+	}
+	.viewer-doc,
+	.viewer-doc:has(> .file-read[data-mode="table"]) {
+		padding: 0;
+		background: none;
+		border: 0;
+		box-shadow: none;
+	}
+}
+/* A text file, read (FileText.tsx): its line (Markdown, or the table's size) and the Rendered or Table / Source switch; then the file. */
 .file-read-bar {
 	display: flex;
-	justify-content: flex-end;
-	margin-bottom: 12px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 16px;
+}
+.file-read-bar > .file-note {
+	margin: 0;
 }
 .file-source {
 	margin: 0;
@@ -7338,6 +7424,15 @@ a.integration-out:hover {
 	font: var(--type-text);
 	font-size: 16px;
 	max-width: 72ch;
+}
+/* An image in a rendered file that won't load: a quiet line with its alt text, not the browser's broken mark. */
+.file-image-missing {
+	display: inline-block;
+	padding: 6px 10px;
+	font: var(--type-hint);
+	color: var(--muted);
+	border: 1px dashed var(--rule);
+	border-radius: var(--radius);
 }
 .file-table {
 	min-height: 0;

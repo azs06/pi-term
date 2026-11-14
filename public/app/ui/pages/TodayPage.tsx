@@ -136,10 +136,11 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 }
 
 /** A row of the list after Next up: its time, what it is, its actions. */
-function Row({ icon, time, main, sub, children }: { icon: string; time?: string; main: string; sub?: string; children?: ReactNode }) {
+function Row({ icon, time, quiet = false, main, sub, children }: { icon: string; time: string; quiet?: boolean; main: string; sub?: string; children?: ReactNode }) {
 	return (
-		<li className={time ? "today-row" : "today-row untimed"}>
-			<span className="today-time">{time}</span>
+		<li className="today-row">
+			{/* quiet: a state in the time's place (Paused), not a time. */}
+			<span className={quiet ? "today-time quiet" : "today-time"}>{time}</span>
 			<span className="today-kind">
 				<Icon path={icon} />
 			</span>
@@ -197,7 +198,7 @@ export function TodayPage() {
 	return (
 		<section id="today" className="page-view today-page" aria-labelledby="today-date" hidden={!shown}>
 			<header className="today-head">
-				<h1 id="today-date">{shown ? dayHeading(zone, now) : "Today"}</h1>
+				<h1 id="today-date" className="page-title">{shown ? dayHeading(zone, now) : "Today"}</h1>
 			</header>
 			{data && (
 				<div className="today-layout">
@@ -240,13 +241,14 @@ export function TodayPage() {
 							</section>
 						)}
 						{idle.length > 0 && (
-							<section className="today-day" aria-labelledby="today-paused-title">
-								<h2 id="today-paused-title" className="today-day-name">
-									Paused
+							// No time to file them under: a group of their own after the days, the time's column saying why.
+							<section className="today-day today-idle" aria-labelledby="today-paused-title">
+								<h2 id="today-paused-title" className="visually-hidden">
+									Paused and unscheduled jobs
 								</h2>
 								<ul className="today-list">
 									{idle.map((job) => (
-										<Row key={job.id} icon={REPEAT_ICON} main={job.title} sub={jobDetail(job, zone, now)}>
+										<Row key={job.id} icon={REPEAT_ICON} time={job.status === "paused" ? "Paused" : "No time"} quiet main={job.title} sub={jobDetail(job, zone, now)}>
 											<JobActions job={job} />
 										</Row>
 									))}
