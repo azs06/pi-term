@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { askToConfirm, confirming, confirmNow, dismissConfirm } from "../../public/app/ui/common/confirm.ts";
-import { artifactDeleteAsk, artifactMeta, type GalleryItem, markdownExcerpt, previewKind, publicBadge, textExcerpt, wholeLines } from "../../public/app/ui/pages/artifacts.ts";
+import { artifactDeleteAsk, artifactMeta, galleryCount, type GalleryItem, markdownExcerpt, previewKind, publicBadge, textExcerpt, wholeLines } from "../../public/app/ui/pages/artifacts.ts";
 import { modelNamer } from "../../public/app/usage.js";
 
 const now = Date.UTC(2026, 10, 12, 12, 0);
@@ -27,6 +27,12 @@ describe("an artifact's card", () => {
 		const shared = publicBadge({ ...file, publicUrl: "/pf/1" });
 		expect(shared.text).toBe("Public");
 		expect(shared.hint).toBeUndefined();
+	});
+
+	it("sums the page up in its header: how many, and how many anyone with the link can open", () => {
+		expect(galleryCount([app(), file, app({ publicUrl: "/p/tip" })])).toBe("3 artifacts, 1 public");
+		expect(galleryCount([file])).toBe("1 artifact");
+		expect(galleryCount([app({ publicUrl: "/p/a" }), { ...file, publicUrl: "/pf/1" }])).toBe("2 artifacts, 2 public");
 	});
 
 	it("asks before deleting, saying what goes with it", () => {

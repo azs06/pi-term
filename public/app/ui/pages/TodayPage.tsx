@@ -6,7 +6,9 @@ import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
+import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
+import { PageHead } from "./PageHead.tsx";
 import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobDetail, type Reminder, when } from "./when.ts";
 
 type Capture = { text: string; at: number };
@@ -168,6 +170,23 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 	);
 }
 
+const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+
+/** The header's +: a reminder or a job, each asked of Main in its chat, as the empty list's buttons do. */
+function openAddMenu(at: Rect): void {
+	const ask = (text: string) => () => {
+		closeMenu();
+		askMain(text);
+	};
+	openMenu(
+		<>
+			<MenuRow icon={BELL_ICON} label="Set a reminder" onClick={ask("Remind me at 5pm to ")} />
+			<MenuRow icon={REPEAT_ICON} label="Schedule a job" onClick={ask("Every weekday at 8am, ")} />
+		</>,
+		at,
+	);
+}
+
 /** Main's chat, its composer started with the words: what fills an empty list. */
 function AskButton({ label, ask }: { label: string; ask: string }) {
 	return (
@@ -196,13 +215,16 @@ export function TodayPage() {
 	const [next, ...rest] = upcoming;
 	const failed = data ? [!data.reminders && "reminders", !data.jobs && "scheduled jobs"].filter(Boolean) : [];
 	return (
-		<section id="today" className="page-view today-page" aria-labelledby="today-date" hidden={!shown}>
-			<header className="today-head">
-				<h1 id="today-date" className="page-title">{shown ? dayHeading(zone, now) : "Today"}</h1>
-			</header>
+		<section id="today" className="page-view today-page" aria-label="Today" hidden={!shown}>
+			{/* The bar names the page; the date is its summary, then Add (Main sets reminders and jobs: it asks there). */}
+			<PageHead shown={shown} summary={dayHeading(zone, now)}>
+				<button type="button" className="ghost page-icon-button" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
+					<Icon path={PLUS_ICON} />
+				</button>
+			</PageHead>
 			{data && (
-				<div className="today-layout">
-					<div className="today-main">
+				<div className="today-layout page-grid">
+					<div className="today-main page-lead">
 						<section className="today-next" aria-labelledby="today-next-title">
 							<h2 id="today-next-title" className="today-next-label">
 								Next up
@@ -256,7 +278,7 @@ export function TodayPage() {
 							</section>
 						)}
 					</div>
-					<aside className="today-side" aria-labelledby="today-inbox-title">
+					<aside className="today-side page-rail" aria-labelledby="today-inbox-title">
 						<h2 id="today-inbox-title" className="today-side-head">
 							Inbox <small>workspace/inbox.md</small>
 						</h2>

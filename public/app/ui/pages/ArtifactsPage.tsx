@@ -8,7 +8,8 @@ import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/q
 import { Icon } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
-import { artifactDeleteAsk, artifactMeta, extension, type GalleryItem, markdownExcerpt, PREVIEW_BYTES, type PreviewKind, previewKind, publicBadge, textExcerpt, wholeLines } from "./artifacts.ts";
+import { PageHead } from "./PageHead.tsx";
+import { artifactDeleteAsk, artifactMeta, extension, galleryCount, type GalleryItem, markdownExcerpt, PREVIEW_BYTES, type PreviewKind, previewKind, publicBadge, textExcerpt, wholeLines } from "./artifacts.ts";
 import { askMain } from "./ask.ts";
 
 export type { GalleryItem };
@@ -57,6 +58,7 @@ export function ArtifactsPage() {
 	const cards = artifacts.filter((item) => artifactKind === "all" || item.kind === artifactKind);
 	return (
 		<section id="artifacts" className="page-view" aria-label="Artifacts" hidden={!shown}>
+			<PageHead shown={shown} summary={artifacts.length ? galleryCount(artifacts) : undefined} />
 			{/* Nothing to filter yet: no "All 0" over an empty page. */}
 			<div id="artifacts-filter" className="artifact-filter" role="group" aria-label="Show" hidden={artifacts.length === 0}>
 				{shown &&

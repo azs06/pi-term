@@ -15,6 +15,7 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
+import { PageHead } from "./PageHead.tsx";
 import { buildMemory, type Group, groupMatches, type Item, labelOf, matches, type MemoryLine, type Message, messageCount, type Summary, type ToolItem } from "./memory.ts";
 
 /** GET /memory?view: the lines as text, and how much they hold. */
@@ -60,24 +61,22 @@ export function MemoryPage() {
 
 	const stats = isFetching && !data ? "Loading…" : error ? `Could not load memory: ${message(error)}` : data && data.messages > 0 ? `Built from ${messageCount(data.messages)} · ${Math.max(1, Math.round(data.bytes / 1024))} KB` : "";
 	return (
-		<section id="memory" className="page-view memory-page" aria-labelledby="memory-title" hidden={!shown}>
-			<h1 id="memory-title" className="page-title">
-				Memory
-			</h1>
-			<div className="memory-head" hidden={empty}>
-				<p id="memory-stats" className="sheet-note">{stats}</p>
-				<button
-					type="button"
-					id="memory-compact"
-					className="ghost"
-					hidden={empty}
-					title="Fold what the agent remembers into fewer, shorter lines now, instead of waiting until it grows past its budget: every message after sends less"
-					ref={compact}
-					onClick={() => void compactMemory(compact.current)}
-				>
-					Compact now
-				</button>
-			</div>
+		<section id="memory" className="page-view memory-page page-solo" aria-label="Memory" hidden={!shown}>
+			{/* The bar names the page; how much it is built from is its summary, Compact now its action. */}
+			<PageHead shown={shown} summary={stats ? <span id="memory-stats">{stats}</span> : undefined}>
+				{!empty && (
+					<button
+						type="button"
+						id="memory-compact"
+						className="ghost"
+						title="Fold what the agent remembers into fewer, shorter lines now, instead of waiting until it grows past its budget: every message after sends less"
+						ref={compact}
+						onClick={() => void compactMemory(compact.current)}
+					>
+						Compact now
+					</button>
+				)}
+			</PageHead>
 			<p className="sheet-note memory-intro">
 				What the agent carries into every conversation: older messages as short summaries in its own words, recent ones word for word. Correct a line that is wrong, or forget it to erase it everywhere.
 			</p>

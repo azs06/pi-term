@@ -15,6 +15,12 @@ export function sinceText(at: number, now = Date.now()): string {
 	return `${Math.round(minutes / 1440)}d ago`;
 }
 
+/** The page's summary in its header: how many, and how many of them anyone with the link can open ("9 artifacts, 3 public"). */
+export function galleryCount(items: readonly GalleryItem[]): string {
+	const open = items.filter((item) => item.publicUrl).length;
+	return `${items.length} ${items.length === 1 ? "artifact" : "artifacts"}${open ? `, ${open} public` : ""}`;
+}
+
 /** The card's line under its name: what it is and when it last changed ("App · 2h ago"). */
 export function artifactMeta(item: GalleryItem, now = Date.now()): string {
 	return `${KIND_NAMES[item.kind]} · ${sinceText(item.updatedAt, now)}`;

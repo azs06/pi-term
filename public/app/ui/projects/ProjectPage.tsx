@@ -8,6 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { ago, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
@@ -20,6 +21,7 @@ import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, proj
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, FOLDER_ICON, MORE_ICON, NEXT_ICON, openCount, ProjectButton, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
+import { PageHead } from "../pages/PageHead.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
@@ -42,8 +44,21 @@ export function ProjectPage() {
 		if (panel.current) panel.current.scrollTop = 0;
 	}, [projectShown]);
 	const loading = projectShown !== undefined && !project;
+	// On a computer the bar is the page's header: the name is its title, where it lives its summary, Open and ⋯ its actions.
+	const wide = useMediaQuery(MEDIA.wide);
+	const more = (
+		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
+		</button>
+	);
 	return (
-		<section id="project" className="page-view project-page" aria-labelledby="project-name" hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
+		<section id="project" className="page-view project-page" aria-label={project?.name ?? "Project"} hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
+			{wide ? (
+				<PageHead shown={tab === "project" && !loading} summary={<Where project={project} />}>
+					<OpenButton project={project} />
+					{more}
+				</PageHead>
+			) : (
 			<header className="project-head" hidden={loading}>
 				<span id="project-icon" className="project-icon" aria-hidden="true">
 					{project && <Icon path={project.kind === "folder" ? FOLDER_ICON : REPO_ICON} />}
@@ -53,10 +68,9 @@ export function ProjectPage() {
 					<Where project={project} />
 				</div>
 				<OpenButton project={project} />
-				<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
-				</button>
+				{more}
 			</header>
+			)}
 			<p id="project-status" className="sheet-note" hidden={!loading}>
 				{loading ? "Loading…" : ""}
 			</p>
