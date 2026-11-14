@@ -9883,6 +9883,43 @@ button.primary:hover:not(:disabled),
 	width: 18px;
 	height: 18px;
 }
+/*
+ * The page header's far end has two looks only: an action in words is the outlined button above; an action as an icon
+ * (Today's +, Files' reload, a project's ⋯) is the same outlined control, square. On a computer, where the sidebar is
+ * always beside the page, the top-level pages have no Back: the sidebar is the way back to the chat (a phone keeps
+ * its drawer, and a project's page its Back).
+ */
+@media (min-width: 960px) {
+	.bar .tree-refresh,
+	:is(.page-actions, .project-page) .project-head-more {
+		display: inline-grid;
+		place-items: center;
+		width: max(36px, var(--control-h-row));
+		min-width: 0;
+		height: max(36px, var(--control-h-row));
+		min-height: 0;
+		padding: 0;
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+	}
+	.bar .tree-refresh {
+		margin-right: 8px;
+	}
+	.bar .tree-refresh:hover,
+	:is(.page-actions, .project-page) .project-head-more:hover {
+		background: var(--surface-2);
+	}
+	.bar .tree-refresh .icon,
+	.page-actions .project-head-more .icon {
+		width: 18px;
+		height: 18px;
+	}
+	body[data-sidebar="open"]:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
+		display: none;
+	}
+}
 
 /* The grid: a lead column and a rail beside it, the rail under it once there is no room for both. */
 .page-grid {
