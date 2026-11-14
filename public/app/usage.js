@@ -66,16 +66,15 @@ export function modelNamer(choices) {
 /** No names to hand: each model by its id. */
 const rawName = (id) => (id === OTHER ? "other models" : id);
 
-const format = (metric) => (metric === "cost" ? money : tokens);
+const format = (metric) => (metric === "cost" ? usd : tokens);
 
 /**
- * Dollars for a column of figures read against each other: every figure to the same places (money() trims "$0.0050"
- * to "$0.005" beside "$0.0044"). Four places when the whole column is under a dollar and some of it under a cent, else
- * two, where a figure too small for two keeps money()'s own ("$0.004" under "$12.35", not "$0.00"). Nothing is "$0".
+ * Dollars on the Usage page, one rule for every figure on it: to the cent ("$4.35", "$0.14", "$0.01"), with more places
+ * only where the cents would say "$0.00" ("$0.004", small()'s "under $0.0001"). Nothing spent is "$0".
  */
-export function columnMoney(values) {
-	const places = Math.max(0, ...values) < 1 && values.some((v) => v > 0 && v < 0.01) ? 4 : 2;
-	return (dollars) => (!dollars ? "$0" : places === 2 && dollars < 0.005 ? money(dollars) : `$${dollars.toFixed(places)}`);
+export function usd(dollars) {
+	if (!dollars) return "$0";
+	return dollars < 0.005 ? small(dollars) : `$${dollars.toFixed(2)}`;
 }
 
 /** A price that may be a tiny fraction of a cent: money() would round it to "$0." (its trailing zeros trimmed). */
@@ -174,15 +173,14 @@ export function dayDetail(report, day, metric, name = rawName) {
 		return box;
 	}
 	const head = html("p", "usage-detail-head");
-	head.append(`${longDay(day)}: `, figureInWords(money(found.cost)), " across ", figureInWords(String(found.calls)), ` ${found.calls === 1 ? "call" : "calls"}, `, figureInWords(tokens(used(found))), " tokens.");
+	head.append(`${longDay(day)}: `, figureInWords(usd(found.cost)), " across ", figureInWords(String(found.calls)), ` ${found.calls === 1 ? "call" : "calls"}, `, figureInWords(tokens(used(found))), " tokens.");
 	box.append(head);
 	const byModel = Object.entries(found.byModel).sort((a, b) => b[1].cost - a[1].cost);
 	if (byModel.length > 1 || metric === "tokens") {
 		const list = html("ul", "usage-detail-list");
-		const cost = columnMoney(byModel.map(([, figures]) => figures.cost));
-		for (const [model, figures] of byModel) {
+				for (const [model, figures] of byModel) {
 			const li = html("li");
-			li.append(nameSpan("usage-name", model, name), html("span", "usage-num mono", metric === "cost" ? cost(figures.cost) : `${tokens(figures.tokens)} tokens`));
+			li.append(nameSpan("usage-name", model, name), html("span", "usage-num mono", metric === "cost" ? usd(figures.cost) : `${tokens(figures.tokens)} tokens`));
 			list.append(li);
 		}
 		box.append(list);
@@ -263,10 +261,10 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	const amount = (m) => (byTokens ? used(m) : m.cost);
 
 	const figures = html("div", "usage-figures");
-	figures.append(figure(byTokens ? `Tokens in the last ${state.days} days` : `Spent in the last ${state.days} days`, byTokens ? tokens(tokensUsed) : money(total.cost), true));
+	figures.append(figure(byTokens ? `Tokens in the last ${state.days} days` : `Spent in the last ${state.days} days`, byTokens ? tokens(tokensUsed) : usd(total.cost), true));
 	// Over the days the ledger covers, not the whole period: a 90-day view of a 10-day-old ledger isn't 1/9th as dear.
 	const counted = Math.max(1, report.countedDays ?? report.days.length);
-	figures.append(figure("Per day", byTokens ? tokens(Math.round(tokensUsed / counted)) : money(total.cost / counted)));
+	figures.append(figure("Per day", byTokens ? tokens(Math.round(tokensUsed / counted)) : usd(total.cost / counted)));
 	const busiest = busiestDay(report, state.metric);
 	if (busiest) {
 		// A day and an amount, both values: one face for the whole line, the mono, as the other figures.
@@ -282,7 +280,7 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");
-		note.append("Answers through your Mac's own login (your subscription) aren't billed per call, so they count ", figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(money(total.listCost)), ".");
+		note.append("Answers through your Mac's own login (your subscription) aren't billed per call, so they count ", figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(usd(total.listCost)), ".");
 		kids.push(note);
 	}
 
@@ -301,18 +299,15 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 		draw();
 		kids.push(chart);
 
-		const modelCost = columnMoney(models.map((m) => m.cost));
-		// A call's price to one number of places down its column too (columnMoney), as Spent is.
 		const perCall = (m) => (m.calls > 0 ? m.cost / m.calls : 0);
-		const callCost = columnMoney(models.map(perCall));
 		const rows = models.map((m) => {
 			const who = html("span", "usage-model");
 			who.append(nameSpan("usage-name", m.model, name));
 			// The model's id under its name, where its name is another: what the logs and the provider's bill call it.
 			if (name(m.model) !== m.model) who.append(html("span", "usage-model-id mono", m.model));
 			const onMac = m.cost === 0 && m.listCost > 0;
-			const spent = onMac ? `≈ ${money(m.listCost)}` : modelCost(m.cost);
-			const call = onMac ? `≈ ${small(m.listCost / m.calls)}` : perCall(m) > 0 && perCall(m) < 0.00005 ? small(perCall(m)) : callCost(perCall(m));
+			const spent = onMac ? `≈ ${usd(m.listCost)}` : usd(m.cost);
+			const call = onMac ? `≈ ${usd(m.listCost / m.calls)}` : usd(perCall(m));
 			const share = (byTokens ? tokensUsed : total.cost) > 0 ? `${Math.round((amount(m) / (byTokens ? tokensUsed : total.cost)) * 100)}%` : "0%";
 			return [who, String(m.calls), tokens(used(m)), call, spent, share];
 		});
@@ -324,10 +319,9 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 
 	const side = [];
 	if (total.calls > 0 && report.sources.length > 1) {
-		const sourceCost = columnMoney(report.sources.map((s) => s.cost));
 		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
 		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
-		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : sourceCost(s.cost)]);
+		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : usd(s.cost)]);
 		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "Spent", true]], rows)));
 	}
 	if (report.since !== null) {

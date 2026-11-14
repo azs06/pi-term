@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { axisTicks, busiestDay, columnMoney, dayLabel, dayTotals, longDay, niceMax, perMillion, small } from "../public/app/usage.js";
+import { axisTicks, busiestDay, dayLabel, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
 
 it("rounds a chart's top up to a tidy number", () => {
 	expect([niceMax(0), niceMax(0.0031), niceMax(1), niceMax(1.2), niceMax(2.3), niceMax(4.1), niceMax(7), niceMax(130)]).toEqual([1, 0.005, 1, 2, 2.5, 5, 10, 200]);
@@ -41,14 +41,12 @@ it("prices a million tokens of everything a model used", () => {
 	expect(perMillion({ cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(0);
 });
 
-it("writes a column of dollars to the same places", () => {
-	const cents = columnMoney([0.005, 0.0044, 0]);
-	expect([cents(0.005), cents(0.0044), cents(0)]).toEqual(["$0.0050", "$0.0044", "$0"]);
-	const dollars = columnMoney([1.2, 0.4]);
-	expect([dollars(1.2), dollars(0.4)]).toEqual(["$1.20", "$0.40"]);
-	// Dollars beside a sub-cent figure stay at two places; the small one keeps what places it needs.
-	const mixed = columnMoney([12.345, 0.004]);
-	expect([mixed(12.345), mixed(0.004)]).toEqual(["$12.35", "$0.004"]);
+it("writes every dollar figure on the page by one rule: to the cent, more places only where cents would say $0.00", () => {
+	// A picked day's models: "$0.14" and "$0.01", never "$0.1400" and "$0.0070" beside a model's "$4.35".
+	expect([usd(4.3456), usd(0.14), usd(0.007), usd(0.005)]).toEqual(["$4.35", "$0.14", "$0.01", "$0.01"]);
+	// Too small for cents: its own places, never "$0.00".
+	expect([usd(0.004), usd(0.0013), usd(0.000014)]).toEqual(["$0.004", "$0.0013", "under $0.0001"]);
+	expect(usd(0)).toBe("$0");
 });
 
 it("says a price under a hundredth of a cent is that, not $0.", () => {
