@@ -10122,3 +10122,63 @@ button.primary:hover:not(:disabled),
 .project-page .pr-ready :is(.pr-icon, .pr-state) {
 	color: var(--text);
 }
+
+/* Settings' legend of the status dot: each state on the machine's graphite, the dot beside its word. */
+.dot-legend {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+	margin: 12px 0 0;
+	padding: 0;
+}
+.dot-legend li {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 4px 8px;
+	padding: 12px 14px;
+	border-radius: var(--radius);
+	background: var(--side);
+	color: var(--side-ink);
+}
+.dot-legend-name {
+	font: 500 15px/1.4 var(--body);
+}
+.dot-legend small {
+	grid-column: 1 / -1;
+	font: 400 13px/1.4 var(--body);
+	color: var(--side-muted);
+}
+.dot-legend .page-dot.failed {
+	background: #ff6b5e;
+}
+@media (max-width: 719px) {
+	.dot-legend {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+/* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
+:is(.page-actions, .project-page) .project-head-more,
+.project-page .session-task,
+.settings .connector-add :is(input, textarea, select) {
+	border-color: var(--edge);
+}
+.settings button.danger {
+	border-color: var(--danger);
+}
+@media (min-width: 720px) {
+	/* The header's rule drawn under it, not added to it: the chat header's 54px exactly. */
+	.sheet.settings > .panel-head {
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+}
+/* A row that is itself a button (a phone's Connectors, Approvals): its rule a line drawn on it, not a control's edge. */
+.settings .settings-card > button.setting:not([hidden]) {
+	border: 0;
+	box-shadow: inset 0 1px 0 var(--rule);
+}
+.settings .settings-card > button.setting:not([hidden]):last-child {
+	box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule);
+}
