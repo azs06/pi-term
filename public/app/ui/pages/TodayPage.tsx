@@ -135,23 +135,25 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 	);
 }
 
-/** The first thing coming: when, in words, and the time itself; then what, with its actions. */
+/**
+ * The first thing coming: when, in words, as the section's lead; then its row laid out as every other row is, the time
+ * in the time's column, what it is, and its one quiet action.
+ */
 function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	const text = item.kind === "reminder" ? item.reminder.text : item.job.title;
 	const words = itemWhen(item, zone, now);
-	// The time itself beside the words, unless the words already say it ("tomorrow 9:00 AM").
+	// The time itself in the row, unless the job waits for the Mac (no time to give); the words don't say it again.
 	const time = clock(item.at, zone);
 	const showTime = item.kind === "reminder" || item.job.waitingSince === undefined;
 	const said = showTime && words.endsWith(time) ? words.slice(0, -time.length).trimEnd() : words;
 	return (
 		<div className="today-next-item">
-			<p className="today-next-when">
-				<span>{said}</span>
-				{showTime && <span className="today-next-time">{time}</span>}
-			</p>
-			<p className="today-next-text">{text}</p>
-			<p className="today-next-detail">{itemDetail(item, zone, now)}</p>
-			<div className="today-next-actions">{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}</div>
+			<p className="today-next-when">{said}</p>
+			<ul className="today-list">
+				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)}>
+					{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}
+				</Row>
+			</ul>
 		</div>
 	);
 }
