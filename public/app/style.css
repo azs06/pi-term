@@ -2193,7 +2193,44 @@ button.project-add:hover {
 	display: grid;
 	gap: 10px;
 }
-/* "Paused until you answer": the run's state, led by two still bars in ink (the chat's waiting line has the same mark). */
+/* Another card waiting while one is open (Approvals.tsx): one line, its question cut short and a chevron, at a row's
+   height; a tap opens it and folds the other. */
+.approval-folded {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 44px;
+	padding: 0 12px 0 16px;
+	font: 500 14px/1.3 var(--body);
+	color: var(--text);
+	text-align: left;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	cursor: pointer;
+}
+.approval-folded:hover {
+	border-color: var(--border-strong, var(--rule));
+}
+.approval-folded > .icon {
+	color: var(--muted);
+}
+.approval-folded > .icon:first-child {
+	width: 16px;
+	height: 16px;
+	margin-left: -4px;
+	color: var(--text);
+	stroke-width: 2.25;
+}
+.approval-folded-what {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* "Paused until you answer": the run's state, led by two still bars in ink. */
 .approval-kicker {
 	display: flex;
 	align-items: center;
@@ -2258,6 +2295,13 @@ button.project-add:hover {
 	flex: 1 1 12em;
 	min-width: 0;
 	overflow-wrap: anywhere;
+}
+/* A card about a machine leads its question with the machine's icon (the sidebar's Devices have the same). */
+.approval-what-icon {
+	width: 18px;
+	height: 18px;
+	margin-right: 6px;
+	vertical-align: -3px;
 }
 /* What Approve lets happen (a command, an email, a PR), whole in the code type on an inset fill, legible at the chat's
    secondary size; a long one scrolls in its box (the strip itself is capped too). */
@@ -2327,11 +2371,6 @@ button.project-add:hover {
 .approval-links a {
 	color: var(--live);
 }
-.approval-ci summary {
-	font: var(--type-hint);
-	color: var(--muted);
-	cursor: pointer;
-}
 .approval-ci .approval-detail {
 	margin-top: 6px;
 	max-height: 12em;
@@ -2374,16 +2413,37 @@ button.project-add:hover {
 	font: var(--type-hint);
 	color: var(--waiting);
 }
-.approval-exact summary {
-	font: var(--type-hint);
+/* A card's folds (the exact request, the workflows, Main's brief) open as the chat's work lines do: muted words and a
+   "›" that turns, never the browser's triangle. */
+:is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: fit-content;
+	min-height: 28px;
+	font: 400 13px/1.4 var(--body);
 	color: var(--muted);
 	cursor: pointer;
+	list-style: none;
+}
+:is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary::-webkit-details-marker {
+	display: none;
+}
+:is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary::after {
+	content: "›";
+	transition: transform 0.15s;
+}
+:is(.approval-exact, .approval-ci details, .agent-proposal-brief)[open] > summary::after {
+	transform: rotate(90deg);
+}
+:is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary:hover {
+	color: var(--text);
 }
 .approval-exact .approval-detail {
 	margin-top: 6px;
 }
-/* The choices at the card's foot, right-aligned, the primary last (Main's) where the eye ends; a gone card's Dismiss
-   stays beside its line. */
+/* Every card's choices: one row at its foot, right-aligned, the way out first and the primary last, where the eye ends
+   (ApprovalCards.tsx); the others outlined alike. A gone card's Dismiss stays beside its line. */
 .approval-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -2402,8 +2462,9 @@ button.project-add:hover {
 		margin-left: 0;
 		margin-top: 2px;
 	}
-	/* Equal widths; a label never breaks, so four buttons take two rows rather than squeeze. */
-	.approval:not(.approval-agent) > .approval-actions button {
+	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
+	   still last. */
+	.approval > .approval-actions button {
 		flex: 1 1 0;
 		min-width: fit-content;
 		min-height: 48px;
@@ -2411,13 +2472,9 @@ button.project-add:hover {
 		white-space: nowrap;
 		font: 500 16px/1 var(--body);
 	}
-	/* Shorter, so a long email's buttons stay in the strip's view (it scrolls in its box); shorter still while several
-	   cards share the strip, so the next card's buttons come into view too. */
+	/* Shorter, so a long email's buttons stay in the strip's view (it scrolls in its box). */
 	.approval-command {
 		max-height: calc(5 * 1.55em + 20px);
-	}
-	.approvals:has(.approval ~ .approval) .approval-command {
-		max-height: calc(3 * 1.55em + 20px);
 	}
 }
 .approval-gone {
@@ -2490,10 +2547,6 @@ button.project-add:hover {
 .agent-proposal-brief {
 	font: var(--type-hint);
 }
-.agent-proposal-brief summary {
-	cursor: pointer;
-	color: var(--live);
-}
 .agent-proposal-brief p {
 	margin: 8px 0 0;
 	color: var(--muted);
@@ -2501,15 +2554,6 @@ button.project-add:hover {
 	overflow-wrap: anywhere;
 	max-height: 14em;
 	overflow-y: auto;
-}
-.agent-proposal-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.agent-proposal-actions button {
-	min-height: 36px;
-	padding: 6px 14px;
 }
 .agent-proposal-reject {
 	color: var(--danger);
@@ -2874,6 +2918,18 @@ button.project-add:hover {
 	padding: 12px var(--gutter) 24px;
 	scroll-padding-bottom: 24px;
 	mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 20px), transparent);
+}
+/* Once words have scrolled under it, the chat's bar draws its edge: a hairline on the page's own ground and a shadow
+   that softens what passes under it, so the cut reads as the bar's edge, not as words sliced off. A longer fade in the
+   scroller would smear the bubbles; this leaves them whole. At the top of the chat there is no edge. */
+body[data-tab="agent"] .bar {
+	position: relative;
+	z-index: 2;
+	background: var(--bg);
+	transition: box-shadow 0.15s;
+}
+body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
+	box-shadow: 0 1px 0 var(--rule), 0 6px 14px -8px rgb(0 0 0 / 0.22);
 }
 
 .log {
@@ -3723,6 +3779,15 @@ button.project-add:hover {
 	margin-top: 8px;
 	font-style: italic;
 }
+/* A finished turn's thoughts, held in its one fold: each where it came, a hairline between them. */
+.thinking-part {
+	margin: 0;
+}
+.thinking-part + .thinking-part {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px solid var(--rule);
+}
 
 /* Tool calls: a node on the group's line, then the command and what the Mac printed. */
 /*
@@ -3733,8 +3798,8 @@ button.project-add:hover {
 .tool-node {
 	position: absolute;
 	left: -22.5px;
-	/* Centred on the call's first line (13px code at 1.5). */
-	top: 14px;
+	/* Centred on the call's first line (14px code at 1.6). */
+	top: 15px;
 	width: 12px;
 	height: 12px;
 	border-radius: 50%;
@@ -3775,7 +3840,7 @@ button.project-add:hover {
 	-webkit-line-clamp: 3;
 	overflow: hidden;
 	overflow-wrap: anywhere;
-	font: 400 13px/1.5 var(--body);
+	font: 400 14px/1.5 var(--body);
 	color: var(--muted);
 }
 
@@ -3786,14 +3851,13 @@ button.project-add:hover {
 /* A call's line reads as code at the chat's secondary size: the tool's name in ink, its state in words beside it, what
    it was given in grey after them. */
 .tool-name {
-	font: 500 13px/1.5 var(--mono);
+	font: 500 14px/1.6 var(--mono);
 	flex: none;
 	color: var(--text);
 }
 
 .tool-cmd {
-	font: 400 13px/1.5 var(--mono);
-	font-variation-settings: "wdth" 87.5;
+	font: 400 14px/1.6 var(--mono);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3807,7 +3871,7 @@ button.project-add:hover {
 .tool-state {
 	flex: none;
 	margin-left: -4px;
-	font: 500 13px/1.5 var(--body);
+	font: 500 14px/1.6 var(--body);
 	color: var(--muted);
 }
 /* A finished call says nothing: its check says it. Starting, running, waiting and failed carry a word. */
@@ -3819,7 +3883,7 @@ button.project-add:hover {
 	padding: 3px 0;
 }
 .tool-list > .item.tool > .tool-node {
-	top: 7px;
+	top: 8px;
 }
 
 .item.tool:is([data-state="running"], [data-state="starting"]) .tool-state {
@@ -3831,12 +3895,11 @@ button.project-add:hover {
 
 /* What the call printed: capped, scrolling inside, and faded at the cut while there is more below (Rows.tsx data-more). */
 .tool-output {
-	font: 400 13px/1.5 var(--mono);
+	font: 400 13.5px/1.6 var(--mono);
 	margin: 8px 0 0;
 	max-height: min(320px, 45vh);
 	overflow: auto;
 	overscroll-behavior: contain;
-	font-variation-settings: "wdth" 87.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	color: var(--muted);
@@ -3847,8 +3910,8 @@ button.project-add:hover {
 .tool-output[data-more] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
 }
-/* pi-term's notes on a result (ToolOutput.tsx): each a paragraph in the interface's type, led by its level in a quiet
-   label (an error's in the danger colour); the tool's own text between them stays in the code type. */
+/* pi-term's notes on a result (ToolOutput.tsx): each a paragraph in the interface's type under a quiet label; the tool's
+   own text between them stays in the code type. */
 .tool-notes {
 	display: grid;
 	gap: 8px;
@@ -3859,13 +3922,12 @@ button.project-add:hover {
 	color: var(--muted);
 	white-space: pre-wrap;
 }
+/* "Note to the agent": its own line over the note, muted, so the note reads as addressed to the agent, not to you. */
 .tool-level {
-	font-weight: 500;
-	color: var(--text);
-	margin-right: 6px;
-}
-.tool-note[data-level="error"] .tool-level {
-	color: var(--danger);
+	display: block;
+	font: 500 12px/1.4 var(--body);
+	color: var(--muted);
+	margin-bottom: 2px;
 }
 .tool-text {
 	display: block;
@@ -4267,8 +4329,8 @@ button.project-add:hover {
  * The chat's tail while it is busy (ChatView's Working): "Working" under the newest row, on the reply's left edge, from
  * the send to the run's end, in ink at the chat's secondary size and led by its mark. The one thing that moves: the
  * live dot beside "Working", or beside "Thinking" while it thinks (the dot a streaming reply ends its words with, which
- * then takes over, and the line steps aside). Waiting on an approval it is not working: two still bars in ink, no green,
- * nothing moving. Reduced motion: the dot stands still.
+ * then takes over, and the line steps aside). Waiting on an approval it is not working: the line goes, and the card
+ * says the run is paused; nothing green, nothing moving. Reduced motion: the dot stands still.
  */
 .item.working {
 	display: flex;
@@ -4285,16 +4347,6 @@ button.project-add:hover {
 	border-radius: 50%;
 	background: var(--live);
 	animation: beat 1.6s ease-in-out infinite;
-}
-/* The bars sit where the dot would, the words after them where "Working" starts. */
-.item.working .icon.live-mark {
-	width: 20px;
-	height: 20px;
-	margin: 0 -6px;
-	border-radius: 0;
-	background: none;
-	stroke-width: 2.25;
-	animation: none;
 }
 .item.assistant[data-live="true"] + .item.working,
 .item.thinking[data-live="true"] + .item.working {
@@ -8388,8 +8440,8 @@ body:not([data-tab="agent"]) .agent-next {
 	}
 }
 
-/* A dedicated agent's approval (docs/threads.md §18.7, Main.dc.html): its tile and name, then what it wants to do; the
-   buttons wrap under the question (Allow once, Always allow for it, Deny), and stack full width on a phone. */
+/* A dedicated agent's approval (docs/threads.md §18.7, Main.dc.html): its tile and name, then what it wants to do; its
+   buttons in the row every card has (Deny, Always allow for it, Allow once). */
 .approval-tile {
 	display: inline-grid;
 	width: 20px;
@@ -8401,16 +8453,6 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .approval-agent .approval-deny {
 	color: var(--danger);
-}
-@media (max-width: 640px) {
-	.approval-agent > .approval-actions {
-		flex-direction: column;
-		align-items: stretch;
-	}
-	.approval-agent > .approval-actions button {
-		min-height: 48px;
-		font: 500 16px/1 var(--body);
-	}
 }
 
 /* Settings' "Always allowed for this agent" (Settings.dc.html): each grant with Revoke, then what everything else does. */
@@ -8780,7 +8822,7 @@ a.setup-chip:hover {
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
    Main's Deny is, not alarms. */
-:where(:root[data-palette="shadcn"]) :is(.approval-links a, .approval-quote-head a, .agent-proposal-brief summary) {
+:where(:root[data-palette="shadcn"]) :is(.approval-links a, .approval-quote-head a) {
 	color: var(--brand);
 }
 :where(:root[data-palette="shadcn"]) :is(.agent-proposal-reject, .approval-agent .approval-deny) {

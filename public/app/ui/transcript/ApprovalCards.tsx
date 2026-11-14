@@ -15,7 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
-import { DETAILS, PAUSE } from "./text.ts";
+import { CLOUD, DETAILS, PAUSE } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
 type Ci = { repo: string; links?: { label: string; url: string }[]; versions?: string[]; active?: string[] };
@@ -203,8 +203,8 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 			{label("change", "Change it")}
 		</button>
 	) : undefined;
-	// An agent's in the mockups' order: Allow once, Always allow for it, Change it, Deny. Main's as they were.
-	const buttons = view ? [approve, always, changeButton, deny] : [deny, changeButton, always, approve];
+	// One order on every card: the way out first, the primary last, at the row's right end (under the thumb on a phone).
+	const buttons = [deny, changeButton, always, approve];
 
 	// An integration's post: its start under the question while folded; opened, the post itself follows, whole.
 	const what: ReactNode = lead ? <span className="approval-peek approval-peek-post">{lead.peek}</span> : null;
@@ -302,10 +302,12 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 	));
 	return (
 		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
-			{/* Its question is the title; the chat that asked waits on it, as on any card. */}
 			{!gone && !approval.parkedAt && <ApprovalKicker paused />}
 			<div className="approval-row">
-				<p className="approval-what">{gone ? GONE : view.title}</p>
+				<p className="approval-what">
+					{!gone && <Icon path={CLOUD} size={18} className="icon approval-what-icon" />}
+					{gone ? GONE : view.title}
+				</p>
 				{gone && (
 					<div className="approval-actions">
 						<DismissButton onDismiss={onDismiss} />
@@ -440,17 +442,18 @@ export function AgentProposalCard({ approval, onDismiss }: Props) {
 				</span>
 			</div>
 			{grid}
-			<div className="agent-proposal-actions">
-				<button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>
-					Approve
+			{/* The approval cards' one row: the way out first, the primary last at the right end. */}
+			<div className="approval-actions agent-proposal-actions">
+				<button type="button" className="ghost agent-proposal-reject" disabled={busy} onClick={() => void decide("reject")}>
+					Reject
 				</button>
 				{!edit && (
 					<button type="button" className="ghost" disabled={busy} onClick={() => patch("ui", { agentSheet: { mode: "proposal", approval } })}>
 						Edit
 					</button>
 				)}
-				<button type="button" className="ghost agent-proposal-reject" disabled={busy} onClick={() => void decide("reject")}>
-					Reject
+				<button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>
+					Approve
 				</button>
 			</div>
 		</article>

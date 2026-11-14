@@ -1,6 +1,6 @@
 /*
  * What a tool call printed, under its opened row. pi-term's own notes on the result (a harness block, written for the
- * model) read as notes with a quiet level label instead of tags; the tool's own text stays as it printed it. Every word
+ * model) read as notes under a quiet "Note to the agent" label instead of tags; the tool's own text stays as it printed it. Every word
  * is kept. A failed call's line already says why in plain words (live.ts failureReason), so opened it shows only what
  * the tool itself printed; pi-term's notes, written to the model, wait behind Show notes, and come as the same labelled
  * notes, never the tags (live.ts shownParts, notesToggle).
@@ -8,7 +8,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesToggle, outputParts, shownParts } from "./live.ts";
 
-const LEVELS = { error: "Error", warn: "Warning", info: "Info" } as const;
+/** pi-term's notes are written to the agent ("tell the user…"): each says so, quietly, so it reads as meant to be there. */
+const NOTE_LABEL = "Note to the agent";
+const NOTES_LABEL = "Notes to the agent";
 
 export function ToolOutput({ output, status, failed = false }: { output: string; status: string | undefined; failed?: boolean }) {
 	const parts = outputParts(output);
@@ -39,7 +41,8 @@ export function ToolOutput({ output, status, failed = false }: { output: string;
 					? shown.map((part, i) =>
 							part.kind === "note" ? (
 								<span key={i} className="tool-note" data-level={part.level}>
-									<span className="tool-level">{LEVELS[part.level]}</span>
+									{/* Once over a run of notes, "Notes" when there are several. */}
+									{shown[i - 1]?.kind !== "note" && <span className="tool-level">{shown[i + 1]?.kind === "note" ? NOTES_LABEL : NOTE_LABEL}</span>}
 									{part.text}
 								</span>
 							) : (

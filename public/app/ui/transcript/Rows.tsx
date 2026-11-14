@@ -28,13 +28,17 @@ import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
-import { failureReason, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { failureReason, groupLabel, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
-/** One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). */
-export const Row = memo(function Row({ id, last = false }: { id: string; last?: boolean }) {
+/**
+ * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `fold`: on a
+ * turn's first thinking fold, the ids of all the turn's thinking (space-separated), which it holds (live.ts thinkingFolds).
+ */
+export const Row = memo(function Row({ id, last = false, fold }: { id: string; last?: boolean; fold?: string }) {
 	const item = useTranscriptItem(id);
+	if (item?.kind === "thinking" && fold) return <Thinking item={item} fold={fold} />;
 	return item ? <Item item={item} last={last} /> : null;
 });
 
@@ -330,7 +334,10 @@ function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 	);
 }
 
-function Thinking({ item }: { item: ThinkingItem }) {
+function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
+	// A turn's thoughts in one fold, in the order they came (a string, so only a change in them re-renders).
+	const texts = useConv((c) => (fold ? JSON.stringify(fold.split(" ").map((id) => (c.items.get(id) as ThinkingItem | undefined)?.text ?? "")) : ""));
+	const parts = texts ? (JSON.parse(texts) as string[]).filter((text) => text.trim()) : [item.text];
 	return (
 		<li className="item thinking" data-live={item.live ? "true" : undefined}>
 			<details>
@@ -339,7 +346,13 @@ function Thinking({ item }: { item: ThinkingItem }) {
 					<span className="live-mark" aria-hidden="true"></span>
 					<span className="live-label">Thinking</span>
 				</summary>
-				<div className="body">{item.text}</div>
+				<div className="body">
+					{parts.map((text, i) => (
+						<p key={i} className="thinking-part">
+							{text}
+						</p>
+					))}
+				</div>
 			</details>
 		</li>
 	);
@@ -355,7 +368,10 @@ function Tools({ item }: { item: ToolsItem }) {
 	useLayoutEffect(() => {
 		if (item.active && details.current) details.current.open = true;
 	}, [item.active]);
-	const { words, state } = summaryParts(item.summary, item.tools.filter((tool) => tool.status === "done" && tool.isError).length);
+	const parts = summaryParts(item.summary, item.tools.filter((tool) => tool.status === "done" && tool.isError).length);
+	// While its calls go, a count: the calls under it say what each does, and whether it runs or waits.
+	const words = groupLabel(parts.words, item.active, item.tools.length);
+	const state = parts.state;
 	return (
 		<li className="item tools" data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
@@ -368,7 +384,6 @@ function Tools({ item }: { item: ToolsItem }) {
 								<span className="tool-group-failed">{state}</span>
 							</>
 						)}
-						{item.active ? "…" : ""}
 					</span>
 				</summary>
 				<ol className="tool-list">

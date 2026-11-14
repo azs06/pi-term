@@ -110,7 +110,45 @@ export function notesToggle(parts: readonly OutputPart[] | undefined, failed: bo
 	return open ? "Hide notes" : "Show notes";
 }
 
-/** The tail's words: the agent working, or waiting for the user's answer on a card above the composer. */
-export function workingLabel(approvals: readonly Approval[], focusId: number): string {
-	return waitingOnYou(approvals, focusId) ? "Waiting for your approval" : "Working";
+/**
+ * A burst's line while its calls are going: how many there are, not state.js's "Running 1 command, reading 1 file…",
+ * which the open calls under it already say one by one (and say "waiting", not running, while an approval holds them).
+ * Its summary once they are done.
+ */
+export function groupLabel(summary: string, active: boolean, calls: number): string {
+	if (!active) return summary;
+	return calls === 1 ? "1 tool call" : `${calls} tool calls`;
+}
+
+/** A transcript row as the thinking folds below read it. */
+export type RowKind = { id: string; kind: string | undefined; live?: boolean };
+
+/**
+ * One "Thinking ›" per turn: a finished turn's thoughts (between two of the user's messages) are drawn as its first
+ * thinking fold, which holds all of them in order when opened; its later folds are drawn as nothing. Only how they are
+ * drawn: the rows stay in the store, and no word is dropped. The turn still going (the last, while `busy`) keeps each
+ * fold where it came, so nothing jumps under the reader while it runs.
+ */
+export function thinkingFolds(rows: readonly RowKind[], busy: boolean): { merged: Map<string, string[]>; hidden: Set<string> } {
+	const merged = new Map<string, string[]>();
+	const hidden = new Set<string>();
+	let turn: string[] = [];
+	const close = () => {
+		if (turn.length > 1) {
+			merged.set(turn[0] as string, turn);
+			for (const id of turn.slice(1)) hidden.add(id);
+		}
+		turn = [];
+	};
+	for (const row of rows) {
+		if (row.kind === "user") close();
+		else if (row.kind === "thinking" && !row.live) turn.push(row.id);
+	}
+	if (!busy) close();
+	return { merged, hidden };
+}
+
+/** Which waiting card is open in a stack: the one the user opened while it still waits, else the first. */
+export function openCard(ids: readonly string[], picked: string | undefined): string | undefined {
+	return picked !== undefined && ids.includes(picked) ? picked : ids[0];
 }

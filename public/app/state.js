@@ -2500,7 +2500,7 @@ export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).t
 	// A reason that ends a sentence itself ("…?", "….") gets no second stop; one ending in ")" still needs its own.
 	const stop = /[.!?]$/.test(reason) ? "" : ".";
 	return {
-		title: "☁ Wake the cloud machine again?",
+		title: "Wake the cloud machine again?",
 		lines: [
 			reason ? `${failed}: ${reason}${stop}` : `${failed}.`,
 			macOnline ? "Tasks run on your Mac meanwhile." : "Your Mac is asleep, so tools can't run until it wakes or this works.",

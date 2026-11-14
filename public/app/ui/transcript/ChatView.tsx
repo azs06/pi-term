@@ -6,13 +6,12 @@ import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
-import { BrandMark, Icon } from "../common/Icon.tsx";
+import { BrandMark } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { workingLabel } from "./live.ts";
+import { thinkingFolds, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
-import { PAUSE } from "./text.ts";
 
 /**
  * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
@@ -31,6 +30,7 @@ export function ChatView() {
 	const tail = useTail(all, epoch, scroller.ref);
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
+	const folds = useThinkingFolds(ids);
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			{tail.hidden > 0 && (
@@ -39,9 +39,7 @@ export function ChatView() {
 				</button>
 			)}
 			<ol id="log" className="log" aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
-				{ids.map((id, i) => (
-					<Row key={keys[i]} id={id} last={id === lastReply} />
-				))}
+				{ids.map((id, i) => (folds.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} fold={folds.merged.get(id)} />))}
 				<Working />
 			</ol>
 			<Empty />
@@ -52,26 +50,52 @@ export function ChatView() {
 
 /**
  * The chat's tail while it is busy: one line under the newest row, on the reply's left edge, from the moment a message
- * is sent until the run ends, so a chat that is working never looks like one that is idle. Its mark leads it: the live
- * dot, beating, beside "Working"; two still bars beside "Waiting for your approval", which is not working (style.css
- * .live-mark). A reply that is streaming, or thinking that is, carries the live mark itself, and the line steps aside.
- * Inside the log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as
- * it appears.
+ * is sent until the run ends, so a chat that is working never looks like one that is idle: the live dot, beating, beside
+ * "Working" (style.css .live-mark). A reply that is streaming, or thinking that is, carries the live mark itself, and
+ * the line steps aside. While the chat waits on the user's approval it is not working and says nothing here: the card
+ * above the composer says the run is paused, and the calls waiting on it say "waiting" on their own rows. Inside the
+ * log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as it appears.
  *
  * No elapsed time: the store knows only that a run is going (run_start and a snapshot's run carry its inputs, not when
  * it began), and this device's clock at the frame would be wrong after a reload.
  */
 function Working() {
 	const busy = useConv((c) => c.busy);
-	const label = useConv((c) => workingLabel(c.approvals, c.focusId));
-	if (!busy) return null;
-	const waiting = label !== "Working";
+	const waiting = useConv((c) => waitingOnYou(c.approvals, c.focusId));
+	if (!busy || waiting) return null;
 	return (
-		<li className="item working" data-waiting={waiting ? "true" : undefined}>
-			{waiting ? <Icon path={PAUSE} size={20} className="icon live-mark" /> : <span className="live-mark" aria-hidden="true"></span>}
-			<span className="live-label">{label}</span>
+		<li className="item working">
+			<span className="live-mark" aria-hidden="true"></span>
+			<span className="live-label">Working</span>
 		</li>
 	);
+}
+
+/**
+ * One "Thinking ›" per finished turn (live.ts thinkingFolds): the turn's first fold holds all its thoughts, the later
+ * ones aren't drawn. Read as a string of the rows' kinds, so a frame that streams words re-renders nothing here. A turn
+ * whose first fold is above the rows drawn (tail.ts) keeps its folds as they are.
+ */
+function useThinkingFolds(shown: readonly string[]): { merged: Map<string, string>; hidden: Set<string> } {
+	const signature = useConv((c) => {
+		const rows = c.ids.map((id) => {
+			const item = c.items.get(id);
+			return { id, kind: item?.kind, live: item?.kind === "thinking" ? item.live : undefined };
+		});
+		const { merged } = thinkingFolds(rows, c.busy);
+		return JSON.stringify([...merged.values()]);
+	});
+	return useMemo(() => {
+		const visible = new Set(shown);
+		const merged = new Map<string, string>();
+		const hidden = new Set<string>();
+		for (const group of JSON.parse(signature) as string[][]) {
+			if (!visible.has(group[0] as string)) continue;
+			merged.set(group[0] as string, group.join(" "));
+			for (const id of group.slice(1)) hidden.add(id);
+		}
+		return { merged, hidden };
+	}, [signature, shown]);
 }
 
 function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>) {
@@ -282,6 +306,8 @@ function useStickToBottom(tab: string, epoch: number) {
 		if (!el || el.hidden) return;
 		const { scrollTop, scrollHeight, clientHeight } = el;
 		stuck.current = scrollHeight - scrollTop - clientHeight < 80;
+		// Words have gone under the bar: it draws its edge (style.css .scroller[data-scrolled]).
+		el.toggleAttribute("data-scrolled", scrollTop > 2);
 	};
 
 	return { ref, onScroll };

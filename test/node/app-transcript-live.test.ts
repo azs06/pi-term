@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { failureReason, notesToggle, outputParts, shortTime, shownParts, summaryParts, toolState, waitingOnYou, workingLabel } from "../../public/app/ui/transcript/live.ts";
+import { failureReason, groupLabel, notesToggle, openCard, outputParts, shortTime, shownParts, summaryParts, thinkingFolds, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -121,12 +121,10 @@ it("loses nothing but the tags and the level markers", () => {
 const card = (fields: Record<string, unknown>) => ({ id: "a1", what: "Send an email", at: 1, ...fields });
 
 it("says the chat is working while nothing waits on the user", () => {
-	expect(workingLabel([], 1)).toBe("Working");
 	expect(waitingOnYou([], 1)).toBe(false);
 });
 
 it("says it waits for an approval this chat asked for", () => {
-	expect(workingLabel([card({ conversationId: "1" })], 1)).toBe("Waiting for your approval");
 	expect(waitingOnYou([card({ conversationId: "42" })], 42)).toBe(true);
 });
 
@@ -139,5 +137,53 @@ it("doesn't count another chat's card, a parked one, or one already answered", (
 	expect(waitingOnYou([card({ conversationId: "7" })], 1)).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "1", parkedAt: 5 })], 1)).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "1", decision: "approved" })], 1)).toBe(false);
-	expect(workingLabel([card({ conversationId: "7" }), card({ id: "a2", conversationId: "1", parkedAt: 5 })], 1)).toBe("Working");
+});
+
+it("names a burst by its count while its calls go, and by its summary once they're done", () => {
+	expect(groupLabel("Running 1 command, reading 1 file", true, 2)).toBe("2 tool calls");
+	expect(groupLabel("Running 1 command", true, 1)).toBe("1 tool call");
+	expect(groupLabel("Ran 1 command, read 1 file · 2 failed", false, 2)).toBe("Ran 1 command, read 1 file · 2 failed");
+});
+
+it("draws a finished turn's thinking as one fold that holds all of it, the turn still going as it comes", () => {
+	const rows = [
+		{ id: "u1", kind: "user" },
+		{ id: "t1", kind: "thinking" },
+		{ id: "g1", kind: "tools" },
+		{ id: "t2", kind: "thinking" },
+		{ id: "a1", kind: "assistant" },
+		{ id: "u2", kind: "user" },
+		{ id: "t3", kind: "thinking" },
+		{ id: "g2", kind: "tools" },
+		{ id: "t4", kind: "thinking" },
+	];
+	const settled = thinkingFolds(rows, false);
+	expect(settled.merged).toEqual(
+		new Map([
+			["t1", ["t1", "t2"]],
+			["t3", ["t3", "t4"]],
+		]),
+	);
+	expect(settled.hidden).toEqual(new Set(["t2", "t4"]));
+	// While the last turn runs, its folds stay where they came; earlier turns are folded as one.
+	const running = thinkingFolds(rows, true);
+	expect(running.merged).toEqual(new Map([["t1", ["t1", "t2"]]]));
+	expect(running.hidden).toEqual(new Set(["t2"]));
+	// A turn with one fold, or a live one, is left alone.
+	expect(
+		thinkingFolds(
+			[
+				{ id: "t1", kind: "thinking" },
+				{ id: "t2", kind: "thinking", live: true },
+			],
+			false,
+		).merged.size,
+	).toBe(0);
+});
+
+it("opens the card the user picked while it waits, else the first", () => {
+	expect(openCard(["a", "b"], undefined)).toBe("a");
+	expect(openCard(["a", "b"], "b")).toBe("b");
+	expect(openCard(["a"], "b")).toBe("a");
+	expect(openCard([], undefined)).toBeUndefined();
 });
