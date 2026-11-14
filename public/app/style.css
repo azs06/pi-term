@@ -2126,13 +2126,13 @@ a.side-row.session-link[aria-current="page"] {
 }
 /* A phone: full-width choices in one row at the foot, under the thumb, each a full touch target. */
 @media (max-width: 640px) {
-	.approval > .approval-actions {
+	.approval-foot > .approval-actions {
 		margin-left: 0;
 		margin-top: 2px;
 	}
 	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
 	   still last. */
-	.approval > .approval-actions button {
+	.approval-foot > .approval-actions button {
 		flex: 1 1 0;
 		min-width: fit-content;
 		min-height: 48px;
@@ -9662,7 +9662,7 @@ body:has(#mention-menu) .starters {
 .approval > * {
 	flex: none;
 }
-.approval > :is(.approval-command, .approval-body) {
+.approval > .approval-room {
 	flex: 0 1 auto;
 	/* It gives way down to about five lines (fewer on a short screen), never below; a shorter one stays whole
 	   (scrollEdges.ts measures it). */
@@ -9670,32 +9670,31 @@ body:has(#mention-menu) .starters {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-.approval > :is(.approval-command, .approval-body)[data-more-below] {
+.approval > .approval-room[data-more-below] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
 }
-/* Show all (ApprovalCards.tsx Detail, offered only while the request is cut short): the request takes its whole height
-   and the card scrolls instead, its choices held at its foot; the strip may then take the screen down to the composer. */
-.approval-show-all {
-	align-self: flex-start;
-	margin-top: -4px;
+/* A body that holds controls (a link, Exact request, Main's brief) is never faded, so no control ever looks disabled:
+   cut short, it ends on a rule instead, what is under it clipped at the edge. */
+.approval > .approval-room.approval-body[data-more-below] {
+	mask-image: none;
+	box-shadow: 0 1px 0 var(--edge);
 }
-.approval > .approval-command[data-all] {
+/* Show all (ApprovalCards.tsx useRoom, offered only while that part is really cut short): it takes its whole height and
+   the card scrolls instead, its foot held at its bottom; the strip may then take the screen down to the composer. */
+.approval > .approval-room[data-all] {
 	flex: none;
 	min-height: 0;
 	overflow: visible;
 	mask-image: none;
 }
-.approvals:has(.approval-command[data-all]) {
+.approvals:has(.approval-room[data-all]) {
 	max-height: calc(100dvh - 200px);
 }
-/* Scrolling under its held choices, the request fades out at their edge rather than being sliced. */
-.approval:has(> .approval-command[data-all]) > .approval-actions::before {
-	content: "";
-	position: absolute;
-	inset: auto 0 100%;
-	height: 20px;
-	background: linear-gradient(to top, var(--bg), transparent);
-	pointer-events: none;
+/* While the card scrolls past its held foot (a short phone, the keyboard up), the foot is raised over what passes under
+   it: a rule and a shadow at its top edge, nothing faded, so no control in the card ever looks disabled. Only content
+   passes under it: Show all and the choices are in the foot itself. */
+.approval[data-more-below] > .approval-foot {
+	box-shadow: 0 -1px 0 var(--rule), 0 -6px 10px -6px rgb(0 0 0 / 0.18);
 }
 .approval-command {
 	max-height: none;
@@ -9718,28 +9717,55 @@ body:has(#mention-menu) .starters {
 	overflow-wrap: anywhere;
 }
 .approval-prose {
+	display: grid;
+	gap: 8px;
 	margin: 0;
 	font: 400 15.5px/1.6 var(--reading);
 	color: var(--text);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+.approval-prose > p {
+	margin: 0;
+}
 .approval-detail,
 .approval-lead,
 .approval-quote blockquote {
 	max-height: none;
 }
-/* Its choices: outlined in a control's edge; the one primary amber with an ink edge (amber's own in dark), ink words. */
-.approval > .approval-actions {
+/* Its foot, held at its bottom: Show all when something is cut, then its choices, outlined in a control's edge; the one
+   primary amber with an ink edge (amber's own in dark), ink words. */
+.approval > .approval-foot {
 	position: sticky;
 	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 	margin: 0 -16px;
 	padding: 4px 16px 16px;
 	background: var(--bg);
 }
-/* The choices' own foot is the card's: a sticky row keeps inside the card's padding, so a second 16px under it would
+/* A proposal's settings and a wake's lines keep the card's spacing inside the part that gives way. */
+.approval > .agent-proposal-room,
+.approval-wake > .approval-room {
+	gap: 12px;
+}
+/* Show all is a short line so the request keeps the room; its touch target still reaches 44px, over the gap above and
+   below it (never over a choice). */
+.approval-foot > .approval-show-all {
+	position: relative;
+	align-self: flex-start;
+	min-height: 28px;
+	margin-top: -4px;
+}
+.approval-foot > .approval-show-all::after {
+	content: "";
+	position: absolute;
+	inset: -8px 0 -8px;
+}
+/* The foot's own padding is the card's: a sticky row keeps inside the card's padding, so a second 16px under it would
    be a blank band the request could have had. */
-.approval:has(> .approval-actions) {
+.approval:has(> .approval-foot) {
 	padding-bottom: 0;
 }
 .approval-actions button.ghost {
@@ -10732,8 +10758,25 @@ body:has(#mention-menu) .starters {
 		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
 		max-height: min(max(calc(70dvh - 120px), 280px), calc(100dvh - 190px));
 	}
-	.approvals:has(.approval-command[data-all]) {
+	.approvals:has(.approval-room[data-all]) {
 		max-height: calc(100dvh - 190px);
+	}
+	/* A short screen (a small phone, the keyboard up): the card's fixed parts close up so the request keeps a few lines;
+	   its choices stay full touch targets. */
+	@media (max-height: 600px) {
+		.approval {
+			gap: 8px;
+		}
+		.turn-head {
+			padding-block: 6px;
+		}
+		.approval > .approval-foot {
+			gap: 6px;
+			padding-bottom: 10px;
+		}
+		.approval-foot > .approval-actions button {
+			min-height: 44px;
+		}
 	}
 	.composer {
 		margin-bottom: max(10px, env(safe-area-inset-bottom));

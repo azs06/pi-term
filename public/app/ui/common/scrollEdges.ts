@@ -12,8 +12,23 @@ export function cutShort(box: { scrollHeight: number; clientHeight: number }): b
 	return box.scrollHeight - box.clientHeight > 2;
 }
 
+/**
+ * Whether an approval card offers Show all for the part of it that gives way when room is short (its request, or its
+ * body): while that part hides some of what is in it, unless it would hold all of it once the toggle's own row is given
+ * back, so the toggle never reports a cut that only the toggle causes. The row given back reaches that part only as far
+ * as the card itself isn't already scrolling past its foot (`cardOverflow`). Expanded (`all`), it offers Show less.
+ */
+export function offerShowAll({ scrollHeight, clientHeight, toggleRoom, cardOverflow, shown, all }: { scrollHeight: number; clientHeight: number; toggleRoom: number; cardOverflow: number; shown: boolean; all: boolean }): boolean {
+	if (all) return true;
+	if (!shown) return cutShort({ scrollHeight, clientHeight });
+	// Withdrawn only when all of it would fit with no pixel to spare, a stricter test than offering it took, so the two
+	// never pass a box back and forth (the toggle on, then off, then on).
+	const given = Math.max(0, toggleRoom - Math.max(0, cardOverflow));
+	return scrollHeight - (clientHeight + given) > 0;
+}
+
 /** `onCut`, when given, hears whether the box is cut short (cutShort) each time its size or its content's changes. */
-export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boolean, onCut?: (cut: boolean) => void): void {
+export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boolean, onCut?: (cut: boolean, box: HTMLElement) => void): void {
 	const heard = useRef(onCut);
 	heard.current = onCut;
 	useLayoutEffect(() => {
@@ -33,7 +48,7 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 			box.style.removeProperty("--content-height");
 			box.style.setProperty("--content-height", `${box.scrollHeight}px`);
 			update();
-			heard.current?.(cutShort(box));
+			heard.current?.(cutShort(box), box);
 		};
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {

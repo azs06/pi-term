@@ -16,7 +16,7 @@ import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, que
 import type { Approval, Tile } from "../../store/types.ts";
 import { faceOf } from "../common/faces.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
-import { useScrollEdges } from "../common/scrollEdges.ts";
+import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
 
@@ -187,12 +187,11 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	// it is what Approve lets happen, so it is read before the buttons, not behind a fold. Long, it scrolls in its box.
 	const command = !gone && !ci && !lead && !schedule && a.detail ? a.detail : undefined;
 	const toggles = more && !gone;
-	// A long body scrolls in its own box when the strip is short (style.css): its foot fades while there is more.
-	const bodyBox = useRef<HTMLDivElement>(null);
-	useScrollEdges(bodyBox, more && !gone && open);
+	// What gives way when the strip is short: the request, or an opened body (useRoom).
+	const room = useRoom(!gone && (command !== undefined || (more && open)));
 	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
-		<article className={classes}>
+		<article className={classes} ref={room.card}>
 			{/* Whose turn it is: yours, for the chat shown, else the agent or chat that asked, by name. */}
 			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} tile={view?.agent} place={place} />}
 			<div className="approval-row">
@@ -231,15 +230,15 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 					</div>
 				)}
 			</div>
-			{command !== undefined && <Detail what={a.what} detail={command} />}
+			{command !== undefined && <Detail what={a.what} detail={command} room={room} />}
 			{/* Approving a parked request means something else, so that stays in view. */}
 			{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{more && !gone && (
-				<div className="approval-body" hidden={!open} ref={bodyBox}>
+				<div className="approval-body approval-room" hidden={!open} ref={command === undefined ? (room.room as RefObject<HTMLDivElement>) : undefined} data-all={(command === undefined && room.all) || undefined}>
 					{body}
 				</div>
 			)}
-			{!gone && <div className="approval-actions">{buttons}</div>}
+			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
@@ -279,38 +278,78 @@ function ChoiceButton({ choice, busy, onClick }: { choice: CardAction; busy: boo
 const PROSE = new Set(["Send an email", "Comment on GitHub", "Open a pull request", "Replace an agent's brief"]);
 
 /**
- * What Approve lets happen, whole and in view under the question, read before the buttons: a command in the machine's
- * mono; an email, a comment, a pull request or a brief with its header lines (To, Subject; the repository) in mono and
- * its words as prose, in the reading face.
+ * The part of a card that gives way when the strip is short (its request, its body, a proposal's settings, a wake's
+ * lines), and the card's foot. That part scrolls in its own box, its foot fading while there is more; Show all, in the
+ * card's foot above its choices, lets it grow to all of it (the card scrolls then). The foot is held at the card's
+ * bottom, so neither the toggle nor a choice is ever under anything, and while the card itself scrolls past its foot
+ * (the keyboard up on a short phone), the foot's top edge fades what passes under it. Show all is offered only while
+ * something is really cut (scrollEdges.ts offerShowAll).
  */
-function Detail({ what, detail }: { what?: string; detail: string }) {
-	// When the strip is too short for all of it, it scrolls in its box (style.css): its foot fades while there is more,
-	// and Show all lets the card grow to all of it (the card scrolls then, its choices held at its foot).
-	const box = useRef<HTMLElement>(null);
-	const [cut, setCut] = useState(false);
+type Room = { room: RefObject<HTMLElement | null>; card: RefObject<HTMLElement | null>; toggle: RefObject<HTMLButtonElement | null>; offered: boolean; all: boolean; flip: () => void };
+function useRoom(active: boolean): Room {
+	const room = useRef<HTMLElement>(null);
+	const card = useRef<HTMLElement>(null);
+	const toggle = useRef<HTMLButtonElement>(null);
 	const [all, setAll] = useState(false);
-	useScrollEdges(box, true, setCut);
-	const split = detail.indexOf("\n\n");
-	const prose = PROSE.has(what ?? "") && split >= 0;
-	const shown = prose ? (
-		<div className="approval-command approval-mail" ref={box as RefObject<HTMLDivElement>} data-all={all || undefined}>
-			<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
-			<p className="approval-prose">{detail.slice(split + 2)}</p>
-		</div>
-	) : (
-		<pre className="approval-command" ref={box as RefObject<HTMLPreElement>} data-all={all || undefined}>
-			{detail}
-		</pre>
-	);
+	const [offered, setOffered] = useState(false);
+	const now = useRef({ offered, all, toggleRoom: 0 });
+	now.current.offered = offered;
+	now.current.all = all;
+	const decide = (_cut: boolean, box: HTMLElement) => {
+		const at = toggle.current;
+		// The room the toggle takes from the card (its height, its margins and the gap under it), learned while it shows.
+		if (at) {
+			const style = getComputedStyle(at);
+			now.current.toggleRoom = at.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) + (parseFloat(getComputedStyle(at.parentElement ?? at).rowGap) || 0);
+		}
+		const c = card.current;
+		setOffered(offerShowAll({ scrollHeight: box.scrollHeight, clientHeight: box.clientHeight, toggleRoom: now.current.toggleRoom, cardOverflow: c ? c.scrollHeight - c.clientHeight : 0, shown: now.current.offered, all: now.current.all }));
+	};
+	useScrollEdges(room, active, decide);
+	// The card's own edges: while it scrolls past its foot, the foot's top fades what is under it.
+	useScrollEdges(card, true);
+	return { room, card, toggle, offered: active && offered, all: active && all, flip: () => setAll(!all) };
+}
+
+/** A card's foot: Show all (or Show less) while its room is cut short, then its choices. */
+function CardFoot({ room, children }: { room?: Room; children: ReactNode }) {
 	return (
-		<>
-			{shown}
-			{(cut || all) && (
-				<button type="button" className="text-button approval-show-all" aria-expanded={all} onClick={() => setAll(!all)}>
-					{all ? "Show less" : "Show all"}
+		<div className="approval-foot">
+			{room?.offered && (
+				<button type="button" ref={room.toggle} className="text-button approval-show-all" aria-expanded={room.all} onClick={room.flip}>
+					{room.all ? "Show less" : "Show all"}
 				</button>
 			)}
-		</>
+			<div className="approval-actions">{children}</div>
+		</div>
+	);
+}
+
+/**
+ * What Approve lets happen, whole and in view under the question, read before the buttons: a command in the machine's
+ * mono; an email, a comment, a pull request or a brief with its header lines (To, Subject; the repository) in mono and
+ * its words as prose, in the reading face, a paragraph to each blank line (a fade at its foot then always crosses words,
+ * never only the blank line between two paragraphs, so a request cut short never reads as finished).
+ */
+function Detail({ what, detail, room }: { what?: string; detail: string; room: Room }) {
+	const split = detail.indexOf("\n\n");
+	const prose = PROSE.has(what ?? "") && split >= 0;
+	return prose ? (
+		<div className="approval-command approval-mail approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+			<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
+			<div className="approval-prose">
+				{detail
+					.slice(split + 2)
+					.split(/\n{2,}/)
+					.map((paragraph, i) => (
+						<p key={i}>{paragraph}</p>
+					))}
+			</div>
+		</div>
+	) : (
+		<pre className="approval-command approval-room" ref={room.room as RefObject<HTMLPreElement>} data-all={room.all || undefined}>
+			{detail}
+		</pre>
 	);
 }
 
@@ -333,8 +372,9 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 	};
 	// Not now, then Wake it (approvalActions.ts).
 	const buttons = cloudWakeActions(approval, macOnline).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void decide(choice.action === "once")} />);
+	const room = useRoom(!gone);
 	return (
-		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
+		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"} ref={room.card}>
 			{!gone && <TurnHead approval={approval} who={(approval as { conversationTitle?: string }).conversationTitle} place={place} />}
 			<div className="approval-row">
 				<p className="approval-what">
@@ -347,14 +387,17 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 					</div>
 				)}
 			</div>
-			{!gone &&
-				view.lines.map((line, i) => (
-					<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
-						{line}
-					</p>
-				))}
+			{!gone && (
+				<div className="approval-body approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+					{view.lines.map((line, i) => (
+						<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
+							{line}
+						</p>
+					))}
+				</div>
+			)}
 			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Wake it picks the task up again.</p> : null}
-			{!gone && <div className="approval-actions">{buttons}</div>}
+			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
@@ -382,6 +425,8 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 		return () => clearTimeout(timer);
 	}, []);
 	const ariaLabel = edit ? `New settings for ${shown.name}` : "Proposed agent";
+	// Its settings and Main's brief give way when the strip is short (useRoom).
+	const room = useRoom(!gone);
 
 	if (gone)
 		return (
@@ -461,7 +506,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 		);
 	}
 	return (
-		<article className="approval agent-proposal" aria-label={ariaLabel}>
+		<article className="approval agent-proposal" aria-label={ariaLabel} ref={room.card}>
 			{/* The same header as every card: Main's run waits on this, as on any card it asked for. */}
 			<TurnHead approval={approval} place={place} />
 			<div className="agent-proposal-head">
@@ -471,9 +516,11 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 					<span className="agent-proposal-name">{shown.name ?? ""}</span>
 				</span>
 			</div>
-			{grid}
+			<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+				{grid}
+			</div>
 			{/* The approval cards' one row (approvalActions.ts): Reject, Edit for a new agent, Approve at the right end. */}
-			<div className="approval-actions agent-proposal-actions">
+			<CardFoot room={room}>
 				{proposalActions(approval).map((choice) => (
 					<ChoiceButton
 						key={choice.action}
@@ -482,7 +529,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 						onClick={() => (choice.action === "edit" ? patch("ui", { agentSheet: { mode: "proposal", approval } }) : void decide(choice.action === "approve" ? "approve" : "reject"))}
 					/>
 				))}
-			</div>
+			</CardFoot>
 		</article>
 	);
 }
