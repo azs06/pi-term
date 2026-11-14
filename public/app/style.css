@@ -10364,7 +10364,10 @@ button.primary:hover:not(:disabled),
 	font: 400 12.5px/1.35 var(--body);
 }
 @media (max-width: 640px) {
+	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */
 	.face-picks {
+		display: grid;
+		grid-template-columns: repeat(4, 64px);
 		gap: 8px;
 	}
 	.face-pick {
@@ -10389,10 +10392,10 @@ button.primary:hover:not(:disabled),
 	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
 	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
 	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
-	 * (Settings, a file, the recently deleted files) carries the same bar; the agent's settings keep theirs.
+	 * (Settings, a file, the recently deleted files, an agent's settings) carries the same bar.
 	 */
 	.bar,
-	.sheet.page:not(.agent-sheet) > .panel-head {
+	.sheet.page > .panel-head {
 		--bg: var(--side);
 		--surface: var(--side);
 		--surface-2: var(--side-sel);
@@ -10528,7 +10531,7 @@ button.primary:hover:not(:disabled),
 	}
 
 	/* A page over the chat: the same graphite bar, its title at the bar's size, its Back and Close 44px. */
-	.sheet.page:not(.agent-sheet) > .panel-head {
+	.sheet.page > .panel-head {
 		min-height: calc(56px + env(safe-area-inset-top));
 		padding-top: calc(6px + env(safe-area-inset-top));
 		padding-bottom: 6px;
@@ -10536,11 +10539,11 @@ button.primary:hover:not(:disabled),
 		background: var(--side);
 		border-bottom: 0;
 	}
-	.sheet.page:not(.agent-sheet) > .panel-head h2 {
+	.sheet.page > .panel-head h2 {
 		font: 600 17px/1.2 var(--body);
 		color: var(--text);
 	}
-	.sheet.page:not(.agent-sheet) > .panel-head .icon-button {
+	.sheet.page > .panel-head .icon-button {
 		min-width: 44px;
 		min-height: 44px;
 		color: var(--text);
