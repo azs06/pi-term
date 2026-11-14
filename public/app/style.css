@@ -5786,9 +5786,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	}
 }
 /* A gallery wider than the reading column: the previews are the page. */
-#artifacts {
-	padding-inline: max(var(--gutter), (100% - 1120px) / 2);
-}
 .artifact-grid {
 	list-style: none;
 	display: grid;
@@ -6208,12 +6205,12 @@ a.side-row > * {
 	background: var(--muted);
 	border-radius: 50%;
 }
-/* A build row is a link to it: not underlined, as the other rows aren't. Green as a diff's added lines, in every style. */
+/* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
 .deploy-build {
 	text-decoration: none;
 }
 .deploy-build[data-state="success"] .deploy-state::before {
-	background: var(--added);
+	background: var(--muted);
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
@@ -6221,9 +6218,12 @@ a.side-row > * {
 .deploy-build[data-state="failed"] .deploy-state::before {
 	background: var(--danger);
 }
-.deploy-build[data-state="in_progress"] .deploy-state::before,
+.deploy-build[data-state="in_progress"] .deploy-state::before {
+	background: var(--live-mark);
+}
 .deploy-build[data-state="queued"] .deploy-state::before {
-	background: var(--signal);
+	background: transparent;
+	border: 1.5px solid currentColor;
 }
 .deploy-check {
 	display: inline-grid;
@@ -7149,71 +7149,67 @@ a.integration-out:hover {
 }
 
 /*
- * Usage: the price of the models, by day and by model. The page is a column of cards like Today's: the period and
- * measure, the four figures, then a section each (a heading over its card), the page's gap between them.
+ * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
+ * then a table per model; the sources and the footnote in the rail. The page's palette only: ink, muted, and nothing
+ * else on the chart.
  */
 #usage-body {
-	display: grid;
-	/* No wider than the page: an auto column grows to a long model id, and the page scrolls sideways. */
-	grid-template-columns: minmax(0, 1fr);
+	display: flex;
+	flex-direction: column;
 	gap: 28px;
 }
 #usage-status:empty {
 	display: none;
 }
-#usage-body > .sheet-note {
-	padding: 0;
+#usage-rail {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
 }
-.usage-controls {
+/* The figures: the first large, the rest beside it, wrapping on a phone. */
+.usage-figures {
 	display: flex;
 	flex-wrap: wrap;
-	justify-content: space-between;
-	gap: 8px 12px;
+	align-items: baseline;
+	gap: 12px 44px;
 }
-.usage-controls .artifact-filter {
-	margin: 0;
+.usage-figure {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
 }
-/* A phone's width holds both trays on one line, a little narrower. */
-@media (max-width: 420px) {
-	.usage-controls .artifact-filter button {
-		padding: 0 9px;
-	}
-}
-/* The four figures: four across, two by two on a phone; figures in tabular digits, so they line up as they change. */
-.usage-stats {
-	list-style: none;
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 10px;
-	margin: -12px 0 0;
-	padding: 0;
-}
-@media (max-width: 559px) {
-	.usage-stats {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-.usage-stats li {
-	display: grid;
-	gap: 4px;
-	padding: 12px 14px;
-	background: var(--surface);
-	border-radius: var(--radius-lg);
-}
-.usage-stat-value {
-	font: 600 20px/1.2 var(--body);
-	font-variant-numeric: tabular-nums;
-}
-.usage-stat-label {
-	font: var(--type-hint);
+.usage-figure-label {
+	font: 400 14px/1.4 var(--body);
 	color: var(--muted);
 }
-.usage-card {
-	padding: 12px;
+.usage-figure-value {
+	font: 500 17px/2 var(--body);
 }
-/* The chart, its key and the day picked are one card's parts: no rules between them but the one over the day. */
-.settings-card.usage-card > :not([hidden]) ~ :not([hidden]) {
-	border-top: 0;
+.usage-figure-value .mono {
+	font: semi-condensed 500 15px/2 var(--mono);
+}
+.usage-figure:not(.big) > .usage-figure-value:not(:has(*)) {
+	font: semi-condensed 500 17px/2 var(--mono);
+}
+.usage-figure.big .usage-figure-value {
+	font: semi-condensed 600 34px/1.3 var(--mono);
+}
+.usage-note,
+.usage-footnote {
+	font: 400 13.5px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
+}
+.usage-note .mono {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--text);
+}
+/* The chart: ink bars on the page's rules, the axis in the mono. */
+.usage-figure-chart {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
 }
 .usage-chart {
 	display: block;
@@ -7224,118 +7220,139 @@ a.integration-out:hover {
 .usage-grid {
 	stroke: var(--rule);
 	stroke-width: 1;
-	opacity: 0.55;
+}
+.usage-base {
+	stroke: var(--edge);
+	stroke-width: 1;
 }
 .usage-axis {
+	font: semi-condensed 400 11.5px var(--mono);
 	fill: var(--muted);
-	font: 400 11px var(--body);
-	font-variant-numeric: tabular-nums;
+}
+.usage-axis.picked {
+	fill: var(--text);
+	font-weight: 600;
 }
 .usage-hit {
 	fill: transparent;
-	cursor: pointer;
-}
-.usage-day:hover .usage-hit,
-.usage-day:focus-visible .usage-hit {
-	fill: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .usage-day {
+	cursor: pointer;
 	outline: none;
 }
 .usage-bar {
-	rx: 1.5;
+	fill: var(--ink-2);
 }
-.usage-legend {
-	list-style: none;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 14px;
-	margin: 10px 2px 0;
-	padding: 0;
-	font: var(--type-hint);
-	color: var(--muted);
+.usage-day:hover .usage-bar {
+	fill: var(--text);
 }
-.usage-legend li,
-.usage-detail-list li,
-.usage-model-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
+.usage-day.picked .usage-bar {
+	fill: var(--text);
+	stroke: var(--bg);
+	stroke-width: 2px;
+	paint-order: stroke;
+	outline: 2px solid var(--text);
+	outline-offset: 1px;
 }
-.usage-swatch {
-	flex: none;
-	width: 10px;
-	height: 10px;
-	border-radius: 3px;
+.usage-day:focus-visible .usage-hit {
+	fill: none;
+	stroke: var(--focus);
+	stroke-width: 2px;
 }
+/* The day picked: a sentence, then each model's part of it. */
 .usage-detail {
-	margin: 12px 2px 0;
-	padding-top: 12px;
-	border-top: 1px solid var(--rule);
-}
-.usage-detail > .sheet-note {
-	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 }
 .usage-detail-head {
-	font: var(--type-label);
-	margin: 0 0 6px;
+	font: 400 14px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
+}
+.usage-detail-head .mono {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--text);
 }
 .usage-detail-list {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	display: grid;
-	gap: 4px;
-	font: var(--type-text);
+	max-width: 440px;
 }
-.usage-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.usage-detail-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 6px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 14px/1.4 var(--body);
+}
+.usage-detail-list .mono {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-/* Figures in the page's type with tabular digits (not code), so a column of them lines up. */
-.usage-num {
-	flex: none;
-	font: var(--type-text);
-	font-variant-numeric: tabular-nums;
+/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
+.usage-table {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+}
+.usage-table:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+.page-table {
+	width: 100%;
+	border-collapse: collapse;
+	font: 400 14.5px/1.4 var(--body);
+}
+.page-table th {
+	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
+	text-align: left;
+	padding: 8px 12px 8px 0;
+	border-bottom: 1px solid var(--edge);
+	white-space: nowrap;
 }
-.page-list > li.usage-model {
-	display: grid;
-	gap: 8px;
-	padding: 12px 14px;
+.page-table td {
+	padding: 9px 12px 9px 0;
+	border-bottom: 1px solid var(--rule);
+	vertical-align: top;
 }
-.usage-model-head .usage-name {
-	font: var(--type-label);
+.page-table :is(th, td).n {
+	text-align: right;
 }
-/* The model's id, first in its facts: what the logs and the provider's bill call it. */
-.usage-model-id {
+.page-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.page-table td.mono {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	white-space: nowrap;
+}
+.usage-model {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 12ch;
+}
+#usage-body .usage-table .page-table {
+	min-width: 520px;
+}
+.usage-model-id.mono {
+	font: semi-condensed 400 11.5px/1.4 var(--mono);
+	color: var(--muted);
 	overflow-wrap: anywhere;
 }
-/* Where the counting starts and what it leaves out: a footnote, at the metadata's size. */
-.usage-footnote {
-	font: var(--type-hint);
-	margin-top: 24px;
+.usage-section {
+	min-width: 0;
 }
-/* The facts under a model, in line with its name and bar (not the note's own inset). */
-.usage-model .sheet-note {
-	font: var(--type-hint);
-	margin: 0;
-	padding: 0;
-}
-.usage-share {
-	height: 6px;
-	border-radius: 3px;
-	background: color-mix(in srgb, var(--text) 9%, transparent);
-	overflow: hidden;
-}
-.usage-share > span {
-	display: block;
-	height: 100%;
-	border-radius: 3px;
+@media (max-width: 600px) {
+	.usage-figures {
+		gap: 10px 28px;
+	}
+	.usage-figure.big {
+		flex-basis: 100%;
+	}
 }
 
 /*
@@ -9159,7 +9176,6 @@ button.primary:hover:not(:disabled),
  */
 .settings-card,
 .project-card,
-.usage-stats li,
 .artifact-card,
 .trash-cards > .project-file,
 .setup-step,
@@ -9207,34 +9223,85 @@ button.primary:hover:not(:disabled),
 	background: var(--scrim);
 }
 
-/* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
-.theme-picker {
-	background: var(--surface-2);
-	padding: 3px;
-	border-radius: 10px;
-}
-.theme-option {
-	border-radius: var(--radius);
-	border: 1px solid transparent;
-}
-.theme-option:has(:checked) {
-	background: var(--pressed);
-	border-color: var(--pressed-edge);
-	color: var(--text);
-	box-shadow: var(--shadow-sm);
-}
+/*
+ * Segmented choices (pt.css .seg): one outlined group as wide as its choices, the choice made filled in ink (selection
+ * is ink, never amber). Settings' Theme, Artifacts' kinds, Usage's period and measure, a file's Table and Source, an
+ * integration's Used by.
+ */
+.theme-picker,
 .segmented,
 .artifact-filter {
-	background: var(--surface-2);
-	border: 0;
-	padding: 3px;
-	border-radius: 10px;
+	display: inline-flex;
+	flex: none;
+	flex-wrap: nowrap;
+	width: fit-content;
+	max-width: 100%;
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: var(--radius);
+	overflow: hidden;
 }
-.segmented > button[aria-pressed="true"],
-.artifact-filter button[aria-pressed="true"] {
-	background: var(--pressed);
+.theme-option,
+.segmented > button,
+.artifact-filter > button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: auto;
+	min-height: 34px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
 	color: var(--text);
-	box-shadow: var(--shadow-sm);
+	font: 400 14px/1 var(--body);
+	white-space: nowrap;
+	box-shadow: none;
+}
+.theme-option:hover:not(:has(:checked)),
+.segmented > button:hover:not([aria-pressed="true"]),
+.artifact-filter > button:hover:not([aria-pressed="true"]) {
+	background: var(--surface-2);
+	color: var(--text);
+}
+.theme-option:has(:checked),
+.segmented > button[aria-pressed="true"],
+.artifact-filter > button[aria-pressed="true"] {
+	background: var(--text);
+	color: var(--bg);
+	font-weight: 500;
+	box-shadow: none;
+}
+.theme-option .icon {
+	display: none;
+}
+.artifact-filter > button .artifact-count {
+	color: inherit;
+	opacity: 0.8;
+	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+/* Inside the group's clipped edge, the focus ring is drawn inward; on the ink choice, in the page's colour. */
+.theme-option:has(:focus-visible),
+.segmented > button:focus-visible,
+.artifact-filter > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -4px;
+}
+.theme-option:has(:checked:focus-visible),
+.segmented > button[aria-pressed="true"]:focus-visible,
+.artifact-filter > button[aria-pressed="true"]:focus-visible {
+	outline-color: var(--bg);
+}
+@media (pointer: coarse) {
+	.theme-option,
+	.segmented > button,
+	.artifact-filter > button {
+		min-height: 44px;
+	}
 }
 
 /*
@@ -9659,6 +9726,7 @@ button.primary:hover:not(:disabled),
 	white-space: normal;
 }
 .page-head-inline .page-actions {
+	flex-wrap: wrap;
 	margin-left: auto;
 }
 
