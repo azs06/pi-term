@@ -53,7 +53,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		for (const row of more ? summaries : []) {
 			const agent = row.agent;
 			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
-			all.push({ key: `agent:${agent.id}`, section: "Agents", label: agent.name, detail: agent.paused ? "paused" : undefined, tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }) }, mention: { kind: "agent", id: agent.id, label: agent.name } });
+			all.push({ key: `agent:${agent.id}`, section: "Agents", label: agent.name, detail: agent.paused ? "paused" : undefined, tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) }, mention: { kind: "agent", id: agent.id, label: agent.name } });
 		}
 		for (const chat of conversations) {
 			// Not the chat shown, Main, agents' chats (tagged as agents), or a new chat with nothing said in it yet.

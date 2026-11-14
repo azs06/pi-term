@@ -78,6 +78,8 @@ export type ConversationSummary = {
 		readonly avatar: string;
 		/** Its tile's colour, one of AGENT_COLORS ("" for the plain tile). */
 		readonly color: string;
+		/** The face it wears instead of the tile, one of AGENT_FACES; none for the tile. */
+		readonly face?: string;
 		readonly paused: boolean;
 		readonly pausedReason?: string;
 		/** Its limits (docs/threads.md §18.3); null for none. */

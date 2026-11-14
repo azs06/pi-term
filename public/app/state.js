@@ -26,7 +26,7 @@
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
- * @typedef {{ id: string, name: string, avatar: string, color?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
+ * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, agent?: SummaryAgent }} Summary
  */
 
@@ -424,7 +424,7 @@ function followAgents(items, summaries) {
 	items.forEach((item, index) => {
 		if ((item.kind !== "agent-ask" && item.kind !== "report") || item.agentId === undefined) return;
 		const row = summaries.find((each) => each.agent?.id === item.agentId);
-		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }) } });
+		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }), ...(row.agent.face && { face: row.agent.face }) } });
 		if (item.kind !== "agent-ask") return;
 		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
 		item.working = !item.answered && row?.busy === true;
@@ -1895,6 +1895,12 @@ export function agentComposerHint(agent, name) {
 /** The avatar tile's colours (the server's AGENT_COLORS), "" the plain ink tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"];
 
+/**
+ * The faces an agent may wear instead of its letter tile (the server's AGENT_FACES), by id; ui/common/faces.ts draws
+ * them. None ("") is the letter tile.
+ */
+export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"];
+
 /** What the tile shows: the avatar chosen, else the name's first letter. */
 export function avatarText(agent) {
 	const chosen = String(agent?.avatar ?? "").trim();
@@ -2295,7 +2301,7 @@ export function agentNotesConflict(error) {
  * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
- * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
+ * @param {{ name: string, avatar: string, color: string, face?: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
@@ -2331,6 +2337,7 @@ export function agentPayload(form) {
 		else if (runsPerDay > AGENT_LIMITS.maxRuns) errors.runsPerDay = `At most ${AGENT_LIMITS.maxRuns} a day, or tick No limit.`;
 	}
 	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
+	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
 	const { schedule, gate } = schedulePayload(form, errors);
 	if (Object.keys(errors).length > 0) return { errors };
 	return {
@@ -2339,6 +2346,8 @@ export function agentPayload(form) {
 			name,
 			avatar,
 			color: form.color ?? "",
+			// None is null: the letter tile.
+			face: form.face || null,
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
 			extensions: [...new Set(form.extensions ?? [])],
@@ -2368,6 +2377,7 @@ export function agentErrorField(message) {
 	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
 	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
+	if (/^face\b/.test(text)) return "face";
 	if (/\bmodel\b/i.test(text)) return "model";
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
@@ -2385,6 +2395,7 @@ export function agentFormFields(record) {
 		name: record?.name ?? "",
 		avatar: record?.avatar ?? "",
 		color: record?.color ?? "",
+		face: record?.face ?? "",
 		purpose: record?.purpose ?? "",
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
@@ -2433,7 +2444,8 @@ export function agentChanges(record, body) {
 	};
 	for (const [key, value] of Object.entries(body)) {
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
-		const was = record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		// No face is none on the record and null in the body: the letter tile either way.
+		const was = key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
@@ -2462,13 +2474,13 @@ export function agentErrorText(message) {
  * were.
  * @param {any} approval a card from the `approvals` frame
  * @param {Summary[]} [summaries]
- * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
+ * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, face?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
 	if (!asked?.id || approval.kind === "schedule" || approval.kind === "agent" || approval.kind === "cloud-wake") return undefined;
 	const live = summaries.find((row) => row.agent?.id === asked.id)?.agent;
-	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color } : {}) };
+	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color, face: live.face } : {}) };
 	const what = String(approval.what ?? "");
 	// "Push code" reads "wants to push code"; a word in capitals ("GitHub", "HTML") keeps them.
 	const lower = what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what;

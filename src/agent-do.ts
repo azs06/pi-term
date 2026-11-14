@@ -2251,7 +2251,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of
 	 * those fields but `briefFromMain`, `notes`, and `paused`; a limit of null is none), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
@@ -3432,6 +3432,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (unknown.length > 0 || modelGone) {
 					current = this.agents.update(current.id, {
 						...current,
+						face: current.face,
 						// Left as they are: the agent may write its own at any time.
 						notes: undefined,
 						extensions: current.extensions.filter((name) => !unknown.includes(name)),
@@ -4335,6 +4336,7 @@ export class AgentDO extends DurableObject<Env> {
 				name: agent.name,
 				avatar: agent.avatar,
 				color: agent.color,
+				...(agent.face === undefined ? {} : { face: agent.face }),
 				paused: agent.status === "paused",
 				...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }),
 				dailyUsd: agent.dailyUsd,
@@ -5143,7 +5145,7 @@ export class AgentDO extends DurableObject<Env> {
 				before.scheduleText = runsInWords(scheduled);
 				after.scheduleText = runsInWords(scheduleIn(draft.changes, scheduled));
 			}
-			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after } });
+			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, ...(record.face === undefined ? {} : { face: record.face }), before, after } });
 		}
 		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing. An agent's names the
 		// agent, as it is now (§18.7): its name, tile and chat, also when a helper working for it asked.
@@ -5151,7 +5153,7 @@ export class AgentDO extends DurableObject<Env> {
 			const { conversationId: asked, agentId } = approval as Partial<Approval>;
 			const agent = agentId === undefined ? undefined : this.agents.get(agentId);
 			if (agent !== undefined) {
-				return { ...(approval as object), agent: { id: agent.id, name: agent.name, avatar: agent.avatar, color: agent.color, conversationId: agent.conversationId } };
+				return { ...(approval as object), agent: { id: agent.id, name: agent.name, avatar: agent.avatar, color: agent.color, ...(agent.face === undefined ? {} : { face: agent.face }), conversationId: agent.conversationId } };
 			}
 			const row = asked === undefined || asked === String(ROOT_CONVERSATION_ID) ? undefined : this.conversations.live(Number(asked));
 			return row === undefined ? approval : { ...(approval as object), conversationTitle: row.title || "Untitled chat" };

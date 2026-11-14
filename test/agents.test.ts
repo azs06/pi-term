@@ -800,6 +800,43 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await selected(stub, made.conversationId)).tools).toBeUndefined();
 	});
 
+	it("keeps the face an agent wears, refusing one PiTerm doesn't draw, and null puts the letter back", async () => {
+		const stub = agent("agents-face");
+		expect((await call(stub, "/agents", "POST", { ...scout, face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
+		expect((await call(stub, "/agents", "POST", { ...scout, face: 7 })).status).toBe(400);
+		const plain = (await call(stub, "/agents", "POST", scout)).body;
+		expect(plain.face).toBeUndefined();
+		const made = (await call(stub, "/agents", "POST", { ...scout, name: "Fox scout", face: "fox" })).body;
+		expect(made.face).toBe("fox");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "boo" })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "Boo" })).status).toBe(400);
+		// Left out of an edit, a pause or a resume, it stays.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { name: "Ghost scout" })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: true })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: false })).body.face).toBe("boo");
+		// Its sidebar row carries it; the letter tile's has none.
+		const rows = (await inside(stub, (instance) => instance.summaries())).filter((r: any) => r.kind === "agent");
+		expect(rows.find((r: any) => r.agent.id === made.id).agent).toMatchObject({ name: "Ghost scout", face: "boo" });
+		expect(rows.find((r: any) => r.agent.id === plain.id).agent.face).toBeUndefined();
+		// Null (or "") is the letter again.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: null })).body.face).toBeUndefined();
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "pip" })).body.face).toBe("pip");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "" })).body.face).toBeUndefined();
+		expect((await call(stub, `/agents/${made.id}`)).body.face).toBeUndefined();
+	});
+
+	it("adds the face to a table made before it, every agent on its letter", async () => {
+		const stub = agent("agents-face-migration");
+		const made = (await call(stub, "/agents", "POST", scout)).body;
+		await inside(stub, (_instance, state) => {
+			state.storage.sql.exec("ALTER TABLE pt_agents DROP COLUMN face");
+		});
+		await abortAllDurableObjects();
+		const again = agent("agents-face-migration");
+		expect((await call(again, `/agents/${made.id}`)).body).toMatchObject({ id: made.id, name: "Reddit scout" });
+		expect((await call(again, `/agents/${made.id}`, "PATCH", { face: "moggy" })).body.face).toBe("moggy");
+	});
+
 	it("adds the colour to a table made before it, keeping its rows", async () => {
 		const stub = agent("agents-color-migration");
 		const made = (await call(stub, "/agents", "POST", scout)).body;

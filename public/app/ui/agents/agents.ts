@@ -31,6 +31,7 @@ type Schedule = { every?: number; daily?: string; days?: number[] } | null;
 export type Agent = AgentRecord & {
 	avatar?: string;
 	color?: string;
+	face?: string;
 	purpose?: string;
 	model?: Model;
 	extensions: string[];
