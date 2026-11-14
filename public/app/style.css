@@ -3807,6 +3807,14 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	margin: 0 0 8px;
 }
+/* "Your turn" with its amber dot: on the page's white the dot carries an ink edge (amber's own on near-black). */
+.empty-title .status-dot {
+	width: 10px;
+	height: 10px;
+	margin-right: 10px;
+	vertical-align: 0.08em;
+	box-shadow: 0 0 0 1.5px var(--go-edge);
+}
 /* Main's empty chat: the mark over its first words. */
 .brand-mark.empty-mark {
 	display: block;
@@ -9814,6 +9822,51 @@ button.primary:hover:not(:disabled),
 		min-width: 44px;
 		min-height: 44px;
 		color: var(--text);
+	}
+
+	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" with its dot, what happens next, then the app's own
+	   starters as a row of outlined buttons that wraps; the composer under them, ready. */
+	.empty {
+		max-width: none;
+		margin: 12dvh 0 0;
+		padding: 0 4px;
+		text-align: left;
+	}
+	.brand-mark.empty-mark {
+		width: 48px;
+		height: 48px;
+		margin: 0 0 20px;
+	}
+	.empty-title {
+		font: 600 28px/1.2 var(--body);
+		letter-spacing: -0.01em;
+		margin: 0 0 10px;
+	}
+	.empty-title .status-dot {
+		width: 12px;
+		height: 12px;
+		margin-right: 12px;
+		vertical-align: 0.1em;
+	}
+	#empty-text {
+		font: 400 16px/1.5 var(--body);
+		color: var(--muted);
+		margin: 0;
+	}
+	.starters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		max-width: none;
+		margin: 24px 0 0;
+	}
+	.starter {
+		width: auto;
+		min-height: 44px;
+		padding: 0 14px;
+		font: 500 14px/1.2 var(--body);
+		border-color: var(--edge);
+		border-radius: var(--radius);
 	}
 
 	/*

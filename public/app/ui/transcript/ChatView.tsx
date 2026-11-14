@@ -210,8 +210,10 @@ function Empty() {
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
 			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
+			{/* Nothing is running and nothing is asked: it is the user's turn, the amber dot beside the words (Empty.dc.html). */}
 			<p id="empty-title" className="empty-title">
-				{{ main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${title || "this agent"} help with?` }[kind]}
+				<StatusDot tone="turn" />
+				Your turn
 			</p>
 			{/* What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
 			    in storage until the next sweep, about a day at most. */}
