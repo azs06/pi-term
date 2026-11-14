@@ -14,10 +14,16 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 		const update = () => {
 			box.toggleAttribute("data-more-below", box.scrollHeight - box.clientHeight - box.scrollTop > 2);
 			box.toggleAttribute("data-scrolled", box.scrollTop > 2);
-			// All of it, however much shows: a box that gives way when room is short keeps at least a few lines, or all of a short one (an approval's request).
-			box.style.setProperty("--content-height", `${box.scrollHeight}px`);
 		};
-		const sizes = new ResizeObserver(update);
+		// All of it, however much shows: a box that gives way when room is short keeps at least a few lines, or all of a
+		// short one (an approval's request). Read with the floor off, so a box whose words got shorter (a wider screen)
+		// doesn't keep the height the floor held it at. On a change of size only, not on every scroll.
+		const measure = () => {
+			box.style.removeProperty("--content-height");
+			box.style.setProperty("--content-height", `${box.scrollHeight}px`);
+			update();
+		};
+		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
 			sizes.observe(box);
@@ -25,7 +31,7 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 		};
 		const children = new MutationObserver(watch);
 		watch();
-		update();
+		measure();
 		box.addEventListener("scroll", update, { passive: true });
 		children.observe(box, { childList: true });
 		return () => {

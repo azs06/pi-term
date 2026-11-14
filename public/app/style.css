@@ -9541,7 +9541,8 @@ button.primary:hover:not(:disabled),
  * scrolls in its own box, so the header, the question and the choices stay whole and nothing slides under them. The
  * strip is a column, and the open card's slot may shrink to its height; every other part keeps its own. While there is
  * more below, the box's foot fades out (ApprovalCards.tsx sets data-more-below), so no line reads as cut mid-glyph; at
- * its end it is whole. When even the fixed parts don't fit (the keyboard up), the strip itself scrolls, as before.
+ * its end it is whole. When even the fixed parts and a few lines of the box don't fit (the keyboard up on a phone), the
+ * card itself scrolls, its choices held at its foot: nothing is ever cut off out of reach.
  */
 .approvals {
 	display: flex;
@@ -9565,14 +9566,17 @@ button.primary:hover:not(:disabled),
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
+	overflow: hidden auto;
+	overscroll-behavior: contain;
 }
 .approval > * {
 	flex: none;
 }
 .approval > :is(.approval-command, .approval-body) {
 	flex: 0 1 auto;
-	/* It gives way down to about five lines, never below; a shorter one stays whole (scrollEdges.ts measures it). */
-	min-height: min(var(--content-height, 0px), 100px);
+	/* It gives way down to about five lines (fewer on a short screen), never below; a shorter one stays whole
+	   (scrollEdges.ts measures it). */
+	min-height: min(var(--content-height, 0px), 100px, 12dvh);
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -9843,7 +9847,8 @@ button.primary:hover:not(:disabled),
 	 * home indicator, not a full gap above it.
 	 */
 	.approvals {
-		max-height: max(38dvh, 280px);
+		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
+		max-height: min(max(38dvh, 280px), calc(100dvh - 190px));
 	}
 	.composer {
 		margin-bottom: max(10px, env(safe-area-inset-bottom));
