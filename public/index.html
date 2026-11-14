@@ -18,13 +18,13 @@
 	     Content-Security-Policy (src/app-shell.ts) would block. -->
 	<link
 		id="fonts"
-		href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
+		href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
 		rel="stylesheet"
 		media="print"
 	/>
 	<noscript>
 		<link
-			href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,600;1,400&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
+			href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap"
 			rel="stylesheet"
 		/>
 	</noscript>
@@ -32,8 +32,8 @@
 	<script type="module" src="/app/main.js"></script>
 </head>
 <body data-tab="agent">
-	<!-- The docked sidebar's remembered state and the chosen theme and style, set before the first paint so none flickers;
-	     and the fonts switched on once loaded. Inline, so allowed by its hash: after changing it, update
+	<!-- The docked sidebar's remembered state and the chosen theme, set before the first paint so neither flickers; and
+	     the fonts switched on once loaded. Inline, so allowed by its hash: after changing it, update
 	     SHELL_SCRIPT_HASHES in src/app-shell.ts (the build refuses a page whose inline script isn't listed there). -->
 	<script>
 		{
@@ -41,12 +41,9 @@
 			if (fonts?.sheet) fonts.media = "all";
 			else fonts?.addEventListener("load", () => (fonts.media = "all"));
 		}
-		document.documentElement.dataset.palette = "shadcn";
 		try {
 			const theme = localStorage.getItem("pi-term.theme");
 			if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-			const style = localStorage.getItem("pi-term.style");
-			if (["pi-term", "chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
 		} catch {}
 		try {
 			if (matchMedia("(min-width: 960px)").matches && localStorage.getItem("pi-term.sidebar") !== "closed") document.body.dataset.sidebar = "open";

@@ -69,14 +69,9 @@ export type SessionSlice = {
 };
 
 export type Theme = "system" | "light" | "dark";
-/** A style's stored key; Settings names them PiTerm, Navy, Graphite, Stark, Warm and Soft (SettingsDialog.tsx). */
-export type Style = "shadcn" | "pi-term" | "chatgpt" | "vercel" | "claude" | "macos";
-/** The style a device has until Settings picks another (and the one it stores no key for): PiTerm's own. */
-export const DEFAULT_STYLE: Style = "shadcn";
 
 export type PrefsSlice = {
 	theme: Theme;
-	style: Style;
 	/** The sidebar is open (docked on a wide screen, a drawer on a phone): body[data-sidebar]. */
 	sidebarOpen: boolean;
 	/** The Agents section is unfolded. */
@@ -161,7 +156,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 }
 
 /** Prefs as the page starts with them: filled from localStorage by store/persist.ts before the first render. */
-const startPrefs: PrefsSlice = { theme: "system", style: DEFAULT_STYLE, sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
+const startPrefs: PrefsSlice = { theme: "system", sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
 
 export const app = createStore<AppState>()(
 	subscribeWithSelector((): AppState => ({

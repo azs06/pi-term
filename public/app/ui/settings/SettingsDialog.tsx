@@ -1,14 +1,14 @@
 /*
- * Settings: the theme's mode and style, the access token this browser keeps, and its pages. A page in the URL
+ * Settings: the theme's mode, the access token this browser keeps, and its pages. A page in the URL
  * (#settings): its dialog is open while the route names it. Notifications (pages) and Experimental (sidebar) are other
  * regions' sections in its General page.
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
-import { app, patch, type Style, type Theme } from "../../store/app.ts";
+import { app, patch, type Theme } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
-import { setStyle, setTheme } from "../../store/persist.ts";
+import { setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
 import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
@@ -33,18 +33,6 @@ const THEME_OPTIONS: [Theme, string, string][] = [
 	["light", "Light", ""],
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
-/**
- * The styles as Settings names them: PiTerm's own first, the others by how they look. The keys stay as devices stored
- * them (and as index.html's boot script lists them); only the names changed.
- */
-const STYLE_OPTIONS: [Style, string][] = [
-	["shadcn", "PiTerm"],
-	["pi-term", "Navy"],
-	["chatgpt", "Graphite"],
-	["vercel", "Stark"],
-	["claude", "Warm"],
-	["macos", "Soft"],
-];
 const CHEVRON = <svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 
 export function SettingsDialog() {
@@ -52,7 +40,6 @@ export function SettingsDialog() {
 	const jump = useApp((s) => s.ui.settingsJump);
 	const shown = useApp((s) => s.ui.integrationShown);
 	const theme = useApp((s) => s.prefs.theme);
-	const style = useApp((s) => s.prefs.style);
 	/** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
 	const wide = useMediaQuery(MEDIA.twoPanes);
 	const [page, setPage] = useState<Page>("general");
@@ -207,27 +194,6 @@ export function SettingsDialog() {
 													</svg>
 												)}
 												<span>{label}</span>
-											</label>
-										))}
-									</fieldset>
-								</div>
-								<div className="setting setting-stack">
-									<span className="setting-text">
-										<span>Style</span>
-										<small>Colors and fonts, in light and dark</small>
-									</span>
-									<fieldset id="style" className="style-picker">
-										<legend className="visually-hidden">Style</legend>
-										{STYLE_OPTIONS.map(([value, label]) => (
-											<label key={value} className="style-option" data-palette={value}>
-												<input type="radio" name="style" value={value} checked={style === value} onChange={() => setStyle(value)} />
-												<span className="style-preview" aria-hidden="true">
-													<span className="style-bubble"></span>
-													<span className="style-line"></span>
-													<span className="style-line short"></span>
-													<span className="style-dot"></span>
-												</span>
-												<span className="style-name">{label}</span>
 											</label>
 										))}
 									</fieldset>
