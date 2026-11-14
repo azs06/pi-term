@@ -1575,7 +1575,7 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--danger);
 }
 .diff-hunk {
-	color: var(--live);
+	color: var(--muted);
 }
 .diff-meta {
 	color: var(--muted);
@@ -6631,7 +6631,7 @@ label.setting {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 /* The add forms (a connector, a repo's branches): in line with the card's rows, fields at the one control height. */
 .connector-form {
@@ -6955,7 +6955,7 @@ a.integration-out:hover {
 	width: 18px;
 	height: 18px;
 	margin: 1px 0 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 
 /* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
@@ -8370,7 +8370,7 @@ body:not([data-tab="agent"]) .agent-next {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 /* When it runs: a radio a row, the interval's and time's fields beside theirs, the day chips under the daily one. */
 .agent-runs {
@@ -8396,7 +8396,7 @@ body:not([data-tab="agent"]) .agent-next {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 .agent-runs-choice > label {
 	cursor: pointer;
@@ -9343,4 +9343,180 @@ button.primary:hover:not(:disabled),
 }
 .switch:checked::before {
 	background: var(--on-primary);
+}
+
+/*
+ * The chat, in the one look. The user's turn is a grey bubble tucked toward the composer; a reply is plain 16px text on
+ * the page; the work between them is a quiet list on a rule, each call's state a word after its tool's name; code sits
+ * on the inset fill in ink, its keywords bold and its comments italic and grey.
+ */
+.item.user .body {
+	max-width: min(82%, 600px);
+	padding: 10px 15px;
+	font-size: 16px;
+	line-height: 1.55;
+	border: 0;
+	border-radius: 12px 12px 3px 12px;
+}
+.item.assistant .body {
+	font-size: 16px;
+	line-height: 1.62;
+}
+.body code {
+	font-size: 0.82em;
+	background: var(--surface-2);
+	padding: 1px 5px;
+	border-radius: 4px;
+}
+/* Links in a reply are ink, underlined: the accent is for your turn, not for links. */
+.body a {
+	color: var(--text);
+	text-decoration-color: var(--edge);
+}
+.body a:hover {
+	text-decoration-color: currentColor;
+}
+
+/* The work: a 2px rule down its left edge, a line per call: the tool's name in ink, its state in words, then what it
+   was given in the machine's mono. No node beside each call: the word says the state. */
+.tool-list {
+	margin: 4px 0 8px 2px;
+	padding: 2px 0 2px 14px;
+	border-left: 2px solid var(--rule);
+	gap: 7px;
+}
+.tool-list > .item.tool {
+	padding: 0;
+}
+.tool-node {
+	display: none;
+}
+.tool-card summary {
+	gap: 2px 10px;
+}
+.tool-name {
+	font: 500 14.5px/1.5 var(--body);
+	color: var(--text);
+}
+.tool-state {
+	margin-left: 0;
+	font: 400 14.5px/1.5 var(--body);
+	color: var(--muted);
+}
+/* A finished call says "done", as every call says its state. */
+.item.tool[data-state="done"] .tool-state {
+	display: inline;
+}
+.tool-cmd {
+	font: semi-condensed 400 12.5px/1.5 var(--mono);
+	color: var(--muted);
+	align-self: center;
+}
+.item.tool[data-state="failed"] :is(.tool-name, .tool-state) {
+	color: var(--danger);
+}
+.tool-reason {
+	font: 400 14.5px/1.5 var(--body);
+	color: var(--muted);
+}
+.tool-output {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	background: var(--surface-2);
+	border-radius: var(--radius);
+}
+
+/* Code: the inset fill, no edge, ink on it; a keyword bold, a comment italic and grey, everything else ink. */
+.body pre,
+.body pre[data-code-block] {
+	background: var(--surface-2);
+	border: 0;
+	border-radius: var(--radius);
+}
+.body pre code,
+.body .code-scroll > code {
+	font: semi-condensed 400 13px/1.65 var(--mono);
+}
+.code-head {
+	border-bottom: 0;
+	padding: 4px 4px 0 14px;
+	min-height: 34px;
+}
+.code-lang {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+.body .code-scroll > code {
+	padding: 6px 14px 12px;
+}
+.tok-keyword {
+	color: inherit;
+	font-weight: 600;
+}
+.tok-string,
+.tok-function,
+.tok-constant,
+.tok-link {
+	color: inherit;
+}
+.tok-comment {
+	color: var(--muted);
+	font-style: italic;
+}
+
+/* The composer: the page's colour, a control's edge (ink while you type in it), no shadow. Send is ink; while a task
+   runs, Stop is the outlined button in its place and Send, beside it, steers. */
+.composer {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: var(--radius-lg);
+	box-shadow: none;
+	padding: 12px 12px 10px 16px;
+}
+.composer:focus-within {
+	border-color: var(--text);
+	box-shadow: none;
+}
+.composer textarea {
+	padding: 0 0 4px;
+	font-size: 16px;
+}
+#stop.primary {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	color: var(--text);
+}
+#stop.primary:hover {
+	background: var(--surface-2);
+}
+.composer .round.add {
+	border: 1px solid var(--edge);
+}
+
+/* The chat's header: the agent's name, then its model in the machine's mono, muted. */
+.bar-agent + .model select {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar {
+		display: none;
+	}
+}
+
+/* A scheduled job's report, a note, a GitHub event: set off by the quiet rule, its label in ink with its sign before it.
+   Green is only ever "working", so neither the rule nor the label takes it. */
+.item.job {
+	border-left-color: var(--rule);
+}
+.item.job .item-label,
+.item.capture .item-label,
+.item.github .item-label {
+	color: var(--text);
+	font-weight: 500;
+	letter-spacing: 0;
+}
+.item .card > summary > .card-icon {
+	flex: none;
+	align-self: center;
+	color: var(--muted);
 }

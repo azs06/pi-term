@@ -495,17 +495,23 @@ function Line({ item }: { item: LineItem }) {
 	return <li className={`item ${item.kind}`}>{item.text}</li>;
 }
 
+/** The bell (a reminder) and repeat (a scheduled job) signs, as Today draws them (pages/TodayPage.tsx). */
+const BELL = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
+const REPEAT = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
+
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line,
  * its label and the first line of its text; a tap shows the rest.
  */
 function Card({ item }: { item: CardItem | LinkCardItem }) {
 	const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-	const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`}>
 			<details className="card">
 				<summary>
+					{/* A job's report (a reminder's among them): the bell or repeat sign Today draws before its label, not an emoji. */}
+					{item.kind === "job" && <Icon path={item.title === "Reminder" ? BELL : REPEAT} size={14} className="icon card-icon" />}
 					<span className="item-label">{`${title}${when ? ` · ${when}` : ""}`}</span>
 					<span className="card-peek">{peek(item.text)}</span>
 				</summary>
