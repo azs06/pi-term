@@ -42,7 +42,8 @@
 	--on-live: #ffffff;
 	--danger: #c4281c;
 	--added: #12813f;
-	--waiting: var(--amber);
+	/* A warning in words (an integration that needs setting up): ink, as amber text on white is under 4.5:1. */
+	--waiting: var(--text);
 	/* Graphite: the sidebar, the approval card's header, the phone's top bar. */
 	--side: #17181a;
 	--side-ink: #eceded;
@@ -2203,10 +2204,6 @@ a.side-row.session-link[aria-current="page"] {
 	max-height: 14em;
 	overflow-y: auto;
 }
-.agent-proposal-reject {
-	color: var(--danger);
-}
-
 /* Live tickers (src/ticker/), pinned under the bar: a scoreboard card each; the chevron folds one to its headline. */
 .tickers {
 	display: grid;
@@ -5432,8 +5429,8 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	align-items: center;
 	gap: 8px;
 }
-/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π and cursor in the color
-   that reads on it. Every style has a --primary or falls back to its text. */
+/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π in the colour
+   that reads on it (ink on white; in the graphite sidebar, a light tile with a graphite π). */
 .brand-mark {
 	flex: none;
 	width: 20px;
@@ -5448,9 +5445,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-width: 44;
 	stroke-linecap: round;
 	stroke-linejoin: round;
-}
-.brand-mark-cursor {
-	display: none;
 }
 /* Docked beside the chat, the sidebar is shut by the bar's panel button next to it: a second close button says the same. */
 @media (min-width: 960px) {
@@ -8052,8 +8046,6 @@ body:not([data-tab="agent"]) .temp-banner {
 	--avatar-red: #b91c1c;
 	--avatar-teal: #0f766e;
 	--avatar-slate: #475569;
-	/* An approval waiting: amber, as the mockup's dot (Main.dc.html). */
-	--waiting: #d97706;
 }
 .agent-avatar[data-color] {
 	color: #fff;
@@ -9188,7 +9180,7 @@ button.primary:hover:not(:disabled),
 :is(.approval-links a, .approval-quote-head a) {
 	color: var(--brand);
 }
-:is(.agent-proposal-reject, .approval-agent .approval-deny) {
+.approval-agent .approval-deny {
 	color: var(--text);
 }
 .mention-menu,

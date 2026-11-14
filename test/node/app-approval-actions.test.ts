@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Summary } from "../../public/app/store/types.ts";
-import { approvalActions, type CardAction, cardActions, cloudWakeActions, proposalActions } from "../../public/app/ui/transcript/approvalActions.ts";
+import { approvalActions, askerName, type CardAction, cardActions, cloudWakeActions, proposalActions } from "../../public/app/ui/transcript/approvalActions.ts";
 
 // Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx). The one
 // look unified the cards' header and layout; these pin that each kept its own choices, words and meanings.
@@ -136,4 +136,16 @@ describe("every card", () => {
 	it("starts with its way out", () => {
 		for (const approval of all) expect(["deny", "reject"]).toContain(cardActions(approval, [scout], false)[0]?.action);
 	});
+});
+
+it("names who asked, for a card's header in another chat, and says Main only for Main's chat", () => {
+	const thread: Summary = { id: 5, kind: "thread", title: "Bank follow-up", updatedAt: 1, pinned: false, busy: false };
+	expect(askerName(card({ conversationId: "1" }), [])).toBe("Main");
+	expect(askerName(card({ conversationId: "9" }), [scout])).toBe("Scout");
+	expect(askerName(card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 9 } }), [])).toBe("Scout");
+	expect(askerName(card({ kind: "cloud-wake", conversationId: "5" }), [thread])).toBe("Bank follow-up");
+	expect(askerName(card({ conversationId: "77", conversationTitle: "Old chat" }), [])).toBe("Old chat");
+	expect(askerName(card({ conversationId: "77" }), [])).toBe("Another chat");
+	// A proposed agent is Main's to ask, not the agent's that doesn't exist yet.
+	expect(askerName(card({ kind: "agent", conversationId: "1", agent: { name: "Scout" } }), [])).toBe("Main");
 });

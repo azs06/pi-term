@@ -268,14 +268,15 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 			<a className="chat-link" href={`#c/${view.id}`} aria-current={view.current ? "page" : undefined} title={view.pinned && !view.snippet ? `${view.name} (pinned)` : undefined} onClick={click}>
 				<span className="chat-text">
 					<span className="chat-name">{view.name}</span>
-					{view.preview && <span className="chat-snippet">{view.preview}</span>}
+					{/* Its run's state in words while it has one (the dot at the row's end beside it), else its last line. */}
+					{(run ? RUN_WORDS[run] : view.preview) && <span className="chat-snippet">{run ? RUN_WORDS[run] : view.preview}</span>}
 				</span>
 				{view.time && (
 					<span className="agent-time chat-time" title={view.timeTitle}>
 						{view.time}
 					</span>
 				)}
-				{/* Its run's state (live.ts runState), its words for a screen reader and on hover: waiting on you wins over working. */}
+				{/* Its run's state (live.ts runState): waiting on you wins over working. */}
 				{run ? <ChatRunDot run={run} /> : view.unread > 0 ? <UnreadBadge n={view.unread} busy={false} /> : null}
 				{view.pinned && !view.snippet && (
 					<span className="chat-pin">
@@ -290,12 +291,11 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 	);
 });
 
-/** A thread row's status dot, its state in words beside it for a screen reader and on hover. */
+/** A thread row's status dot; its state in words is the row's second line. */
 function ChatRunDot({ run }: { run: RunState }) {
 	return (
 		<span className="chat-run" title={RUN_WORDS[run]}>
 			<StatusDot tone={RUN_TONE[run]} />
-			<span className="visually-hidden">{RUN_WORDS[run]}</span>
 		</span>
 	);
 }

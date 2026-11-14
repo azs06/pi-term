@@ -15,7 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
-import { approvalActions, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
+import { approvalActions, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
@@ -241,12 +241,13 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 /**
  * The header every waiting card has, the same on each: graphite, the amber dot, and whose turn it is in words. "Your
  * turn: waiting for your approval" when the chat shown asked (state.js askedBy), else the agent or chat that asked by
- * name (`who`; Main's chat, which has no title, is "Main"). A parked card (the agent stopped waiting on it) holds no turn
- * now: a hollow ring and that it stopped. `place`: "1 of 2" while others wait under it.
+ * name (`who`, else askerName). A parked card (the agent stopped waiting on it) holds no turn now: a hollow ring and
+ * that it stopped. `place`: "1 of 2" while others wait under it.
  */
 export function TurnHead({ approval, who, place }: { approval: Approval; who?: string; place?: string }) {
 	const here = useConv((c) => askedBy(approval, { id: c.focusId, agentId: c.focus.agentId }));
-	const name = here ? undefined : who || "Main";
+	const asker = useConv((c) => askerName(approval, c.summaries));
+	const name = here ? undefined : who || asker;
 	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
 	return (
 		<header className="turn-head">

@@ -33,7 +33,7 @@ export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: numb
 					{relativeTime(at, now)}
 				</span>
 			)}
-			<UnreadBadge id={id && `${id}-unread`} n={unread} busy={tone !== undefined} />
+			<UnreadBadge id={id && `${id}-unread`} n={unread} busy={tone === "working"} />
 		</span>
 	);
 }

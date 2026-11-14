@@ -15,15 +15,14 @@ export function Icon({ path, size, className = "icon" }: { path: string; size?: 
 }
 
 /**
- * PiTerm's mark: the app icon (public/icon.svg), its π and terminal cursor on a rounded tile, drawn in the style's own
- * colors (style.css .brand-mark) rather than the icon's fixed ones, and its cursor never the accent's green.
+ * PiTerm's mark: the app icon's tile and π (public/icon.svg), in the page's colours (style.css .brand-mark) rather than
+ * the icon's fixed ones. Not its cursor: PiTerm's block cursor belongs to a running shell command and nothing else.
  */
 export function BrandMark({ className = "brand-mark" }: { className?: string }) {
 	return (
 		<svg className={className} viewBox="0 0 512 512" aria-hidden="true">
 			<rect className="brand-mark-tile" width="512" height="512" rx="112" />
 			<path className="brand-mark-glyph" d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" />
-			<rect className="brand-mark-cursor" x="176" y="392" width="96" height="26" rx="6" />
 		</svg>
 	);
 }

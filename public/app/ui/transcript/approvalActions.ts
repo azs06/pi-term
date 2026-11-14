@@ -5,7 +5,7 @@
  * (test/node/app-approval-actions.test.ts). The one look unified the cards' header and layout, never their choices:
  * "Allow once" and "Always allow" stay apart, and each keeps its own words.
  */
-import { approvalLead, approvalView, cloudWakeView } from "../../state.js";
+import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import type { Approval, Summary } from "../../store/types.ts";
 
 /**
@@ -49,6 +49,21 @@ export function cloudWakeActions(approval: Approval, macOnline: boolean): CardAc
 export function proposalActions(approval: Approval): CardAction[] {
 	const edit = (approval as Card).edit !== undefined;
 	return [{ action: "reject", label: "Reject", primary: false }, ...(edit ? [] : [{ action: "edit" as const, label: "Edit", primary: false }]), { action: "approve", label: "Approve", primary: true }];
+}
+
+/**
+ * Who asked for a card, by name, for its header when another chat is shown: the agent a helper works for, else the chat
+ * it came from as the sidebar lists it (Main's chat is "Main", an agent's its name, a thread its title), else its title
+ * as the card carries it, else "Another chat". "Main" only for Main's own chat.
+ */
+export function askerName(approval: Approval, summaries: readonly Summary[]): string {
+	const a = approval as Card & { agent?: { name?: unknown }; conversationTitle?: string };
+	if (typeof a.agent?.name === "string" && a.kind !== "agent" && a.agent.name) return a.agent.name;
+	const id = String(a.conversationId ?? "");
+	if (id === String(MAIN_CONVERSATION)) return "Main";
+	const row = summaries.find((each) => String(each.id) === id);
+	if (row?.kind === "main") return "Main";
+	return row?.agent?.name || row?.title || a.conversationTitle || "Another chat";
 }
 
 /** Every card's choices, by its kind (Approvals.tsx Card picks the card the same way). */

@@ -33,6 +33,8 @@ function options(choices: Choice[], current: string, path: Path): Option[] {
 /** The select's font and side padding, read once per header (getComputedStyle), not on every fit. */
 let measured: { bare: boolean; font: string; padding: number } | undefined;
 let canvas: HTMLCanvasElement | undefined;
+/** A computed font-stretch as the canvas names it (it takes keywords only). */
+const STRETCHES: Record<string, CanvasFontStretch> = { "62.5%": "extra-condensed", "75%": "condensed", "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded" };
 
 /**
  * A select is as wide as its longest option: sized to the chosen one instead, so the chevron sits just after its name.
@@ -49,6 +51,8 @@ function fitModel(select: HTMLSelectElement | null): void {
 	const context = (canvas ??= document.createElement("canvas")).getContext("2d");
 	if (!context) return;
 	context.font = measured.font;
+	// The model's name is in the narrowed mono (style.css): measured as narrow as it is drawn.
+	context.fontStretch = STRETCHES[getComputedStyle(select).fontStretch] ?? "normal";
 	const text = select.selectedOptions[0]?.textContent ?? "";
 	select.style.width = `${Math.ceil(context.measureText(text).width + measured.padding) + 2}px`;
 }
