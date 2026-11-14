@@ -40,6 +40,11 @@ describe("a proposed agent's card", () => {
 		]);
 	});
 
+	it("names the default model when Main gives none", () => {
+		const { model: _model, ...unset } = proposed;
+		expect(agentProposalRows(unset, choices)[0]).toEqual({ label: "Model", text: "The default model" });
+	});
+
 	it("says no limit, no tools, waiting for the Mac, an unshared USER.md, and a model the picker lacks by its id", () => {
 		const rows = agentProposalRows({ ...proposed, model: { provider: "x", modelId: "y-1" }, extensions: [], connectors: [], dailyUsd: null, runsPerDay: 1, whenMacSleeps: "wait", shareUserMd: false }, choices);
 		expect(rows).toEqual([

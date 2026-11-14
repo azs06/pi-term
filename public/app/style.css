@@ -9844,6 +9844,10 @@ a.setup-chip:hover {
 :where(:root[data-palette="cursor"]) .brand-mark-tile {
 	rx: 64px;
 }
+/* Main's row keeps the room an agent's row keeps for its menu button, so every row's time and mark share a right edge. */
+:where(:root[data-palette="cursor"]) .agent-item:has(> .agent-new-thread[hidden]) > .agent-row {
+	padding-right: 48px;
+}
 /* The row on screen: the cursor's bar at its edge on a neutral fill, not a tint. */
 :where(:root[data-palette="cursor"]) .nav-row[aria-current="page"],
 :where(:root[data-palette="cursor"]) .agent-item:has(.agent-row[aria-current="page"]),
@@ -9859,18 +9863,24 @@ a.setup-chip:hover {
 
 /*
  * ---- The machine's voice. Martian Mono, at its narrowest, for what the machine says about itself in a few words: a
- * group's label, a time, a count, a state, a tool's line, the context meter, the model's name. Never for a sentence a
- * person reads (a reply, a note, a hint, a setting's explanation, a job's description): those stay Geist.
+ * time, a count, a state word, a tool's line, code, the context meter, the model's name, and the sidebar's group labels.
+ * Never for a sentence a person reads (a reply, a note, an email or comment an approval would send, a hint, a setting's
+ * explanation, a job's description) nor for a control's words ("Newest first"): those stay Geist.
  */
-:where(:root[data-palette="cursor"]) :is(.sidebar-heading, .agent-time, .sidebar .device-state, .tool-group > summary, .item.thinking summary, .item.working, .meter summary, .today-time, .today-next-time, .today-day-name, .settings-head small, .approval-kicker) {
+:where(:root[data-palette="cursor"]) :is(.sidebar-heading, .agent-time, .sidebar .device-state, .tool-group > summary, .item.thinking summary, .item.working, .meter summary, .today-time, .today-next-time, .today-day-name, .approval-kicker) {
 	font: var(--chrome);
 	font-variation-settings: "wdth" 75;
 	letter-spacing: 0;
 }
-/* A heading's small aside (a path, an order) in the machine's voice, at full strength: at 11.5px it can't afford a fade. */
+/* A heading's small aside (a path, an order) at full strength: at the hint's size it can't afford the fade. */
 :where(:root[data-palette="cursor"]) .settings-head small {
 	opacity: 1;
 	color: var(--muted);
+}
+/* What an approved email or comment would say is prose: its header lines stay code, its body reads in Geist. */
+:where(:root[data-palette="cursor"]) .approval-command .approval-prose {
+	font: 400 14px/1.5 var(--body);
+	font-variation-settings: normal;
 }
 :where(:root[data-palette="cursor"]) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
 	font: var(--chrome);
@@ -9909,7 +9919,7 @@ a.setup-chip:hover {
  * ---- Controls: an outlined control's edge is 3:1 or more against what it sits on (an outlined button, a field, a
  * search box), so it reads as something to press or fill without a fill of its own.
  */
-:where(:root[data-palette="cursor"]) :is(button.ghost, .composer .round:not(.primary), .approval-actions button:not(.primary), .approval-folded, .starter, .project-open-button, .project-head-more, .project-edit-actions button:not(.primary), .agent-form .agent-chip, .sheet-filter, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], [type="color"]), select, textarea:not(#input)) {
+:where(:root[data-palette="cursor"]) :is(button.ghost, .composer .round:not(.primary), .approval-actions button:not(.primary), .approval-folded, .starter, .project-open-button, .project-head-more, .project-edit-actions button:not(.primary), .agent-form .agent-chip, .sheet-filter, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], [type="color"]), select, textarea:not(.composer textarea)) {
 	border-color: var(--border-strong);
 }
 :where(:root[data-palette="cursor"]) button.danger:not(.primary) {
@@ -9964,6 +9974,31 @@ a.setup-chip:hover {
 	border-radius: var(--radius);
 }
 
+/* A notice and a job's report sit on the chat's own left edge; a report isn't green (it is done, not working): its
+   label in the machine's voice, led by the set's bell or repeat sign. */
+:where(:root[data-palette="cursor"]) .notice {
+	padding-inline: 0;
+}
+:where(:root[data-palette="cursor"]) .item.job {
+	border-left: 0;
+	padding-left: 0;
+}
+:where(:root[data-palette="cursor"]) .item.job .item-label {
+	color: var(--text);
+}
+:where(:root[data-palette="cursor"]) .card-icon {
+	flex: none;
+	align-self: center;
+	color: var(--muted);
+}
+/* Code that scrolls sideways: a narrow fade into the block's own fill at the side there is more, and no shadow band. */
+:where(:root[data-palette="cursor"]) .code-scroll {
+	--code-fade: 28px;
+}
+:where(:root[data-palette="cursor"]) .body pre[data-code-block]:has(> .code-scroll[data-overflow])::after,
+:where(:root[data-palette="cursor"]) .body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	content: none;
+}
 /* Tool calls read as code at the machine's size: the name, its state in the machine's voice, what it was given narrowed. */
 :where(:root[data-palette="cursor"]) .tool-name {
 	font: 500 12.5px/1.6 var(--mono);
@@ -9982,15 +10017,17 @@ a.setup-chip:hover {
 }
 
 /*
- * ---- The cursor says what the agent is doing. One mark, its shape the state (so it reads without colour), its motion
- * only while it works, and only one moving on screen: the chat's live line. Everywhere else (the sidebar, the bar, the
- * composer, a tool call, Today) it is lit and still; under reduced motion every state keeps its shape and stands still.
- *   at rest       a full block in the accent (the wordmark)
+ * ---- The cursor is this turn's state, said once. One mark: in the chat, the live line (Working, Thinking) or the end
+ * of the reply as it streams, or, while the run waits on you, the approval card's line; the wordmark at rest; and one
+ * small mark on a sidebar row for a chat that is busy or waiting; Today's running job may wear one. Nowhere else: a
+ * tool call says running, waiting or failed in words, the bar and the composer don't repeat it, a machine has its own
+ * state. At most three or four on any screen, the wordmark's among them. Its shape is the state, so it reads without
+ * colour; only the live line moves (one thing on screen), and under reduced motion every state stands still.
+ *   at rest       a full block in the amber accent (the wordmark)
  *   thinking      a half block in the green, glancing side to side
  *   working       a full block in the green, blinking (writing to you too, at the end of the words)
- *   waiting       a hollow block: the run waits on you, so nothing moves
- *   stuck         a hollow block struck through, in the danger red (a call that failed)
- *   asleep        an underscore in grey (a paused job or agent, a machine asleep)
+ *   waiting       the full block's outline in amber, a heavy stroke: the run waits on you, so nothing moves
+ * One source of truth per turn: while it waits on you (#log[data-run="waiting"]), nothing on screen draws it working.
  */
 @keyframes cursor-blink {
 	0%,
@@ -10046,9 +10083,28 @@ a.setup-chip:hover {
 	border-radius: 0;
 	animation: cursor-blink 1.1s infinite;
 }
-/* The sidebar's busy mark (an agent, a chat, a background run): a small lit block, still (the live line is the one that
-   moves, and several runs at once would otherwise blink together); the chat on screen's own, while its run waits on you,
-   hollow. */
+/*
+ * Waiting on you: the approval card's line, for the run on screen (data-here), leads with the cursor's outline in amber,
+ * a heavy stroke at the full block's size, so it reads as the cursor waiting and not a box for a missing letter. The
+ * pause sign goes; another chat's card names that chat and draws nothing.
+ */
+:where(:root[data-palette="cursor"]) .approval-kicker > .icon {
+	display: none;
+}
+:where(:root[data-palette="cursor"]) .approval-kicker[data-here]::before {
+	content: "";
+	flex: none;
+	width: 8px;
+	height: 15px;
+	margin-right: 3px;
+	box-shadow: inset 0 0 0 2px var(--brand);
+}
+:where(:root[data-palette="cursor"]) .approval-kicker[data-here] {
+	color: var(--text);
+}
+/* A sidebar row's busy mark (an agent, a chat, a background run): a small lit block, still (the live line is the one
+   that moves, and several runs at once would blink together); the chat on screen's, while its run waits on you, the
+   amber outline. */
 :where(:root[data-palette="cursor"]) :is(.agent-busy, .chat-busy),
 :where(:root[data-palette="cursor"]) .run-pulse::before {
 	width: 7px;
@@ -10056,134 +10112,24 @@ a.setup-chip:hover {
 	border-radius: 0;
 	animation: none;
 }
-:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) :is(.agent-item:has(.agent-row[aria-current="page"]) .agent-busy, .chat-row:has(.chat-link[aria-current="page"]) .chat-busy) {
+:where(:root[data-palette="cursor"]) body:has(#log[data-run="waiting"]) :is(.agent-item:has(.agent-row[aria-current="page"]) .agent-busy, .chat-row:has(.chat-link[aria-current="page"]) .chat-busy) {
 	background: none;
-	box-shadow: inset 0 0 0 1.5px var(--text);
+	box-shadow: inset 0 0 0 2px var(--brand);
 }
-/* The bar, after the agent's name: lit while its chat works, hollow while the run waits on you. */
-:where(:root[data-palette="cursor"]) body:has(.item.working) #bar-agent-name::after,
-:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) #bar-agent-name::after {
-	content: "";
-	display: inline-block;
-	width: 0.45em;
-	height: 0.9em;
-	margin-left: 0.4em;
-	vertical-align: -0.1em;
-	background: var(--live);
-}
-:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) #bar-agent-name::after {
-	background: none;
-	box-shadow: inset 0 0 0 1.5px var(--text);
-}
-/* The composer while the run goes on: its prompt sign is the cursor, lit (working) or hollow (waiting on you). */
-:where(:root[data-palette="cursor"]) body:has(.item.working, .approval-kicker > .icon) .composer::before {
-	content: "";
-	top: 21px;
-	left: 19px;
-	width: 9px;
-	height: 16px;
-	background: var(--live);
-}
-:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) .composer::before {
-	background: none;
-	box-shadow: inset 0 0 0 1.5px var(--text);
-}
-/* A call still going: a lit block, still (the live line is the one that moves); waiting on you, hollow. */
-:where(:root[data-palette="cursor"]) .item.tool:is([data-state="running"], [data-state="starting"], [data-state="waiting"], [data-state="failed"]) .tool-node {
-	border-radius: 0;
-	fill: none;
-	stroke: none;
-	width: 7px;
-	height: 12px;
-	margin-left: 2.5px;
-}
-:where(:root[data-palette="cursor"]) .item.tool:is([data-state="running"], [data-state="starting"]) .tool-node {
-	background: var(--live);
-}
-:where(:root[data-palette="cursor"]) .item.tool[data-state="waiting"] .tool-node {
-	background: var(--bg);
-	box-shadow: inset 0 0 0 1.5px var(--text);
-}
-/* A call that failed: the stuck cursor, hollow and struck through. */
-:where(:root[data-palette="cursor"]) .item.tool[data-state="failed"] .tool-node {
-	width: 8px;
-	margin-left: 2px;
-	background: linear-gradient(to top right, transparent calc(50% - 0.8px), var(--danger) calc(50% - 0.8px), var(--danger) calc(50% + 0.8px), transparent calc(50% + 0.8px)) var(--bg);
-	box-shadow: inset 0 0 0 1.5px var(--danger);
-}
-/* The approval card's "Paused until you answer": the hollow cursor in the pause sign's place. */
-:where(:root[data-palette="cursor"]) .approval-kicker > .icon {
-	display: none;
-}
-:where(:root[data-palette="cursor"]) .approval-kicker:has(> .icon)::before {
-	content: "";
-	flex: none;
-	width: 7px;
-	height: 12px;
-	margin-right: 2px;
-	box-shadow: inset 0 0 0 1.5px currentColor;
-}
-/* A folded card further down the stack: the same hollow cursor before its line. */
-:where(:root[data-palette="cursor"]) .approval-folded > .icon:first-child {
-	display: none;
-}
-:where(:root[data-palette="cursor"]) .approval-folded::before {
-	content: "";
-	flex: none;
-	width: 8px;
-	height: 14px;
-	margin: 0 4px;
-	box-shadow: inset 0 0 0 1.5px currentColor;
-}
-/* Machines: awake is a lit block in the text's colour (not the green: awake is not working); asleep the grey underscore. */
-:where(:root[data-palette="cursor"]) .sidebar .device .device-state::before {
-	width: 6px;
-	height: 11px;
-	border: 0;
-	border-radius: 0;
-	background: currentColor;
-}
-:where(:root[data-palette="cursor"]) .sidebar .device:not([data-state="online"]) .device-state::before {
-	height: 2px;
-	transform: translateY(4px);
-	background: var(--muted);
-}
-/* An agent paused: its name and avatar keep their contrast (the underscore and "Paused" say it), not a fade to 0.6. */
+/* An agent paused keeps its name's and avatar's contrast ("Paused" and its sign say it), not a fade to 0.6. */
 :where(:root[data-palette="cursor"]) .agent-item[data-state="paused"] :is(.agent-name, .agent-avatar) {
 	opacity: 1;
 }
 :where(:root[data-palette="cursor"]) .agent-item[data-state="paused"] .agent-avatar {
 	filter: grayscale(1);
 }
-/* An agent paused: the grey underscore in the pause sign's place. */
-:where(:root[data-palette="cursor"]) .agent-glyph-paused > .icon {
-	display: none;
-}
-:where(:root[data-palette="cursor"]) .agent-glyph-paused::before {
-	content: "";
-	display: block;
-	width: 8px;
-	height: 2px;
-	transform: translateY(4px);
-	background: var(--muted);
-}
-/* Today: a job running wears the lit cursor after its name, one waiting for the Mac the hollow one, a paused one the underscore. */
-:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state] :is(.today-text > span:first-child, .today-next-text > span)::after {
+/* Today: a job running wears the lit cursor after its name, still (the page's one mark). */
+:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="running"] :is(.today-text > span:first-child, .today-next-text > span)::after {
 	content: "";
 	display: inline-block;
 	width: 0.55em;
 	height: 1.05em;
 	margin-left: 0.45em;
 	vertical-align: -0.18em;
-}
-:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="running"] :is(.today-text > span:first-child, .today-next-text > span)::after {
 	background: var(--live);
-}
-:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="waiting"] :is(.today-text > span:first-child, .today-next-text > span)::after {
-	box-shadow: inset 0 0 0 1.5px var(--text);
-}
-:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="paused"] :is(.today-text > span:first-child, .today-next-text > span)::after {
-	height: 2px;
-	vertical-align: 0;
-	background: var(--muted);
 }

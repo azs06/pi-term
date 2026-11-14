@@ -9,8 +9,12 @@ import type { Approval } from "../../store/types.ts";
  * chat's approvals, so another chat's card doesn't count, and nor does a parked one (the agent stopped waiting on it).
  */
 export function waitingOnYou(approvals: readonly Approval[], focusId: number): boolean {
-	const ours = (approval: Approval) => String(approval.conversationId) === String(focusId) || (approval.agent as { conversationId?: unknown } | undefined)?.conversationId === focusId;
-	return approvals.some((approval) => !approval.parkedAt && approval.decision === undefined && ours(approval));
+	return approvals.some((approval) => !approval.parkedAt && approval.decision === undefined && askedHere(approval, focusId));
+}
+
+/** Whether the chat shown asked for an approval: its own, or a helper's working for this agent (as waitingOnYou counts). */
+export function askedHere(approval: Approval, focusId: number): boolean {
+	return String(approval.conversationId) === String(focusId) || (approval.agent as { conversationId?: unknown } | undefined)?.conversationId === focusId;
 }
 
 /** A tool call's state as its row draws it (its node and its word). */

@@ -31,6 +31,8 @@ export function ChatView() {
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	const folds = useThinkingFolds(ids);
+	// The run's state, once, for the style (style.css): working, or waiting on you; nothing while idle.
+	const run = useConv((c) => (!c.busy ? undefined : waitingOnYou(c.approvals, c.focusId) ? "waiting" : "working"));
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			{tail.hidden > 0 && (
@@ -38,7 +40,7 @@ export function ChatView() {
 					Show earlier messages ({tail.hidden})
 				</button>
 			)}
-			<ol id="log" className="log" aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
+			<ol id="log" className="log" data-run={run} aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
 				{ids.map((id, i) => (folds.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} fold={folds.merged.get(id)} />))}
 				<Working />
 			</ol>

@@ -15,6 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
+import { askedHere } from "./live.ts";
 import { CLOUD, DETAILS, PAUSE } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
@@ -43,6 +44,7 @@ function answer(id: string, body: { approve: boolean; always?: boolean }): Promi
 export function ApprovalCard({ approval, onDismiss }: Props) {
 	const a = approval as Approval & Fields;
 	const summaries = useConv((c) => c.summaries);
+	const here = useConv((c) => askedHere(approval, c.focusId));
 	const [open, setOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
@@ -217,7 +219,7 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 		<article className={classes}>
 			{/* What the card means for the chat that asked: its run is paused until this is answered. A schedule only waits, and
 			    a repository's CI review refused the push and asks to allow the next ones: nothing is held, so they only ask. */}
-			{!gone && !a.parkedAt && <ApprovalKicker chat={view ? undefined : a.conversationTitle} paused={!schedule && !ci} />}
+			{!gone && !a.parkedAt && <ApprovalKicker chat={here ? undefined : view ? view.agent.name : a.conversationTitle} paused={!schedule && !ci} here={here} />}
 			<div className="approval-row">
 				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
 				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
@@ -253,7 +255,7 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 					</div>
 				)}
 			</div>
-			{command !== undefined && <pre className="approval-command">{command}</pre>}
+			{command !== undefined && <pre className="approval-command">{proseBody(a.what, command)}</pre>}
 			{/* Approving a parked request means something else, so that stays in view. */}
 			{a.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Approving picks the task up again.</p> : null}
 			{more && !gone && (
@@ -266,14 +268,36 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	);
 }
 
-/** The line over a waiting card: the thread that asked, by its title (Main's chat has none), and that its run is paused. */
-function ApprovalKicker({ chat, paused }: { chat?: string; paused: boolean }) {
+/** The approvals whose detail is a header and then prose (src/approvals/approvals.ts): an email, a GitHub comment. */
+const PROSE = new Set(["Send an email", "Comment on GitHub"]);
+
+/**
+ * What a card acts on: as it is, or, for an email or a comment, its header lines (To, Subject; the repository and
+ * number) as they are and its body as prose (.approval-prose), which a style may set in its reading face.
+ */
+function proseBody(what: string | undefined, detail: string): ReactNode {
+	const cut = detail.indexOf("\n\n");
+	if (!PROSE.has(what ?? "") || cut < 0) return detail;
 	return (
-		<p className="approval-kicker">
+		<>
+			{detail.slice(0, cut + 2)}
+			<span className="approval-prose">{detail.slice(cut + 2)}</span>
+		</>
+	);
+}
+
+/**
+ * The line over a waiting card, the same on every card: another chat or agent that asked, by name (the chat shown says
+ * nothing), and that it waits for the user's approval. `paused`: the run that asked is held until then (a schedule or a
+ * repository's CI review only asks), marked with the pause sign. `here`: the chat shown asked (data-here, for the style).
+ */
+export function ApprovalKicker({ chat, paused, here }: { chat?: string; paused: boolean; here: boolean }) {
+	return (
+		<p className="approval-kicker" data-here={here ? "" : undefined}>
 			{paused && <Icon path={PAUSE} size={14} />}
 			{/* A long title gives way, never the state. */}
 			{chat ? <span className="approval-kicker-chat">{chat}</span> : null}
-			<span className="approval-kicker-state">{`${chat ? "· " : ""}${paused ? "Paused until you answer" : "Needs your approval"}`}</span>
+			<span className="approval-kicker-state">{`${chat ? "· " : ""}Waiting for your approval`}</span>
 		</p>
 	);
 }
@@ -284,6 +308,7 @@ function ApprovalKicker({ chat, paused }: { chat?: string; paused: boolean }) {
  */
 export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macOnline: boolean }) {
 	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
+	const here = useConv((c) => askedHere(approval, c.focusId));
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
 	const decide = async (yes: boolean) => {
@@ -302,7 +327,7 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 	));
 	return (
 		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
-			{!gone && !approval.parkedAt && <ApprovalKicker paused />}
+			{!gone && !approval.parkedAt && <ApprovalKicker paused here={here} />}
 			<div className="approval-row">
 				<p className="approval-what">
 					{!gone && <Icon path={CLOUD} size={18} className="icon approval-what-icon" />}
@@ -345,6 +370,7 @@ export function AgentProposalCard({ approval, onDismiss }: Props) {
 	const shown: Proposed = edit ?? a.agent ?? {};
 	const choices = useConv((c) => c.choices);
 	const summaries = useConv((c) => c.summaries);
+	const here = useConv((c) => askedHere(approval, c.focusId));
 	const { data: records } = useQuery(agentsQuery);
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
@@ -434,10 +460,12 @@ export function AgentProposalCard({ approval, onDismiss }: Props) {
 	}
 	return (
 		<article className="approval agent-proposal" aria-label={ariaLabel}>
+			{/* The same line as every other card: Main's run waits on this, as on any card it asked for. */}
+			{!gone && <ApprovalKicker paused here={here} />}
 			<div className="agent-proposal-head">
 				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color }} className="agent-avatar agent-proposal-tile" />
 				<span className="agent-proposal-words">
-					<span className="agent-proposal-kicker">{edit ? "New settings · needs your approval" : "New agent · needs your approval"}</span>
+					<span className="agent-proposal-kicker">{edit ? "New settings" : "New agent"}</span>
 					<span className="agent-proposal-name">{shown.name ?? ""}</span>
 				</span>
 			</div>

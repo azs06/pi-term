@@ -2024,7 +2024,8 @@ export function agentProposalRows(agent, choices = []) {
 	const limits = `${limitText("dailyUsd", agent.dailyUsd ?? null)} · ${limitText("runsPerDay", agent.runsPerDay ?? null)}`;
 	const chips = [...(agent.extensions ?? []).map(extensionLabel), ...(agent.connectors ?? [])];
 	return [
-		{ label: "Model", text: modelRefLabel(agent.model, choices) },
+		// None given: the agent is made with the default model (src/agent-do.ts, model ?? defaultModel).
+		{ label: "Model", text: modelRefLabel(agent.model, choices) || "The default model" },
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
