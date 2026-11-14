@@ -454,10 +454,8 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 									<ProjectButton className="project-file-name" title={`View ${file.path}`} run={() => viewProjectFile(id, file.path).then(() => false)}>
 										{file.path}
 									</ProjectButton>
-									<small className="">
-										<span className="mono">{sizeLabel(file.size)}</span>
-										{[` · by ${BY[file.by] ?? file.by}`, file.updatedAt ? ` · ${ago(file.updatedAt, now)}` : ""].join("")}
-									</small>
+									{/* Its size, who wrote it and when: one face for the line, its digits even-width (style.css). */}
+									<small className="project-file-meta">{[sizeLabel(file.size), `by ${BY[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ")}</small>
 								</span>
 								<ProjectButton className="icon-button" aria-label={`Download ${file.path}`} title="Download" run={() => downloadProjectFile(id, file.path).then(() => false)}>
 									<Icon path={DOWNLOAD_ICON} />

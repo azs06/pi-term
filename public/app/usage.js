@@ -107,6 +107,9 @@ function html(name, className, text) {
 
 /** A value the machine produced, in the mono, inside a line of words. */
 const mono = (text) => html("span", "mono", text);
+/** A figure inside a sentence: the sentence's own face with even-width digits, in the text's ink (a line made only of
+    figures is the mono, mono() above). */
+const figureInWords = (text) => html("span", "usage-value", text);
 
 /**
  * The bars, a day each, in ink; the day picked in full ink, ringed. `onPick(day)` is called when a day is clicked or
@@ -171,7 +174,7 @@ export function dayDetail(report, day, metric, name = rawName) {
 		return box;
 	}
 	const head = html("p", "usage-detail-head");
-	head.append(`${longDay(day)}: `, mono(money(found.cost)), " across ", mono(String(found.calls)), ` ${found.calls === 1 ? "call" : "calls"}, `, mono(tokens(used(found))), " tokens.");
+	head.append(`${longDay(day)}: `, figureInWords(money(found.cost)), " across ", figureInWords(String(found.calls)), ` ${found.calls === 1 ? "call" : "calls"}, `, figureInWords(tokens(used(found))), " tokens.");
 	box.append(head);
 	const byModel = Object.entries(found.byModel).sort((a, b) => b[1].cost - a[1].cost);
 	if (byModel.length > 1 || metric === "tokens") {
@@ -266,10 +269,10 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	figures.append(figure("Per day", byTokens ? tokens(Math.round(tokensUsed / counted)) : money(total.cost / counted)));
 	const busiest = busiestDay(report, state.metric);
 	if (busiest) {
-		const value = html("span");
-		value.append(`${dayLabel(busiest.day)}, `, mono(per(busiest.total)));
-		value.title = longDay(busiest.day);
-		figures.append(figure("Busiest day", value));
+		// A day and an amount, both values: one face for the whole line, the mono, as the other figures.
+		const box = figure("Busiest day", `${dayLabel(busiest.day)}, ${per(busiest.total)}`);
+		box.title = longDay(busiest.day);
+		figures.append(box);
 	}
 	figures.append(figure("Calls", String(total.calls)));
 	kids.push(figures);
@@ -279,7 +282,7 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");
-		note.append("Answers through your Mac's own login (your subscription) aren't billed per call, so they count ", mono("$0"), " here. At API prices they'd have cost ", mono(money(total.listCost)), ".");
+		note.append("Answers through your Mac's own login (your subscription) aren't billed per call, so they count ", figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(money(total.listCost)), ".");
 		kids.push(note);
 	}
 
@@ -299,6 +302,9 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 		kids.push(chart);
 
 		const modelCost = columnMoney(models.map((m) => m.cost));
+		// A call's price to one number of places down its column too (columnMoney), as Spent is.
+		const perCall = (m) => (m.calls > 0 ? m.cost / m.calls : 0);
+		const callCost = columnMoney(models.map(perCall));
 		const rows = models.map((m) => {
 			const who = html("span", "usage-model");
 			who.append(nameSpan("usage-name", m.model, name));
@@ -306,7 +312,7 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 			if (name(m.model) !== m.model) who.append(html("span", "usage-model-id mono", m.model));
 			const onMac = m.cost === 0 && m.listCost > 0;
 			const spent = onMac ? `≈ ${money(m.listCost)}` : modelCost(m.cost);
-			const call = onMac ? `≈ ${small(m.listCost / m.calls)}` : m.calls > 0 ? small(m.cost / m.calls) : "$0";
+			const call = onMac ? `≈ ${small(m.listCost / m.calls)}` : perCall(m) > 0 && perCall(m) < 0.00005 ? small(perCall(m)) : callCost(perCall(m));
 			const share = (byTokens ? tokensUsed : total.cost) > 0 ? `${Math.round((amount(m) / (byTokens ? tokensUsed : total.cost)) * 100)}%` : "0%";
 			return [who, String(m.calls), tokens(used(m)), call, spent, share];
 		});

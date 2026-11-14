@@ -75,19 +75,18 @@ export function FilesPanel() {
 	);
 }
 
-/** When the open file last changed and how big it is, as its folder's listing said (machine values, in the mono). */
+/**
+ * When the open file last changed and how big it is, as its folder's listing said: words with values in them, so one
+ * face for the line (the page's, its digits even-width), never switching to the mono word by word.
+ */
 function Facts({ facts }: { facts: FileFacts | undefined }) {
 	const { modified, size } = fileFacts(facts);
 	if (!modified && !size) return null;
 	return (
 		<p className="files-facts">
-			{modified && (
-				<>
-					Changed <span className="mono">{modified}</span>
-				</>
-			)}
+			{modified && `Changed ${modified}`}
 			{modified && size && <span className="files-facts-sep"> · </span>}
-			{size && <span className="mono">{size}</span>}
+			{size}
 		</p>
 	);
 }
