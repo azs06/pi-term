@@ -9219,6 +9219,16 @@ button.primary:hover:not(:disabled),
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-lg);
 }
+/* The @ picker stands clear of the composer, lifted off the page (an edge and the larger shadow), and what it would
+   half cover under it (a new chat's starters) steps aside while it is open rather than showing sliced. */
+.mention-menu {
+	bottom: calc(100% + 10px);
+	border-color: var(--modal-edge);
+	box-shadow: var(--shadow-xl), 0 0 0 1px rgb(0 0 0 / 0.02);
+}
+body:has(#mention-menu) .starters {
+	visibility: hidden;
+}
 
 /*
  * Cards (Today, Memory, Settings, a project's, Usage's figures, an artifact) and the dialog: one card, its edge and the

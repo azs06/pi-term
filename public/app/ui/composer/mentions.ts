@@ -33,6 +33,8 @@ export type Candidate = {
 	expression?: FaceExpression;
 	mention?: Mention;
 	folder?: boolean;
+	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
+	icon?: string;
 };
 
 export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";

@@ -91,9 +91,10 @@ function ProjectRow({ rowKey, name, where, state: [stateClass, stateText], title
 	return (
 		<details className="git-repo" data-key={rowKey} open={open} onToggle={(event) => onToggle(rowKey, event.currentTarget.open)}>
 			<summary title={title}>
+				{/* Every row here is a repo (a clone on a machine, or one on GitHub): the repo's icon, as an added one has. */}
 				<span className="git-icon">
 					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={FOLDER_ICON} />
+						<path d={REPO_ICON} />
 					</svg>
 				</span>
 				<span className="git-name">{name}</span>

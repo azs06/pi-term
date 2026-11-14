@@ -10,7 +10,7 @@ import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
-import { Avatar, Icon } from "../common/Icon.tsx";
+import { Avatar, Icon, FOLDER_ICON as PROJECT_FOLDER_ICON, REPO_ICON } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
@@ -62,7 +62,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			all.push({ key: `chat:${chat.id}`, section: "Chats", label, mention: { kind: "chat", id: chat.id, label } });
 		}
 		for (const project of projects?.list ?? []) {
-			all.push({ key: `project:${project.id}`, section: "Projects", label: project.name, detail: project.repo ?? "folder", mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) } });
+			all.push({ key: `project:${project.id}`, section: "Projects", label: project.name, detail: project.repo ?? "folder", icon: project.repo ? REPO_ICON : PROJECT_FOLDER_ICON, mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) } });
 		}
 		for (const item of artifacts ?? []) {
 			all.push({ key: `artifact:${item.kind}:${item.name}:${item.url}`, section: "Artifacts", label: item.name, detail: item.kind, mention: { kind: "artifact", label: item.name, url: item.url, what: item.kind } });
@@ -105,7 +105,7 @@ export function MentionMenu({ candidates, active, onPick, onHover }: { candidate
 						onMouseMove={() => index !== active && onHover(index)}
 						onClick={() => onPick(candidate)}
 					>
-						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : <Icon path={candidate.folder ? FOLDER_ICON : ICONS[candidate.section]} size={18} />}
+						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : <Icon path={candidate.icon ?? (candidate.folder ? FOLDER_ICON : ICONS[candidate.section])} size={18} />}
 						<span className="mention-label">{candidate.label}</span>
 						{candidate.detail && <span className="mention-detail">{candidate.detail}</span>}
 					</div>
