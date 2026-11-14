@@ -61,8 +61,11 @@ export function FilesPanel() {
 								filesPath.current = el;
 							}}
 						>
-							{wide && path ? path.slice(path.lastIndexOf("/") + 1) : path}
+							{path ? path.slice(path.lastIndexOf("/") + 1) : path}
 						</p>
+						{/* The file's name is its title at every width; narrower, where the bar has no room for its path, the
+						    path follows it here (a computer's bar shows it after the page's name). */}
+						{!wide && path && <p className="files-where">{path}</p>}
 						<Facts facts={facts} />
 					</div>
 					<div id="files-body" className="files-body">
