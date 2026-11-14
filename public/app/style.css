@@ -9527,10 +9527,50 @@ button.primary:hover:not(:disabled),
 .approval-what {
 	font: 600 16.5px/1.4 var(--body);
 }
-/* Whole, never cut behind a fade: the strip scrolls a long one. */
+/*
+ * A card that is taller than the strip gives way in one place only: what Approve lets happen (or an opened card's body)
+ * scrolls in its own box, so the header, the question and the choices stay whole and nothing slides under them. The
+ * strip is a column, and the open card's slot may shrink to its height; every other part keeps its own. While there is
+ * more below, the box's foot fades out (ApprovalCards.tsx sets data-more-below), so no line reads as cut mid-glyph; at
+ * its end it is whole. When even the fixed parts don't fit (the keyboard up), the strip itself scrolls, as before.
+ */
+.approvals {
+	display: flex;
+	flex-direction: column;
+}
+.approval-slot {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval-slot:has(> div:not([hidden])) {
+	flex: 0 1 auto;
+}
+.approval-slot > div {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval > * {
+	flex: none;
+}
+.approval > :is(.approval-command, .approval-body) {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.approval > :is(.approval-command, .approval-body)[data-more-below] {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
 .approval-command {
 	max-height: none;
-	overflow: visible;
 	background: var(--surface-2);
 	color: var(--text);
 	font: semi-condensed 400 12.5px/1.6 var(--mono);

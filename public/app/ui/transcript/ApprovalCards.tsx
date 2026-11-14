@@ -4,7 +4,7 @@
  * Dismiss instead of buttons that would do nothing.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { patch } from "../../store/app.ts";
@@ -15,6 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
+import { useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
 
@@ -185,6 +186,9 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	// it is what Approve lets happen, so it is read before the buttons, not behind a fold. Long, it scrolls in its box.
 	const command = !gone && !ci && !lead && !schedule && a.detail ? a.detail : undefined;
 	const toggles = more && !gone;
+	// A long body scrolls in its own box when the strip is short (style.css): its foot fades while there is more.
+	const bodyBox = useRef<HTMLDivElement>(null);
+	useScrollEdges(bodyBox, more && !gone && open);
 	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
 		<article className={classes}>
@@ -229,7 +233,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 			{/* Approving a parked request means something else, so that stays in view. */}
 			{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{more && !gone && (
-				<div className="approval-body" hidden={!open}>
+				<div className="approval-body" hidden={!open} ref={bodyBox}>
 					{body}
 				</div>
 			)}
@@ -276,10 +280,18 @@ const PROSE = new Set(["Send an email", "Comment on GitHub", "Open a pull reques
  * its words as prose, in the reading face.
  */
 function Detail({ what, detail }: { what?: string; detail: string }) {
+	// When the strip is too short for all of it, it scrolls in its box (style.css): its foot fades while there is more.
+	const box = useRef<HTMLElement>(null);
+	useScrollEdges(box, true);
 	const cut = detail.indexOf("\n\n");
-	if (!PROSE.has(what ?? "") || cut < 0) return <pre className="approval-command">{detail}</pre>;
+	if (!PROSE.has(what ?? "") || cut < 0)
+		return (
+			<pre className="approval-command" ref={box as RefObject<HTMLPreElement>}>
+				{detail}
+			</pre>
+		);
 	return (
-		<div className="approval-command approval-mail">
+		<div className="approval-command approval-mail" ref={box as RefObject<HTMLDivElement>}>
 			<pre className="approval-mail-head">{detail.slice(0, cut)}</pre>
 			<p className="approval-prose">{detail.slice(cut + 2)}</p>
 		</div>
