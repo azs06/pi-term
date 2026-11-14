@@ -4,6 +4,8 @@ import { AGENT_COLOR_NAMES, AGENT_COLORS, agentShellNote, agentTodayLine, agentT
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { SummaryAgent } from "../../state.js";
+import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, faceLabel, faceOf } from "../common/faces.ts";
+import { FaceArt, StatusDot } from "../common/Icon.tsx";
 import { agentModels, change, closeSheet, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
 
 /** The fields that are typed as text. */
@@ -82,7 +84,66 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 	);
 }
 
-/** The colour swatches and the letter, under the tile (Pick a colour and letter). */
+/**
+ * Face (Agent.dc.html): the eight characters as buttons, the one worn pressed (an ink ring), "Use the letter instead",
+ * and how the face picked changes with what the agent is doing, on graphite as the sidebar shows it. Saved with the rest
+ * of the fields (state.js agentPayload: `face`, or null for the letter).
+ */
+function FacePicker({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const face = faceOf(fields);
+	const name = fields.name.trim() || "this agent";
+	const Name = name[0]!.toUpperCase() + name.slice(1);
+	return (
+		<section className="face-section" aria-labelledby="face-heading">
+			<h3 id="face-heading" className="agent-section">
+				Face
+			</h3>
+			<p className="face-note">
+				{face ? `${Name} wears ${FACES[face].name} in the sidebar, in its chat and on approval cards.` : `Pick a face for ${name} to wear in the sidebar, in its chat and on approval cards. Without one, it keeps its letter.`}
+			</p>
+			<div className="face-picks" role="group" aria-label="Choose a face">
+				{FACE_IDS.map((id) => (
+					<button key={id} type="button" className="face-pick" data-face={id} aria-pressed={face === id} aria-label={faceLabel(id)} title={FACES[id].name} onClick={() => setField(key, "face", id)}>
+						<FaceArt face={id} />
+					</button>
+				))}
+			</div>
+			{errors.face && (
+				<small className="agent-error" role="alert">
+					{errors.face}
+				</small>
+			)}
+			{face && (
+				<>
+					<button type="button" className="link-button face-letter" onClick={() => setField(key, "face", "")}>
+						Use the letter {avatarText(fields)} instead
+					</button>
+					<div className="face-preview" role="group" aria-label={`How ${FACES[face].name} looks with what ${name} is doing`}>
+						{FACE_EXPRESSIONS.map((expression) => (
+							<div key={expression} className="face-state" data-expression={expression}>
+								<span className="face-state-art">
+									<FaceArt face={face} expression={expression} />
+								</span>
+								<span className="face-state-word">
+									{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
+									{EXPRESSION_WORDS[expression].state}
+								</span>
+								<small>{EXPRESSION_WORDS[expression].does}</small>
+							</div>
+						))}
+					</div>
+					<small className="face-quiet">Faces never move on their own. The dot and its words still say what it is doing.</small>
+				</>
+			)}
+		</section>
+	);
+}
+
+/** The dot beside each expression's word in the preview, as the sidebar puts it beside that state. */
+const EXPRESSION_TONE = { working: "working", turn: "turn", asleep: "idle" } as const;
+
+/** The face picker, then (for the letter tile) the colour swatches and the letter, under the tile. */
 function Picker({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const color = fields.color ?? "";
@@ -90,34 +151,40 @@ function Picker({ sheet }: { sheet: Sheet }) {
 	const known = AGENT_COLORS.includes(color);
 	// A radio group: one tab stop (the colour picked), arrows move and pick, and focus stays on the swatch.
 	const pick = (to: string) => setField(key, "color", to);
+	const face = faceOf(fields);
 	return (
 		<div className="agent-picker">
-			<div className="agent-swatches" role="radiogroup" aria-label="Colour">
-				{AGENT_COLORS.map((each, index) => (
-					<button
-						key={each || "plain"}
-						type="button"
-						className="agent-avatar agent-swatch"
-						role="radio"
-						aria-checked={color === each}
-						aria-label={AGENT_COLOR_NAMES[each as keyof typeof AGENT_COLOR_NAMES]}
-						tabIndex={color === each || (!known && index === 0) ? 0 : -1}
-						data-color={each || undefined}
-						onClick={() => pick(each)}
-						onKeyDown={(event) => {
-							const step = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[event.key];
-							const to = step ? (index + step + AGENT_COLORS.length) % AGENT_COLORS.length : event.key === "Home" ? 0 : event.key === "End" ? AGENT_COLORS.length - 1 : undefined;
-							if (to === undefined) return;
-							event.preventDefault();
-							pick(AGENT_COLORS[to]);
-							(event.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
-						}}
-					></button>
-				))}
-			</div>
-			<Field label="Letter or emoji" error={errors.avatar}>
-				<TextInput sheet={sheet} field="avatar" invalid={Boolean(errors.avatar)} maxLength={16} placeholder={avatarText({ name: fields.name })} autoComplete="off" />
-			</Field>
+			<FacePicker sheet={sheet} />
+			{!face && (
+				<>
+					<div className="agent-swatches" role="radiogroup" aria-label="Colour">
+						{AGENT_COLORS.map((each, index) => (
+							<button
+								key={each || "plain"}
+								type="button"
+								className="agent-avatar agent-swatch"
+								role="radio"
+								aria-checked={color === each}
+								aria-label={AGENT_COLOR_NAMES[each as keyof typeof AGENT_COLOR_NAMES]}
+								tabIndex={color === each || (!known && index === 0) ? 0 : -1}
+								data-color={each || undefined}
+								onClick={() => pick(each)}
+								onKeyDown={(event) => {
+									const step = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[event.key];
+									const to = step ? (index + step + AGENT_COLORS.length) % AGENT_COLORS.length : event.key === "Home" ? 0 : event.key === "End" ? AGENT_COLORS.length - 1 : undefined;
+									if (to === undefined) return;
+									event.preventDefault();
+									pick(AGENT_COLORS[to]);
+									(event.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+								}}
+							></button>
+						))}
+					</div>
+					<Field label="Letter or emoji" error={errors.avatar}>
+						<TextInput sheet={sheet} field="avatar" invalid={Boolean(errors.avatar)} maxLength={16} placeholder={avatarText({ name: fields.name })} autoComplete="off" />
+					</Field>
+				</>
+			)}
 		</div>
 	);
 }
@@ -235,16 +302,23 @@ export function AgentFields({ sheet }: { sheet: Sheet }) {
 
 	return (
 		<>
-			{/* The tile (its colour and letter, picked under it), then the name beside it. */}
+			{/* The tile (its face, or its colour and letter, picked under it), then the name beside it. */}
 			<div className="agent-head">
-				<button type="button" className="agent-avatar agent-tile" aria-label="Pick a colour and letter" aria-expanded={sheet.picking} data-color={fields.color || undefined} onClick={() => change(key, (s) => ({ picking: !s.picking }))}>
-					{avatarText(fields)}
+				<button
+					type="button"
+					className={faceOf(fields) ? "agent-avatar agent-tile agent-face" : "agent-avatar agent-tile"}
+					aria-label="Pick a face, or a colour and letter"
+					aria-expanded={sheet.picking}
+					data-color={faceOf(fields) ? undefined : fields.color || undefined}
+					onClick={() => change(key, (s) => ({ picking: !s.picking }))}
+				>
+					{faceOf(fields) ? <FaceArt face={faceOf(fields)!} /> : avatarText(fields)}
 				</button>
 				<Field label="Name" error={errors.name}>
 					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Reddit scout" autoComplete="off" />
 				</Field>
 			</div>
-			{(sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
+			{(sheet.picking || errors.avatar || errors.face) && <Picker sheet={sheet} />}
 			<Field label="What it's for" error={errors.purpose}>
 				<textarea
 					rows={3}

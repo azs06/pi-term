@@ -297,7 +297,7 @@ export async function submitSheet(): Promise<void> {
 	const { key } = sheet;
 	const { errors, body } = agentPayload(sheet.fields);
 	if (!body) {
-		change(key, { errors, ...(errors.dailyUsd || errors.runsPerDay ? { limits: true } : {}), ...(errors.avatar ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
+		change(key, { errors, ...(errors.dailyUsd || errors.runsPerDay ? { limits: true } : {}), ...(errors.avatar || errors.face ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
 		return;
 	}
 	change(key, { errors, busy: true });
@@ -339,7 +339,7 @@ export async function submitSheet(): Promise<void> {
 			busy: false,
 			errors: { [field]: agentErrorText(message ?? String(error)) },
 			...(field === "dailyUsd" || field === "runsPerDay" || field === "whenMacSleeps" ? { limits: true } : {}),
-			...(field === "avatar" ? { picking: true } : {}),
+			...(field === "avatar" || field === "face" ? { picking: true } : {}),
 		});
 	}
 }

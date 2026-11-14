@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
 import { avatarText } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
-import { type FaceExpression, faceInner, faceOf } from "./faces.ts";
+import { type FaceExpression, type FaceId, faceInner, faceOf } from "./faces.ts";
 
 /**
  * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets width and height; none leaves them to
@@ -56,8 +56,7 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 	if (face) {
 		return (
 			<span className={`${className} agent-face`} aria-hidden="true" data-face={face} data-expression={expression} {...rest}>
-				{/* Constant drawings from faces.ts, never text anyone wrote. */}
-				<svg viewBox="0 0 64 64" focusable="false" dangerouslySetInnerHTML={{ __html: faceInner(face, expression) }} />
+				<FaceArt face={face} expression={expression} />
 			</span>
 		);
 	}
@@ -66,6 +65,12 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 			{avatarText(agent)}
 		</span>
 	);
+}
+
+/** A face's drawing alone, for a place that frames it itself (the picker's buttons and preview). */
+export function FaceArt({ face, expression = "ready" }: { face: FaceId; expression?: FaceExpression }) {
+	// Constant drawings from faces.ts, never text anyone wrote.
+	return <svg viewBox="0 0 64 64" focusable="false" aria-hidden="true" dangerouslySetInnerHTML={{ __html: faceInner(face, expression) }} />;
 }
 
 /** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge (app.js sideRow). */

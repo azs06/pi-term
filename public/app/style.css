@@ -9668,3 +9668,90 @@ button.primary:hover:not(:disabled),
 	width: 26px;
 	height: 26px;
 }
+/* Face, in an agent's settings (AgentFields FacePicker, Agent.dc.html): the eight as buttons, the one worn with an ink
+   ring (never amber: selection is ink), then how it looks in each state on graphite, as the sidebar shows it. */
+.face-section {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+.face-note,
+.face-quiet {
+	margin: 0;
+	color: var(--muted);
+	font: 400 14px/1.45 var(--body);
+}
+.face-picks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+/* All eight in one row on a wide sheet; four to a row on a phone, each well past 44px. */
+.face-pick {
+	display: grid;
+	place-items: center;
+	width: 56px;
+	height: 56px;
+	padding: 5px;
+	border: 1px solid var(--edge);
+	border-radius: 13px;
+	background: var(--bg);
+	cursor: pointer;
+}
+.face-pick:hover {
+	border-color: var(--text);
+}
+.face-pick[aria-pressed="true"] {
+	padding: 4px;
+	border: 2px solid var(--text);
+}
+.face-pick > svg,
+.face-state-art > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+.face-letter {
+	justify-self: start;
+}
+.face-preview {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+.face-state {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	min-width: 0;
+	padding: 10px;
+	border-radius: 10px;
+	background: var(--side);
+	color: var(--side-ink);
+}
+.face-state-art {
+	width: 48px;
+	height: 48px;
+}
+.face-state-word {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font: 500 14px/1.3 var(--body);
+}
+.face-state small {
+	color: var(--side-muted);
+	font: 400 12.5px/1.35 var(--body);
+}
+@media (max-width: 640px) {
+	.face-picks {
+		gap: 8px;
+	}
+	.face-pick {
+		width: 64px;
+		height: 64px;
+	}
+	.face-preview {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
