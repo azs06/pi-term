@@ -10075,8 +10075,10 @@ body:has(#mention-menu) .starters {
 		flex: 999 1 460px;
 		max-width: var(--page-lead);
 	}
+	/* The rail as every page's (.page-rail): it gives way first, from 240px, so the lead ends and the rail starts where
+	   they do on Today and Usage. */
 	.project-grid > #project-notes {
-		flex: 1 1 260px;
+		flex: 1 1 240px;
 		max-width: var(--page-rail);
 		min-width: 0;
 	}
@@ -10317,6 +10319,11 @@ body:has(#mention-menu) .starters {
 	.project-page .project-card-head {
 		min-height: 0;
 		margin: 0 0 8px;
+	}
+	/* What sits at a section name's far end (Edit, +, when the notes changed) doesn't make its row taller than the name,
+	   so every section's name starts at the page's top line, the lead's and the rail's alike. */
+	.project-page .project-card-head > :not(h2) {
+		margin-block: -8px;
 	}
 	.project-page .project-card-head h2 {
 		font: 600 14px/1.4 var(--body);
