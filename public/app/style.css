@@ -3572,6 +3572,35 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .item.tool:is([data-state="running"], [data-state="starting"]) .tool-state {
 	color: var(--live);
 }
+/*
+ * The block cursor: PiTerm's one, at the end of a shell command's line while it runs (Rows.tsx, live.ts shellCursor).
+ * The command takes only its own width, so the cursor follows its last character; a long one is still cut short, the
+ * cursor kept. It blinks; under reduced motion it stands still (the page-wide rule).
+ */
+.tool-shell {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+.tool-shell .tool-cmd {
+	flex: 0 1 auto;
+	color: var(--text);
+}
+.shell-cursor {
+	flex: none;
+	width: 0.55em;
+	height: 1.15em;
+	font-size: 14px;
+	background: var(--live-mark);
+	animation: shell-blink 1.1s steps(1) infinite;
+}
+@keyframes shell-blink {
+	50% {
+		opacity: 0;
+	}
+}
 .item.tool[data-state="failed"] .tool-state {
 	color: var(--danger);
 }

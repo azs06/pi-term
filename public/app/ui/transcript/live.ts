@@ -46,6 +46,17 @@ export function toolState(status: string | undefined, isError: boolean, waiting:
 	return status === "running" ? "running" : "starting";
 }
 
+/** A call's state in words, after the tool's name ("bash running", "gmail waiting for you"). */
+export const TOOL_STATE_WORDS: Record<ToolState, string> = { starting: "starting", running: "running", waiting: "waiting for you", done: "done", failed: "failed" };
+
+/**
+ * Whether a call's row ends in the block cursor: the cursor has one place in PiTerm, the end of a shell command's line
+ * while that command runs. Not while it starts or waits on your approval, not once it is done, and no other tool.
+ */
+export function shellCursor(name: string | undefined, state: ToolState): boolean {
+	return name === "bash" && state === "running";
+}
+
 /** An ISO 8601 time as a result writes it ("2026-11-12T08:38:59.802Z"). */
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/g;
 

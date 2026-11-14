@@ -28,7 +28,7 @@ import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
-import { failureReason, groupLabel, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
@@ -421,8 +421,11 @@ function Tool({ item }: { item: ToolItem }) {
 	useLayoutEffect(() => {
 		if (details.current) details.current.open = open;
 	}, [open]);
+	// The block cursor's one place: the end of a shell command while it runs (not while it waits on you, or once done).
+	const shell = shellCursor(item.name, state);
+	const command = toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined);
 	return (
-		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state}>
+		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
 			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
 				<path d={NODES[state]} />
 			</svg>
@@ -430,8 +433,16 @@ function Tool({ item }: { item: ToolItem }) {
 				<summary>
 					{/* The state beside the name it is about, not across the row: "bash running", "read failed". */}
 					<span className="tool-name">{item.name}</span>
-					<span className="tool-state">{state}</span>
-					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
+					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
+					{shell ? (
+						// The command and its cursor share the line's rest: a long command is cut short, the cursor kept after it.
+						<span className="tool-shell">
+							<span className="tool-cmd">{command}</span>
+							<span className="shell-cursor" aria-hidden="true"></span>
+						</span>
+					) : (
+						<span className="tool-cmd">{command}</span>
+					)}
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				<ToolOutput output={output} status={item.status} failed={state === "failed"} />

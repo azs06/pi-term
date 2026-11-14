@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_TONE, RUN_WORDS, runState, shortTime, shownParts, summaryParts, thinkingFolds, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -148,6 +148,18 @@ it("counts a card asked for by the agent shown, or Main's change to it, only in 
 	// A proposed new agent has no id yet: it holds only Main's chat, which asked.
 	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 9)).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 1)).toBe(true);
+});
+
+it("ends a call's line in the block cursor only while a shell command runs", () => {
+	expect(shellCursor("bash", "running")).toBe(true);
+	// Not before it starts, while it waits on you, once it is done or failed.
+	for (const state of ["starting", "waiting", "done", "failed"] as const) expect(shellCursor("bash", state)).toBe(false);
+	// No other tool, running or not.
+	for (const name of ["read", "write", "edit", "gmail", "remind", undefined]) expect(shellCursor(name, "running")).toBe(false);
+});
+
+it("says each call's state in words after its name", () => {
+	expect(TOOL_STATE_WORDS).toEqual({ starting: "starting", running: "running", waiting: "waiting for you", done: "done", failed: "failed" });
 });
 
 describe("a chat's run, said once in the chat and once on its sidebar row", () => {
