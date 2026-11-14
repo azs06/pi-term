@@ -13,7 +13,8 @@ import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
-import type { Approval } from "../../store/types.ts";
+import type { Approval, Tile } from "../../store/types.ts";
+import { faceOf } from "../common/faces.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { approvalActions, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
@@ -189,7 +190,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	return (
 		<article className={classes}>
 			{/* Whose turn it is: yours, for the chat shown, else the agent or chat that asked, by name. */}
-			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} place={place} />}
+			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} tile={view?.agent} place={place} />}
 			<div className="approval-row">
 				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
 				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
@@ -206,7 +207,8 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 							{a.conversationTitle && !view && a.parkedAt ? <span className="approval-chat">{a.conversationTitle}</span> : null}
 							{view ? (
 								<>
-									<Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />
+									{/* A face is in the header already, beside who is asking: once is enough. */}
+									{!faceOf(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
 									<b>{view.agent.name}</b>
 									{` wants to ${view.wants}`}
 								</>
@@ -244,7 +246,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
  * name (`who`, else askerName). A parked card (the agent stopped waiting on it) holds no turn now: a hollow ring and
  * that it stopped. `place`: "1 of 2" while others wait under it.
  */
-export function TurnHead({ approval, who, place }: { approval: Approval; who?: string; place?: string }) {
+export function TurnHead({ approval, who, tile, place }: { approval: Approval; who?: string; tile?: Tile; place?: string }) {
 	const here = useConv((c) => askedBy(approval, { id: c.focusId, agentId: c.focus.agentId }));
 	const asker = useConv((c) => askerName(approval, c.summaries));
 	const name = here ? undefined : who || asker;
@@ -252,6 +254,8 @@ export function TurnHead({ approval, who, place }: { approval: Approval; who?: s
 	return (
 		<header className="turn-head">
 			<StatusDot tone={approval.parkedAt ? "idle" : "turn"} />
+			{/* The asking agent's face, when it wears one: looking up at you while it waits, at you once it stopped. */}
+			{faceOf(tile) && <Avatar agent={tile} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
 			<span className="turn-words">{words}</span>
 			{place && <span className="turn-place">{place}</span>}
 		</header>
@@ -332,7 +336,7 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 }
 
 /** The agent Main proposes, or the settings it proposes for one (an edit, before → after). */
-type Proposed = { name?: string; avatar?: string; color?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
+type Proposed = { name?: string; avatar?: string; color?: string; face?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
 
 /**
  * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
@@ -437,7 +441,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 			{/* The same header as every card: Main's run waits on this, as on any card it asked for. */}
 			<TurnHead approval={approval} place={place} />
 			<div className="agent-proposal-head">
-				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color }} className="agent-avatar agent-proposal-tile" />
+				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color, face: shown.face }} className="agent-avatar agent-proposal-tile" />
 				<span className="agent-proposal-words">
 					<span className="agent-proposal-kicker">{edit ? "New settings" : "New agent"}</span>
 					<span className="agent-proposal-name">{shown.name ?? ""}</span>

@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect } from "react";
 import { agentStatusLine, type SummaryAgent } from "../../state.js";
-import { useConnected, useShownAgent, useTab } from "../../store/hooks.ts";
+import { useConnected, useConv, useShownAgent, useTab } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
+import type { FaceExpression } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
+import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
 
 /**
@@ -17,6 +19,7 @@ export function BarAgent() {
 	const agent = tab === "agent" ? shown : undefined;
 	const details = agent?.agent as SummaryAgent | undefined;
 	const line = agent ? agentStatusLine(details) : "";
+	const expression = useChatFace(details);
 	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 	const open = (bar: HTMLElement) => {
 		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect());
@@ -39,7 +42,7 @@ export function BarAgent() {
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
-			{agent ? <Avatar agent={details ?? { name: agent.title }} id="bar-agent-avatar" /> : <span id="bar-agent-avatar" className="agent-avatar" aria-hidden="true">M</span>}
+			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <span id="bar-agent-avatar" className="agent-avatar" aria-hidden="true">M</span>}
 			<span className="bar-agent-text">
 				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : "Main"}</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
@@ -48,6 +51,16 @@ export function BarAgent() {
 			</span>
 		</span>
 	);
+}
+
+/**
+ * The face of the agent whose chat is shown (its header, its empty screen), in the state its sidebar row reads
+ * (live.ts agentRunState): waiting on you, working, paused, over today's limit.
+ */
+export function useChatFace(agent: SummaryAgent | undefined): FaceExpression {
+	const waiting = useConv((c) => waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
+	const busy = useConv((c) => c.busy);
+	return faceExpression(agentRunState(agent, waiting, busy));
 }
 
 /**

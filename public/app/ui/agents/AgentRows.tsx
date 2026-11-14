@@ -8,7 +8,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
-import { RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
+import { faceExpression, RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
 import { type AgentRowState, MORE_ICON } from "./agents.ts";
@@ -77,7 +77,7 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 					openAgentMenu(menu, pointRect(event.clientX, event.clientY));
 				}}
 			>
-				<Avatar agent={agent} />
+				<Avatar agent={agent} expression={faceExpression(run)} />
 				<span className="agent-text">
 					<span className="agent-name">{agent.name}</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else what it last said. */}

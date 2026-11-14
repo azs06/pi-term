@@ -9646,3 +9646,25 @@ button.primary:hover:not(:disabled),
 	width: 100%;
 	height: 100%;
 }
+/* Where a face shows beyond the sidebar rows (which size it already): a wide screen's chat header shows a face where it
+   shows no letter tile (a phone's bar keeps to the name, as the ChatGPT and Claude apps do: its drawer and the chat's
+   empty screen show the face); the empty screen of an agent's chat puts it over its question, as Main's has the mark;
+   an approval card's graphite header puts it beside who is asking. */
+@media (min-width: 641px) {
+	.bar-agent[data-agent] .agent-avatar.agent-face {
+		display: block;
+		flex: none;
+		width: 26px;
+		height: 26px;
+	}
+}
+.agent-avatar.empty-face {
+	width: 64px;
+	height: 64px;
+	margin: 0 auto 16px;
+}
+.agent-avatar.turn-face {
+	flex: none;
+	width: 26px;
+	height: 26px;
+}

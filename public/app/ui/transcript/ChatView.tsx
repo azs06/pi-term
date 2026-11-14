@@ -1,12 +1,14 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAIN_CONVERSATION } from "../../state.js";
+import { MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
-import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
+import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
-import { BrandMark, StatusDot } from "../common/Icon.tsx";
+import { useChatFace } from "../agents/BarAgent.tsx";
+import { faceOf } from "../common/faces.ts";
+import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
@@ -204,12 +206,15 @@ function Empty() {
 	// Not "nothing here" while the chat's snapshot is still on its way (a chat just opened has no rows until it comes).
 	const loading = useApp((s) => s.session.connected && s.conv.focusId !== PENDING_CHAT && s.session.loadedFocus !== s.conv.focusId);
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
-	// An agent's says its name.
+	// An agent's says its name, under its face when it wears one.
 	const title = useConv((c) => c.focus.title);
+	const agent = useShownAgent()?.agent as SummaryAgent | undefined;
+	const expression = useChatFace(agent);
 	return (
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
 			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
+			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
 			<p id="empty-title" className="empty-title">
 				{{ main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${title || "this agent"} help with?` }[kind]}
 			</p>
