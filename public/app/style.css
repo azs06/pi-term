@@ -135,7 +135,7 @@
 		--sel-bg: #2a2d32;
 		--sel-ink: #f1f2f3;
 		--sel-edge: #a0a6af;
-		--modal-edge: #4a4e55;
+		--modal-edge: #5d626a;
 		--knob-on: #121315;
 		--scrim: rgb(0 0 0 / 0.6);
 		color-scheme: dark;
@@ -166,7 +166,7 @@
 	--sel-bg: #2a2d32;
 	--sel-ink: #f1f2f3;
 	--sel-edge: #a0a6af;
-	--modal-edge: #4a4e55;
+	--modal-edge: #5d626a;
 	--knob-on: #121315;
 	--scrim: rgb(0 0 0 / 0.6);
 	color-scheme: dark;
@@ -8021,13 +8021,9 @@ body:not([data-tab="agent"]) .temp-banner {
 	background: color-mix(in srgb, var(--bg) 45%, var(--surface));
 }
 
-/* End this temporary chat?: the delete dialog's card; End and delete is the filled button. On a phone the buttons
-   stack, the answer first (as the ChatGPT and Claude apps' sheets). */
-.temp-end .temp-end-confirm {
-	background: var(--text);
-	border-color: var(--text);
-	color: var(--bg);
-}
+/* End this temporary chat?: the delete dialog's card; End and delete deletes it, so it is the dialog's one filled red
+   button, as every confirmation of a destructive act. On a phone the buttons stack, the answer first (as the ChatGPT
+   and Claude apps' sheets). */
 .temp-end .chat-delete-actions {
 	flex-wrap: wrap;
 }
@@ -8770,6 +8766,10 @@ a.setup-chip:hover {
 	--border-strong: var(--edge);
 	--primary: var(--side-ink);
 	--on-primary: var(--side);
+	/* What is picked on graphite: the light ink, as in the phone's bar. */
+	--sel-bg: var(--side-ink);
+	--sel-ink: var(--side);
+	--sel-edge: var(--side-ink);
 	--brand: var(--side-ink);
 	--focus: var(--side-ink);
 	--live: #3ddc84;
@@ -10555,6 +10555,9 @@ body:has(#mention-menu) .starters {
 		--border-strong: var(--edge);
 		--primary: var(--side-ink);
 		--on-primary: var(--side);
+		--sel-bg: var(--side-ink);
+		--sel-ink: var(--side);
+		--sel-edge: var(--side-ink);
 		--brand: var(--side-ink);
 		--focus: var(--side-ink);
 		--live: #3ddc84;

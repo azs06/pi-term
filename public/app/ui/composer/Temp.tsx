@@ -60,7 +60,7 @@ export function TempEndDialog() {
 					<button type="submit" value="cancel" className="ghost">Cancel</button>
 					<button type="submit" value="keep" id="temp-end-keep" className="ghost" hidden={!offered} disabled={offered && !ready.enabled}>Keep it as a chat</button>
 					{/* showModal focuses it: React doesn't render the autofocus attribute, so it is set here. */}
-					<button type="submit" value="end" className="temp-end-confirm" ref={(el) => el?.setAttribute("autofocus", "")}>End and delete</button>
+					<button type="submit" value="end" className="danger-button temp-end-confirm" ref={(el) => el?.setAttribute("autofocus", "")}>End and delete</button>
 				</div>
 				<p id="temp-end-offline" className="temp-end-offline" hidden={!offered || ready.enabled}>{ready.reason ?? ""}</p>
 			</form>

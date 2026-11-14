@@ -13,7 +13,7 @@ export const STATE_WORDS: Record<StateKey, { name: string; means: string }> = {
 	working: { name: "Working", means: "An agent is busy right now" },
 	failed: { name: "Failed", means: "A run stopped with an error" },
 	asleep: { name: "Asleep", means: "Paused, over today's limit, or the machine is off" },
-	ready: { name: "Ready", means: "No dot: nothing is running and nothing waits on you" },
+	ready: { name: "Ready", means: "Nothing running or asked: no dot" },
 };
 
 /** Each state's dot; ready has none. */
