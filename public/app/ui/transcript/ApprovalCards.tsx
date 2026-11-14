@@ -14,8 +14,8 @@ import { current } from "../../store/conversation.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval } from "../../store/types.ts";
-import { Avatar, IconButton } from "../common/Icon.tsx";
-import { DETAILS, peek } from "./text.ts";
+import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
+import { DETAILS, PAUSE } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
 type Ci = { repo: string; links?: { label: string; url: string }[]; versions?: string[]; active?: string[] };
@@ -135,12 +135,7 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 				<pre className="approval-detail">{a.detail}</pre>
 			</details>,
 		);
-	} else if (a.detail)
-		body.push(
-			<pre key="detail" className="approval-detail">
-				{a.detail}
-			</pre>,
-		);
+	}
 	const more = body.length > 0;
 	const fold = () => setOpen(!open);
 
@@ -211,23 +206,18 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	// An agent's in the mockups' order: Allow once, Always allow for it, Change it, Deny. Main's as they were.
 	const buttons = view ? [approve, always, changeButton, deny] : [deny, changeButton, always, approve];
 
-	// What it acts on (a repository and PR title, a command), under the question and cut at three lines (style.css):
-	// the detail below has all of it. Its post's start while folded; opened, the post itself follows, whole.
-	let what: ReactNode = null;
-	if (lead) what = <span className="approval-peek approval-peek-post">{lead.peek}</span>;
-	else if (!ci && !schedule && a.detail) {
-		const line = peek(a.detail).replace(/:$/, "");
-		what = (
-			<>
-				{" "}
-				<span className="approval-peek">{line.length > 200 ? `${line.slice(0, 200)}…` : line}</span>
-			</>
-		);
-	}
+	// An integration's post: its start under the question while folded; opened, the post itself follows, whole.
+	const what: ReactNode = lead ? <span className="approval-peek approval-peek-post">{lead.peek}</span> : null;
+	// What anything else acts on (a command, an email, a repository and PR title), whole and in view under the question:
+	// it is what Approve lets happen, so it is read before the buttons, not behind a fold. Long, it scrolls in its box.
+	const command = !gone && !ci && !lead && !schedule && a.detail ? a.detail : undefined;
 	const toggles = more && !gone;
 	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
 		<article className={classes}>
+			{/* What the card means for the chat that asked: its run is paused until this is answered. A schedule only waits, and
+			    a repository's CI review refused the push and asks to allow the next ones: nothing is held, so they only ask. */}
+			{!gone && !a.parkedAt && <ApprovalKicker chat={view ? undefined : a.conversationTitle} paused={!schedule && !ci} />}
 			<div className="approval-row">
 				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
 				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
@@ -240,8 +230,8 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 						)
 					) : (
 						<>
-							{/* Asked in a thread: which one, above the question. */}
-							{a.conversationTitle && !view && <span className="approval-chat">{a.conversationTitle}</span>}
+							{/* Asked in a thread and parked (no kicker): which one, above the question. */}
+							{a.conversationTitle && !view && a.parkedAt ? <span className="approval-chat">{a.conversationTitle}</span> : null}
 							{view ? (
 								<>
 									<Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />
@@ -257,8 +247,13 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 						</>
 					)}
 				</p>
-				<div className="approval-actions">{gone ? <DismissButton onDismiss={onDismiss} /> : buttons}</div>
+				{gone && (
+					<div className="approval-actions">
+						<DismissButton onDismiss={onDismiss} />
+					</div>
+				)}
 			</div>
+			{command !== undefined && <pre className="approval-command">{command}</pre>}
 			{/* Approving a parked request means something else, so that stays in view. */}
 			{a.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Approving picks the task up again.</p> : null}
 			{more && !gone && (
@@ -266,7 +261,20 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 					{body}
 				</div>
 			)}
+			{!gone && <div className="approval-actions">{buttons}</div>}
 		</article>
+	);
+}
+
+/** The line over a waiting card: the thread that asked, by its title (Main's chat has none), and that its run is paused. */
+function ApprovalKicker({ chat, paused }: { chat?: string; paused: boolean }) {
+	return (
+		<p className="approval-kicker">
+			{paused && <Icon path={PAUSE} size={14} />}
+			{/* A long title gives way, never the state. */}
+			{chat ? <span className="approval-kicker-chat">{chat}</span> : null}
+			<span className="approval-kicker-state">{`${chat ? "· " : ""}${paused ? "Paused until you answer" : "Needs your approval"}`}</span>
+		</p>
 	);
 }
 
@@ -294,18 +302,15 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 	));
 	return (
 		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
+			{/* Its question is the title; the chat that asked waits on it, as on any card. */}
+			{!gone && !approval.parkedAt && <ApprovalKicker paused />}
 			<div className="approval-row">
 				<p className="approval-what">{gone ? GONE : view.title}</p>
-				<div className="approval-actions">
-					{gone ? (
+				{gone && (
+					<div className="approval-actions">
 						<DismissButton onDismiss={onDismiss} />
-					) : (
-						<>
-							{notNow}
-							{wake}
-						</>
-					)}
-				</div>
+					</div>
+				)}
 			</div>
 			{!gone &&
 				view.lines.map((line, i) => (
@@ -314,6 +319,12 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 					</p>
 				))}
 			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Wake it picks the task up again.</p> : null}
+			{!gone && (
+				<div className="approval-actions">
+					{notNow}
+					{wake}
+				</div>
+			)}
 		</article>
 	);
 }

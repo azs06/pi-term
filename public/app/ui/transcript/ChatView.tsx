@@ -6,12 +6,13 @@ import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
-import { BrandMark } from "../common/Icon.tsx";
+import { BrandMark, Icon } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { workingLabel } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
+import { PAUSE } from "./text.ts";
 
 /**
  * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
@@ -50,11 +51,12 @@ export function ChatView() {
 }
 
 /**
- * The chat's tail while it is busy: one quiet line under the newest row, on the reply's left edge, from the moment a
- * message is sent until the run ends, so a chat that is working never looks like one that is idle. "Working" shimmers;
- * "Waiting for your approval" is still (style.css .live-label). A reply that is streaming, or thinking that is, carries
- * the live mark itself, and the line steps aside. Inside the log, so its coming and going pins the chat like any row; a
- * polite live region, so it is read out once as it appears.
+ * The chat's tail while it is busy: one line under the newest row, on the reply's left edge, from the moment a message
+ * is sent until the run ends, so a chat that is working never looks like one that is idle. Its mark leads it: the live
+ * dot, beating, beside "Working"; two still bars beside "Waiting for your approval", which is not working (style.css
+ * .live-mark). A reply that is streaming, or thinking that is, carries the live mark itself, and the line steps aside.
+ * Inside the log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as
+ * it appears.
  *
  * No elapsed time: the store knows only that a run is going (run_start and a snapshot's run carry its inputs, not when
  * it began), and this device's clock at the frame would be wrong after a reload.
@@ -63,8 +65,10 @@ function Working() {
 	const busy = useConv((c) => c.busy);
 	const label = useConv((c) => workingLabel(c.approvals, c.focusId));
 	if (!busy) return null;
+	const waiting = label !== "Working";
 	return (
-		<li className="item working" data-waiting={label === "Working" ? undefined : "true"}>
+		<li className="item working" data-waiting={waiting ? "true" : undefined}>
+			{waiting ? <Icon path={PAUSE} size={20} className="icon live-mark" /> : <span className="live-mark" aria-hidden="true"></span>}
 			<span className="live-label">{label}</span>
 		</li>
 	);

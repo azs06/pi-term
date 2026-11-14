@@ -335,6 +335,8 @@ function Thinking({ item }: { item: ThinkingItem }) {
 		<li className="item thinking" data-live={item.live ? "true" : undefined}>
 			<details>
 				<summary>
+					{/* The live dot, shown only while it is the newest row and still thinking (style.css). */}
+					<span className="live-mark" aria-hidden="true"></span>
 					<span className="live-label">Thinking</span>
 				</summary>
 				<div className="body">{item.text}</div>
@@ -411,9 +413,10 @@ function Tool({ item }: { item: ToolItem }) {
 			</svg>
 			<details className="tool-card" ref={details}>
 				<summary>
+					{/* The state beside the name it is about, not across the row: "bash running", "read failed". */}
 					<span className="tool-name">{item.name}</span>
-					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
 					<span className="tool-state">{state}</span>
+					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				<ToolOutput output={output} status={item.status} failed={state === "failed"} />

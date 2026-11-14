@@ -36,7 +36,7 @@ export function shortTime(at: number, now = Date.now()): string {
 /**
  * What a failed call's row says under it: the first line of its result with any markup tags and a leading level tag
  * ("[error]") taken off, cut at its first sentence, an ISO time in it said as a clock time (`time`). The result's own
- * words only; "" when it has none. The rest, notes to the model included, stays behind Show raw (ToolOutput.tsx).
+ * words only; "" when it has none. The rest, notes to the model included, stays behind Show notes (ToolOutput.tsx).
  */
 export function failureReason(output: string, time: (at: number) => string = shortTime): string {
 	const line = output
@@ -95,12 +95,19 @@ export function outputParts(output: string): OutputPart[] | undefined {
 }
 
 /**
- * What an opened call shows of its output's parts: every part, or for a failed call only the tool's own text. A failed
- * call's line already says why in plain words (failureReason), and pi-term's notes are written to the model ("tell the
- * user…"), so they wait behind Show raw; what the command itself printed stays in view.
+ * What an opened call shows of its output's parts: every part, or for a failed call only the tool's own text until its
+ * notes are asked for (`notes`, its Show notes). A failed call's line already says why in plain words (failureReason),
+ * and pi-term's notes are written to the model ("tell the user…"), so they wait behind Show notes; what the command
+ * itself printed stays in view. Shown, they are labelled notes like any call's, never the harness's tags.
  */
-export function shownParts(parts: readonly OutputPart[], failed: boolean): OutputPart[] {
-	return failed ? parts.filter((part) => part.kind === "text") : [...parts];
+export function shownParts(parts: readonly OutputPart[], failed: boolean, notes = false): OutputPart[] {
+	return failed && !notes ? parts.filter((part) => part.kind === "text") : [...parts];
+}
+
+/** The button under an opened call's output: Show notes / Hide notes on a failed call with notes to show, else none. */
+export function notesToggle(parts: readonly OutputPart[] | undefined, failed: boolean, open: boolean): string | undefined {
+	if (!failed || !parts?.some((part) => part.kind === "note")) return undefined;
+	return open ? "Hide notes" : "Show notes";
 }
 
 /** The tail's words: the agent working, or waiting for the user's answer on a card above the composer. */

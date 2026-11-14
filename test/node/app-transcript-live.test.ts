@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { failureReason, outputParts, shortTime, shownParts, summaryParts, toolState, waitingOnYou, workingLabel } from "../../public/app/ui/transcript/live.ts";
+import { failureReason, notesToggle, outputParts, shortTime, shownParts, summaryParts, toolState, waitingOnYou, workingLabel } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -37,13 +37,28 @@ it("says a time today as a clock time, and on another day with its date", () => 
 	expect(shortTime(new Date(2026, 10, 11, 14, 38).getTime(), now)).toMatch(/^11 Nov|^Nov 11/);
 });
 
-it("shows a failed call's own output opened, its notes to the model only behind Show raw", () => {
+it("shows a failed call's own output opened, its notes to the model only behind Show notes, as labelled notes", () => {
 	const parts = outputParts(`make: *** No rule to make target 'dist'.\nStop.\n${HARNESS}`) ?? [];
 	expect(shownParts(parts, true)).toEqual([{ kind: "text", text: "make: *** No rule to make target 'dist'.\nStop." }]);
 	// All notes: nothing to show under the line that already says why.
 	expect(shownParts(outputParts(HARNESS) ?? [], true)).toEqual([]);
 	// A call that didn't fail keeps every part, its notes read as notes.
 	expect(shownParts(parts, false)).toEqual(parts);
+	// Asked for, a failed call's notes come as notes too: every part, no harness tags or level markers anywhere.
+	const all = shownParts(parts, true, true);
+	expect(all).toEqual(parts);
+	expect(all.some((part) => part.kind === "note")).toBe(true);
+	expect(JSON.stringify(all)).not.toMatch(/<\/?harness>|\[(error|warn|info)\]/);
+});
+
+it("offers Show notes only on a failed call with notes, and Hide notes once they show", () => {
+	const parts = outputParts(`make: *** No rule to make target 'dist'.\n${HARNESS}`);
+	expect(notesToggle(parts, true, false)).toBe("Show notes");
+	expect(notesToggle(parts, true, true)).toBe("Hide notes");
+	// A call that didn't fail already shows its notes; output with no harness block has none to show.
+	expect(notesToggle(parts, false, false)).toBeUndefined();
+	expect(notesToggle(undefined, true, false)).toBeUndefined();
+	expect(notesToggle(outputParts("x\n<harness>\nplain line\n</harness>"), true, false)).toBeUndefined();
 });
 
 it("cuts a burst's summary into its words and the failed count, which alone takes the danger colour", () => {

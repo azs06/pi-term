@@ -51,6 +51,30 @@ export function overflowSides(scrollLeft: number, scrollWidth: number, clientWid
 	return left <= 1 ? "end" : left >= max - 1 ? "start" : "both";
 }
 
+/** Where this device keeps whether code blocks wrap their long lines (every block's Wrap button sets it). */
+export const CODE_WRAP_KEY = "pi-term.codeWrap";
+
+/**
+ * Whether code blocks wrap on this device. `storage` is asked for lazily: reading localStorage itself throws where site
+ * data is blocked, and a private window may refuse it. Anything that fails reads as not wrapped (the default: sideways).
+ */
+export function readCodeWrap(storage: () => Pick<Storage, "getItem"> | undefined): boolean {
+	try {
+		return storage()?.getItem(CODE_WRAP_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+/** Remember the choice on this device; a storage that refuses leaves it for this page only. */
+export function writeCodeWrap(storage: () => Pick<Storage, "setItem" | "removeItem"> | undefined, wrap: boolean): void {
+	try {
+		const store = storage();
+		if (wrap) store?.setItem(CODE_WRAP_KEY, "1");
+		else store?.removeItem(CODE_WRAP_KEY);
+	} catch {}
+}
+
 export type Token = { content: string; color?: string };
 /** One line's text in runs, each with the kind it is coloured as (undefined: the plain foreground). */
 export type Run = [text: string, kind: string | undefined];

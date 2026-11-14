@@ -9,6 +9,8 @@ export const EDIT = "M4 16h3l8.5-8.5-3-3L4 13zM11 6l3 3";
 export const CHEVRON_RIGHT = "M8 4l6 6-6 6";
 export const DETAILS = "M7.5 5l5 5-5 5";
 export const CHEVRON_DOWN = "M5.5 8l4.5 4.5L14.5 8";
+/** Two still bars: a run paused on the owner (an approval card, the chat's waiting line). Ink, never the live green. */
+export const PAUSE = "M7.5 5.5v9M12.5 5.5v9";
 export const CROSS = "M5.5 5.5l9 9M14.5 5.5l-9 9";
 
 /** The first line of some text, without Markdown's marks, for a folded card. */
