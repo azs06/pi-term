@@ -8,9 +8,10 @@ import { closeDrawer } from "../../store/persist.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
+import { RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
-import { AGENT_STATE_WORDS, type AgentRowState, MORE_ICON } from "./agents.ts";
+import { type AgentRowState, MORE_ICON } from "./agents.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
 
 /** #new-agent: New agent, the + beside the Agents heading (as Slack's "Bots +"). */
@@ -50,9 +51,10 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	const row = useChatSummary(summary);
 	const agent = row.agent;
 	if (!agent) return null;
-	const words = rowState ? AGENT_STATE_WORDS[rowState] : undefined;
-	// Waiting on you is amber, working green, paused or over today's limit a hollow ring.
-	const tone: DotTone | undefined = rowState === "approval" ? "turn" : row.busy ? "working" : rowState ? "idle" : undefined;
+	// Its run's state, as its chat says it (live.ts runState): waiting on you, working, paused, over today's limit.
+	const run = runState({ waiting: rowState === "approval", busy: row.busy, paused: rowState === "paused", over: rowState === "over", failed: agent.lastRun?.outcome === "failed" });
+	const words = run === "paused" && agent.pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+	const tone = run && RUN_TONE[run];
 	const menu = { id: row.id, pinned: row.pinned, unread: row.unread, agent };
 	// Through the URL (pushed, so Back returns), as a chat's row; a click to open another tab is the browser's.
 	const open = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -79,7 +81,7 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 				<span className="agent-text">
 					<span className="agent-name">{agent.name}</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else what it last said. */}
-					<span className="agent-preview">{tone ? (row.busy && rowState !== "approval" ? "Working" : words) : agentPreview(row)}</span>
+					<span className="agent-preview">{words ?? agentPreview(row)}</span>
 				</span>
 				<AgentTimeMeta at={row.last?.at} unread={row.unread} tone={tone} />
 			</a>

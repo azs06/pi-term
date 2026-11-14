@@ -1,17 +1,40 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
+import { holdsChat } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 
 /**
- * Whether the chat shown is held up on the user: an approval it asked for that is still waiting, or one a helper working
- * for this agent asked for (the card names the agent's chat, as state.js agentState reads it). The strip lists every
- * chat's approvals, so another chat's card doesn't count, and nor does a parked one (the agent stopped waiting on it).
+ * Whether the chat shown is held up on the user (state.js holdsChat, the rule its sidebar row reads too): an approval it
+ * asked for, or a helper working for its agent did, still waiting. The strip lists every chat's approvals, so another
+ * chat's card doesn't count, and nor does a parked one (the agent stopped waiting on it). `agentId`: the agent whose
+ * chat is shown, if it is one.
  */
-export function waitingOnYou(approvals: readonly Approval[], focusId: number): boolean {
-	const ours = (approval: Approval) => String(approval.conversationId) === String(focusId) || (approval.agent as { conversationId?: unknown } | undefined)?.conversationId === focusId;
-	return approvals.some((approval) => !approval.parkedAt && approval.decision === undefined && ours(approval));
+export function waitingOnYou(approvals: readonly Approval[], focusId: number, agentId?: string): boolean {
+	return approvals.some((approval) => holdsChat(approval, { id: focusId, agentId }));
 }
+
+/**
+ * A chat's run, said once in the chat (its live line, or the approval card's header) and once on its sidebar row, each
+ * time with the status dot beside its words. Waiting on the user wins over working, so a turn held for an answer is
+ * never also drawn as working: nothing green anywhere while it waits. Paused, over today's limit and a scheduled run
+ * that failed are an agent's (its summary's lastRun); a chat with none of these has no state to say.
+ */
+export type RunState = "waiting" | "working" | "paused" | "over" | "failed";
+export function runState({ waiting, busy, paused = false, over = false, failed = false }: { waiting: boolean; busy: boolean; paused?: boolean; over?: boolean; failed?: boolean }): RunState | undefined {
+	if (waiting) return "waiting";
+	if (busy) return "working";
+	if (paused) return "paused";
+	if (over) return "over";
+	if (failed) return "failed";
+	return undefined;
+}
+
+/** Each state in words, beside its dot. */
+export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
+
+/** Each state's dot: amber for your turn, green for working, red for failed, a hollow ring for an agent that can't run now. */
+export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "idle", failed: "failed" };
 
 /** A tool call's state as its row draws it (its node and its word). */
 export type ToolState = "starting" | "running" | "waiting" | "done" | "failed";

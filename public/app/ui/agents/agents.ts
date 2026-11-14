@@ -54,9 +54,9 @@ export type Agent = AgentRecord & {
 	notes?: string;
 };
 
-/** What a row's glyph says, for its label and title. */
-export const AGENT_STATE_WORDS = { approval: "Waiting on an approval", paused: "Paused", over: "Over today's limit" } as const;
-export type AgentRowState = keyof typeof AGENT_STATE_WORDS;
+/** A row's state beyond working (state.js agentState); its words and dot are live.ts RUN_WORDS and RUN_TONE. */
+export const AGENT_STATES = ["approval", "paused", "over"] as const;
+export type AgentRowState = (typeof AGENT_STATES)[number];
 
 /** An agent's row as its menu reads it: the sidebar's (with its unread count) or the bar's (useShownAgent). */
 export type MenuTarget = { id: number; pinned?: boolean; unread?: number; agent?: Pick<SummaryAgent, "id" | "name"> & { paused?: boolean } };

@@ -1,4 +1,4 @@
-import { MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
+import { holdsChat, MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
 import { goToChat, newChat } from "../../store/chat.ts";
@@ -8,6 +8,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import { showTab } from "../../store/route.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { type DotTone, StatusDot } from "../common/Icon.tsx";
+import { RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
 export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: string }) {
@@ -39,7 +40,7 @@ export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: numb
 
 /**
  * Main's row, the first agent: the main chat, the one with memory. Its preview is its last message (the words of a
- * reply as they stream, while it is the chat shown); the dot shows it working. With the thread UI on, its + starts a
+ * reply as they stream, while it is the chat shown), or its run's state in words beside the dot. With the thread UI on, its + starts a
  * new thread with Main.
  */
 export function MainRow() {
@@ -53,6 +54,9 @@ export function MainRow() {
 	);
 	const { tab, threadsOn } = useApp(useShallow((s) => ({ tab: s.ui.tab, threadsOn: s.prefs.threadsOn })));
 	const main = chatSummary(MAIN_CONVERSATION, inputs);
+	// Its run's state, as its chat says it (live.ts runState): waiting on you wins over working.
+	const waiting = useApp((s) => s.conv.approvals.some((approval) => holdsChat(approval, { id: MAIN_CONVERSATION })));
+	const run = runState({ waiting, busy: main.busy });
 	// With the threads under it, "The main chat" is the row marked, not Main's own.
 	const marked = !threadsOn && tab === "agent" && inputs.focusId === MAIN_CONVERSATION;
 	return (
@@ -76,9 +80,9 @@ export function MainRow() {
 				<span className="agent-text">
 					<span className="agent-name">Main</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
-					<span id="agent-main-preview" className="agent-preview">{main.busy ? "Working" : previewText(main.last) || "Your agent, with memory"}</span>
+					<span id="agent-main-preview" className="agent-preview">{run ? RUN_WORDS[run] : previewText(main.last) || "Your agent, with memory"}</span>
 				</span>
-				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={main.busy ? "working" : undefined} />
+				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={run && RUN_TONE[run]} />
 			</button>
 			{/* Experimental: a new thread with Main, on the model in the picker. */}
 			<button

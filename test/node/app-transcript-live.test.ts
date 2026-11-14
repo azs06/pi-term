@@ -1,5 +1,7 @@
-import { expect, it } from "vitest";
-import { failureReason, groupLabel, notesToggle, openCard, outputParts, shortTime, shownParts, summaryParts, thinkingFolds, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { describe, expect, it } from "vitest";
+import { agentState, holdsChat } from "../../public/app/state.js";
+import type { Approval } from "../../public/app/store/types.ts";
+import { failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_TONE, RUN_WORDS, runState, shortTime, shownParts, summaryParts, thinkingFolds, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -137,6 +139,53 @@ it("doesn't count another chat's card, a parked one, or one already answered", (
 	expect(waitingOnYou([card({ conversationId: "7" })], 1)).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "1", parkedAt: 5 })], 1)).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "1", decision: "approved" })], 1)).toBe(false);
+});
+
+it("counts a card asked for by the agent shown, or Main's change to it, only in that agent's chat", () => {
+	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a1")).toBe(true);
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", edit: { agentId: "a1" } })], 9, "a1")).toBe(true);
+	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a2")).toBe(false);
+	// A proposed new agent has no id yet: it holds only Main's chat, which asked.
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 9)).toBe(false);
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 1)).toBe(true);
+});
+
+describe("a chat's run, said once in the chat and once on its sidebar row", () => {
+	it("waits on you before anything else: a turn held for an answer is never also working", () => {
+		expect(runState({ waiting: true, busy: true })).toBe("waiting");
+		expect(runState({ waiting: true, busy: true, paused: true, over: true, failed: true })).toBe("waiting");
+		expect(RUN_TONE[runState({ waiting: true, busy: true }) ?? "working"]).toBe("turn");
+	});
+
+	it("is working while busy and nothing waits, green and in words", () => {
+		expect(runState({ waiting: false, busy: true })).toBe("working");
+		expect(runState({ waiting: false, busy: true, paused: true })).toBe("working");
+		expect([RUN_TONE.working, RUN_WORDS.working]).toEqual(["working", "Working"]);
+	});
+
+	it("says an agent is paused, over today's limit or its last run failed, in that order, when it isn't running", () => {
+		expect(runState({ waiting: false, busy: false, paused: true, over: true, failed: true })).toBe("paused");
+		expect(runState({ waiting: false, busy: false, over: true, failed: true })).toBe("over");
+		expect(runState({ waiting: false, busy: false, failed: true })).toBe("failed");
+		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "idle", "failed"]);
+	});
+
+	it("has nothing to say for an idle chat", () => {
+		expect(runState({ waiting: false, busy: false })).toBeUndefined();
+	});
+
+	it("puts every state in words beside its dot", () => {
+		expect(RUN_WORDS).toEqual({ waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" });
+	});
+});
+
+it("reads one rule for the chat and its sidebar row: a parked or answered card holds neither", () => {
+	const row = { id: 9, kind: "agent" as const, title: "Scout", updatedAt: 1, pinned: false, busy: true, agent: { id: "a1", name: "Scout", avatar: "", paused: false, dailyUsd: null, runsPerDay: null } };
+	for (const approval of [card({ conversationId: "9" }), card({ conversationId: "9", parkedAt: 5 }), card({ conversationId: "9", decision: "approved" }), card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 9 } })] as Approval[]) {
+		const chat = waitingOnYou([approval], 9, "a1");
+		expect(holdsChat(approval, { id: 9, agentId: "a1" })).toBe(chat);
+		expect(agentState(row, [approval]) === "approval").toBe(chat);
+	}
 });
 
 it("names a burst by its count while its calls go, and by its summary once they're done", () => {

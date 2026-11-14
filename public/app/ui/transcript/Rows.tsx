@@ -408,7 +408,7 @@ const NODES: Record<ToolState, string> = {
 function Tool({ item }: { item: ToolItem }) {
 	const output = item.result ?? item.output ?? "";
 	// While this chat waits on an approval, its calls still going wait with it, not "running" (live.ts waitingOnYou).
-	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId));
+	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
 	const state = toolState(item.status, Boolean(item.isError), waiting);
 	// A failure's first words, as the result has them, on the line under the call: the raw output stays folded.
 	const reason = state === "failed" ? failureReason(output) : "";

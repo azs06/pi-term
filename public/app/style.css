@@ -3808,25 +3808,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	white-space: nowrap;
 }
 
-/*
- * A reply while it streams: the live dot (the chat's tail's) at the end of its last words, not on a line of its own under
- * the paragraph. A body that ends in something else (a table, code) carries it after that. Only while it is the newest
- * row (the tail follows it): words followed by a tool call in the same message leave the dot to the tail.
- */
-.item[data-live="true"]:has(+ .item.working) .body > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.item[data-live="true"]:has(+ .item.working) .body > :is(ul, ol):last-child > li:last-child::after,
-.item[data-live="true"]:has(+ .item.working) .body:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
-	content: "";
-	display: inline-block;
-	width: 0.5em;
-	height: 0.5em;
-	margin-left: 0.3em;
-	vertical-align: 0.05em;
-	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
-}
-
 .empty {
 	max-width: 520px;
 	margin: 18vh auto 0;
@@ -4009,16 +3990,16 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 
 /*
- * The chat's tail while it is busy (ChatView's Working): "Working" under the newest row, on the reply's left edge, from
- * the send to the run's end, in ink at the chat's secondary size and led by its mark. The one thing that moves: the
- * live dot beside "Working", or beside "Thinking" while it thinks (the dot a streaming reply ends its words with, which
- * then takes over, and the line steps aside). Waiting on an approval it is not working: the line goes, and the card
- * says the run is paused; nothing green, nothing moving. Reduced motion: the dot stands still.
+ * The chat's tail while it is busy (ChatView's Working): the live line under the newest row, on the reply's left edge,
+ * from the send to the run's end: the green status dot beside "Working", or "Writing" while a reply streams in. Thinking
+ * that is going says it on its own row, with the same dot, and the line steps aside. Waiting on an approval it is not
+ * working: the line goes, and the approval card's header says it is your turn; nothing green anywhere. Nothing here
+ * moves: the one thing that blinks is a running shell command's cursor.
  */
 .item.working {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 9px;
 	min-height: 32px;
 	font: 500 15px/1.4 var(--body);
 	color: var(--text);
@@ -4028,19 +4009,10 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
+	background: var(--live-mark);
 }
-.item.assistant[data-live="true"] + .item.working,
 .item.thinking[data-live="true"] + .item.working {
 	display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	/* The streaming dot is a pseudo-element, which the page-wide rule's `*` doesn't reach. */
-	.item[data-live="true"] .body::after,
-	.item[data-live="true"] .body *::after {
-		animation: none !important;
-	}
 }
 
 /* Photos waiting to be sent, and photos in the user's messages. */
@@ -4981,12 +4953,6 @@ button.primary.danger {
 .token-error {
 	font: var(--type-text);
 	color: var(--danger);
-}
-
-@keyframes beat {
-	50% {
-		opacity: 0.35;
-	}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7497,19 +7463,11 @@ a.integration-out:hover {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-/* Working right now: the accent dot, as on a background run. */
-.chat-busy {
+/* Its run's state: the status dot (its words are for a screen reader and the hover). */
+.chat-run {
 	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: run-pulse 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-	.chat-busy {
-		animation: none;
-	}
+	display: inline-grid;
+	place-items: center;
 }
 .chat-more {
 	min-width: 32px;

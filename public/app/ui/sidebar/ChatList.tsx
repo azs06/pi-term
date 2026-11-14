@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { groupChats, MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
+import { groupChats, holdsChat, MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { api, qk } from "../../store/queries.ts";
-import { Icon } from "../common/Icon.tsx";
+import { Icon, StatusDot } from "../common/Icon.tsx";
+import { RUN_TONE, RUN_WORDS, type RunState, runState } from "../transcript/live.ts";
 import { closeMenu, MenuRow, openMenu, pointRect, type Rect } from "../common/Menu.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { UnreadBadge } from "./MainRow.tsx";
@@ -237,6 +238,8 @@ function openChatMenu(chat: MenuChat, at: Rect, rename: (chat: MenuChat) => void
 // Its props are plain values, so memo passes over a row whose words, marks and time are as they were.
 const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }: RowView & { renaming: boolean; onRename: (chat: MenuChat) => void; onRenamed: () => void }) {
 	const chat: MenuChat = { id: view.id, title: view.title, pinned: view.pinned };
+	const waiting = useApp((s) => s.conv.approvals.some((approval) => holdsChat(approval, { id: view.id })));
+	const run = runState({ waiting, busy: view.busy });
 	if (renaming)
 		return (
 			<div className="chat-row" data-id={String(view.id)}>
@@ -272,7 +275,8 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 						{view.time}
 					</span>
 				)}
-				{view.busy ? <span className="chat-busy" title="Working"></span> : view.unread > 0 ? <UnreadBadge n={view.unread} busy={false} /> : null}
+				{/* Its run's state (live.ts runState), its words for a screen reader and on hover: waiting on you wins over working. */}
+				{run ? <ChatRunDot run={run} /> : view.unread > 0 ? <UnreadBadge n={view.unread} busy={false} /> : null}
 				{view.pinned && !view.snippet && (
 					<span className="chat-pin">
 						<Icon path={PIN_ICON} />
@@ -285,6 +289,16 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 		</div>
 	);
 });
+
+/** A thread row's status dot, its state in words beside it for a screen reader and on hover. */
+function ChatRunDot({ run }: { run: RunState }) {
+	return (
+		<span className="chat-run" title={RUN_WORDS[run]}>
+			<StatusDot tone={RUN_TONE[run]} />
+			<span className="visually-hidden">{RUN_WORDS[run]}</span>
+		</span>
+	);
+}
 
 /** Rename in the row: Enter or leaving the field saves, Escape keeps the old name. */
 function RenameField({ chat, onDone }: { chat: MenuChat; onDone: () => void }) {

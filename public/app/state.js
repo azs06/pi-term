@@ -1792,16 +1792,36 @@ export function previewText(last) {
 /* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */
 
 /**
+ * Whether an approval was asked for by a chat: by the chat itself, by a helper working for its agent (the card names the
+ * agent, or the agent's chat), or Main's proposed change to its agent (docs/threads.md §18.9).
+ * @param {{ conversationId?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
+ * @param {{ id: number, agentId?: string }} chat
+ */
+export function askedBy(approval, chat) {
+	if (String(approval.conversationId) === String(chat.id) || approval.agent?.conversationId === chat.id) return true;
+	return chat.agentId !== undefined && (approval.agent?.id === chat.agentId || approval.edit?.agentId === chat.agentId);
+}
+
+/**
+ * Whether a chat's turn waits on the user: an approval it asked for (askedBy) that is still unanswered and not parked (a
+ * parked one is one the agent stopped waiting on). The one rule the chat's live line, its tool rows and its sidebar row
+ * read, so a turn that waits on the user is never also drawn as working.
+ * @param {{ conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
+ * @param {{ id: number, agentId?: string }} chat
+ */
+export function holdsChat(approval, chat) {
+	return approval.decision === undefined && !approval.parkedAt && askedBy(approval, chat);
+}
+
+/**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
- * @param {{ conversationId?: string, decision?: string, agent?: { id: string }, edit?: { agentId?: string } }[]} approvals the `approvals` frame's cards
+ * @param {{ conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }[]} approvals the `approvals` frame's cards (holdsChat)
  * @returns {"approval" | "paused" | "over" | undefined}
  */
 export function agentState(row, approvals = []) {
-	// Its chat's, or a helper's working for it (the card names the agent), or Main's proposed edit of it (docs/threads.md §18.9).
-	const its = (a) => a.conversationId === String(row.id) || (row.agent?.id !== undefined && (a.agent?.id === row.agent.id || a.edit?.agentId === row.agent.id));
-	if (approvals.some((a) => its(a) && a.decision === undefined)) return "approval";
+	if (approvals.some((a) => holdsChat(a, { id: row.id, agentId: row.agent?.id }))) return "approval";
 	if (row.agent?.paused) return "paused";
 	if (row.agent?.today?.overLimit) return "over";
 	return undefined;
