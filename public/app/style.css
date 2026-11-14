@@ -9655,3 +9655,165 @@ button.primary:hover:not(:disabled),
 .approval-folded > .icon:last-child {
 	color: var(--muted);
 }
+
+/*
+ * ---------- The phone (up to 640px wide): the redesign's phone screens ----------
+ * Everything here is inside the phone query, so the desktop look is untouched. 640px is where the bar's pieces already
+ * take their phone form (the temporary toggle as a round icon, the agent's tile gone).
+ */
+.bar-new-chat {
+	display: none;
+}
+@media (max-width: 640px) {
+	/*
+	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
+	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
+	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
+	 * (Settings, a file, the recently deleted files) carries the same bar; the agent's settings keep theirs.
+	 */
+	.bar,
+	.sheet.page:not(.agent-sheet) > .panel-head {
+		--bg: var(--side);
+		--surface: var(--side);
+		--surface-2: var(--side-sel);
+		--text: var(--side-ink);
+		--muted: var(--side-muted);
+		--rule: rgb(255 255 255 / 0.1);
+		--edge: #6f7680;
+		--border-strong: var(--edge);
+		--primary: var(--side-ink);
+		--on-primary: var(--side);
+		--brand: var(--side-ink);
+		--focus: var(--side-ink);
+		--live: #3ddc84;
+		--live-mark: #3ddc84;
+		--danger: #ff8a7f;
+		color-scheme: dark;
+		color: var(--text);
+	}
+	body[data-tab] .bar {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 4px;
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+		background: var(--side);
+		border-bottom: 0;
+		box-shadow: none;
+	}
+	.bar-start,
+	.bar-end {
+		margin: 0;
+	}
+	/* Icons in the bar's ink, not muted: they are its controls. 44px each (a finger's). */
+	.bar .icon-button,
+	.bar .temp-toggle:not([aria-pressed="true"]) {
+		color: var(--text);
+	}
+	.bar .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	/* The drawer's views have the drawer for the way back, as the mock-up's and the ChatGPT app's pages do; a project's
+	   page keeps its Back. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
+		display: none;
+	}
+	.bar .project-chip {
+		border-color: var(--edge);
+	}
+	.bar-new-chat {
+		display: inline-grid;
+	}
+	/* A page's name: on the left after the menu, at the bar's title size. */
+	.bar .view-title {
+		font: 600 17px/1.2 var(--body);
+		padding-left: 4px;
+	}
+
+	/*
+	 * On the chat the title is the agent's name over its model, in the machine's mono (PhoneApproval.dc.html). The model's
+	 * line is the picker: its box reaches up under the name, so the whole title is one 44px target for it (Main's name
+	 * lets a tap through; an agent's opens its menu, above it).
+	 */
+	body[data-tab="agent"]:not([data-thread]) .bar-center {
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		gap: 0;
+		padding-left: 4px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
+		position: relative;
+		z-index: 1;
+		max-width: 100%;
+		padding-left: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent:not([data-agent]) {
+		pointer-events: none;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-name {
+		font: 600 16px/1.25 var(--body);
+		max-width: none;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
+		flex: 0 1 auto;
+		min-width: 0;
+		font: 400 13px/1.25 var(--body);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model {
+		max-width: 100%;
+		margin-top: -22px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select {
+		font: semi-condensed 400 12px/1.3 var(--mono);
+		color: var(--muted);
+		height: 44px;
+		min-height: 44px;
+		max-width: 100%;
+		padding: 22px 18px 0 0;
+		border-radius: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:hover {
+		background: transparent;
+		color: var(--text);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model::after {
+		top: auto;
+		bottom: 3px;
+		right: 2px;
+		width: 12px;
+		height: 12px;
+	}
+	/* Focus on the picker rings the title it stands for, in the bar's ink. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 0;
+		border-radius: var(--radius);
+	}
+
+	/* A page over the chat: the same graphite bar, its title at the bar's size, its Back and Close 44px. */
+	.sheet.page:not(.agent-sheet) > .panel-head {
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding-top: calc(6px + env(safe-area-inset-top));
+		padding-bottom: 6px;
+		padding-right: max(6px, env(safe-area-inset-right));
+		background: var(--side);
+		border-bottom: 0;
+	}
+	.sheet.page:not(.agent-sheet) > .panel-head h2 {
+		font: 600 17px/1.2 var(--body);
+		color: var(--text);
+	}
+	.sheet.page:not(.agent-sheet) > .panel-head .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+		color: var(--text);
+	}
+
+}

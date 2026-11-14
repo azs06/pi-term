@@ -1365,6 +1365,16 @@ export function threadHeader(focus, threads, session) {
 }
 
 /**
+ * Whether the phone's top bar offers New chat (with Main, store/chat.ts newChat): only where the app has one, with the
+ * thread UI on, on the chat. Not on an agent's chat (an agent has one chat) or a coding session (a new one starts from
+ * its project).
+ * @param {{ tab: string, threads: boolean, kind: string | undefined }} shown
+ */
+export function newChatInBar({ tab, threads, kind }) {
+	return threads && tab === "agent" && kind !== "agent" && kind !== "session";
+}
+
+/**
  * How long ago, as a messenger's list says it: "now", "5m", "3h", then "Yesterday", a weekday within the week, and a
  * date beyond it. Days are the device's own, from its midnight.
  * @param {number | undefined} at
