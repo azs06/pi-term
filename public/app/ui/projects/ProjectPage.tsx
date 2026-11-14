@@ -560,7 +560,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 					<p className="project-hint">The agent keeps notes here as it works.</p>
 				) : (
 					<>
-						<div ref={text} className={`body project-notes${all ? "" : " clamped"}`} dangerouslySetInnerHTML={{ __html: notesMarkdown(notes) }}></div>
+						<div ref={text} className={`body project-notes${all ? "" : " clamped"}${!all && cut ? " cut" : ""}`} dangerouslySetInnerHTML={{ __html: notesMarkdown(notes) }}></div>
 						<TextButton className="project-notes-more" hidden={!all && !cut} onClick={onAll}>
 							{all ? "Show less" : "Show all"}
 						</TextButton>

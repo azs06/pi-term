@@ -1097,6 +1097,11 @@ a.side-row.session-link[aria-current="page"] {
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
+/* A project's notes fade at the foot only where something is cut: short ones end on a line as legible as the rest. */
+.project-notes.clamped:not(.cut) {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
 .project-notes-more {
 	margin-top: 4px;
 }
