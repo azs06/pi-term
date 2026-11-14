@@ -10,6 +10,7 @@ import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
 import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
+import { KeepWords } from "../common/KeepWords.tsx";
 
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
@@ -170,7 +171,9 @@ function Row({ time, quiet = false, paused = false, main, sub, children }: { tim
 				{time}
 			</span>
 			<div className="today-text">
-				<span>{main}</span>
+				<span>
+					<KeepWords text={main} />
+				</span>
 				{sub ? <small>{sub}</small> : null}
 			</div>
 			{children ? <div className="today-actions">{children}</div> : null}

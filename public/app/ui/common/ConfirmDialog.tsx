@@ -1,6 +1,7 @@
 import { useStore } from "zustand";
 import { confirming, confirmNow, dismissConfirm } from "./confirm.ts";
 import { Dialog } from "./Dialog.tsx";
+import { KeepWords } from "./KeepWords.tsx";
 
 /**
  * #confirm: the question confirm.ts asks, in the look of a chat's delete: Cancel first (focused), then the red action.
@@ -13,9 +14,11 @@ export function ConfirmDialog() {
 		<Dialog id="confirm" className="token chat-delete confirm-dialog" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text" open={ask !== undefined} onClose={dismissConfirm} closeOnBackdrop>
 			<form method="dialog">
 				<p id="confirm-title" className="token-title">
-					{ask?.title}
+					<KeepWords text={ask?.title ?? ""} />
 				</p>
-				<p id="confirm-text">{ask?.body}</p>
+				<p id="confirm-text">
+					<KeepWords text={ask?.body ?? ""} />
+				</p>
 				{failed !== undefined && (
 					<p className="token-error" role="alert">
 						{failed}

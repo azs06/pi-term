@@ -133,9 +133,9 @@
 		--side-sel: #232529;
 		--side-raised: #30333a;
 		--side-edge: #4a4e56;
-		--sel-bg: #646973;
+		--sel-bg: #686d77;
 		--sel-ink: #ffffff;
-		--sel-edge: #646973;
+		--sel-edge: #686d77;
 		--modal-edge: #5d626a;
 		--pop: #1f2125;
 		--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
@@ -166,9 +166,9 @@
 	--side-sel: #232529;
 	--side-raised: #30333a;
 	--side-edge: #4a4e56;
-	--sel-bg: #646973;
+	--sel-bg: #686d77;
 	--sel-ink: #ffffff;
-	--sel-edge: #646973;
+	--sel-edge: #686d77;
 	--modal-edge: #5d626a;
 	--pop: #1f2125;
 	--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
@@ -5179,11 +5179,16 @@ button.primary.danger {
 	color: var(--muted);
 }
 /* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
-   "in") or a hyphenation point. */
+   "in": common/KeepWords.tsx keeps such a word whole) or a hyphenation point. */
 .today-text > span,
 .confirm-dialog :is(#confirm-title, #confirm-text) {
 	hyphens: none;
 	text-wrap: balance;
+}
+.keep-word {
+	display: inline-block;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 .today-actions {
 	display: flex;
@@ -9375,6 +9380,10 @@ body:has(#mention-menu) .starters {
 	color: inherit;
 	opacity: 0.8;
 	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+/* On the picked choice its count is in the choice's own words' colour, so it keeps 4.5:1 on the dark theme's grey. */
+.artifact-filter > button[aria-pressed="true"] .artifact-count {
+	opacity: 1;
 }
 /* Inside the group's clipped edge, the focus ring is drawn inward; on the ink choice, in the page's colour. */
 .theme-option:has(:focus-visible),
