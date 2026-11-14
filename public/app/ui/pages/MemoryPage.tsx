@@ -258,11 +258,10 @@ const GroupRow = memo(function GroupRow({ group, startOpen }: { group: Group; st
 					{open ? (
 						<span className="memory-group-label">{group.detail || group.tag}</span>
 					) : (
+						// Who said it in a column of its own, so wrapped words hang under the words, not under it.
 						<>
-							<span className="memory-group-label">
-								<span className="memory-kind">{group.tag}</span>
-								{group.label}
-							</span>
+							<span className="memory-kind">{group.tag}</span>
+							<span className="memory-group-label">{group.label}</span>
 							{group.detail && <small>{group.detail}</small>}
 						</>
 					)}

@@ -4714,8 +4714,16 @@ button:disabled {
 }
 .memory-group-text {
 	display: grid;
-	gap: 3px;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: baseline;
+	gap: 3px 6px;
 	min-width: 0;
+}
+.memory-group-text > :only-child {
+	grid-column: 1 / -1;
+}
+.memory-group-text > small {
+	grid-column: 2;
 }
 .memory-group-label {
 	font: var(--type-label);
@@ -4724,9 +4732,6 @@ button:disabled {
 	-webkit-line-clamp: 2;
 	overflow: hidden;
 	overflow-wrap: anywhere;
-}
-.memory-group-label > .memory-kind {
-	margin-right: 6px;
 }
 .memory-group-text > small {
 	font: var(--type-hint);
