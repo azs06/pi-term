@@ -9635,7 +9635,6 @@ button.primary:hover:not(:disabled),
    ========================================================================================================================== */
 /* The face is its own tile: drawn on a 64-grid square whose corners are 23% round, at whatever size its place gives. */
 .agent-avatar.agent-face {
-	display: block;
 	padding: 0;
 	overflow: hidden;
 	background: none;

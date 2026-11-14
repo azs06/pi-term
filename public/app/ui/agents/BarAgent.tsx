@@ -42,7 +42,7 @@ export function BarAgent() {
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
-			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <span id="bar-agent-avatar" className="agent-avatar" aria-hidden="true">M</span>}
+			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar agent={{ name: "Main" }} id="bar-agent-avatar" />}
 			<span className="bar-agent-text">
 				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : "Main"}</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>

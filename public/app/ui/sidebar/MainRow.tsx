@@ -7,7 +7,7 @@ import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { showTab } from "../../store/route.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
-import { type DotTone, StatusDot } from "../common/Icon.tsx";
+import { Avatar, type DotTone, StatusDot } from "../common/Icon.tsx";
 import { RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
@@ -76,7 +76,8 @@ export function MainRow() {
 					showTab("agent");
 				}}
 			>
-				<span className="agent-avatar" aria-hidden="true">M</span>
+				{/* Main has no record to keep a face (src/agents/agents.ts): its letter, as one tile like the rest. */}
+				<Avatar agent={{ name: "Main" }} />
 				<span className="agent-text">
 					<span className="agent-name">Main</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
