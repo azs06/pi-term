@@ -4983,45 +4983,96 @@ button.primary.danger {
 }
 
 /*
- * Today: the date as the page's title, then one thing first, Next up (when, in words, at the page's largest size, then
- * what), then the rest by day as a plain list with the time in a column of its own. On a wide page the inbox sits
- * beside, a quieter column behind a hairline; on a phone it follows.
+ * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
+ * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
+ * mono, and paused jobs. The notes waiting for Main in the rail.
  */
 #today {
 	container: today / inline-size;
 }
-.today-layout {
-	display: grid;
-	gap: 36px;
-	align-items: start;
-}
-@container today (min-width: 860px) {
-	.today-layout {
-		grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
-		gap: 48px;
-	}
-	.today-side {
-		border-left: 1px solid var(--rule);
-		padding-left: 24px;
-		min-height: 160px;
-	}
-}
 .today-main {
+	display: flex;
+	flex-direction: column;
+	gap: 30px;
+}
+/* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
+.today-now {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 16px;
+	padding: 16px 18px;
+	border-radius: var(--radius-lg);
+	background: var(--side);
+	color: var(--side-ink);
+}
+.today-now-text {
+	flex: 1 1 280px;
 	min-width: 0;
 }
-.today-next {
-	padding: 18px 20px 18px;
-	border-radius: var(--radius-lg);
-	background: color-mix(in srgb, var(--text) 4.5%, transparent);
+.today-now-text p {
+	margin: 0;
+	overflow-wrap: anywhere;
 }
-.today-next-label {
-	font: var(--type-hint);
-	font-weight: 500;
-	color: var(--muted);
-	margin: 0 0 4px;
+.today-now-state {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font: 500 14px/1.4 var(--body);
+}
+.today-now-title {
+	font: 600 17px/1.4 var(--body);
+	margin-top: 4px !important;
+}
+.today-now-detail {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--side-muted);
+}
+.today-now-actions {
+	display: flex;
+	gap: 8px;
+}
+.today-now :is(button.ghost.today-action) {
+	background: transparent;
+	color: var(--side-ink);
+	border-color: var(--side-muted);
+}
+.today-now button.ghost.today-action:hover:not(:disabled) {
+	background: var(--side-sel);
+}
+.today-now button.ghost.today-action:focus-visible {
+	outline-color: var(--side-ink);
+}
+/* The status dot (Settings.dc.html's legend): green working, hollow paused; always beside its word. */
+.page-dot {
+	display: inline-block;
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--amber);
+}
+.page-dot.live {
+	background: var(--live-mark);
+}
+.page-dot.paused {
+	background: transparent;
+	border: 1.5px solid currentColor;
+}
+/* Next up: when, in words, then the time in the mono; what, and its detail; the actions level with them. */
+.today-next-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-next-item > p {
+	grid-column: 1;
+	margin: 0;
 }
 .today-next-when {
-	font: var(--type-page);
+	font: 600 20px/1.3 var(--body);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
@@ -5029,31 +5080,17 @@ button.primary.danger {
 	margin: 0;
 }
 .today-next-time {
-	font: var(--type-label);
-	font-weight: 400;
+	font: semi-condensed 400 13px/1.3 var(--mono);
 	color: var(--muted);
-	font-variant-numeric: tabular-nums;
 }
 .today-next-text {
-	font: var(--type-label);
-	font-size: 17px;
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	margin: 10px 0 0;
+	font: 500 16px/1.45 var(--body);
+	margin-top: 8px !important;
 	overflow-wrap: anywhere;
 }
-.today-next-text .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 2px;
-	color: var(--muted);
-}
 .today-next-detail {
-	font: var(--type-hint);
+	font: 400 13.5px/1.45 var(--body);
 	color: var(--muted);
-	margin: 2px 0 0 26px;
 	overflow-wrap: anywhere;
 }
 .today-next-actions {
@@ -5062,45 +5099,31 @@ button.primary.danger {
 	gap: 8px;
 	margin-top: 16px;
 }
-/* On a wide page the actions stand at the panel's far edge, level with what they act on. */
-.today-next-item {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	column-gap: 16px;
-}
-.today-next-item > p {
-	grid-column: 1;
-}
 .today-next-item .today-next-actions {
 	grid-column: 2;
 	grid-row: 1 / span 3;
 	align-self: end;
 	margin: 0;
 }
+.today-next-empty {
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-next-empty .today-next-when {
+	font-size: 17px;
+}
 .today-next-empty p:not(.today-next-when) {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 6px 0 0;
 	max-width: 52ch;
 }
 .today-failed {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
-	margin: 16px 0 0;
+	margin: 0;
 }
-/* A day's name over its rows: small and quiet, so the rows carry the page. */
-.today-later {
-	margin-top: 8px;
-}
-.today-day {
-	margin-top: 24px;
-}
-.today-day-name {
-	font: var(--type-hint);
-	font-weight: 600;
-	color: var(--muted);
-	margin: 0 0 6px;
-}
+/* The rows: ruled above, the time in a 76px column, the words, the actions at the far edge. */
 .today-list,
 .today-notes {
 	list-style: none;
@@ -5109,41 +5132,37 @@ button.primary.danger {
 }
 .today-row {
 	display: grid;
-	grid-template-columns: 72px 18px minmax(0, 1fr) auto;
-	column-gap: 12px;
-	align-items: start;
-	padding: 11px 0;
-}
-/* Every row ruled above, the first under its day's name too: one rhythm, whether a day has one row or five. */
-.today-row,
-.today-notes > li + li {
+	grid-template-columns: 76px minmax(0, 1fr) auto;
+	column-gap: 16px;
+	align-items: center;
+	padding: 12px 0;
 	border-top: 1px solid var(--rule);
 }
-.today-time.quiet {
-	font: var(--type-hint);
-	color: var(--muted);
-	padding-top: 2px;
-}
-/* The group with no day: as far from the last day as the days are from each other. */
-.today-idle {
-	margin-top: 28px;
-}
 .today-time {
-	font: var(--type-label);
-	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-.today-kind {
+.today-time.quiet {
+	font: 400 13.5px/1.4 var(--body);
 	color: var(--muted);
-	padding-top: 1px;
 }
-.today-kind .icon {
-	width: 18px;
-	height: 18px;
+.today-text {
+	font: 500 15px/1.4 var(--body);
+	min-width: 0;
+	display: grid;
+	gap: 2px;
+	overflow-wrap: anywhere;
+}
+.today-text small {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--muted);
 }
 .today-actions {
 	display: flex;
-	gap: 6px;
+	gap: 8px;
 	align-self: center;
 }
 .today-action {
@@ -5151,74 +5170,61 @@ button.primary.danger {
 	align-items: center;
 	gap: 6px;
 }
-:is(.page-view, .settings) button.ghost.today-action {
-	padding: 0 10px 0 8px;
-}
+/* Words on a computer's buttons (Today.dc.html); a phone's are 44px icons, their words kept for a screen reader. */
 .today-action .icon {
-	width: 16px;
-	height: 16px;
+	display: none;
+	width: 18px;
+	height: 18px;
 }
+/* The rail: each note ruled above, its words then when it was saved, in the mono. */
 .today-side {
-	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 14px;
 }
-.today-side-head {
-	font: var(--type-label);
-	font-weight: 600;
-	margin: 0 0 6px;
+.today-side > h2 {
+	margin: 0;
 }
-.today-side-head small {
-	font: var(--type-hint);
-	color: var(--muted);
-	margin-left: 6px;
+.today-notes {
+	align-self: stretch;
 }
 .today-notes > li {
 	display: flex;
-	gap: 10px;
-	padding: 10px 0;
+	flex-direction: column;
+	gap: 2px;
+	padding: 11px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 15px/1.45 var(--body);
+	overflow-wrap: anywhere;
 }
-.today-notes .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 1px;
+.today-notes small {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	color: var(--muted);
 }
 .today-side-note {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 0;
 }
 .today-side-note p {
 	margin: 0 0 12px;
 }
-/* A phone: the time over a narrower column and no kind mark; the actions are 44px icons beside the words, never under them. */
+/* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {
-	.today-next {
+	.today-now {
 		padding: 16px;
 	}
 	.today-next-item {
 		display: block;
 	}
-	.today-next-detail {
-		margin-left: 0;
-	}
 	.today-next-item .today-next-actions {
 		margin-top: 14px;
 	}
-	.today-next-text .icon {
-		display: none;
-	}
 	.today-row {
-		grid-template-columns: 62px minmax(0, 1fr) auto;
+		grid-template-columns: 64px minmax(0, 1fr) auto;
 		column-gap: 10px;
 		padding: 8px 0;
-	}
-	.today-kind {
-		display: none;
-	}
-	.today-time,
-	.today-text {
-		padding-top: 4px;
 	}
 	.today-actions {
 		gap: 0;
@@ -5230,10 +5236,10 @@ button.primary.danger {
 		padding: 0;
 		justify-content: center;
 		border-color: transparent;
+		background: transparent;
 	}
 	.today-actions .today-action .icon {
-		width: 18px;
-		height: 18px;
+		display: block;
 	}
 	.today-actions .today-action-label {
 		position: absolute;
