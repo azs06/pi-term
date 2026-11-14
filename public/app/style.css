@@ -9760,6 +9760,14 @@ button.primary:hover:not(:disabled),
 	body[data-tab="agent"]:not([data-thread]) .bar-agent:not([data-agent]) {
 		pointer-events: none;
 	}
+	/* An agent's name is a button with a hover fill: its padding keeps the words in line with the model's. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
+		padding-left: 6px;
+	}
+	/* A thread's bare header: its model in the machine's mono too, under the name. */
+	body[data-thread] .bar .model select {
+		font: semi-condensed 400 12px/1.3 var(--mono);
+	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
 		display: flex;
 		align-items: baseline;
@@ -9784,8 +9792,10 @@ button.primary:hover:not(:disabled),
 		color: var(--muted);
 		height: 44px;
 		min-height: 44px;
-		max-width: 100%;
-		padding: 22px 18px 0 0;
+		max-width: calc(100% + 6px);
+		/* 6px either side of the words, so the focus ring clears them; the words stay under the name. */
+		margin-left: -6px;
+		padding: 22px 18px 0 6px;
 		border-radius: 0;
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:hover {
