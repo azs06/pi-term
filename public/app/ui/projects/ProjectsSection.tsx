@@ -46,7 +46,26 @@ export function ProjectsSection() {
 			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
 				{!hidden && (
 					<>
-						<SideHeading text="Projects" />
+						<SideHeading text="Projects">
+							{/* Add project, a + beside the heading as New agent's is beside Agents'. */}
+							{canAdd && (
+								<button
+									type="button"
+									className="icon-button project-add"
+									aria-label="Add project"
+									title="Add project"
+									onClick={() => {
+										// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
+										closeDrawer();
+										patch("ui", { projectSheet: true });
+									}}
+								>
+									<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+										<path d="M10 4.5v11M4.5 10h11" />
+									</svg>
+								</button>
+							)}
+						</SideHeading>
 						{/* The added projects first, each with its clone and its PRs folded in; then the repos no project has. */}
 						{rowsOf(added ? projects.list : [], git).map((row) =>
 							row.project ? (
@@ -56,20 +75,6 @@ export function ProjectsSection() {
 							) : row.ghProject ? (
 								<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} />
 							) : null,
-						)}
-						{canAdd && (
-							<SideRow
-								as="button"
-								icon="M10 4.5v11M4.5 10h11"
-								name="Add project"
-								className="project-add"
-								{...{ type: "button" }}
-								onClick={() => {
-									// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
-									closeDrawer();
-									patch("ui", { projectSheet: true });
-								}}
-							/>
 						)}
 					</>
 				)}

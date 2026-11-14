@@ -1322,27 +1322,6 @@ a.side-row.session-link[aria-current="page"] {
 		min-width: 44px;
 	}
 }
-/* Add project: a row like the projects', in the muted color. */
-button.project-add {
-	width: 100%;
-	color: var(--muted);
-	font: inherit;
-	text-align: left;
-	background: transparent;
-	border: 0;
-	display: flex;
-	gap: 10px;
-	align-items: center;
-	min-height: 44px;
-	padding: 0 10px;
-	border-radius: var(--radius);
-}
-button.project-add .git-name {
-	color: var(--muted);
-}
-button.project-add:hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
-}
 /*
  * Add project: a modal, not a bottom sheet. The whole screen on a phone, a dialog in the middle of a wide one. Its
  * title bar and search stay put; only the repos scroll.
@@ -5515,7 +5494,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-linejoin: round;
 }
 .brand-mark-cursor {
-	fill: var(--on-primary, var(--bg));
+	display: none;
 }
 /* Docked beside the chat, the sidebar is shut by the bar's panel button next to it: a second close button says the same. */
 @media (min-width: 960px) {
@@ -7843,12 +7822,6 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	display: grid;
 	gap: 2px;
 }
-.agent-line {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
 .agent-name {
 	flex: 1;
 	min-width: 0;
@@ -7872,14 +7845,6 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.agent-busy {
-	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: run-pulse 1.6s ease-in-out infinite;
-}
 .agent-unread {
 	flex: none;
 	min-width: 18px;
@@ -7893,14 +7858,8 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
-.agent-busy[hidden],
 .agent-unread[hidden] {
 	display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.agent-busy {
-		animation: none;
-	}
 }
 /* Experimental: a new chat with Main, at its row's far edge; the row's time and preview make room for it. */
 .agent-new-thread {
@@ -8187,33 +8146,6 @@ a.agent-row {
 .agent-item[data-state="paused"] .agent-avatar {
 	opacity: 0.6;
 }
-/* A row's glyph: paused (⏸), over today's limit ($), or a dot while an approval waits. */
-.agent-glyph {
-	flex: none;
-	display: inline-grid;
-	place-items: center;
-	color: var(--muted);
-	font: 600 12px/1 var(--body);
-}
-.agent-glyph .icon {
-	width: 14px;
-	height: 14px;
-	stroke-width: 2.4;
-}
-.agent-glyph-over {
-	width: 16px;
-	height: 16px;
-	border: 1.5px solid currentColor;
-	border-radius: 50%;
-	font-size: 10px;
-}
-.agent-glyph-approval {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--waiting);
-}
-
 /* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
 	display: grid;
@@ -8839,6 +8771,30 @@ a.setup-chip:hover {
 }
 
 /*
+ * The status dot: amber is your turn (a reply is ready, or the agent waits on your answer), green an agent working, red
+ * failed, a hollow ring paused or asleep. It always sits beside its state in words, and amber only on graphite (the
+ * sidebar, the approval card's header), where it keeps 3:1.
+ */
+.status-dot {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--amber);
+}
+.status-dot[data-tone="working"] {
+	background: var(--live-mark);
+}
+.status-dot[data-tone="failed"] {
+	background: var(--danger);
+}
+.status-dot[data-tone="idle"] {
+	background: transparent;
+	border: 1.5px solid currentColor;
+}
+
+/*
  * The sidebar is graphite in both themes: the machine's console beside the chat. Its own tokens, so everything drawn in
  * it (rows, headings, menus' triggers, focus rings, light-dark()) reads on graphite whatever the page's theme is.
  */
@@ -8868,16 +8824,253 @@ a.setup-chip:hover {
 		border-right: 0;
 	}
 }
-.sidebar .nav-row .icon {
-	color: var(--muted);
+/*
+ * Its layout (the mock-up's): the brand, Agents, the views, Devices, Projects, then Settings at the foot, each group a
+ * small grey heading over rows. A row is its name, and at its far edge one fixed column: an agent's time or status dot,
+ * a device's state, a project's count. The views and Settings carry no icons; the row on screen is a neutral fill, never
+ * the accent.
+ */
+.sidebar {
+	padding-top: calc(16px + env(safe-area-inset-top));
+	padding-inline: max(12px, env(safe-area-inset-left)) 12px;
 }
-.sidebar .nav-row:is(:hover, [aria-current="page"]) .icon {
+.sidebar-head {
+	padding: 0 0 18px 8px;
+}
+.sidebar-title {
+	font: 600 18px/1 var(--body);
+	letter-spacing: -0.01em;
+	gap: 10px;
+}
+.sidebar .brand-mark {
+	width: 30px;
+	height: 30px;
+}
+.sidebar-scroll {
+	gap: 22px;
+}
+.sidebar :is(.sidebar-section, .agent-list, .agent-rows, .sidebar-nav) {
+	gap: 2px;
+}
+/* A group's heading: muted, its add button (a + with its name) at the far edge. */
+.sidebar .sidebar-heading,
+.sidebar .agents-toggle {
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+	min-height: 28px;
+	margin: 0;
+	padding: 0 8px;
+}
+.sidebar .sidebar-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.sidebar .sidebar-heading::after {
+	content: none;
+}
+.sidebar .agents-toggle {
+	gap: 6px;
+	background: transparent;
+}
+.sidebar .agents-toggle > .icon:first-child {
+	display: none;
+}
+.sidebar .agents-toggle > span {
+	flex: none;
+}
+.sidebar .agents-toggle:hover {
+	color: var(--text);
+	background: transparent;
+}
+.sidebar :is(.agent-add, .project-add) {
+	width: 28px;
+	min-width: 28px;
+	height: 28px;
+	min-height: 28px;
+	padding: 0;
 	color: var(--text);
 }
-/* A row under the pointer: half the selected row's fill, so the one on screen stays the one that stands out. */
-.nav-row:hover,
-.agent-item:hover {
-	background: color-mix(in srgb, var(--sidebar-accent) 50%, transparent);
+.sidebar :is(.agent-add, .project-add) .icon {
+	width: 16px;
+	height: 16px;
+}
+/* The views and Settings: words only, 36px rows (44px under a finger). */
+.sidebar .nav-row {
+	font: 400 14.5px/1.3 var(--body);
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar :is(.sidebar-nav, .sidebar-foot) .nav-row > .icon {
+	display: none;
+}
+.sidebar .nav-hint {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--muted);
+}
+.sidebar-foot {
+	margin: 8px 0 0;
+	padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
+	border-top: 0;
+}
+/* Hover is a step toward the selection's fill; the row on screen has it whole, in the medium weight. */
+.sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
+	background: color-mix(in srgb, var(--side-sel) 60%, transparent);
+}
+.sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
+	background: var(--side-sel);
+}
+.sidebar .nav-row[aria-current="page"],
+.sidebar .agent-row[aria-current="page"] .agent-name {
+	font-weight: 600;
+}
+/* Agents: a tile, the name over its last line (or its state in words), and the far column. */
+.sidebar .agent-item {
+	border-radius: 6px;
+}
+.sidebar .agent-row {
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar .agent-avatar {
+	width: 30px;
+	height: 30px;
+	border-radius: 23%;
+	font: 600 13px/1 var(--body);
+}
+.sidebar .agent-avatar:not([data-color]) {
+	background: var(--side-sel);
+	color: var(--side-ink);
+}
+.sidebar .agent-row[aria-current="page"] .agent-avatar {
+	outline: 2px solid var(--side-ink);
+	outline-offset: 1px;
+}
+.sidebar .agent-text {
+	gap: 0;
+}
+.sidebar .agent-name {
+	font: 500 14.5px/1.3 var(--body);
+}
+.sidebar .agent-preview {
+	font: 400 13px/1.4 var(--body);
+	color: var(--muted);
+}
+/* The far column: a fixed width so every row's names line up, the time in the machine's mono, the dot centred under
+   where the time would end, the unread count under it. */
+.agent-meta {
+	flex: none;
+	min-width: 52px;
+	display: grid;
+	justify-items: end;
+	align-content: center;
+	gap: 4px;
+	color: var(--muted);
+}
+.agent-meta .agent-time {
+	font: semi-condensed 400 12px/1.3 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.agent-meta .agent-unread {
+	background: var(--side-ink);
+	color: var(--side);
+}
+/* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus), so every row's column
+   lines up and nothing shifts under the pointer. Under a finger, with no hover, the ⋯ of the row on screen sits after it. */
+.sidebar .agent-row-more,
+.sidebar .agent-new-thread {
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
+	min-width: 28px;
+	min-height: 28px;
+	margin: 0;
+	background: var(--side-sel);
+}
+.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+	visibility: hidden;
+}
+.sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
+	visibility: visible;
+}
+@media (pointer: fine) {
+	.sidebar .agent-item:not(:hover, :focus-within) .agent-new-thread {
+		visibility: hidden;
+	}
+}
+@media (pointer: coarse) {
+	.sidebar .agent-new-thread {
+		position: static;
+		transform: none;
+		min-width: 44px;
+		min-height: 44px;
+		background: transparent;
+	}
+	.sidebar .agent-row-more {
+		position: static;
+		transform: none;
+		display: none;
+		min-width: 44px;
+		min-height: 44px;
+		background: transparent;
+	}
+	.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+		display: inline-grid;
+		visibility: visible;
+	}
+}
+/* Devices and projects: the name, and the state at the far edge in the sidebar's small type; no icon, no dot. */
+.sidebar :is(.device, a.side-row, .git-repo summary) {
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar :is(.device, .git, .runs) {
+	font: 400 14.5px/1.3 var(--body);
+	color: var(--text);
+}
+.sidebar .device > .git-icon,
+.sidebar .device .device-state::before {
+	display: none;
+}
+.sidebar .git-name {
+	font: 400 14.5px/1.3 var(--body);
+}
+.sidebar :is(.device .device-state, .git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: 400 13px/1.3 var(--body);
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.sidebar .git-leader {
+	background: transparent;
+}
+@media (pointer: coarse) {
+	.sidebar :is(.nav-row, .agent-row, .device, a.side-row, .git-repo summary) {
+		min-height: 44px;
+	}
+	.sidebar :is(.agent-add, .project-add) {
+		width: 44px;
+		min-width: 44px;
+		height: 44px;
+		min-height: 44px;
+		margin-right: -8px;
+	}
+}
+/* The phone's menu button marks a sleeping Mac in grey, as its row says it: asleep is not a fault. */
+body[data-mac="offline"] #sidebar-toggle::after {
+	background: var(--muted);
+}
+/* Elsewhere (Settings' list on a wide screen) a row on screen is the same neutral fill. */
+.nav-row[aria-current="page"] {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+	font-weight: 500;
 }
 .bar .temp-toggle:not([aria-pressed="true"]) {
 	background: transparent;
@@ -8891,50 +9084,6 @@ a.setup-chip:hover {
 		color: var(--text);
 	}
 }
-/*
- * The sidebar's groups: shadcn's SidebarGroupLabel, a small grey label, and rows whose state sits at the far edge with
- * no rule leading to it. A machine that is asleep is not a fault: its state is grey, in the sidebar's own type.
- */
-.sidebar-heading {
-	font: 500 12px/1.3 var(--body);
-	color: var(--muted);
-	margin-bottom: 2px;
-}
-.sidebar-heading::after,
-.sidebar .git-leader {
-	background: transparent;
-}
-.sidebar .device {
-	font: var(--type-text);
-	color: var(--text);
-}
-.sidebar .device .device-state {
-	font: var(--type-hint);
-	color: var(--muted);
-}
-.sidebar .device[data-state="online"] .device-state {
-	color: var(--text);
-}
-/* A row's state at its far edge ("2 files", "clean", "4 changed", a run's time) in the sidebar's small type, with
-   figures of one width; the mono face stays for what is code (a branch, a path). */
-.sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
-	font: var(--type-hint);
-	font-variant-numeric: tabular-nums;
-}
-/* Awake is not working: an online machine's dot is filled in the text's color, not the accent. And the phone's menu
-   button marks a sleeping Mac in the same grey as its row, not as a fault. */
-.sidebar .device[data-state="online"] .device-state::before {
-	background: currentColor;
-	border-color: currentColor;
-}
-body[data-mac="offline"] #sidebar-toggle::after {
-	background: var(--muted);
-}
-.nav-row[aria-current="page"],
-.agent-item:has(.agent-row[aria-current="page"]) {
-	background: color-mix(in srgb, var(--brand) 13%, transparent);
-	font-weight: 500;
-}
 
 /*
  * The accent (--brand), where it is used, and only here: the row on screen (its tint, above, and its icon), Send when
@@ -8943,7 +9092,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
  * task runs, is the outlined Steer.
  */
 .nav-row[aria-current="page"] .icon {
-	color: var(--brand);
+	color: var(--text);
 }
 #send.primary:not(:disabled) {
 	background: var(--brand);

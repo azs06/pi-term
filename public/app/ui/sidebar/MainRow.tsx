@@ -7,12 +7,32 @@ import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { showTab } from "../../store/route.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
+import { type DotTone, StatusDot } from "../common/Icon.tsx";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
 export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: string }) {
 	return (
 		<span id={id} className="agent-unread" hidden={busy || n === 0} aria-label={`${n} unread`}>
 			{n > 99 ? "99+" : String(n)}
+		</span>
+	);
+}
+
+/**
+ * An agent row's far edge, one fixed column on every row: the status dot while the agent has a state (its words are the
+ * row's second line), else when it last said something (in the machine's mono), with its unread count under it.
+ */
+export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: number | undefined; now?: number; unread: number; tone: DotTone | undefined }) {
+	return (
+		<span className="agent-meta">
+			{tone ? (
+				<StatusDot tone={tone} />
+			) : (
+				<span id={id && `${id}-time`} className="agent-time" title={at ? new Date(at).toLocaleString() : ""}>
+					{relativeTime(at, now)}
+				</span>
+			)}
+			<UnreadBadge id={id && `${id}-unread`} n={unread} busy={tone !== undefined} />
 		</span>
 	);
 }
@@ -54,18 +74,11 @@ export function MainRow() {
 			>
 				<span className="agent-avatar" aria-hidden="true">M</span>
 				<span className="agent-text">
-					<span className="agent-line">
-						<span className="agent-name">Main</span>
-						<span id="agent-main-time" className="agent-time" title={main.last?.at ? new Date(main.last.at).toLocaleString() : ""}>
-							{relativeTime(main.last?.at, now)}
-						</span>
-					</span>
-					<span className="agent-line">
-						<span id="agent-main-preview" className="agent-preview">{previewText(main.last) || "Your agent, with memory"}</span>
-						<span id="agent-main-busy" className="agent-busy" title="Working" hidden={!main.busy}></span>
-						<UnreadBadge id="agent-main-unread" n={main.unread} busy={main.busy} />
-					</span>
+					<span className="agent-name">Main</span>
+					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
+					<span id="agent-main-preview" className="agent-preview">{main.busy ? "Working" : previewText(main.last) || "Your agent, with memory"}</span>
 				</span>
+				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={main.busy ? "working" : undefined} />
 			</button>
 			{/* Experimental: a new thread with Main, on the model in the picker. */}
 			<button

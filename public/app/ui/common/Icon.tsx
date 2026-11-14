@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, Ref } from "react";
+import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
 import { avatarText } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
 
@@ -26,6 +26,15 @@ export function BrandMark({ className = "brand-mark" }: { className?: string }) 
 			<rect className="brand-mark-cursor" x="176" y="392" width="96" height="26" rx="6" />
 		</svg>
 	);
+}
+
+/**
+ * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, a hollow ring
+ * for paused or asleep. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
+ */
+export type DotTone = "turn" | "working" | "failed" | "idle";
+export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; className?: string }) {
+	return <span className={className} data-tone={tone} aria-hidden="true"></span>;
 }
 
 /** A small square button holding one icon, named for screen readers and on hover (app.js memoryIcon). */
@@ -77,12 +86,13 @@ export function SideRow({
 	);
 }
 
-/** A sidebar section's heading, with a count after it (app.js sideHeading). */
-export function SideHeading({ text, count }: { text: string; count?: string }) {
+/** A sidebar section's heading, with a count after it (app.js sideHeading), or its add button at the far edge. */
+export function SideHeading({ text, count, children }: { text: string; count?: string; children?: ReactNode }) {
 	return (
 		<h2 className="sidebar-heading">
 			{text}
 			{count ? <span className="sidebar-count">{count}</span> : null}
+			{children}
 		</h2>
 	);
 }

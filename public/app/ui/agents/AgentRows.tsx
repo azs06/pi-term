@@ -1,5 +1,5 @@
 import { memo, type MouseEvent, useMemo } from "react";
-import { agentPreview, agentRows, relativeTime } from "../../state.js";
+import { agentPreview, agentRows } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { patch } from "../../store/app.ts";
 import { goToChat } from "../../store/chat.ts";
@@ -7,9 +7,10 @@ import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
-import { Avatar, Icon } from "../common/Icon.tsx";
+import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
 import { pointRect } from "../common/Menu.tsx";
-import { AGENT_STATE_WORDS, type AgentRowState, MORE_ICON, PAUSE_ICON } from "./agents.ts";
+import { AgentMeta } from "../sidebar/MainRow.tsx";
+import { AGENT_STATE_WORDS, type AgentRowState, MORE_ICON } from "./agents.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
 
 /** #new-agent: New agent, the + beside the Agents heading (as Slack's "Bots +"). */
@@ -50,6 +51,8 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	const agent = row.agent;
 	if (!agent) return null;
 	const words = rowState ? AGENT_STATE_WORDS[rowState] : undefined;
+	// Waiting on you is amber, working green, paused or over today's limit a hollow ring.
+	const tone: DotTone | undefined = rowState === "approval" ? "turn" : row.busy ? "working" : rowState ? "idle" : undefined;
 	const menu = { id: row.id, pinned: row.pinned, unread: row.unread, agent };
 	// Through the URL (pushed, so Back returns), as a chat's row; a click to open another tab is the browser's.
 	const open = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -74,26 +77,11 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 			>
 				<Avatar agent={agent} />
 				<span className="agent-text">
-					<span className="agent-line">
-						<span className="agent-name">{agent.name}</span>
-						{row.last?.at ? <AgentTime at={row.last.at} /> : null}
-					</span>
-					<span className="agent-line">
-						<span className="agent-preview">{agentPreview(row)}</span>
-						{row.busy ? (
-							<span className="agent-busy" title="Working"></span>
-						) : row.unread > 0 ? (
-							<span className="agent-unread" aria-label={`${row.unread} unread`}>
-								{row.unread > 99 ? "99+" : String(row.unread)}
-							</span>
-						) : null}
-						{rowState && (
-							<span className={`agent-glyph agent-glyph-${rowState}`} title={words} role="img" aria-label={words}>
-								{rowState === "paused" ? <Icon path={PAUSE_ICON} /> : rowState === "over" ? "$" : null}
-							</span>
-						)}
-					</span>
+					<span className="agent-name">{agent.name}</span>
+					{/* Its state in words while it has one (the dot at the far edge beside it), else what it last said. */}
+					<span className="agent-preview">{tone ? (row.busy && rowState !== "approval" ? "Working" : words) : agentPreview(row)}</span>
 				</span>
+				<AgentTimeMeta at={row.last?.at} unread={row.unread} tone={tone} />
 			</a>
 			{/* Its menu, from the row (as ChatGPT puts a chat's): shown on hover or focus, and on the row of the chat on screen. */}
 			<button
@@ -114,12 +102,8 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	);
 });
 
-/** When the last thing was said: "now" becomes "1m", and so on. */
-function AgentTime({ at }: { at: number }) {
-	useNow();
-	return (
-		<span className="agent-time" title={new Date(at).toLocaleString()}>
-			{relativeTime(at)}
-		</span>
-	);
+/** The row's far edge (sidebar/MainRow.tsx AgentMeta), its time kept fresh: "now" becomes "1m", and so on. */
+function AgentTimeMeta(props: { at: number | undefined; unread: number; tone: DotTone | undefined }) {
+	const now = useNow();
+	return <AgentMeta {...props} now={now} />;
 }
