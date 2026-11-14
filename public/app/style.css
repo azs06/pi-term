@@ -10455,8 +10455,9 @@ button.primary:hover:not(:disabled),
 
 	/*
 	 * On the chat the title is the agent's name over its model, in the machine's mono (PhoneApproval.dc.html). The model's
-	 * line is the picker: its box reaches up under the name, so the whole title is one 44px target for it (Main's name
-	 * lets a tap through; an agent's opens its menu, above it).
+	 * line is the picker: its box reaches up under the name, so the whole title is one 44px target for it. The name lets
+	 * a tap through, Main's and an agent's alike: two targets stacked in a 56px bar could not each be 44px. An agent's
+	 * menu stays a key press away on its name, and a tap away on its drawer row's ⋯ (44px).
 	 */
 	body[data-tab="agent"]:not([data-thread]) .bar-center {
 		flex-direction: column;
@@ -10471,16 +10472,33 @@ button.primary:hover:not(:disabled),
 		max-width: 100%;
 		padding-left: 0;
 	}
-	body[data-tab="agent"]:not([data-thread]) .bar-agent:not([data-agent]) {
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
 		pointer-events: none;
 	}
-	/* An agent's name is a button with a hover fill: its padding keeps the words in line with the model's. */
+	/* An agent's name is a button (its focus ring needs the room): its padding keeps the words in line with the model's. */
 	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
 		padding-left: 6px;
 	}
-	/* A thread's bare header: its model in the machine's mono too, under the name. */
+	/* A thread's bare header: its model in the machine's mono too, under the name, and the same one 44px target: the
+	   model's box reaches up under the title (which takes no tap: renaming is in its sidebar row), and the bar keeps the
+	   chat's 56px. */
+	body[data-thread] .bar .chat-title {
+		position: relative;
+		z-index: 1;
+		pointer-events: none;
+	}
+	body[data-thread][data-tab="agent"] .bar-center .model {
+		margin-top: -19px;
+	}
 	body[data-thread] .bar .model select {
 		font: semi-condensed 400 12px/1.3 var(--mono);
+		height: 44px;
+		min-height: 44px;
+		padding-top: 19px;
+	}
+	body[data-thread] .bar .model::after {
+		top: auto;
+		bottom: 7px;
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
 		display: flex;
