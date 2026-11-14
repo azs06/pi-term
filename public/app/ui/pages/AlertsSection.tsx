@@ -60,7 +60,7 @@ export function AlertsSection() {
 						<span>Alerts on this device</span>
 						<small id="notify-note" className={denied ? "setting-blocked" : undefined}>{denied ? "Blocked in this browser's settings" : "Approvals, reminders, finished tasks"}</small>
 					</span>
-					<input type="checkbox" id="notify" className="switch" role="switch" ref={toggle} disabled={busy} onClick={() => void flip()} />
+					<input type="checkbox" id="notify" className="switch" role="switch" ref={toggle} disabled={busy || (denied && !on)} aria-busy={busy || undefined} onClick={() => void flip()} />
 				</label>
 			</div>
 		</section>

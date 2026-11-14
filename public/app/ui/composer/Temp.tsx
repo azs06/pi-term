@@ -1,13 +1,16 @@
 /*
  * ---------- Temporary chats (docs/threads.md §7, §17) ----------
- * The bar's Temporary toggle opens one with the agent on screen (Main, until dedicated agents come): a dashed pill and
- * composer, listed nowhere, kept out of memory. What it does is store/chat.ts's (startTemp, leaveTemp, keepTemp…); these
+ * The bar's Temporary toggle (an hourglass) opens one with the agent on screen (Main, until dedicated agents come): a
+ * dashed pill and composer, listed nowhere, kept out of memory. What it does is store/chat.ts's (startTemp, leaveTemp, keepTemp…); these
  * draw it: the toggle, the banner under the bar, and the dialog leaving one with messages asks.
  */
 import { keepReady } from "../../state.js";
 import { answerTempLeave, toggleTemp } from "../../store/chat.ts";
 import { useApp, useConnected, useConv } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
+
+/** A temporary chat's mark: an hourglass, drawn in the icons' line (a dashed ring read as the hollow status dot). */
+const TEMP_ICON = "M6 3.5h8M6 16.5h8M7 3.5v2.3c0 1.6 1.1 2.7 3 4.2 1.9-1.5 3-2.6 3-4.2V3.5M7 16.5v-2.3c0-1.6 1.1-2.7 3-4.2 1.9 1.5 3 2.6 3 4.2v2.3";
 
 /** #temp-toggle: a temporary chat with the agent on screen; pressed while one is, and then it ends it. */
 export function TempToggle() {
@@ -25,7 +28,7 @@ export function TempToggle() {
 			hidden={kind === "agent"}
 			onClick={toggleTemp}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="7" strokeDasharray="2.4 2.2" /></svg><span className="temp-toggle-label">Temporary</span>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={TEMP_ICON} /></svg><span className="temp-toggle-label">Temporary</span>
 		</button>
 	);
 }
@@ -35,7 +38,7 @@ export function TempBanner() {
 	const on = useConv((c) => c.focus.kind === "temp");
 	return (
 		<div id="temp-banner" className="temp-banner" hidden={!on}>
-			<span className="temp-pill"><svg className="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="10" cy="10" r="7" strokeDasharray="2.4 2.2" /></svg>Temporary chat with Main</span>
+			<span className="temp-pill"><svg className="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d={TEMP_ICON} /></svg>Temporary chat with Main</span>
 			<span className="temp-note">Not saved and not remembered. Ends when you leave.</span>
 		</div>
 	);

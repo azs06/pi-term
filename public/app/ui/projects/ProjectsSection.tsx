@@ -136,7 +136,7 @@ function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boo
 function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
 	const { id } = project;
 	const [stateClass, stateText] = project.open
-		? ["project-open", "open"]
+		? ["project-open", "in chat"]
 		: project.kind === "github"
 			? repo
 				? repoState(repo)

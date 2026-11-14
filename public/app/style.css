@@ -897,8 +897,8 @@ a.side-row.session-link[aria-current="page"] {
 	display: none;
 }
 .project-open-words {
-	font: var(--type-label);
-	color: var(--text);
+	font: var(--type-text);
+	color: var(--muted);
 	white-space: nowrap;
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
@@ -5772,10 +5772,10 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	width: 12px;
 	height: 12px;
 }
+/* Private wears the same chip as Public (one treatment: its edge, the surface, the words in ink); its lock where Public
+   has the arrow out says it opens nothing. */
 .artifact-private {
-	color: var(--muted);
-	border-color: transparent;
-	background: color-mix(in srgb, var(--surface) 70%, transparent);
+	color: var(--text);
 	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
@@ -6340,6 +6340,9 @@ a.side-row > * {
 }
 .switch:disabled {
 	opacity: 0.45;
+	cursor: not-allowed;
+}
+.switch:disabled[aria-busy="true"] {
 	cursor: progress;
 }
 label.setting {
@@ -7946,7 +7949,7 @@ body:not([data-tab="agent"]) .bar-agent {
 }
 
 /*
- * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with a dashed circle, ink on paper while one is on
+ * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with an hourglass, ink on paper while one is on
  * (aria-pressed); under the bar, a dashed pill says what it is; the composer is dashed too. Only on the chat. On a phone
  * the toggle is a round icon at the bar's end (TempPhone.dc.html).
  */

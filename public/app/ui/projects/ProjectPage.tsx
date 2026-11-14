@@ -123,8 +123,9 @@ function Where({ project }: { project: Project | undefined }) {
 }
 
 /**
- * Open in chat: closed, one outlined button opens it; open, the state in words ("Open in chat", a state of the chat,
- * so no status dot) and a Close button of its own beside it. A folder's only.
+ * Open in chat: closed, one outlined button opens it; open, the state as a sentence in the muted voice ("Open in Main's
+ * chat": a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A
+ * folder's only (src/projects: it opens in the main chat).
  */
 function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
@@ -134,7 +135,7 @@ function OpenButton({ project }: { project: Project | undefined }) {
 	if (open && project)
 		return (
 			<span id="project-open" className="project-open-state" hidden={hidden}>
-				<span className="project-open-words">Open in chat</span>
+				<span className="project-open-words">Open in Main's chat</span>
 				<ProjectButton className="ghost project-close-button" title={`The chat stops working in ${project.name}`} aria-label={`Close ${project.name} in the chat`} run={run}>
 					Close
 				</ProjectButton>
