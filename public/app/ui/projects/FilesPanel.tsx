@@ -4,12 +4,13 @@ import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { PageHead } from "../pages/PageHead.tsx";
 import { FileText } from "./FileText.tsx";
-import { backToFolders, type FileBody, files, filesPath, loadTree, treeList } from "./folders.ts";
+import { backToFolders, type FileBody, type FileFacts, files, filesPath, loadTree, treeList } from "./folders.ts";
+import { fileFacts } from "./viewing.ts";
 
 /** #files: the agent's folders and a file. */
 export function FilesPanel() {
 	const tab = useTab();
-	const { machine, view, path, body, listed } = useStore(files);
+	const { machine, view, path, facts, body, listed } = useStore(files);
 	// Which machine serves the folders: the Mac's state, as body[data-mac] has it.
 	const mac = useApp((s) => (!s.session.connected ? "unknown" : s.conv.runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline"));
 	const shown = tab === "files";
@@ -62,6 +63,7 @@ export function FilesPanel() {
 						>
 							{wide && path ? path.slice(path.lastIndexOf("/") + 1) : path}
 						</p>
+						<Facts facts={facts} />
 					</div>
 					<div id="files-body" className="files-body">
 						{/* Keyed by the file: another file opens in its own first view (Rendered, not the last one's Source). */}
@@ -70,6 +72,23 @@ export function FilesPanel() {
 				</section>
 			</div>
 		</section>
+	);
+}
+
+/** When the open file last changed and how big it is, as its folder's listing said (machine values, in the mono). */
+function Facts({ facts }: { facts: FileFacts | undefined }) {
+	const { modified, size } = fileFacts(facts);
+	if (!modified && !size) return null;
+	return (
+		<p className="files-facts">
+			{modified && (
+				<>
+					Changed <span className="mono">{modified}</span>
+				</>
+			)}
+			{modified && size && <span className="files-facts-sep"> · </span>}
+			{size && <span className="mono">{size}</span>}
+		</p>
 	);
 }
 

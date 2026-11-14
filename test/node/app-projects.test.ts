@@ -3,7 +3,7 @@ import { qk, queryClient } from "../../public/app/store/queries.ts";
 import { endEdit, endSaved, local, startEdit } from "../../public/app/ui/projects/data.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
-import { textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
+import { fileFacts, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
 /** fetch answering each call with the next of `answers` (an Error is thrown, as fetch's TypeError offline). */
 function answering(...answers: (object | Error | [number, object])[]) {
@@ -101,4 +101,12 @@ it("shows Markdown, CSV and TSV in the viewer by their names, since the server s
 
 it("reads a porcelain code as the tree's git status", () => {
 	expect(["?", "D", " D", "R", "AM", "A", "M", "UU"].map(treeStatus)).toEqual(["untracked", "deleted", "deleted", "renamed", "added", "added", "modified", "modified"]);
+});
+
+it("says when an open file last changed and how big it is, only what its folder's listing gave", () => {
+	const now = new Date(2026, 10, 12, 15, 0).getTime();
+	expect(fileFacts({ size: 1200, modified: new Date(2026, 10, 12, 9, 5).getTime() }, now, "en-US")).toEqual({ modified: "9:05 AM", size: "1 KB" });
+	expect(fileFacts({ size: 3 * 1024 * 1024 }, now, "en-US")).toEqual({ size: "3.0 MB" });
+	expect(fileFacts({ modified: new Date(2026, 10, 10, 18, 30).getTime() }, now, "en-US")).toEqual({ modified: "Tue, Nov 10, 6:30 PM" });
+	expect(fileFacts(undefined, now)).toEqual({});
 });

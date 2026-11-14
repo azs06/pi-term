@@ -67,7 +67,7 @@ export type SheetRepos = { repos?: SheetRepo[]; truncated?: boolean; error?: und
 
 /** GET /browse: the roots, a folder's entries, or a file's text. */
 export type BrowseRoots = { machine: string; roots: { path: string; access: string; note?: string }[] };
-export type BrowseFolder = { path: string; entries: { name: string; path: string; kind: string }[]; more: boolean };
+export type BrowseFolder = { path: string; entries: { name: string; path: string; kind: string; size?: number; mtimeMs?: number }[]; more: boolean };
 export type BrowseFile = { path: string; text: string };
 
 /** When `available` last came back false, /projects is asked again after this long. */

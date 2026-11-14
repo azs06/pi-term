@@ -4,6 +4,8 @@
  * files download as before. The viewer itself (Viewer.tsx) loads with the projects' chunk; what opens it is here, so a
  * link followed before that chunk is in still opens in the app.
  */
+import { sizeLabel } from "../../state.js";
+import { when } from "../pages/when.ts";
 import { local } from "./data.ts";
 
 export const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", markdown: "text/plain", csv: "text/plain", tsv: "text/plain", log: "text/plain" };
@@ -58,4 +60,15 @@ export function installSharedLinks(): () => void {
 	};
 	document.addEventListener("click", click);
 	return () => document.removeEventListener("click", click);
+}
+
+/**
+ * What Files says over an open file, from its folder's listing: when it last changed (when()'s format, in this
+ * browser's zone) and how big it is. Either is missing when the listing didn't give it.
+ */
+export function fileFacts(facts: { size?: number; modified?: number } | undefined, now = Date.now(), locale?: string): { modified?: string; size?: string } {
+	return {
+		...(facts?.modified !== undefined && { modified: when(facts.modified, undefined, now, locale) }),
+		...(facts?.size !== undefined && { size: sizeLabel(facts.size) }),
+	};
 }
