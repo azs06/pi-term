@@ -9658,9 +9658,14 @@ button.primary:hover:not(:disabled),
 .approval > .approval-actions {
 	position: sticky;
 	bottom: 0;
-	margin: 0 -16px -16px;
+	margin: 0 -16px;
 	padding: 4px 16px 16px;
 	background: var(--bg);
+}
+/* The choices' own foot is the card's: a sticky row keeps inside the card's padding, so a second 16px under it would
+   be a blank band the request could have had. */
+.approval:has(> .approval-actions) {
+	padding-bottom: 0;
 }
 .approval-actions button.ghost {
 	background: var(--bg);
