@@ -9816,4 +9816,51 @@ button.primary:hover:not(:disabled),
 		color: var(--text);
 	}
 
+	/*
+	 * A destructive confirm (common/ConfirmDialog.tsx) as a bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet
+	 * is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
+	 * the way out, each the sheet's full width. Escape, the way out, or a tap on the scrim above it cancels; focus stays in
+	 * it (a modal dialog). No grab handle: the sheet has no drag.
+	 */
+	dialog.confirm-dialog {
+		inset: auto 0 0;
+		width: 100%;
+		max-width: none;
+		max-height: calc(100dvh - 48px);
+		margin: 0;
+		overflow-y: auto;
+		padding: 22px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: 16px 16px 0 0;
+		background: var(--bg);
+	}
+	.confirm-dialog .token-title {
+		font: 600 18px/1.3 var(--body);
+		font-variation-settings: normal;
+		margin: 0 0 6px;
+	}
+	.confirm-dialog p:not(.token-title) {
+		font: 400 15px/1.5 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		gap: 10px;
+		margin-top: 20px;
+	}
+	.confirm-dialog .chat-delete-actions button {
+		min-height: 48px;
+		font: 500 16px/1 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions .ghost {
+		background: var(--bg);
+		border: 1px solid var(--edge);
+		color: var(--text);
+	}
+	.confirm-dialog .danger-button {
+		background: var(--bg);
+		border: 1px solid var(--danger);
+		color: var(--danger);
+		font-weight: 600;
+	}
 }
