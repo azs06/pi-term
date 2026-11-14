@@ -9890,9 +9890,9 @@ button.primary:hover:not(:disabled),
  * its drawer, and a project's page its Back).
  */
 @media (min-width: 960px) {
+	/* Its look only: whether it shows is the page's (Files' reload shows on Files alone). */
 	.bar .tree-refresh,
 	:is(.page-actions, .project-page) .project-head-more {
-		display: inline-grid;
 		place-items: center;
 		width: max(36px, var(--control-h-row));
 		min-width: 0;
