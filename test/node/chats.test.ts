@@ -66,6 +66,9 @@ describe("project pages", () => {
 		expect(projectWhere({ kind: "folder", path: "~/cloud/projects/notes", machine: { state: "absent" } })).toBe("Folder · ~/cloud/projects/notes · not on the cloud machine yet");
 		expect(projectWhere({ kind: "github", repo: "azs06/pi-term", path: "~/cloud/azs06/pi-term", machine: { state: "ready" } })).toBe("GitHub · azs06/pi-term at ~/cloud/azs06/pi-term · on the cloud machine");
 		expect(projectWhere({ kind: "folder", path: "~/p", machine: { state: "ready" } }, "Uploading 2 of 5…")).toBe("Folder · ~/p · Uploading 2 of 5…");
+		// Where it lives only says its name again: left out, the title beside it says that.
+		expect(projectWhere({ kind: "folder", name: "kyoto-trip", path: "kyoto-trip", machine: { state: "absent" } })).toBe("Folder · not on the cloud machine yet");
+		expect(projectWhere({ kind: "folder", name: "kyoto-trip", path: "~/cloud/projects/kyoto-trip", machine: { state: "absent" } })).toBe("Folder · ~/cloud/projects/kyoto-trip · not on the cloud machine yet");
 		expect(machineWords({ state: "failed", error: "disk full" })).toBe("sync failed: disk full");
 		expect(machineWords({ state: "failed" })).toBe("sync failed: unknown error");
 		expect(machineWords({ state: "syncing" })).toBe("syncing…");

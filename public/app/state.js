@@ -1119,13 +1119,14 @@ export function machineWords(machine) {
 /**
  * The line under a project page's name: its kind, where it lives (a GitHub project's repo at its clone's path), and
  * its copy on the cloud machine, or how an upload into it is going.
- * @param {{ kind: string, path: string, repo?: string, machine?: { state: string, error?: string | null } }} project
+ * @param {{ kind: string, path: string, name?: string, repo?: string, machine?: { state: string, error?: string | null } }} project
  * @param {string} [uploading] "Uploading 2 of 5…", while files go up
  */
 export function projectWhere(project, uploading) {
 	const kind = project.kind === "github" ? "GitHub" : "Folder";
 	const where = project.repo ? `${project.repo} at ${project.path}` : project.path;
-	return [kind, where, uploading ?? machineWords(project.machine)].join(" · ");
+	// A place that only says the name again (the title beside it says that already) is left out.
+	return [kind, where === project.name ? "" : where, uploading ?? machineWords(project.machine)].filter(Boolean).join(" · ");
 }
 
 /**

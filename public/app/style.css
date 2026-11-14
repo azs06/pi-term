@@ -874,25 +874,27 @@ a.side-row.session-link[aria-current="page"] {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* Open in chat: a pill; open, it is tinted green with its dot, and says a tap closes it. */
-.project-open-button {
+/* Open in chat: an outlined button, the header's one text-button look; open, the state in words (a state of the chat,
+   not work going on, so no dot) and Close as a button of its own. */
+.project-open-button,
+.project-close-button {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	min-height: var(--control-h);
-	padding: 0 14px;
-	border-radius: 999px;
+	justify-content: center;
 	white-space: nowrap;
 }
-.project-open-button.is-open {
-	border-color: var(--added);
-	background: color-mix(in srgb, var(--added) 14%, transparent);
+.project-open-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
 }
-.project-open-dot {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--added);
+.project-open-state[hidden] {
+	display: none;
+}
+.project-open-words {
+	font: var(--type-label);
+	color: var(--text);
+	white-space: nowrap;
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
 .project-head-more {
@@ -1258,17 +1260,17 @@ a.side-row.session-link[aria-current="page"] {
 	.project-where-line {
 		white-space: normal;
 	}
-	.project-open-button {
-		justify-content: center;
+	/* Across the page, under the thumb: the same outlined button, a phone's height; open, the state and Close on one
+	   line. */
+	.project-head :is(.project-open-button, .project-close-button) {
 		min-height: 48px;
-		border-radius: var(--radius-lg);
 		font-size: 15px;
-		background: var(--text);
-		color: var(--bg);
-		border-color: var(--text);
 	}
-	.project-open-button.is-open {
-		color: var(--text);
+	.project-open-state {
+		justify-content: space-between;
+	}
+	.project-head .project-close-button {
+		min-width: 96px;
 	}
 	.project-grid {
 		display: flex;
@@ -10197,15 +10199,6 @@ button.primary:hover:not(:disabled),
 		border-left: 0;
 		padding: 0;
 	}
-}
-/* Open in the chat is a state of the chat, not work going on: no green tint or dot, at any width. */
-.project-open-button.is-open {
-	border-color: var(--text);
-	background: var(--surface-2);
-	color: var(--text);
-}
-.project-open-button .project-open-dot {
-	display: none;
 }
 
 /* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page

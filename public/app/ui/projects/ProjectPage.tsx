@@ -122,26 +122,27 @@ function Where({ project }: { project: Project | undefined }) {
 	);
 }
 
-/** Open in chat: the dot, and a tap closes it (the chat leaves the project); closed, a tap opens it. A folder's only. */
+/**
+ * Open in chat: closed, one outlined button opens it; open, the state in words ("Open in chat", a state of the chat,
+ * so no status dot) and a Close button of its own beside it. A folder's only.
+ */
 function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
 	const open = project?.open ?? false;
+	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
+	const hidden = !project || project.kind !== "folder";
+	if (open && project)
+		return (
+			<span id="project-open" className="project-open-state" hidden={hidden}>
+				<span className="project-open-words">Open in chat</span>
+				<ProjectButton className="ghost project-close-button" title={`The chat stops working in ${project.name}`} aria-label={`Close ${project.name} in the chat`} run={run}>
+					Close
+				</ProjectButton>
+			</span>
+		);
 	return (
-		<ProjectButton
-			id="project-open"
-			className={`project-open-button${open ? " is-open" : ""}`}
-			hidden={!project || project.kind !== "folder"}
-			title={project ? (open ? `The chat works in ${project.name}: tap to close it` : `Work in ${project.name} in the chat`) : undefined}
-			aria-label={project ? (open ? `Open in chat. Close ${project.name}` : `Open ${project.name} in chat`) : undefined}
-			run={() => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false))}
-		>
-			{open ? (
-				<>
-					<span className="project-open-dot"></span>Open in chat · Close
-				</>
-			) : (
-				"Open in chat"
-			)}
+		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={run}>
+			Open in chat
 		</ProjectButton>
 	);
 }
