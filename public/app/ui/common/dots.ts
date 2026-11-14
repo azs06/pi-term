@@ -4,7 +4,8 @@
  * that is merely ready, with nothing running and nothing asked, has no dot at all. The hollow ring is every agent that
  * can't run now: paused, over today's limit, or its machine off.
  */
-import type { DotTone } from "./Icon.tsx";
+/** A status dot's colour: amber, green, red, or the hollow ring (Icon.tsx StatusDot). */
+export type DotTone = "turn" | "working" | "failed" | "idle";
 
 export type StateKey = "turn" | "working" | "failed" | "asleep" | "ready";
 

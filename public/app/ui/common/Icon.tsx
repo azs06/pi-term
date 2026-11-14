@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
 import { avatarText } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
+import type { DotTone } from "./dots.ts";
 import { type FaceExpression, type FaceId, faceInner, faceOf } from "./faces.ts";
 
 /** A project that is a folder, wherever a project shows (the sidebar, its page, the @ picker). */
@@ -37,7 +38,7 @@ export function BrandMark({ className = "brand-mark" }: { className?: string }) 
  * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, a hollow ring
  * for paused or asleep. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
  */
-export type DotTone = "turn" | "working" | "failed" | "idle";
+export type { DotTone };
 export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; className?: string }) {
 	return <span className={className} data-tone={tone} aria-hidden="true"></span>;
 }
