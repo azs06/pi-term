@@ -10760,10 +10760,12 @@ button.primary:hover:not(:disabled),
 		border: 1px solid var(--edge);
 		color: var(--text);
 	}
+	/* One rule for a destructive act: the dialog that confirms it carries the one filled red button, as on a computer;
+	   the entry point that opened it (a page's Delete, Revoke, Forget) is outlined in red. */
 	.confirm-dialog .danger-button {
-		background: var(--bg);
+		background: var(--danger);
 		border: 1px solid var(--danger);
-		color: var(--danger);
+		color: var(--bg);
 		font-weight: 600;
 	}
 }
