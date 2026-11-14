@@ -9961,3 +9961,164 @@ button.primary:hover:not(:disabled),
 .file-table tbody tr:last-child td {
 	border-bottom: 1px solid var(--rule);
 }
+
+/* Memory, Settings and a project's page: rows on the page's rules (pt.css .set), not on cards; every row ruled above,
+   flush with the section's name. */
+:is(.memory-page, .settings) .settings-card {
+	background: none;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	overflow: visible;
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]) {
+	border-top: 1px solid var(--rule);
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
+	border-bottom: 1px solid var(--rule);
+}
+.settings .settings-card > .setting {
+	min-height: 0;
+	padding: 14px 0;
+}
+.settings .settings-card > .sheet-note {
+	padding: 12px 0;
+}
+.settings .settings-card + .settings-card {
+	margin-top: 16px;
+}
+.settings .setting-text small {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--muted);
+}
+.memory-page .memory-section,
+.memory-page > .memory-section:first-of-type {
+	margin-top: 30px;
+}
+.memory-page .memory-intro {
+	font: 400 15px/1.55 var(--body);
+	color: var(--muted);
+	padding: 0;
+	margin: 0 0 16px;
+}
+.memory-page .memory-entry {
+	padding: 14px 0 8px;
+}
+.memory-page .memory-group-head {
+	padding: 12px 0;
+}
+.memory-page .memory-group-head:hover {
+	background: none;
+}
+.memory-page .memory-group-head:hover .memory-group-text {
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
+}
+.memory-page .memory-items {
+	padding-left: 24px;
+}
+
+/* A project's page on a computer: its sections as the pages' sections (a name over ruled rows), not cards. */
+@media (min-width: 720px) {
+	.project-page .project-card {
+		padding: 0;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.project-page .project-col {
+		display: flex;
+		flex-direction: column;
+		gap: 30px;
+	}
+	.project-page .project-card-head {
+		min-height: 0;
+		margin: 0 0 8px;
+	}
+	.project-page .project-card-head h2 {
+		font: 600 14px/1.4 var(--body);
+	}
+	.project-page #project-notes.project-card {
+		border-left: 0;
+		padding: 0;
+	}
+	.project-open-button.is-open {
+		border-color: var(--text);
+		background: var(--surface-2);
+	}
+	/* Open in the chat is a state of the chat, not work going on: no green dot. */
+	.project-open-button .project-open-dot {
+		display: none;
+	}
+}
+
+/* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page
+   shown, the pages listed on the left as the grid's rail, the rows in the lead. */
+@media (min-width: 720px) {
+	.settings {
+		--modal-width: 1080px;
+		--modal-height: min(calc(100dvh - 64px), 860px);
+	}
+	.sheet.settings[open] {
+		background: var(--bg);
+	}
+	.sheet.settings > .panel-head {
+		justify-content: flex-start;
+		gap: 0;
+		min-height: 54px;
+		padding: 8px 8px 6px 24px;
+		background: var(--bg);
+		border-bottom: 1px solid var(--rule);
+	}
+	.sheet.settings > .panel-head h2 {
+		flex: none;
+		font: 600 16px/1.2 var(--body);
+	}
+	.sheet.settings > .panel-head .settings-summary {
+		flex: 1 1 auto;
+	}
+	.sheet.settings > .settings-layout {
+		grid-template-columns: minmax(180px, 220px) minmax(0, var(--page-lead));
+		column-gap: 48px;
+		padding: 0 24px 0 24px;
+	}
+	.settings-nav {
+		padding: 28px 0;
+		border-right: 0;
+	}
+	.settings-nav .nav-row .icon {
+		display: none;
+	}
+	.settings-nav .nav-row,
+	.settings-nav .nav-row:hover,
+	.settings-nav .nav-row[aria-current="page"] {
+		font: 400 15px/1.3 var(--body);
+		min-height: 36px;
+		padding: 8px 10px;
+		border-radius: 6px;
+		color: var(--text);
+	}
+	.settings-nav .nav-row:hover {
+		background: var(--surface-2);
+	}
+	.settings-nav .nav-row[aria-current="page"] {
+		background: var(--text);
+		color: var(--bg);
+		font-weight: 500;
+	}
+	.settings-body {
+		gap: 30px;
+		padding: 28px 0 40px;
+	}
+}
+/* Settings' other rows (a built-in connector, Connect a server) in line with the rows above them. */
+.settings :is(.integration-row, .connector-add > summary) {
+	padding-left: 0;
+	padding-right: 0;
+}
+/* A pull request whose checks passed is ready, not working: in ink here (green means working), its state in words. */
+.project-page .pr-ready :is(.pr-icon, .pr-state) {
+	color: var(--text);
+}
