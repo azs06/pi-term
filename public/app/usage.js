@@ -31,6 +31,21 @@ export function niceMax(value) {
 }
 
 /**
+ * The chart's gridlines from 0 to `max` (a niceMax): four steps when they come out round (a top of 2 × 10ⁿ), else five,
+ * so every label is a figure the axis can print exactly ($0.05 is 0.01 a step, not 0.0125 printed as $0.01 and $0.03).
+ */
+export function axisTicks(max) {
+	const lead = max / 10 ** Math.floor(Math.log10(max));
+	const steps = Math.abs(lead - 2) < 1e-9 ? 4 : 5;
+	return Array.from({ length: steps + 1 }, (_, i) => (max / steps) * i);
+}
+
+/** The day Usage opens on: the last one anything was spent, else the last of the period. */
+export function lastSpentDay(report) {
+	return [...report.daily].reverse().find((day) => day.calls > 0)?.day ?? report.days.at(-1);
+}
+
+/**
  * The models in colour order, dearest first: each of the first seven has its own colour, the rest are one "other".
  * `models` is the report's list, already dearest first.
  */
@@ -119,7 +134,7 @@ export function drawChart(report, metric, onPick, width = 640, name = rawName) {
 	const bottom = 26;
 	const plotH = height - top - bottom;
 	const max = niceMax(Math.max(0, ...data.map((d) => d.total)));
-	const ticks = [0, 1, 2, 3, 4].map((i) => (max / 4) * i);
+	const ticks = axisTicks(max);
 	// Room for the longest figure on the left (about 6.5px a character at the axis's 11px).
 	const left = Math.ceil(Math.max(...ticks.map((value) => format(metric)(value).length)) * 6.5) + 10;
 	const plotW = width - left - 8;
@@ -155,7 +170,9 @@ export function drawChart(report, metric, onPick, width = 640, name = rawName) {
 		});
 		chart.append(column);
 		// The last day is always named; a regular label too close before it gives way, so the two don't overlap.
-		if ((index % every === 0 && data.length - 1 - index >= every / 2) || index === data.length - 1) chart.append(svg("text", { x: x + barW / 2, y: height - 8, class: "usage-axis", "text-anchor": "middle" }, dayLabel(day.day)));
+		// The last one ends at its bar's right edge, inside the chart, rather than centred past it.
+		const last = index === data.length - 1;
+		if ((index % every === 0 && data.length - 1 - index >= every / 2) || last) chart.append(svg("text", { x: last ? x + barW : x + barW / 2, y: height - 8, class: "usage-axis", "text-anchor": last ? "end" : "middle" }, dayLabel(day.day)));
 	});
 	return chart;
 }

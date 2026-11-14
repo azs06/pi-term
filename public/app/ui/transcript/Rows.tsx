@@ -30,6 +30,10 @@ import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, groupLabel, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
+
+/** The set's bell (a reminder) and repeat (a scheduled job) signs, as Today draws them (pages/TodayPage.tsx). */
+const BELL = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
+const REPEAT = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
 /**
@@ -490,11 +494,13 @@ function Line({ item }: { item: LineItem }) {
  */
 function Card({ item }: { item: CardItem | LinkCardItem }) {
 	const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-	const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`}>
 			<details className="card">
 				<summary>
+					{/* A job's report (a reminder's among them): the set's bell or repeat sign before its label, not an emoji. */}
+					{item.kind === "job" && <Icon path={item.title === "Reminder" ? BELL : REPEAT} size={14} className="icon card-icon" />}
 					<span className="item-label">{`${title}${when ? ` · ${when}` : ""}`}</span>
 					<span className="card-peek">{peek(item.text)}</span>
 				</summary>

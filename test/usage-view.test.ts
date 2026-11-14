@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { columnMoney, dayLabel, legend, niceMax, OTHER_COLOR, perMillion, SERIES_COLORS, small, stacks } from "../public/app/usage.js";
+import { axisTicks, columnMoney, dayLabel, lastSpentDay, legend, niceMax, OTHER_COLOR, perMillion, SERIES_COLORS, small, stacks } from "../public/app/usage.js";
 
 const models = Array.from({ length: 9 }, (_, i) => ({ model: `p/m${i}`, cost: 9 - i, calls: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }));
 
@@ -53,4 +53,19 @@ it("writes a column of dollars to the same places", () => {
 
 it("says a price under a hundredth of a cent is that, not $0.", () => {
 	expect([small(0.000014), small(0.0042), small(0)]).toEqual(["under $0.0001", "$0.0042", "$0"]);
+});
+
+it("puts the chart's gridlines on figures the axis prints exactly", () => {
+	const round = (list: number[]) => list.map((value) => Math.round(value * 1e6) / 1e6);
+	expect(round(axisTicks(0.05))).toEqual([0, 0.01, 0.02, 0.03, 0.04, 0.05]);
+	expect(round(axisTicks(2))).toEqual([0, 0.5, 1, 1.5, 2]);
+	expect(round(axisTicks(2.5))).toEqual([0, 0.5, 1, 1.5, 2, 2.5]);
+	expect(round(axisTicks(1))).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+	expect(round(axisTicks(200))).toEqual([0, 50, 100, 150, 200]);
+});
+
+it("opens Usage on the last day anything was spent", () => {
+	const day = (d: string, calls: number) => ({ day: d, calls });
+	expect(lastSpentDay({ days: ["a", "b", "c"], daily: [day("a", 2), day("b", 3), day("c", 0)] })).toBe("b");
+	expect(lastSpentDay({ days: ["a", "b"], daily: [day("a", 0), day("b", 0)] })).toBe("b");
 });

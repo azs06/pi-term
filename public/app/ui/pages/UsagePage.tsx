@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { modelNamer, renderUsage } from "../../usage.js";
+import { lastSpentDay, modelNamer, renderUsage } from "../../usage.js";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
 type UsageReport = { days: string[]; [field: string]: unknown };
@@ -39,8 +39,8 @@ export function UsagePage() {
 		drawn.current = true;
 		view.current.days = days;
 		view.current.metric = metric;
-		// Today is picked first: it is the day most likely to be asked about.
-		view.current.day ??= report.days.at(-1);
+		// The last day anything was spent is picked first (today, mostly): a breakdown, not "nothing was spent" under a bar.
+		view.current.day ??= lastSpentDay(report);
 		renderUsage(body.current, report, view.current, {
 			days: (n: number) => {
 				view.current.day = undefined;
