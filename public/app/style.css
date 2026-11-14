@@ -9570,7 +9570,8 @@ button.primary:hover:not(:disabled),
 }
 .approval > :is(.approval-command, .approval-body) {
 	flex: 0 1 auto;
-	min-height: 0;
+	/* It gives way down to about five lines, never below; a shorter one stays whole (scrollEdges.ts measures it). */
+	min-height: min(var(--content-height, 0px), 100px);
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -9822,6 +9823,19 @@ button.primary:hover:not(:disabled),
 		min-width: 44px;
 		min-height: 44px;
 		color: var(--text);
+	}
+
+	/*
+	 * The chat's foot: an approval card and the composer together take about half the screen at most, so the chat stays
+	 * in view above them (the card's request scrolls in its box; see the approval card above). With the keyboard up the
+	 * strip keeps room for a few lines of the request rather than shrinking it away. The composer sits just clear of the
+	 * home indicator, not a full gap above it.
+	 */
+	.approvals {
+		max-height: max(38dvh, 280px);
+	}
+	.composer {
+		margin-bottom: max(10px, env(safe-area-inset-bottom));
 	}
 
 	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" with its dot, what happens next, then the app's own
