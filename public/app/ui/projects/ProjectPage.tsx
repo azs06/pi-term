@@ -288,16 +288,15 @@ function Instructions({ project }: { project: Project }) {
 				<CardHead title="Instructions">
 					{/* Adding is a + (the app's add actions are), editing what is there the word Edit. */}
 					{saved ? (
-						<button
-							type="button"
-							className="ghost"
+						<TextButton
+							aria-label={`Edit the instructions for ${project.name}`}
 							onClick={() => {
 								focus.current = true;
 								startEdit(id);
 							}}
 						>
 							Edit
-						</button>
+						</TextButton>
 					) : (
 						<button
 							type="button"
@@ -401,8 +400,9 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} onToggle={onFold} />
 			<CardHead title="Files">
-				<button type="button" className="ghost" onClick={() => pickProjectFiles(id)}>
-					Upload
+				{/* Adding files is a + (the app's add actions are). */}
+				<button type="button" className="icon-button project-card-add" aria-label={`Upload files to ${project.name}`} title="Upload files" onClick={() => pickProjectFiles(id)}>
+					<Icon path={PLUS_ICON} />
 				</button>
 			</CardHead>
 			<div className="project-card-body">

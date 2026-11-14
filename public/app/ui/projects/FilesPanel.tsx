@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
+import { FileText } from "./FileText.tsx";
 import { backToFolders, type FileBody, files, filesPath, loadTree, treeList } from "./folders.ts";
 
 /** #files: the agent's folders and a file. */
@@ -58,7 +59,8 @@ export function FilesPanel() {
 						</p>
 					</div>
 					<div id="files-body" className="files-body">
-						<Body body={body} />
+						{/* Keyed by the file: another file opens in its own first view (Rendered, not the last one's Source). */}
+						<Body key={path} body={body} path={path} />
 					</div>
 				</section>
 			</div>
@@ -66,7 +68,7 @@ export function FilesPanel() {
 	);
 }
 
-function Body({ body }: { body: FileBody }) {
+function Body({ body, path }: { body: FileBody; path: string | undefined }) {
 	switch (body.kind) {
 		case "pick":
 			return (
@@ -83,9 +85,7 @@ function Body({ body }: { body: FileBody }) {
 					Open this file
 				</a>
 			);
-		case "doc":
-			return <div className="files-doc body" dangerouslySetInnerHTML={{ __html: body.html }}></div>;
 		case "text":
-			return <pre className="files-text">{body.text}</pre>;
+			return <FileText name={path ?? ""} text={body.text} />;
 	}
 }

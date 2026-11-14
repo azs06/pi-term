@@ -3,6 +3,7 @@ import { qk, queryClient } from "../../public/app/store/queries.ts";
 import { endEdit, endSaved, local, startEdit } from "../../public/app/ui/projects/data.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
+import { textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
 /** fetch answering each call with the next of `answers` (an Error is thrown, as fetch's TypeError offline). */
 function answering(...answers: (object | Error | [number, object])[]) {
@@ -87,6 +88,15 @@ it("ends an instructions edit only when the Save came from it and nothing was ty
 	startEdit("a");
 	expect(endSaved("a", first, "x", "x")).toBe(false);
 	endEdit("a");
+});
+
+it("shows Markdown, CSV and TSV in the viewer by their names, since the server sends them as text/plain", () => {
+	expect(viewerKind("text/plain; charset=utf-8")).toBe("text");
+	expect(viewerKind("text/markdown")).toBe("text");
+	expect(viewerKind("text/csv")).toBe("text");
+	expect(viewerKind("text/html; charset=utf-8")).toBeUndefined();
+	expect(viewerKind("application/zip")).toBeUndefined();
+	expect(["notes.md", "README.MARKDOWN", "budget.csv", "data.tsv", "log.txt", "page.html"].map(textMode)).toEqual(["markdown", "markdown", "table", "table", "text", "text"]);
 });
 
 it("reads a porcelain code as the tree's git status", () => {

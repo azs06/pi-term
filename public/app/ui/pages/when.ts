@@ -21,6 +21,53 @@ export function when(at: number, timeZone?: string, now = Date.now(), locale?: s
 	});
 }
 
+/** The days from `now`'s calendar day to `at`'s, in `timeZone` (0 today, 1 tomorrow, -1 yesterday). */
+export function daysFrom(at: number, timeZone: string | undefined, now = Date.now()): number {
+	const day = (t: number) => {
+		const [y = 0, m = 1, d = 1] = dayIn(t, timeZone).split("-").map(Number);
+		return Date.UTC(y, m - 1, d) / 86_400_000;
+	};
+	return Math.round(day(at) - day(now));
+}
+
+/** The time of day alone ("9:00 AM"), in the user's locale and the agent's zone. */
+export function clock(at: number, timeZone?: string, locale?: string): string {
+	return new Date(at).toLocaleTimeString(locale ? [locale] : [], { timeZone, hour: "numeric", minute: "2-digit" });
+}
+
+/** Today's heading: the day and date in the agent's zone ("Saturday, November 14"). */
+export function dayHeading(timeZone?: string, now = Date.now(), locale?: string): string {
+	return new Date(now).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "long", month: "long", day: "numeric" });
+}
+
+/** A day's name over its part of Today's list: Today, Tomorrow, then the weekday and date ("Wednesday, Nov 18"). */
+export function dayLabel(at: number, timeZone?: string, now = Date.now(), locale?: string): string {
+	const days = daysFrom(at, timeZone, now);
+	if (days <= 0) return "Today";
+	if (days === 1) return "Tomorrow";
+	return new Date(at).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "long", month: "short", day: "numeric" });
+}
+
+/**
+ * When something comes, in words, for Today's Next up: "in 25 minutes" and "in 2 hours" while it is close, then the day
+ * in words and the time ("today 9:30 PM", "tomorrow 9:00 AM", "Wednesday 7:00 PM"), the date past a week. Due or past
+ * (a reminder about to go, a job waiting for the Mac): "now".
+ */
+export function fromNow(at: number, timeZone?: string, now = Date.now(), locale?: string): string {
+	const ms = at - now;
+	if (ms < 30_000) return "now";
+	const minutes = Math.round(ms / 60_000);
+	if (minutes < 60) return minutes <= 1 ? "in 1 minute" : `in ${minutes} minutes`;
+	const days = daysFrom(at, timeZone, now);
+	const hours = Math.round(ms / 3_600_000);
+	if (hours < 6 && days <= 1) return hours === 1 ? "in 1 hour" : `in ${hours} hours`;
+	const time = clock(at, timeZone, locale);
+	if (days <= 0) return `today ${time}`;
+	if (days === 1) return `tomorrow ${time}`;
+	if (days < 7) return `${new Date(at).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "long" })} ${time}`;
+	return `${new Date(at).toLocaleDateString(locale ? [locale] : [], { timeZone, month: "short", day: "numeric" })}, ${time}`;
+}
+
 /** GET /jobs's job, as much of it as Today reads. */
 export type JobLine = {
 	id: string;
@@ -39,6 +86,18 @@ export type JobLine = {
  * those times in when()'s format. A summary not in the expected shape is shown as it came, past its id.
  */
 export function jobLine(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): string {
+	return describeJob(job, timeZone, now, locale, true);
+}
+
+/**
+ * jobLine without its next run or "paused", for Today's list, which shows the time in a column of its own and paused
+ * jobs under Paused: what it does, where it may act, whether it is running or waiting, and how its last run went.
+ */
+export function jobDetail(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): string {
+	return describeJob(job, timeZone, now, locale, false);
+}
+
+function describeJob(job: JobLine, timeZone: string | undefined, now: number, locale: string | undefined, next: boolean): string {
 	let rest = job.summary.startsWith(`${job.id}: `) ? job.summary.slice(job.id.length + 2) : job.summary;
 	const quoted = `"${job.title}", `;
 	if (!rest.startsWith(quoted)) return rest;
@@ -47,14 +106,52 @@ export function jobLine(job: JobLine, timeZone?: string, now = Date.now(), local
 	const [what = "", where = ""] = rest.split("; ");
 	const state =
 		job.status === "paused"
-			? "paused"
+			? next
+				? "paused"
+				: ""
 			: job.waitingSince !== undefined
 				? "waiting for the Mac"
 				: job.running
 					? "running now"
-					: job.nextAt
+					: job.nextAt && next
 						? `next ${when(job.nextAt, timeZone, now, locale)}`
 						: "";
 	const last = job.last ? `last ${job.last.outcome} ${when(job.last.at, timeZone, now, locale)}` : "";
 	return [what, where, state, last].filter(Boolean).join(" · ");
+}
+
+/** GET /reminders's reminder. */
+export type Reminder = { id: string; text: string; at: number };
+
+/** One thing on Today's list, by when it comes: a reminder, or a job's next run (now, for one running or waiting). */
+export type AgendaItem = { kind: "reminder"; at: number; reminder: Reminder } | { kind: "job"; at: number; job: JobLine };
+
+/**
+ * Today's list: reminders and jobs' next runs in one order, soonest first, the first of them Next up. A job running or
+ * waiting for the Mac is happening now, so it comes first. Paused jobs, and any with no next run, have no place in time:
+ * they are listed apart (`idle`), in the server's order.
+ */
+export function agenda(reminders: Reminder[], jobs: JobLine[], now = Date.now()): { upcoming: AgendaItem[]; idle: JobLine[] } {
+	const upcoming: AgendaItem[] = reminders.map((reminder) => ({ kind: "reminder", at: reminder.at, reminder }));
+	const idle: JobLine[] = [];
+	for (const job of jobs) {
+		if (job.status === "paused") idle.push(job);
+		else if (job.running || job.waitingSince !== undefined) upcoming.push({ kind: "job", at: Math.min(now, job.nextAt ?? now), job });
+		else if (job.nextAt) upcoming.push({ kind: "job", at: job.nextAt, job });
+		else idle.push(job);
+	}
+	upcoming.sort((a, b) => a.at - b.at);
+	return { upcoming, idle };
+}
+
+/** The list after Next up, in parts by day: Today, Tomorrow, then each later day by name. */
+export function byDay(items: AgendaItem[], timeZone?: string, now = Date.now(), locale?: string): { label: string; items: AgendaItem[] }[] {
+	const days: { label: string; items: AgendaItem[] }[] = [];
+	for (const item of items) {
+		const label = dayLabel(item.at, timeZone, now, locale);
+		const last = days.at(-1);
+		if (last?.label === label) last.items.push(item);
+		else days.push({ label, items: [item] });
+	}
+	return days;
 }
