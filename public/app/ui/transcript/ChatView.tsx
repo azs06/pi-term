@@ -215,9 +215,9 @@ function Empty() {
 			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
 			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
 			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
-			{/* Nothing is running and nothing is asked: it is the user's turn, the amber dot beside the words (Empty.dc.html). */}
+			{/* Nothing is running and nothing is asked: the user's turn, in words alone. Amber means an agent waits on an
+			    answer (dots.ts), so a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">
-				<StatusDot tone="turn" />
 				Your turn
 			</p>
 			{/* What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are

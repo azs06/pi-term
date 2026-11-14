@@ -8,16 +8,19 @@
  * the build to copy. Constant strings, never anything a user or agent wrote. Faces never move.
  */
 
+import { STATE_WORDS } from "./dots.ts";
+
 /** How a face looks with what its agent is doing (live.ts RUN_FACE). */
 export type FaceExpression = "ready" | "working" | "turn" | "asleep";
 export const FACE_EXPRESSIONS: readonly FaceExpression[] = ["ready", "working", "turn", "asleep"];
 
-/** Each expression in words, as the picker's preview says it: the state, and what the face does. */
-export const EXPRESSION_WORDS: Record<FaceExpression, { state: string; does: string }> = {
-	ready: { state: "Ready", does: "Looks straight at you" },
-	working: { state: "Working", does: "Looks at its work" },
-	turn: { state: "Your turn", does: "Looks up, waiting for you" },
-	asleep: { state: "Asleep", does: "Eyes closed while paused" },
+/** Each expression in words, as the picker's preview says it: the state and what it means, word for word as Settings'
+    legend of the status dot says them (dots.ts). */
+export const EXPRESSION_WORDS: Record<FaceExpression, { state: string; means: string }> = {
+	ready: { state: STATE_WORDS.ready.name, means: STATE_WORDS.ready.means },
+	working: { state: STATE_WORDS.working.name, means: STATE_WORDS.working.means },
+	turn: { state: STATE_WORDS.turn.name, means: STATE_WORDS.turn.means },
+	asleep: { state: STATE_WORDS.asleep.name, means: STATE_WORDS.asleep.means },
 };
 
 type Face = {

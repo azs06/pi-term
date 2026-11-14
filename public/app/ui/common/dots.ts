@@ -1,0 +1,23 @@
+/*
+ * What each state is called and what it means, in one place: Settings' legend of the status dot and the face picker's
+ * strip say the same words. Amber is only "an agent is waiting on you" (an approval, or a question it asked); a chat
+ * that is merely ready, with nothing running and nothing asked, has no dot at all. The hollow ring is every agent that
+ * can't run now: paused, over today's limit, or its machine off.
+ */
+import type { DotTone } from "./Icon.tsx";
+
+export type StateKey = "turn" | "working" | "failed" | "asleep" | "ready";
+
+export const STATE_WORDS: Record<StateKey, { name: string; means: string }> = {
+	turn: { name: "Your turn", means: "An agent is waiting for your answer" },
+	working: { name: "Working", means: "An agent is busy right now" },
+	failed: { name: "Failed", means: "A run stopped with an error" },
+	asleep: { name: "Asleep", means: "Paused, over today's limit, or the machine is off" },
+	ready: { name: "Ready", means: "No dot: nothing is running and nothing waits on you" },
+};
+
+/** Each state's dot; ready has none. */
+export const STATE_TONE: Record<StateKey, DotTone | undefined> = { turn: "turn", working: "working", failed: "failed", asleep: "idle", ready: undefined };
+
+/** The legend's order: the four dots, then ready, which has none. */
+export const LEGEND: readonly StateKey[] = ["turn", "working", "failed", "asleep", "ready"];

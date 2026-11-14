@@ -14,6 +14,8 @@ import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { LEGEND, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
+import { StatusDot } from "../common/Icon.tsx";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
 import { ExperimentalSection } from "../sidebar/Experimental.tsx";
@@ -36,12 +38,6 @@ const THEME_OPTIONS: [Theme, string, string][] = [
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
 /** The status dot's four states (the sidebar's rows, the chat's state line, Today's running block), as the legend says them. */
-const DOT_MEANINGS: [string, string, string][] = [
-	["turn", "Your turn", "Ready, or waiting for your answer"],
-	["live", "Working", "An agent is busy right now"],
-	["failed", "Failed", "A run stopped with an error"],
-	["paused", "Asleep", "Paused, or the machine is off"],
-];
 const CHEVRON =<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 
 export function SettingsDialog() {
@@ -218,13 +214,17 @@ export function SettingsDialog() {
 							</h3>
 							<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
 							<ul className="dot-legend">
-								{DOT_MEANINGS.map(([tone, name, meaning]) => (
-									<li key={tone}>
-										<span className={`page-dot ${tone}`} aria-hidden="true"></span>
-										<span className="dot-legend-name">{name}</span>
-										<small>{meaning}</small>
-									</li>
-								))}
+								{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
+								{LEGEND.map((key) => {
+									const tone = STATE_TONE[key];
+									return (
+										<li key={key}>
+											{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
+											<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
+											<small>{STATE_WORDS[key].means}</small>
+										</li>
+									);
+								})}
 							</ul>
 						</section>
 						<AlertsSection />

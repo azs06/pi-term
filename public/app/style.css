@@ -1,7 +1,7 @@
 /*
  * PiTerm's one look, light and dark. Ink on white (or near-black), a graphite sidebar in both themes: the machine's
  * surface, which also carries the approval card's header. Four colours carry meaning and nothing else:
- *   amber  your turn (a reply is ready, or the agent waits on your answer), and the one primary action on a screen;
+ *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and the one primary action;
  *          amber on white is under 3:1, so an amber mark sits on graphite or carries an ink edge
  *   green  an agent is working, and only that
  *   red    failed
@@ -3825,14 +3825,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font: var(--type-page);
 	color: var(--text);
 	margin: 0 0 8px;
-}
-/* "Your turn" with its amber dot: on the page's white the dot carries an ink edge (amber's own on near-black). */
-.empty-title .status-dot {
-	width: 10px;
-	height: 10px;
-	margin-right: 10px;
-	vertical-align: 0.08em;
-	box-shadow: 0 0 0 1.5px var(--go-edge);
 }
 /* Main's empty chat: the mark over its first words. */
 .brand-mark.empty-mark {
@@ -8740,8 +8732,8 @@ a.setup-chip:hover {
 }
 
 /*
- * The status dot: amber is your turn (a reply is ready, or the agent waits on your answer), green an agent working, red
- * failed, a hollow ring paused or asleep. It always sits beside its state in words, and amber only on graphite (the
+ * The status dot: amber is your turn (an agent waits on your answer; a chat merely ready has none), green an agent
+ * working, red failed, a hollow ring paused, over its limit or asleep. It always sits beside its state in words, and amber only on graphite (the
  * sidebar, the approval card's header), where it keeps 3:1.
  */
 .status-dot {
@@ -10360,12 +10352,13 @@ body:has(#mention-menu) .starters {
 	gap: 8px;
 	font: 400 14px/1.45 var(--body);
 }
-.dot-legend .page-dot {
+.dot-legend :is(.status-dot, .dot-legend-none) {
 	align-self: center;
+	flex: none;
 	width: 8px;
 	height: 8px;
 }
-.dot-legend .page-dot:not(.live, .failed, .paused) {
+.dot-legend .status-dot[data-tone="turn"] {
 	box-shadow: 0 0 0 1.5px var(--go-edge);
 }
 .dot-legend-name {
@@ -10376,9 +10369,6 @@ body:has(#mention-menu) .starters {
 .dot-legend small {
 	font: inherit;
 	color: var(--muted);
-}
-.dot-legend .page-dot.failed {
-	background: var(--danger);
 }
 /* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
 :is(.page-actions, .project-page) .project-head-more,
@@ -10746,8 +10736,8 @@ body:has(#mention-menu) .starters {
 		margin-bottom: max(10px, env(safe-area-inset-bottom));
 	}
 
-	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" with its dot, what happens next, then the app's own
-	   starters as a row of outlined buttons that wraps; the composer under them, ready. */
+	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" in words (no dot: amber is an agent waiting on you), what
+	   happens next, then the app's own starters as a row of outlined buttons that wraps; the composer under them, ready. */
 	.empty {
 		max-width: none;
 		margin: 12dvh 0 0;
@@ -10765,12 +10755,6 @@ body:has(#mention-menu) .starters {
 		font: 600 28px/1.2 var(--body);
 		letter-spacing: -0.01em;
 		margin: 0 0 10px;
-	}
-	.empty-title .status-dot {
-		width: 12px;
-		height: 12px;
-		margin-right: 12px;
-		vertical-align: 0.1em;
 	}
 	#empty-text {
 		font: 400 16px/1.5 var(--body);

@@ -129,7 +129,7 @@ function FacePicker({ sheet }: { sheet: Sheet }) {
 									{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
 									{EXPRESSION_WORDS[expression].state}
 								</span>
-								<small>{EXPRESSION_WORDS[expression].does}</small>
+								<small>{EXPRESSION_WORDS[expression].means}</small>
 							</div>
 						))}
 					</div>

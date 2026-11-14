@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_FACES as SERVER_FACES } from "../../src/agents/agents.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { AGENT_COLOR_NAMES, AGENT_COLORS, AGENT_FACES, avatarText } from "../../public/app/state.js";
+import { LEGEND, STATE_TONE, STATE_WORDS } from "../../public/app/ui/common/dots.ts";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, faceInner, faceLabel, faceOf, faceSvg } from "../../public/app/ui/common/faces.ts";
 
 describe("agent faces", () => {
@@ -30,6 +31,18 @@ describe("agent faces", () => {
 		expect(faceLabel("fox")).toBe("Fox, teal with pointed ears");
 		for (const id of FACE_IDS) expect(FACES[id].name.length).toBeGreaterThan(0);
 		expect(EXPRESSION_WORDS.turn.state).toBe("Your turn");
+	});
+
+	it("says each expression as Settings' legend of the status dot says that state, word for word", () => {
+		for (const [expression, key] of [["ready", "ready"], ["working", "working"], ["turn", "turn"], ["asleep", "asleep"]] as const) {
+			expect(EXPRESSION_WORDS[expression]).toEqual({ state: STATE_WORDS[key].name, means: STATE_WORDS[key].means });
+		}
+		// Amber is only an agent waiting on you; ready has no dot, and the hollow ring covers every agent that can't run now.
+		expect(STATE_WORDS.turn.means).toBe("An agent is waiting for your answer");
+		expect(STATE_TONE.ready).toBeUndefined();
+		expect(STATE_TONE.turn).toBe("turn");
+		expect(STATE_WORDS.asleep.means).toBe("Paused, over today's limit, or the machine is off");
+		expect(LEGEND.map((key) => STATE_TONE[key])).toEqual(["turn", "working", "failed", "idle", undefined]);
 	});
 
 	it("wears a face only when it names one PiTerm draws, else the letter tile", () => {
