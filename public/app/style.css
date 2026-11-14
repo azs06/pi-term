@@ -4161,6 +4161,9 @@ textarea {
 	font: 400 15px/1.3 var(--body);
 }
 .mention-detail {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	flex: none;
 	max-width: 40%;
 	overflow: hidden;
@@ -10378,14 +10381,18 @@ body:has(#mention-menu) .starters {
 	gap: 8px;
 	font: 400 14px/1.45 var(--body);
 }
+/* Every dot the same size, each with the same ink edge inside it on the light page (amber needs it on white, and one
+   dot drawn unlike the others would read as another kind of state); none in dark, where every dot clears 3:1 alone.
+   The hollow ring's edge is the ring. */
 .dot-legend :is(.status-dot, .dot-legend-none) {
 	align-self: center;
 	flex: none;
-	width: 8px;
-	height: 8px;
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
 }
-.dot-legend .status-dot[data-tone="turn"] {
-	box-shadow: 0 0 0 1.5px var(--go-edge);
+.dot-legend .status-dot:not([data-tone="idle"]) {
+	box-shadow: inset 0 0 0 1.5px light-dark(var(--go-edge), transparent);
 }
 .dot-legend-name {
 	font-weight: 500;

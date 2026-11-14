@@ -5,13 +5,14 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { MAIN_CONVERSATION } from "../../state.js";
+import { agentRows, MAIN_CONVERSATION } from "../../state.js";
 import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
-import { Avatar, Icon, FOLDER_ICON as PROJECT_FOLDER_ICON, REPO_ICON } from "../common/Icon.tsx";
+import { Avatar, Icon, FOLDER_ICON as PROJECT_FOLDER_ICON, REPO_ICON, StatusDot } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
+import { rowRun } from "../transcript/live.ts";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
 const ICONS: Record<Section, string> = {
@@ -33,7 +34,7 @@ const BROWSE_STALE_MS = 30_000;
 export function useCandidates(token: Token | undefined, taggedAgents: readonly string[]): Candidate[] {
 	const open = token !== undefined;
 	const query = token?.query ?? "";
-	const { summaries, conversations, focusId } = useConv(useShallow((c) => ({ summaries: c.summaries, conversations: c.conversations, focusId: c.focusId })));
+	const { summaries, approvals, conversations, focusId } = useConv(useShallow((c) => ({ summaries: c.summaries, approvals: c.approvals, conversations: c.conversations, focusId: c.focusId })));
 	const connected = useConnected();
 	// The sidebar's lists, as it has them (asked for once the socket is open, as it asks).
 	const projects = useQuery({ ...projectsQuery, enabled: () => open && sideListsReady() }).data;
@@ -50,10 +51,11 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		const more = taggedAgents.length < MAX_TAGGED_AGENTS;
 		// Main, from any other chat: it gets the message in its own chat, and its answer comes back here as an agent's.
 		if (more && focusId !== MAIN_CONVERSATION && !taggedAgents.includes(MAIN_TAG)) all.push({ key: `agent:${MAIN_TAG}`, section: "Agents", label: "Main", tile: { name: "Main" }, mention: { kind: "agent", id: MAIN_TAG, label: "Main" } });
-		for (const row of more ? summaries : []) {
+		// In the sidebar's order, each with its row's state (state.js agentRows, live.ts rowRun).
+		for (const row of more ? agentRows(summaries, approvals) : []) {
 			const agent = row.agent;
-			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
-			all.push(agentCandidate(agent));
+			if (agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
+			all.push(agentCandidate(agent, rowRun(row)));
 		}
 		for (const chat of conversations) {
 			// Not the chat shown, Main, agents' chats (tagged as agents), or a new chat with nothing said in it yet.
@@ -77,7 +79,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			}
 		}
 		return rank(all, query);
-	}, [open, query, taggedAgents, summaries, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
+	}, [open, query, taggedAgents, summaries, approvals, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
 }
 
 /** The picker's id, and each row's, for the input's aria-controls and aria-activedescendant. */
@@ -107,7 +109,12 @@ export function MentionMenu({ candidates, active, onPick, onHover }: { candidate
 					>
 						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : <Icon path={candidate.icon ?? (candidate.folder ? FOLDER_ICON : ICONS[candidate.section])} size={18} />}
 						<span className="mention-label">{candidate.label}</span>
-						{candidate.detail && <span className="mention-detail">{candidate.detail}</span>}
+						{candidate.detail && (
+							<span className="mention-detail">
+								{candidate.tone && <StatusDot tone={candidate.tone} />}
+								{candidate.detail}
+							</span>
+						)}
 					</div>
 				</div>
 			))}

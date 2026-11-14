@@ -34,14 +34,16 @@ describe("agent faces", () => {
 	});
 
 	it("says each expression as Settings' legend of the status dot says that state, word for word", () => {
-		for (const [expression, key] of [["ready", "ready"], ["working", "working"], ["turn", "turn"], ["asleep", "asleep"]] as const) {
+		for (const [expression, key] of [["ready", "ready"], ["working", "working"], ["turn", "turn"], ["asleep", "paused"]] as const) {
 			expect(EXPRESSION_WORDS[expression]).toEqual({ state: STATE_WORDS[key].name, means: STATE_WORDS[key].means });
 		}
 		// Amber is only an agent waiting on you; ready has no dot, and the hollow ring covers every agent that can't run now.
 		expect(STATE_WORDS.turn.means).toBe("An agent is waiting for your answer");
 		expect(STATE_TONE.ready).toBeUndefined();
 		expect(STATE_TONE.turn).toBe("turn");
-		expect(STATE_WORDS.asleep.means).toBe("Paused, over today's limit, or the machine is off");
+		// The hollow ring is called what the rows that wear it say: Paused (and Over today's limit, and a card the agent
+		// stopped waiting on), never a word no row uses.
+		expect(STATE_WORDS.paused).toEqual({ name: "Paused", means: "Paused, over today's limit, or stopped waiting" });
 		expect(LEGEND.map((key) => STATE_TONE[key])).toEqual(["turn", "working", "failed", "idle", undefined]);
 	});
 

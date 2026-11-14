@@ -20,7 +20,7 @@ export const EXPRESSION_WORDS: Record<FaceExpression, { state: string; means: st
 	ready: { state: STATE_WORDS.ready.name, means: STATE_WORDS.ready.means },
 	working: { state: STATE_WORDS.working.name, means: STATE_WORDS.working.means },
 	turn: { state: STATE_WORDS.turn.name, means: STATE_WORDS.turn.means },
-	asleep: { state: STATE_WORDS.asleep.name, means: STATE_WORDS.asleep.means },
+	asleep: { state: STATE_WORDS.paused.name, means: STATE_WORDS.paused.means },
 };
 
 type Face = {

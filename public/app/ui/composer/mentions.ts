@@ -5,15 +5,20 @@
  */
 import type { SummaryAgent } from "../../state.js";
 import type { Mention, Tile } from "../../store/types.ts";
+import type { DotTone } from "../common/dots.ts";
 import type { FaceExpression } from "../common/faces.ts";
+import { RUN_FACE, RUN_TONE, type RunState, runWords } from "../transcript/live.ts";
 
-/** An agent's row in the picker: its tile, and "paused" beside a paused one, whose face sleeps as its sidebar row's does. */
-export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused">): Candidate {
+/**
+ * An agent's row in the picker: its tile, and its state as its sidebar row says it (live.ts rowRun): the dot and the
+ * word, its face to match (a paused one's eyes closed), and nothing at all while it is idle.
+ */
+export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused" | "pausedReason">, run: RunState | undefined): Candidate {
 	return {
 		key: `agent:${agent.id}`,
 		section: "Agents",
 		label: agent.name,
-		...(agent.paused && { detail: "paused", expression: "asleep" as const }),
+		...(run && { detail: runWords(run, agent.pausedReason), tone: RUN_TONE[run], expression: RUN_FACE[run] }),
 		tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) },
 		mention: { kind: "agent", id: agent.id, label: agent.name },
 	};
@@ -31,6 +36,8 @@ export type Candidate = {
 	tile?: Tile;
 	/** The face's expression, for a tile that wears one (a paused agent's eyes are closed, as on its sidebar row). */
 	expression?: FaceExpression;
+	/** An agent's status dot, beside its state in `detail`, as on its sidebar row. */
+	tone?: DotTone;
 	mention?: Mention;
 	folder?: boolean;
 	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
@@ -46,7 +53,7 @@ export const MAIN_TAG = "main";
 /** Agents one message may tag, Main counted (src/agents/mentions.ts `MAX_MENTIONED_AGENTS`, which this must match): the picker offers no more. */
 export const MAX_TAGGED_AGENTS = 3;
 
-/** Rows a section shows, at most: more while the "@" has nothing after it, the agents first. */
+/** Rows a section shows, at most; the agents all show (they come first, and the picker scrolls), so none is left out. */
 export const PER_SECTION = 5;
 
 /**
@@ -82,7 +89,7 @@ export function rank(candidates: readonly Candidate[], query: string): Candidate
 			.map((c, index) => ({ c, index, s: section === "Files" ? 1 : score(c.label, query) }))
 			.filter((x) => x.s > 0)
 			.sort((a, b) => b.s - a.s || a.index - b.index)
-			.slice(0, PER_SECTION);
+			.slice(0, section === "Agents" ? undefined : PER_SECTION);
 		out.push(...fitting.map((x) => x.c));
 	}
 	return out;

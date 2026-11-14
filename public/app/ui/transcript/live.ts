@@ -31,6 +31,19 @@ export function runState({ waiting, busy, paused = false, over = false, failed =
 	return undefined;
 }
 
+/**
+ * An agent's run as its sidebar row has it (state.js agentRows: the row's `state`, waiting on an approval, paused or
+ * over today's limit; its summary's busy and last run): the one rule its row and the "@" picker's row both read.
+ */
+export function rowRun(row: { busy?: boolean; state?: string; agent?: { lastRun?: { outcome?: string } | null } }): RunState | undefined {
+	return runState({ waiting: row.state === "approval", busy: row.busy === true, paused: row.state === "paused", over: row.state === "over", failed: row.agent?.lastRun?.outcome === "failed" });
+}
+
+/** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */
+export function runWords(run: RunState | undefined, pausedReason?: string): string | undefined {
+	return run === "paused" && pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+}
+
 /** Each state in words, beside its dot. */
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 

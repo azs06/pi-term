@@ -8,7 +8,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
-import { faceExpression, RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
+import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
 import { type AgentRowState, MORE_ICON } from "./agents.ts";
@@ -52,8 +52,8 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	const agent = row.agent;
 	if (!agent) return null;
 	// Its run's state, as its chat says it (live.ts runState): waiting on you, working, paused, over today's limit.
-	const run = runState({ waiting: rowState === "approval", busy: row.busy, paused: rowState === "paused", over: rowState === "over", failed: agent.lastRun?.outcome === "failed" });
-	const words = run === "paused" && agent.pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+	const run = rowRun({ busy: row.busy, state: rowState, agent });
+	const words = runWords(run, agent.pausedReason);
 	const tone = run && RUN_TONE[run];
 	const menu = { id: row.id, pinned: row.pinned, unread: row.unread, agent };
 	// Through the URL (pushed, so Back returns), as a chat's row; a click to open another tab is the browser's.
