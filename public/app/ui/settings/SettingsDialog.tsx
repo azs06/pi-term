@@ -14,6 +14,7 @@ import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { useScrollEdges } from "../common/scrollEdges.ts";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
 import { ExperimentalSection } from "../sidebar/Experimental.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
@@ -66,6 +67,8 @@ export function SettingsDialog() {
 	const connectors = useQuery(connectorsQuery(ready));
 	const count = connectors.data?.servers.length ?? 0;
 	const plugin = page === "integration" ? plugins.data?.plugins.find((each) => each.id === shown) : undefined;
+	// A wide screen's dialog scrolls its page in .settings-body: its foot fades while there is more below.
+	useScrollEdges(body, open);
 
 	/**
 	 * Shows one page of Settings. An integration's page is one of Connectors': Connectors stays picked in the list, and

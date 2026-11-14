@@ -1,13 +1,14 @@
 /* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), counted in the sidebar, all on a page. */
 import { useQuery } from "@tanstack/react-query";
-import { memo, useEffect, useState } from "react";
+import { memo, type ReactNode, useEffect, useState } from "react";
+import { delimiterFor, parseCsv } from "../../lib/csv.ts";
 import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
-import { artifactDeleteAsk, artifactMeta, type GalleryItem, publicBadge } from "./artifacts.ts";
+import { artifactDeleteAsk, artifactMeta, extension, type GalleryItem, markdownExcerpt, PREVIEW_BYTES, type PreviewKind, previewKind, publicBadge, textExcerpt, wholeLines } from "./artifacts.ts";
 import { askMain } from "./ask.ts";
 
 export type { GalleryItem };
@@ -29,11 +30,7 @@ const ARTIFACT_KINDS: [Kind, string][] = [
 	["page", "Pages"],
 	["file", "Files"],
 ];
-const ARTIFACT_ICONS: Record<GalleryItem["kind"], string> = {
-	app: "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z",
-	page: "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4M7 10.5h6M7 13h4",
-	file: "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5",
-};
+const FILE_ICON = "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5";
 const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
 const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
 const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
@@ -92,16 +89,11 @@ export function ArtifactsCount() {
 const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem }) {
 	const meta = artifactMeta(item);
 	const [deleting, setDeleting] = useState(false);
-	const picture = item.kind === "file" && item.contentType.startsWith("image/");
-	const loaded = useLoaded(picture ? item.url : undefined);
 	const badge = publicBadge(item);
 	return (
 		<li className="artifact-card">
 			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener noreferrer" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}, opens the private version`}>
-				<span className="artifact-preview">
-					{/* A shared picture shows itself; anything else, or a picture that won't load, keeps its kind's icon. */}
-					{loaded ? <img src={item.url} alt="" loading="lazy" decoding="async" /> : <Icon path={ARTIFACT_ICONS[item.kind]} />}
-				</span>
+				<Preview item={item} />
 				<span className="artifact-text">
 					<span className="artifact-name">{item.name}</span>
 					<span className="artifact-meta">{meta}</span>
@@ -134,6 +126,149 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 		</li>
 	);
 });
+
+/**
+ * A file's first PREVIEW_BYTES: by a Range request when it is larger (the file route answers one with a 206), else the
+ * whole small file, never a range past its end.
+ */
+async function readStart(url: string, size: number): Promise<string> {
+	const response = await fetch(url, { headers: authHeaders(size > PREVIEW_BYTES ? { range: `bytes=0-${PREVIEW_BYTES - 1}` } : {}) });
+	if (!response.ok) throw new Error(`${response.status}`);
+	return (await response.text()).slice(0, PREVIEW_BYTES);
+}
+
+/** An app's or page's name as a title on its tile: "kyoto-itinerary" as "Kyoto itinerary". */
+function titleOf(name: string): string {
+	const words = name.replace(/[-_]+/g, " ").trim();
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * A card's preview (artifacts.ts previewKind): a picture, the first lines of a small text file, the corner of a CSV's
+ * table, or a tile drawn for its kind. All drawn as text (never the file's HTML), and decorative: the card's name says
+ * what it is.
+ */
+function Preview({ item }: { item: GalleryItem }) {
+	const kind = previewKind(item);
+	const textual = item.kind === "file" && (kind === "markdown" || kind === "table" || kind === "text");
+	const { data: start } = useQuery({
+		queryKey: ["artifact-preview", item.kind === "file" ? item.id : item.name, item.updatedAt],
+		queryFn: () => readStart(item.url, item.kind === "file" ? item.size : 0),
+		enabled: textual,
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 30 * 60_000,
+		retry: false,
+	});
+	const loaded = useLoaded(kind === "image" ? item.url : undefined);
+	// Until a picture or text loads (or if it won't), a file shows its tile: the space never jumps.
+	let shown: PreviewKind = kind;
+	let body: ReactNode;
+	if (kind === "image" && loaded) body = <img src={item.url} alt="" loading="lazy" decoding="async" />;
+	else if (textual && start !== undefined) body = <TextPreview kind={kind} name={item.name} text={wholeLines(start, item.size > PREVIEW_BYTES)} />;
+	else if (kind === "app" || kind === "page") body = <SiteTile kind={kind} name={item.name} />;
+	else if (kind === "pdf") body = <PdfTile />;
+	else {
+		shown = "file";
+		body = <FileTile name={item.name} />;
+	}
+	return (
+		<span className="artifact-preview" data-preview={shown} aria-hidden="true">
+			{body}
+		</span>
+	);
+}
+
+function TextPreview({ kind, name, text }: { kind: PreviewKind; name: string; text: string }) {
+	if (kind === "markdown")
+		return (
+			<span className="preview-md">
+				{markdownExcerpt(text).map((line, i) => (
+					<span key={i} className={line.heading ? "preview-h" : undefined}>
+						{line.text}
+					</span>
+				))}
+			</span>
+		);
+	if (kind === "table") {
+		const { rows } = parseCsv(text, { delimiter: delimiterFor(name), limit: 7 });
+		// Three columns at most: enough to read as a table on a phone's half-width card.
+		const columns = Math.min(3, Math.max(1, ...rows.map((row) => row.length)));
+		return (
+			<span className="preview-table" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, auto))` }}>
+				{rows.flatMap((row, r) =>
+					Array.from({ length: columns }, (_, c) => (
+						<span key={`${r}:${c}`} className={r === 0 ? "preview-th" : undefined}>
+							{row[c] ?? ""}
+						</span>
+					)),
+				)}
+			</span>
+		);
+	}
+	return (
+		<span className="preview-code">
+			{textExcerpt(text).map((line, i) => (
+				<span key={i}>{line || " "}</span>
+			))}
+		</span>
+	);
+}
+
+/** An app or a page, never loaded on the list: a window drawn for it, its name as the title; a page's text lines and picture, an app's fields and button. */
+function SiteTile({ kind, name }: { kind: "app" | "page"; name: string }) {
+	return (
+		<span className="tile-window" data-kind={kind}>
+			<span className="tile-bar">
+				<i></i>
+				<i></i>
+				<i></i>
+			</span>
+			<span className="tile-content">
+				<span className="tile-title">{titleOf(name)}</span>
+				{kind === "page" ? (
+					<>
+						<span className="tile-line"></span>
+						<span className="tile-line"></span>
+						<span className="tile-line short"></span>
+						<span className="tile-picture"></span>
+					</>
+				) : (
+					<>
+						<span className="tile-field"></span>
+						<span className="tile-field"></span>
+						<span className="tile-buttons">
+							<span className="tile-button"></span>
+							<span className="tile-button quiet"></span>
+						</span>
+					</>
+				)}
+			</span>
+		</span>
+	);
+}
+
+/** A PDF: a page with its corner folded, its lines, and its kind. */
+function PdfTile() {
+	return (
+		<span className="tile-sheet">
+			<span className="tile-line"></span>
+			<span className="tile-line"></span>
+			<span className="tile-line short"></span>
+			<span className="tile-kind">PDF</span>
+		</span>
+	);
+}
+
+/** Any other file: its extension on a plain sheet, the paperclip over it. */
+function FileTile({ name }: { name: string }) {
+	const ext = extension(name);
+	return (
+		<span className="tile-file">
+			<Icon path={FILE_ICON} />
+			{ext && <span className="tile-ext">.{ext}</span>}
+		</span>
+	);
+}
 
 /** Whether the picture at `url` has loaded (none asked: false). It goes in the card only then, in its icon's place. */
 function useLoaded(url: string | undefined): boolean {

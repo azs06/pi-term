@@ -836,11 +836,6 @@ body[data-tab="project"] {
 	font: var(--type-text);
 	color: var(--muted);
 }
-.files-text {
-	font: var(--type-code);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
 @media (min-width: 720px) {
 	.files-panes {
 		grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
@@ -867,6 +862,12 @@ body[data-tab="project"] {
 }
 .files-panel[data-alone] .files-view {
 	display: none;
+}
+/* A phone showing a file: Folders is the one way back (the bar's back to the chat would make two). */
+@media (max-width: 719px) {
+	body:has(.files-panel:not([hidden])[data-view="file"]) #view-back {
+		display: none;
+	}
 }
 .files-panel[data-alone] .files-tree {
 	display: block;
@@ -1147,7 +1148,8 @@ a.side-row.session-link[aria-current="page"] {
  * An added project's page (#p/<id>): wider than the other views' reading column, for its two columns of cards (Settings'
  * cards: the surface, the larger corner). Its head: the icon, the name over where it lives, Open in chat and ⋯.
  */
-.project-page {
+/* (.page-view sets the reading column's padding later in this file: two classes, so this wider one holds.) */
+.page-view.project-page {
 	padding-inline: max(var(--gutter), (100% - 1080px) / 2);
 	padding-top: 20px;
 }
@@ -1270,7 +1272,6 @@ a.side-row.session-link[aria-current="page"] {
 .session-task {
 	flex: 1;
 	min-width: 0;
-	resize: vertical;
 	font: var(--type-text);
 	color: var(--text);
 	background: var(--bg);
@@ -1286,9 +1287,29 @@ a.side-row.session-link[aria-current="page"] {
 	min-height: 36px;
 	margin-bottom: 6px;
 }
+/* A card's name a step under the page's title, so the title leads and the cards' contents carry the page. */
 .project-card-head h2 {
-	font: var(--type-section);
+	font: var(--type-label);
+	font-weight: 600;
 	margin: 0;
+}
+/*
+ * A wide page: the work in the main column (sessions, instructions, files, on cards), the agent's notes beside it as a
+ * quieter reading column behind a hairline, not a card of their own.
+ */
+@media (min-width: 720px) {
+	.project-grid {
+		grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+		gap: 20px 36px;
+	}
+	#project-notes.project-card {
+		background: none;
+		border: 0;
+		border-left: 1px solid var(--rule);
+		border-radius: 0;
+		box-shadow: none;
+		padding: 0 0 0 28px;
+	}
 }
 /* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
 .project-card-head > .project-card-add {
@@ -1334,11 +1355,23 @@ a.side-row.session-link[aria-current="page"] {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+/* The instructions and a new session's task grow with what is typed (no grip in the corner); past their cap they scroll. */
 .project-instructions {
 	display: block;
 	font: var(--type-text);
 	max-height: 50vh;
-	resize: vertical;
+}
+.project-instructions,
+.session-task {
+	resize: none;
+	field-sizing: content;
+}
+.project-instructions {
+	min-height: calc(5lh + 18px);
+}
+.session-task {
+	min-height: calc(2lh + 18px);
+	max-height: 40vh;
 }
 .project-edit-actions {
 	display: flex;
@@ -1384,7 +1417,8 @@ a.side-row.session-link[aria-current="page"] {
 .agent-markdown > :last-child {
 	margin-bottom: 0;
 }
-.project-notes :is(h1, h2, h3, h4),
+/* (A project's notes are a .body too: two classes, over the reply's own heading sizes.) */
+.project-notes.body :is(h1, h2, h3, h4),
 .agent-markdown :is(h1, h2, h3, h4) {
 	font: var(--type-label);
 	font-weight: 600;
@@ -4909,6 +4943,16 @@ button:disabled {
 .memory-head {
 	margin-bottom: 12px;
 }
+/* On a phone the bar names the page already. */
+@media (max-width: 719px) {
+	.memory-page > .page-title {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
 .memory-head .sheet-note {
 	padding: 0;
 }
@@ -5368,20 +5412,277 @@ button.primary.danger {
 	gap: 2px;
 	overflow-wrap: anywhere;
 }
-/* A phone: a row with two actions (Run and Pause) puts them under its words, which keep the row's width. */
-@media (max-width: 480px) {
-	.page-list > li:has(> button + button) {
-		flex-wrap: wrap;
-		gap: 8px;
-		padding-bottom: 12px;
-	}
-	.page-list > li:has(> button + button) > .today-text {
-		flex-basis: 100%;
-	}
-}
 .today-text small {
 	font: var(--type-hint);
 	color: var(--muted);
+}
+
+/*
+ * Today: the date as the page's title, then one thing first, Next up (when, in words, at the page's largest size, then
+ * what), then the rest by day as a plain list with the time in a column of its own. On a wide page the inbox sits
+ * beside, a quieter column behind a hairline; on a phone it follows.
+ */
+#today {
+	container: today / inline-size;
+	padding-inline: max(var(--gutter), (100% - 1040px) / 2);
+}
+/* A page's title at its top (Today's date, Memory): the page's one 20px line, above everything it holds. */
+.page-title {
+	font: var(--type-page);
+	margin: 4px 0 18px;
+}
+.today-layout {
+	display: grid;
+	gap: 36px;
+	align-items: start;
+}
+@container today (min-width: 860px) {
+	.today-layout {
+		grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+		gap: 48px;
+	}
+	.today-side {
+		border-left: 1px solid var(--rule);
+		padding-left: 24px;
+		min-height: 160px;
+	}
+}
+.today-main {
+	min-width: 0;
+}
+.today-next {
+	padding: 18px 20px 18px;
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+.today-next-label {
+	font: var(--type-hint);
+	font-weight: 500;
+	color: var(--muted);
+	margin: 0 0 4px;
+}
+.today-next-when {
+	font: var(--type-page);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 10px;
+	margin: 0;
+}
+.today-next-time {
+	font: var(--type-label);
+	font-weight: 400;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.today-next-text {
+	font: var(--type-label);
+	font-size: 17px;
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 10px 0 0;
+	overflow-wrap: anywhere;
+}
+.today-next-text .icon {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin-top: 2px;
+	color: var(--muted);
+}
+.today-next-detail {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 2px 0 0 26px;
+	overflow-wrap: anywhere;
+}
+.today-next-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
+}
+/* On a wide page the actions stand at the panel's far edge, level with what they act on. */
+.today-next-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 16px;
+}
+.today-next-item > p {
+	grid-column: 1;
+}
+.today-next-item .today-next-actions {
+	grid-column: 2;
+	grid-row: 1 / span 3;
+	align-self: end;
+	margin: 0;
+}
+.today-next-empty p:not(.today-next-when) {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 6px 0 0;
+	max-width: 52ch;
+}
+.today-failed {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 16px 0 0;
+}
+/* A day's name over its rows: small and quiet, so the rows carry the page. */
+.today-later {
+	margin-top: 8px;
+}
+.today-day {
+	margin-top: 24px;
+}
+.today-day-name {
+	font: var(--type-hint);
+	font-weight: 600;
+	color: var(--muted);
+	margin: 0 0 6px;
+}
+.today-list,
+.today-notes {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.today-row {
+	display: grid;
+	grid-template-columns: 72px 18px minmax(0, 1fr) auto;
+	column-gap: 12px;
+	align-items: start;
+	padding: 11px 0;
+}
+/* Every row ruled above, the first under its day's name too: one rhythm, whether a day has one row or five. */
+.today-row,
+.today-notes > li + li {
+	border-top: 1px solid var(--rule);
+}
+.today-time.quiet {
+	font: var(--type-hint);
+	color: var(--muted);
+	padding-top: 2px;
+}
+/* The group with no day: as far from the last day as the days are from each other. */
+.today-idle {
+	margin-top: 28px;
+}
+.today-time {
+	font: var(--type-label);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.today-kind {
+	color: var(--muted);
+	padding-top: 1px;
+}
+.today-kind .icon {
+	width: 18px;
+	height: 18px;
+}
+.today-actions {
+	display: flex;
+	gap: 6px;
+	align-self: center;
+}
+.today-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+:is(.page-view, .settings) button.ghost.today-action {
+	padding: 0 10px 0 8px;
+}
+.today-action .icon {
+	width: 16px;
+	height: 16px;
+}
+.today-side {
+	min-width: 0;
+}
+.today-side-head {
+	font: var(--type-label);
+	font-weight: 600;
+	margin: 0 0 6px;
+}
+.today-side-head small {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin-left: 6px;
+}
+.today-notes > li {
+	display: flex;
+	gap: 10px;
+	padding: 10px 0;
+}
+.today-notes .icon {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+	color: var(--muted);
+}
+.today-side-note {
+	font: var(--type-text);
+	color: var(--muted);
+	margin: 0;
+}
+.today-side-note p {
+	margin: 0 0 12px;
+}
+/* A phone: the time over a narrower column and no kind mark; the actions are 44px icons beside the words, never under them. */
+@media (max-width: 600px) {
+	.today-next {
+		padding: 16px;
+	}
+	.today-next-item {
+		display: block;
+	}
+	.today-next-detail {
+		margin-left: 0;
+	}
+	.today-next-item .today-next-actions {
+		margin-top: 14px;
+	}
+	.today-next-text .icon {
+		display: none;
+	}
+	.today-row {
+		grid-template-columns: 62px minmax(0, 1fr) auto;
+		column-gap: 10px;
+		padding: 8px 0;
+	}
+	.today-kind {
+		display: none;
+	}
+	.today-time,
+	.today-text {
+		padding-top: 4px;
+	}
+	.today-actions {
+		gap: 0;
+		margin-right: -10px;
+	}
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
+		min-width: 44px;
+		min-height: 44px;
+		padding: 0;
+		justify-content: center;
+		border-color: transparent;
+	}
+	.today-actions .today-action .icon {
+		width: 18px;
+		height: 18px;
+	}
+	.today-actions .today-action-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 }
 
 /*
@@ -5922,15 +6223,29 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 		min-height: 44px;
 	}
 }
+/* A gallery wider than the reading column: the previews are the page. */
+#artifacts {
+	padding-inline: max(var(--gutter), (100% - 1120px) / 2);
+}
 .artifact-grid {
 	list-style: none;
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-	gap: 12px;
+	grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+	gap: 16px;
 	margin: 0;
 	padding: 0;
 }
+@media (max-width: 600px) {
+	.artifact-grid {
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: 12px;
+	}
+	.artifact-card {
+		--preview-h: 136px;
+	}
+}
 .artifact-card {
+	--preview-h: 152px;
 	position: relative;
 	min-width: 0;
 	background: var(--surface);
@@ -5958,7 +6273,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	position: relative;
 	display: grid;
 	place-items: center;
-	height: 96px;
+	height: var(--preview-h);
 	overflow: hidden;
 	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
 	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
@@ -5976,17 +6291,209 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	height: 100%;
 	object-fit: cover;
 }
+/*
+ * What isn't a picture is drawn as a sheet rising from the preview's foot, cut off by it: a text file's first lines, a
+ * CSV's corner, a window for an app or a page (never the page itself), a folded page for a PDF. Greys only.
+ */
+.artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
+	align-self: end;
+	justify-self: stretch;
+	box-sizing: border-box;
+	/* Under the band the card's Public or Private chip sits in. */
+	height: calc(100% - 38px);
+	margin: 0 16px;
+	padding: 10px 12px;
+	overflow: hidden;
+	text-align: left;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-bottom: 0;
+	border-radius: 7px 7px 0 0;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+/* Rows as tall as their line: cut off at the sheet's foot, never squeezed to fit it. */
+.preview-md,
+.preview-code,
+.preview-table {
+	grid-auto-rows: max-content;
+}
+.preview-md,
+.preview-code {
+	display: grid;
+	align-content: start;
+	gap: 2px;
+}
+.preview-md > span,
+.preview-code > span,
+.preview-table > span {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.preview-md {
+	font: 400 11px/1.45 var(--body);
+	color: var(--muted);
+}
+.preview-md > .preview-h {
+	font: 600 12.5px/1.35 var(--body);
+	color: var(--text);
+	margin-bottom: 2px;
+}
+.preview-code {
+	font: 400 10px/1.55 var(--mono);
+	gap: 0;
+	white-space: pre;
+}
+.preview-code > span {
+	white-space: pre;
+	text-overflow: clip;
+}
+.preview-table {
+	display: grid;
+	align-content: start;
+	column-gap: 10px;
+	font: 400 10.5px/1.3 var(--body);
+}
+.artifact-preview > .preview-table {
+	padding: 4px 10px;
+}
+.preview-table > span {
+	padding: 4px 0;
+	border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+.preview-table > .preview-th {
+	font-weight: 600;
+}
+.artifact-preview > .tile-window {
+	padding: 0;
+	display: grid;
+	grid-template-rows: auto 1fr;
+}
+.tile-bar {
+	display: flex;
+	gap: 4px;
+	padding: 7px 9px;
+	border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+}
+.tile-bar > i {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.tile-content {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	padding: 10px 12px;
+	min-width: 0;
+}
+.tile-title {
+	font: 600 12px/1.3 var(--body);
+	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-bottom: 2px;
+}
+.tile-line {
+	height: 5px;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--text) 13%, transparent);
+}
+.tile-line.short {
+	width: 60%;
+}
+.tile-picture {
+	height: 40px;
+	margin-top: 2px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.tile-field {
+	height: 14px;
+	border-radius: 4px;
+	border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+}
+.tile-buttons {
+	display: flex;
+	gap: 6px;
+	margin-top: 2px;
+}
+.tile-button {
+	width: 44px;
+	height: 14px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--text) 72%, transparent);
+}
+.tile-button.quiet {
+	width: 32px;
+	background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+/* A PDF: an upright page, its top right corner folded over. */
+.tile-sheet {
+	position: relative;
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	box-sizing: border-box;
+	width: 74px;
+	height: 96px;
+	padding: 24px 12px 10px;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 5px;
+	clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+}
+.tile-sheet::after {
+	content: "";
+	position: absolute;
+	top: -1px;
+	right: -1px;
+	width: 18px;
+	height: 18px;
+	background: color-mix(in srgb, var(--text) 14%, var(--surface));
+	border-bottom-left-radius: 4px;
+}
+.tile-kind {
+	position: absolute;
+	left: 12px;
+	bottom: 9px;
+	font: 600 11px/1 var(--body);
+	color: var(--muted);
+}
+.tile-file {
+	display: grid;
+	justify-items: center;
+	gap: 6px;
+}
+.tile-ext {
+	font: var(--type-hint);
+	font-family: var(--mono);
+	color: var(--muted);
+}
+@media (max-width: 600px) {
+	.artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
+		margin: 0 12px;
+		height: calc(100% - 36px);
+	}
+	.tile-picture {
+		height: 26px;
+	}
+}
 /* The ⋯ button at the card's foot, beside the name and its line. */
 .artifact-card .artifact-more {
 	position: absolute;
 	right: 4px;
-	top: 102px;
+	top: calc(var(--preview-h) + 6px);
 }
 @media (pointer: coarse) {
 	.artifact-card .artifact-more {
 		min-width: 44px;
 		min-height: 44px;
-		top: 98px;
+		top: calc(var(--preview-h) + 2px);
 		right: 0;
 	}
 }
@@ -6329,9 +6836,19 @@ label.setting {
 	cursor: pointer;
 }
 @media (min-width: 720px) {
+	/* Most of the screen's height, so a page shows most of itself; what is still below fades out at the foot until
+	   scrolled to (scrollEdges.ts), so the dialog never reads as ending where it is cut off. */
 	.settings {
-		--modal-width: 720px;
-		--modal-height: min(80vh, 620px);
+		--modal-width: 760px;
+		--modal-height: min(calc(100dvh - 80px), 800px);
+	}
+	/* A control tabbed to near the foot scrolls clear of the fade. */
+	.settings-body {
+		scroll-padding-bottom: 80px;
+	}
+	.settings-body[data-more-below] {
+		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent calc(100% - 4px));
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent calc(100% - 4px));
 	}
 	.sheet.settings > .settings-layout {
 		flex: 1;
@@ -6979,14 +7496,165 @@ a.integration-out:hover {
 .sheet.viewer > .viewer-body[data-kind="text"] {
 	place-items: stretch;
 }
-/* A text file in the title's column: its left edge under the name in the bar, on a phone and on a wide screen. */
+/*
+ * A text file: a document on a sheet of its own, in a measure (a table's wider), on a faintly tinted field. One left edge
+ * for the title in the bar, the file's line and switch, and the file: the bar's padding is the sheet's edge plus its
+ * inset (--doc-pad). A table scrolls inside its own box (its header row stays), so the page around it holds still. On a
+ * phone the sheet is the screen: no edge, the gutter's inset.
+ */
+.sheet.viewer:has(.viewer-text) {
+	--measure: 860px;
+	--doc-pad: 44px;
+	padding: 0;
+}
+.sheet.viewer:has(.file-read[data-file="table"]) {
+	--measure: 1120px;
+	--doc-pad: 24px;
+}
+.sheet.viewer:has(.viewer-text) > .panel-head {
+	margin: 0;
+	padding-left: max(var(--gutter), calc((100% - var(--measure)) / 2 + var(--doc-pad)));
+	padding-right: max(calc(var(--gutter) - 8px), calc((100% - var(--measure)) / 2 + var(--doc-pad) - 8px));
+}
 .viewer-text {
 	margin: 0;
-	padding: 16px max(8px, calc((100% - 760px) / 2)) calc(16px + env(safe-area-inset-bottom));
+	padding: 24px max(var(--gutter), calc((100% - var(--measure)) / 2)) calc(32px + env(safe-area-inset-bottom));
 	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	background: color-mix(in srgb, var(--text) 3%, var(--bg));
+}
+.viewer-doc {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 28px var(--doc-pad) 40px;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+/* A table (not its Source) fits the screen's height and scrolls inside. */
+.viewer-doc:has(> .file-read[data-mode="table"]) {
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 20px var(--doc-pad) var(--doc-pad);
+}
+.viewer-doc > .file-read {
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.viewer-doc .file-table {
+	border-radius: var(--radius);
+}
+@media (max-width: 719px) {
+	.sheet.viewer:has(.viewer-text) {
+		--doc-pad: 0px;
+	}
+	.sheet.viewer:has(.file-read[data-file="table"]) {
+		--doc-pad: 0px;
+	}
+	.viewer-text {
+		padding-top: 16px;
+		background: none;
+	}
+	.viewer-doc,
+	.viewer-doc:has(> .file-read[data-mode="table"]) {
+		padding: 0;
+		background: none;
+		border: 0;
+		box-shadow: none;
+	}
+}
+/* A text file, read (FileText.tsx): its line (Markdown, or the table's size) and the Rendered or Table / Source switch; then the file. */
+.file-read-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 16px;
+}
+.file-read-bar > .file-note {
+	margin: 0;
+}
+.file-source {
+	margin: 0;
 	font: var(--type-code);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+.file-note {
+	font: var(--type-hint);
+	color: var(--muted);
+	margin: 0 0 8px;
+}
+.file-doc {
+	font: var(--type-text);
+	font-size: 16px;
+	max-width: 72ch;
+}
+/* An image in a rendered file that won't load: a quiet line with its alt text, not the browser's broken mark. */
+.file-image-missing {
+	display: inline-block;
+	padding: 6px 10px;
+	font: var(--type-hint);
+	color: var(--muted);
+	border: 1px dashed var(--rule);
+	border-radius: var(--radius);
+}
+.file-table {
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+}
+.files-body .file-table {
+	max-height: min(70vh, 720px);
+}
+.file-table:focus-visible {
+	outline: 2px solid var(--brand, var(--text));
+	outline-offset: 2px;
+}
+.file-table table {
+	border-collapse: separate;
+	border-spacing: 0;
+	min-width: 100%;
+	font: var(--type-hint);
+	color: var(--text);
+}
+.file-table :is(th, td) {
+	padding: 7px 14px;
+	text-align: left;
+	vertical-align: top;
+	border-bottom: 1px solid var(--rule);
+}
+.file-table th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	font-weight: 600;
+	white-space: nowrap;
+	background: var(--surface-2, color-mix(in srgb, var(--text) 6%, var(--surface)));
+}
+/* A short value stays on one line (a date, a name); a long one or one with line breaks wraps in a column of its own. */
+.file-table td {
+	white-space: nowrap;
+}
+.file-table td.wrap {
+	white-space: pre-line;
+	min-width: 24ch;
+	max-width: 44ch;
+}
+.file-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+.file-table .num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 .viewer-body audio {
 	width: min(480px, 100%);
