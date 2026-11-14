@@ -1903,51 +1903,12 @@ a.side-row.session-link[aria-current="page"] {
 .approval-folded > .icon {
 	color: var(--muted);
 }
-.approval-folded > .icon:first-child {
-	width: 16px;
-	height: 16px;
-	margin-left: -4px;
-	color: var(--text);
-	stroke-width: 2.25;
-}
 .approval-folded-what {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-/* "Paused until you answer": the run's state, led by two still bars in ink. */
-.approval-kicker {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	margin: 0 0 -4px;
-	font: 500 13px/1.35 var(--body);
-	color: var(--muted);
-	min-width: 0;
-}
-/* The bars' own edge on the card's text edge (the icon's box has room around its strokes). */
-.approval-kicker .icon {
-	width: 16px;
-	height: 16px;
-	margin-left: -5px;
-	color: var(--text);
-	stroke-width: 2.25;
-}
-/* A thread's title gives way to the state, never the other way round. */
-.approval-kicker-chat {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.approval-kicker-state {
-	flex: none;
-	white-space: nowrap;
-}
-.approval-kicker-chat + .approval-kicker-state {
-	margin-left: -2px;
 }
 /* The chevron (a card with more to read) and the question. */
 .approval-row {
@@ -9518,5 +9479,151 @@ button.primary:hover:not(:disabled),
 .item .card > summary > .card-icon {
 	flex: none;
 	align-self: center;
+	color: var(--muted);
+}
+
+/*
+ * The one approval card, every kind alike (ApprovalCards.tsx): a graphite header with the amber dot and whose turn it
+ * is, the question as its title, what Approve lets happen whole and readable (a command in mono; an email's or a
+ * comment's words as prose), then its choices with one amber primary at the right end. Its edge is ink (the edge
+ * colour in dark). Others waiting fold under it as one line each, "Next:" and their place. The strip scrolls when a
+ * card is long; the choices stay at its foot in view.
+ */
+.approval:not(.approval-gone) {
+	border: 1.5px solid var(--text);
+	box-shadow: none;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .approval:not(.approval-gone) {
+		border-color: var(--edge);
+	}
+}
+:root[data-theme="dark"] .approval:not(.approval-gone) {
+	border-color: var(--edge);
+}
+.approval,
+.agent-proposal {
+	padding: 0 16px 16px;
+	gap: 12px;
+	overflow: clip;
+	background: var(--bg);
+	border-radius: var(--radius-lg);
+}
+.approval-gone {
+	padding-top: 14px;
+	outline: 0;
+	border: 1px solid var(--rule);
+}
+.turn-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	margin: 0 -16px;
+	padding: 9px 16px;
+	background: var(--side);
+	color: var(--side-ink);
+	font: 500 14.5px/1.4 var(--body);
+}
+.turn-words {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.turn-place {
+	flex: none;
+	margin-left: auto;
+	color: var(--side-muted);
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
+}
+.approval-what {
+	font: 600 16.5px/1.4 var(--body);
+}
+/* Whole, never cut behind a fade: the strip scrolls a long one. */
+.approval-command {
+	max-height: none;
+	overflow: visible;
+	background: var(--surface-2);
+	color: var(--text);
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+}
+.approval-mail {
+	display: grid;
+	gap: 10px;
+	padding: 0;
+	background: none;
+	white-space: normal;
+}
+.approval-mail-head {
+	margin: 0;
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	color: var(--muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.approval-prose {
+	margin: 0;
+	font: 400 15.5px/1.6 var(--reading);
+	color: var(--text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.approval-detail,
+.approval-lead,
+.approval-quote blockquote {
+	max-height: none;
+}
+/* Its choices: outlined in a control's edge; the one primary amber with an ink edge (amber's own in dark), ink words. */
+.approval > .approval-actions {
+	position: sticky;
+	bottom: 0;
+	margin: 0 -16px -16px;
+	padding: 4px 16px 16px;
+	background: var(--bg);
+}
+.approval-actions button.ghost {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	color: var(--text);
+}
+.approval-actions button.ghost:hover:not(:disabled) {
+	background: var(--surface-2);
+}
+.approval-actions button.primary {
+	background: var(--amber);
+	border: 1px solid var(--go-edge);
+	color: var(--on-amber);
+	font-weight: 600;
+}
+.approval-actions button.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--amber) 86%, #000);
+}
+.approval :is(.approval-links a, .approval-quote-head a) {
+	color: var(--text);
+	text-decoration: underline;
+}
+.approval-warn {
+	color: var(--text);
+	font-weight: 500;
+}
+/* Another card waiting: one line under the open one, "Next:" and its question, its place in mono. */
+.approval-folded {
+	gap: 10px;
+	padding: 10px 12px 10px 16px;
+	font: 400 14.5px/1.35 var(--body);
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: 10px;
+}
+.approval-folded:hover {
+	border-color: var(--text);
+}
+.approval-folded-place {
+	flex: none;
+	margin-left: auto;
+	color: var(--muted);
+	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+.approval-folded > .icon:last-child {
 	color: var(--muted);
 }

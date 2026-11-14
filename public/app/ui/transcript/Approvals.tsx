@@ -5,7 +5,7 @@ import type { Approval } from "../../store/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { AgentProposalCard, ApprovalCard, CloudWakeCard } from "./ApprovalCards.tsx";
 import { openCard } from "./live.ts";
-import { CHEVRON_DOWN, PAUSE } from "./text.ts";
+import { CHEVRON_DOWN } from "./text.ts";
 
 /**
  * #approvals: outward actions the agent wants to take, waiting for the user's OK (src/approvals/), in view on every
@@ -14,7 +14,7 @@ import { CHEVRON_DOWN, PAUSE } from "./text.ts";
  * note, and a cloud wake's when the Mac comes or goes (its line says where tools run).
  *
  * Several at once: one is open, the first unless the user opened another, and the rest wait under it as one line each
- * (its question, and a chevron to open it), so every card's buttons stay in reach above the composer. A folded card is
+ * ("Next:" and its question, its place among them, and a chevron to open it), so every card's buttons stay in reach above the composer. A folded card is
  * only hidden, never unmounted: its deadline and anything opened in it are kept.
  */
 export function Approvals() {
@@ -34,19 +34,22 @@ export function Approvals() {
 	);
 	return (
 		<section id="approvals" className="approvals" aria-label="Waiting for your approval" hidden={pending.length === 0}>
-			{pending.map((approval) => {
+			{pending.map((approval, i) => {
 				const folded = approval.id !== open;
+				// Where it stands among the cards waiting ("2 of 3"), said only while there are several.
+				const place = pending.length > 1 ? `${i + 1} of ${pending.length}` : undefined;
+				const after = i > pending.findIndex((each) => each.id === open);
 				return (
 					<div key={cardKey(approval, macOnline)} className="approval-slot">
 						{folded && (
 							<button type="button" className="approval-folded" aria-expanded="false" onClick={() => setPicked(approval.id)}>
-								<Icon path={PAUSE} size={16} />
-								<span className="approval-folded-what">{foldedLine(approval, summaries, macOnline)}</span>
+								<span className="approval-folded-what">{`${after ? "Next" : "Also waiting"}: ${foldedLine(approval, summaries, macOnline)}`}</span>
+								<span className="approval-folded-place">{place}</span>
 								<Icon path={CHEVRON_DOWN} size={18} />
 							</button>
 						)}
 						<div hidden={folded}>
-							<Card approval={approval} macOnline={macOnline} onDismiss={() => dismiss(approval.id)} />
+							<Card approval={approval} macOnline={macOnline} place={place} onDismiss={() => dismiss(approval.id)} />
 						</div>
 					</div>
 				);
@@ -69,8 +72,8 @@ function cardKey(approval: Approval, macOnline: boolean): string {
 	return `${approval.id}:${Boolean(approval.parkedAt)}${approval.kind === "cloud-wake" ? `:${macOnline}` : ""}`;
 }
 
-function Card({ approval, macOnline, onDismiss }: { approval: Approval; macOnline: boolean; onDismiss: () => void }) {
-	if (approval.kind === "agent") return <AgentProposalCard approval={approval} onDismiss={onDismiss} />;
-	if (approval.kind === "cloud-wake") return <CloudWakeCard approval={approval} macOnline={macOnline} onDismiss={onDismiss} />;
-	return <ApprovalCard approval={approval} onDismiss={onDismiss} />;
+function Card({ approval, macOnline, place, onDismiss }: { approval: Approval; macOnline: boolean; place?: string; onDismiss: () => void }) {
+	if (approval.kind === "agent") return <AgentProposalCard approval={approval} place={place} onDismiss={onDismiss} />;
+	if (approval.kind === "cloud-wake") return <CloudWakeCard approval={approval} macOnline={macOnline} place={place} onDismiss={onDismiss} />;
+	return <ApprovalCard approval={approval} place={place} onDismiss={onDismiss} />;
 }
