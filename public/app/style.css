@@ -6198,32 +6198,28 @@ a.side-row > * {
 	align-items: center;
 	gap: 6px;
 }
+/* The status dot only where it has a meaning: green while it builds, red when it failed; otherwise the word alone. */
 .deploy-state::before {
+	display: none;
 	width: 8px;
 	height: 8px;
 	content: "";
-	background: var(--muted);
 	border-radius: 50%;
 }
 /* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
 .deploy-build {
 	text-decoration: none;
 }
-.deploy-build[data-state="success"] .deploy-state::before {
-	background: var(--muted);
-}
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
 }
 .deploy-build[data-state="failed"] .deploy-state::before {
+	display: block;
 	background: var(--danger);
 }
 .deploy-build[data-state="in_progress"] .deploy-state::before {
+	display: block;
 	background: var(--live-mark);
-}
-.deploy-build[data-state="queued"] .deploy-state::before {
-	background: transparent;
-	border: 1.5px solid currentColor;
 }
 .deploy-check {
 	display: inline-grid;
@@ -9743,6 +9739,11 @@ button.primary:hover:not(:disabled),
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost:hover:not(:disabled) {
 	background: var(--surface-2);
 }
+/* A destructive one keeps its red words and edge. */
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
+	color: var(--danger);
+	border-color: var(--danger);
+}
 :is(.page-actions, .page-view) button.ghost.page-icon-button {
 	display: inline-grid;
 	place-items: center;
@@ -9989,7 +9990,6 @@ button.primary:hover:not(:disabled),
 }
 .settings .setting-text small {
 	font: 400 13.5px/1.45 var(--body);
-	color: var(--muted);
 }
 .memory-page .memory-section,
 .memory-page > .memory-section:first-of-type {
@@ -10044,14 +10044,15 @@ button.primary:hover:not(:disabled),
 		border-left: 0;
 		padding: 0;
 	}
-	.project-open-button.is-open {
-		border-color: var(--text);
-		background: var(--surface-2);
-	}
-	/* Open in the chat is a state of the chat, not work going on: no green dot. */
-	.project-open-button .project-open-dot {
-		display: none;
-	}
+}
+/* Open in the chat is a state of the chat, not work going on: no green tint or dot, at any width. */
+.project-open-button.is-open {
+	border-color: var(--text);
+	background: var(--surface-2);
+	color: var(--text);
+}
+.project-open-button .project-open-dot {
+	display: none;
 }
 
 /* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page
@@ -10181,4 +10182,8 @@ button.primary:hover:not(:disabled),
 }
 .settings .settings-card > button.setting:not([hidden]):last-child {
 	box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule);
+}
+/* A machine's value inside a line of words (a branch, a PR's number, a size): the mono, a step smaller. */
+.project-page :is(.session-meta, .project-file small) .mono {
+	font: semi-condensed 400 0.92em/1 var(--mono);
 }

@@ -251,7 +251,18 @@ function Sessions({ project, full }: { project: Project; full: Project["sessions
 						<li key={session.conversationId}>
 							<a className="session-row" href={sessionHash(session.conversationId)}>
 								<span className="session-title">{session.title || "Untitled session"}</span>
-								<span className="session-meta">{`${session.branch}${session.pr ? ` · PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""} · ${ago(session.updatedAt, now)}`}</span>
+								{/* The branch and the PR's number are the machine's values, in its mono; the rest in words. */}
+								<span className="session-meta">
+									<span className="mono">{session.branch}</span>
+									{session.pr ? (
+										<>
+											{" · PR "}
+											<span className="mono">#{session.pr}</span>
+											{session.prState ? ` ${session.prState}` : ""}
+										</>
+									) : null}
+									{` · ${ago(session.updatedAt, now)}`}
+								</span>
 							</a>
 						</li>
 					))}
@@ -442,7 +453,10 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 									<ProjectButton className="project-file-name" title={`View ${file.path}`} run={() => viewProjectFile(id, file.path).then(() => false)}>
 										{file.path}
 									</ProjectButton>
-									<small className="">{[sizeLabel(file.size), `by ${BY[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ")}</small>
+									<small className="">
+										<span className="mono">{sizeLabel(file.size)}</span>
+										{[` · by ${BY[file.by] ?? file.by}`, file.updatedAt ? ` · ${ago(file.updatedAt, now)}` : ""].join("")}
+									</small>
 								</span>
 								<ProjectButton className="icon-button" aria-label={`Download ${file.path}`} title="Download" run={() => downloadProjectFile(id, file.path).then(() => false)}>
 									<Icon path={DOWNLOAD_ICON} />

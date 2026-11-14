@@ -260,7 +260,7 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	figures.append(figure(byTokens ? `Tokens in the last ${state.days} days` : `Spent in the last ${state.days} days`, byTokens ? tokens(tokensUsed) : money(total.cost), true));
 	// Over the days the ledger covers, not the whole period: a 90-day view of a 10-day-old ledger isn't 1/9th as dear.
 	const counted = Math.max(1, report.countedDays ?? report.days.length);
-	figures.append(figure("Per day", per((byTokens ? tokensUsed : total.cost) / counted)));
+	figures.append(figure("Per day", byTokens ? tokens(Math.round(tokensUsed / counted)) : money(total.cost / counted)));
 	const busiest = busiestDay(report, state.metric);
 	if (busiest) {
 		const value = html("span");
@@ -315,8 +315,10 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	const side = [];
 	if (total.calls > 0 && report.sources.length > 1) {
 		const sourceCost = columnMoney(report.sources.map((s) => s.cost));
-		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), byTokens && s.input !== undefined ? tokens(used(s)) : sourceCost(s.cost)]);
-		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [byTokens ? "Tokens" : "Spent", true]], rows)));
+		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
+		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
+		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : sourceCost(s.cost)]);
+		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "Spent", true]], rows)));
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);

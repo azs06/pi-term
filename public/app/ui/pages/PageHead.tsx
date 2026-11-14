@@ -25,14 +25,18 @@ const subscribe = (told: () => void) => {
 	return () => listeners.delete(told);
 };
 
+// Stable refs: an inline callback would be detached and attached again on every render of the bar.
+const summaryRef = (el: HTMLElement | null) => setSlot("summary", el);
+const actionsRef = (el: HTMLElement | null) => setSlot("actions", el);
+
 /** #page-summary: the bar's place for the page's summary, after its title (empty, and so hidden, on the chat). */
 export function PageSummarySlot() {
-	return <p id="page-summary" className="page-summary" ref={(el) => setSlot("summary", el)}></p>;
+	return <div id="page-summary" className="page-summary" ref={summaryRef}></div>;
 }
 
 /** #page-actions: the bar's place for the page's actions, at its far end. */
 export function PageActionsSlot() {
-	return <div id="page-actions" className="page-actions" ref={(el) => setSlot("actions", el)}></div>;
+	return <div id="page-actions" className="page-actions" ref={actionsRef}></div>;
 }
 
 /**
@@ -49,7 +53,7 @@ export function PageHead({ shown, summary, mono = false, inline = true, children
 		if (!inline || (!words && !children)) return null;
 		return (
 			<div className="page-head-inline">
-				{words && <p className="page-summary">{words}</p>}
+				{words && <div className="page-summary">{words}</div>}
 				{children && <div className="page-actions">{children}</div>}
 			</div>
 		);
