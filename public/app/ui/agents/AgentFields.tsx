@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
-import { AGENT_COLORS, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel } from "../../state.js";
+import { AGENT_COLOR_NAMES, AGENT_COLORS, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel } from "../../state.js";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { SummaryAgent } from "../../state.js";
@@ -100,7 +100,7 @@ function Picker({ sheet }: { sheet: Sheet }) {
 						className="agent-avatar agent-swatch"
 						role="radio"
 						aria-checked={color === each}
-						aria-label={each || "Plain"}
+						aria-label={AGENT_COLOR_NAMES[each as keyof typeof AGENT_COLOR_NAMES]}
 						tabIndex={color === each || (!known && index === 0) ? 0 : -1}
 						data-color={each || undefined}
 						onClick={() => pick(each)}

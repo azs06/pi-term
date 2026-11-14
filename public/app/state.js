@@ -1896,6 +1896,13 @@ export function agentComposerHint(agent, name) {
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"];
 
 /**
+ * Each colour as the tile draws it now, by name: the faces' palette (a dark tile, the letter in its body colour), since
+ * green means working, red failed and amber your turn. The stored names stay the server's, so agents saved before keep
+ * their tile; what the picker calls them follows what it draws.
+ */
+export const AGENT_COLOR_NAMES = { "": "Plain", orange: "Pink", blue: "Blue", green: "Sky", purple: "Lilac", red: "Cream", teal: "Teal", slate: "Slate" };
+
+/**
  * The faces an agent may wear instead of its letter tile (the server's AGENT_FACES), by id; ui/common/faces.ts draws
  * them. None ("") is the letter tile.
  */

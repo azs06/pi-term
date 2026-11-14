@@ -3,6 +3,7 @@
  */
 import { holdsChat } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
+import type { FaceExpression } from "../common/faces.ts";
 
 /**
  * Whether the chat shown is held up on the user (state.js holdsChat, the rule its sidebar row reads too): an approval it
@@ -35,6 +36,26 @@ export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your 
 
 /** Each state's dot: amber for your turn, green for working, red for failed, a hollow ring for an agent that can't run now. */
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "idle", failed: "failed" };
+
+/**
+ * Each state's face (common/faces.ts), for an agent that wears one: working looks at its work, waiting on you looks up,
+ * paused or over today's limit (the hollow ring: it can't run now) has its eyes closed. A failed run, or no state at all,
+ * looks at you: the red dot and its words say it failed.
+ */
+export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "ready" };
+
+/** The expression for a chat's run (runState), "ready" with none. */
+export function faceExpression(run: RunState | undefined): FaceExpression {
+	return run === undefined ? "ready" : RUN_FACE[run];
+}
+
+/**
+ * An agent's run as its sidebar row says it (AgentRows), for the other places its face shows (its chat's header and
+ * empty screen): waiting on you, working, paused, over today's limit, or its last scheduled run failed.
+ */
+export function agentRunState(agent: { paused?: boolean; today?: { overLimit?: boolean }; lastRun?: { outcome?: string } | null } | undefined, waiting: boolean, busy: boolean): RunState | undefined {
+	return runState({ waiting, busy, paused: agent?.paused === true, over: agent?.today?.overLimit === true, failed: agent?.lastRun?.outcome === "failed" });
+}
 
 /** A tool call's state as its row draws it (its node and its word). */
 export type ToolState = "starting" | "running" | "waiting" | "done" | "failed";

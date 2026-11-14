@@ -8035,41 +8035,54 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 
 /*
- * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), each a
- * token here, a shade that holds white text in light and dark alike; the plain tile is ink on paper, as Main's.
+ * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), drawn from
+ * the faces' palette (ui/common/faces.ts): the tile a face sits on, the letter in that face's body colour. The same in
+ * light and dark, as the faces are. No tile is green, red or amber, which say working, failed and your turn; the stored
+ * names stay the server's (state.js AGENT_COLOR_NAMES says what each draws now). The plain tile is ink on paper, as Main's.
  */
 :root {
-	--avatar-orange: #c2410c;
-	--avatar-blue: #1d4ed8;
-	--avatar-green: #15803d;
-	--avatar-purple: #7e22ce;
-	--avatar-red: #b91c1c;
-	--avatar-teal: #0f766e;
-	--avatar-slate: #475569;
-}
-.agent-avatar[data-color] {
-	color: #fff;
+	--avatar-orange: #4a2036;
+	--avatar-orange-ink: #ff9ec7;
+	--avatar-blue: #232a4d;
+	--avatar-blue-ink: #9db4ff;
+	--avatar-green: #14334a;
+	--avatar-green-ink: #7cc8ff;
+	--avatar-purple: #2c2147;
+	--avatar-purple-ink: #c9a7ff;
+	--avatar-red: #3a3526;
+	--avatar-red-ink: #efe6cc;
+	--avatar-teal: #123a36;
+	--avatar-teal-ink: #6fd6c4;
+	--avatar-slate: #1e2738;
+	--avatar-slate-ink: #8fa3c7;
 }
 .agent-avatar[data-color="orange"] {
 	background: var(--avatar-orange);
+	color: var(--avatar-orange-ink);
 }
 .agent-avatar[data-color="blue"] {
 	background: var(--avatar-blue);
+	color: var(--avatar-blue-ink);
 }
 .agent-avatar[data-color="green"] {
 	background: var(--avatar-green);
+	color: var(--avatar-green-ink);
 }
 .agent-avatar[data-color="purple"] {
 	background: var(--avatar-purple);
+	color: var(--avatar-purple-ink);
 }
 .agent-avatar[data-color="red"] {
 	background: var(--avatar-red);
+	color: var(--avatar-red-ink);
 }
 .agent-avatar[data-color="teal"] {
 	background: var(--avatar-teal);
+	color: var(--avatar-teal-ink);
 }
 .agent-avatar[data-color="slate"] {
 	background: var(--avatar-slate);
+	color: var(--avatar-slate-ink);
 }
 
 /* The rows under Main: a link each (a row's own styles are Main's), then New agent with a dashed tile. */
@@ -9614,4 +9627,22 @@ button.primary:hover:not(:disabled),
 }
 .approval-folded > .icon:last-child {
 	color: var(--muted);
+}
+
+/* ==========================================================================================================================
+   Agent faces (ui/common/faces.ts, Avatar in ui/common/Icon.tsx): an agent may wear one of eight illustrated characters
+   instead of its letter tile. Only the tile itself is styled here; where it sits stays its place's.
+   ========================================================================================================================== */
+/* The face is its own tile: drawn on a 64-grid square whose corners are 23% round, at whatever size its place gives. */
+.agent-avatar.agent-face {
+	display: block;
+	padding: 0;
+	overflow: hidden;
+	background: none;
+	border-radius: 23%;
+}
+.agent-face > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
 }

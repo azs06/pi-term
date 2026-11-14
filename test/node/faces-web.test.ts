@@ -1,7 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { AGENT_FACES as SERVER_FACES } from "../../src/agents/agents.ts";
 // @ts-expect-error plain JS module shared with the browser
-import { AGENT_FACES } from "../../public/app/state.js";
+import { AGENT_COLOR_NAMES, AGENT_COLORS, AGENT_FACES, avatarText } from "../../public/app/state.js";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, faceInner, faceLabel, faceOf, faceSvg } from "../../public/app/ui/common/faces.ts";
 
 describe("agent faces", () => {
@@ -39,5 +40,38 @@ describe("agent faces", () => {
 		expect(faceOf({ face: 3 })).toBeUndefined();
 		expect(faceOf({})).toBeUndefined();
 		expect(faceOf(undefined)).toBeUndefined();
+		// Without a face, the tile is the letter: the avatar chosen, else the name's first.
+		expect(avatarText({ name: "scout" })).toBe("S");
+		expect(avatarText({ name: "Scout", avatar: "🔭" })).toBe("🔭");
+	});
+});
+
+describe("letter tiles", () => {
+	/** A colour's hue in degrees and its chroma (0–1: how far from grey), from #rrggbb. */
+	const hsl = (hex: string) => {
+		const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
+		const max = Math.max(r, g, b);
+		const min = Math.min(r, g, b);
+		const d = max - min;
+		const l = (max + min) / 2;
+		const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+		const h = d === 0 ? 0 : max === r ? (((g - b) / d) % 6) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+		return { h: (h + 360) % 360, s, chroma: d };
+	};
+
+	it("draws no tile green, red or amber, which say working, failed and your turn, and names each as it draws it", async () => {
+		const css = await readFile("public/app/style.css", "utf8");
+		const tokens = [...css.matchAll(/--avatar-([a-z]+(?:-ink)?):\s*(#[0-9a-f]{6})/g)];
+		// A tile and its letter's colour for each named colour.
+		expect(tokens.map(([, name]) => name).sort()).toEqual(AGENT_COLORS.filter(Boolean).flatMap((color: string) => [color, `${color}-ink`]).sort());
+		for (const [, name, hex] of tokens) {
+			// A pale or dark tint (cream, a tile near black) reads as no hue at all.
+			const { h, chroma } = hsl(hex!);
+			if (chroma < 0.2) continue;
+			const reserved = (h >= 85 && h <= 160) || h <= 15 || h >= 345 || (h >= 28 && h <= 55);
+			expect(reserved, `--avatar-${name} ${hex} (hue ${Math.round(h)})`).toBe(false);
+		}
+		expect(Object.keys(AGENT_COLOR_NAMES)).toEqual(AGENT_COLORS);
+		for (const name of Object.values(AGENT_COLOR_NAMES) as string[]) expect(name).not.toMatch(/green|red|orange|amber|yellow/i);
 	});
 });

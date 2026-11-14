@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
 import { avatarText } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
+import { type FaceExpression, faceInner, faceOf } from "./faces.ts";
 
 /**
  * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets width and height; none leaves them to
@@ -45,8 +46,21 @@ export function IconButton({ label, path, className = "", ref, ...rest }: { labe
 	);
 }
 
-/** An agent's tile: its avatar (else its name's first letter) on its colour (app.js paintAvatar). */
-export function Avatar({ agent, className = "agent-avatar", ...rest }: { agent: Tile | undefined; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
+/**
+ * An agent's tile: the face it wears (faces.ts), in the expression its state gives it (live.ts faceExpression), else
+ * its avatar (or its name's first letter) on its colour (app.js paintAvatar). Decorative either way: its name and its
+ * state in words beside the dot say who and how it is, and a face never moves.
+ */
+export function Avatar({ agent, expression = "ready", className = "agent-avatar", ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
+	const face = faceOf(agent);
+	if (face) {
+		return (
+			<span className={`${className} agent-face`} aria-hidden="true" data-face={face} data-expression={expression} {...rest}>
+				{/* Constant drawings from faces.ts, never text anyone wrote. */}
+				<svg viewBox="0 0 64 64" focusable="false" dangerouslySetInnerHTML={{ __html: faceInner(face, expression) }} />
+			</span>
+		);
+	}
 	return (
 		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} {...rest}>
 			{avatarText(agent)}

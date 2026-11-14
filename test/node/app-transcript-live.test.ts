@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { agentRunState, faceExpression, failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -247,4 +247,29 @@ it("opens the card the user picked while it waits, else the first", () => {
 	expect(openCard(["a", "b"], "b")).toBe("b");
 	expect(openCard(["a"], "b")).toBe("a");
 	expect(openCard([], undefined)).toBeUndefined();
+});
+
+describe("an agent's face follows its state, as its dot and words do", () => {
+	it("looks at its work while working, up while waiting on you, shuts its eyes when it can't run, else looks at you", () => {
+		expect(faceExpression(runState({ waiting: false, busy: true }))).toBe("working");
+		expect(faceExpression(runState({ waiting: true, busy: true }))).toBe("turn");
+		expect(faceExpression(runState({ waiting: false, busy: false, paused: true }))).toBe("asleep");
+		expect(faceExpression(runState({ waiting: false, busy: false, over: true }))).toBe("asleep");
+		// A failed run says so in red, with its words: the face doesn't act it out.
+		expect(faceExpression(runState({ waiting: false, busy: false, failed: true }))).toBe("ready");
+		expect(faceExpression(undefined)).toBe("ready");
+		// Every state has one, and the hollow ring's states are the asleep ones.
+		for (const state of Object.keys(RUN_WORDS) as (keyof typeof RUN_WORDS)[]) expect(RUN_FACE[state] === "asleep").toBe(RUN_TONE[state] === "idle");
+	});
+
+	it("reads an agent's state as its sidebar row does, waiting on you first", () => {
+		const scout = { paused: false, today: { overLimit: false }, lastRun: null };
+		expect(agentRunState(scout, false, false)).toBeUndefined();
+		expect(agentRunState(scout, false, true)).toBe("working");
+		expect(agentRunState({ ...scout, paused: true }, true, true)).toBe("waiting");
+		expect(agentRunState({ ...scout, paused: true }, false, false)).toBe("paused");
+		expect(agentRunState({ ...scout, today: { overLimit: true } }, false, false)).toBe("over");
+		expect(agentRunState({ ...scout, lastRun: { outcome: "failed" } }, false, false)).toBe("failed");
+		expect(agentRunState(undefined, false, false)).toBeUndefined();
+	});
 });
