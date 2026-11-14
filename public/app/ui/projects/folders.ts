@@ -112,7 +112,8 @@ async function makeFolders(): Promise<FileTree> {
 			return entry?.sub ? { text: entry.sub, title: entry.path } : null;
 		},
 		unsafeCSS: `${TREE_CSS}
-[data-item-section="decoration"] { color: var(--muted); font: var(--type-hint); padding-left: 8px; }`,
+[data-item-section="decoration"] { color: var(--muted); font: var(--type-hint); padding-left: 8px; }
+[data-item-selected="true"] { box-shadow: inset 0 0 0 1px var(--sel-edge, transparent); }`,
 	});
 	folders = tree;
 	tree.render({ containerWrapper: foldersMount });

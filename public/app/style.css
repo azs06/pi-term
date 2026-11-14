@@ -49,6 +49,17 @@
 	--side-ink: #eceded;
 	--side-muted: #a3a9b2;
 	--side-sel: #2c2e33;
+	/* The graphite blocks on a page (Today's running block, an approval card's header) and their edge: in dark, a
+	   raised graphite with an edge, so they still stand out from a page darker than they are. */
+	--side-raised: var(--side);
+	--side-edge: transparent;
+	/* What is picked (a segment, a page in Settings' list, a chip, the open file): ink in light; in dark a raised fill,
+	   the ink, and an edge, rather than a glaring white bar. */
+	--sel-bg: var(--text);
+	--sel-ink: var(--bg);
+	--sel-edge: var(--text);
+	/* A dialog's edge against the scrim. */
+	--modal-edge: var(--rule);
 	--sidebar: var(--side);
 	--sidebar-drawer: var(--side);
 	--sidebar-accent: var(--side-sel);
@@ -119,6 +130,12 @@
 		--added: #3ddc84;
 		--side: #0b0c0d;
 		--side-sel: #232529;
+		--side-raised: #1d1f23;
+		--side-edge: #3a3d43;
+		--sel-bg: #2a2d32;
+		--sel-ink: #f1f2f3;
+		--sel-edge: #a0a6af;
+		--modal-edge: #4a4e55;
 		--knob-on: #121315;
 		--scrim: rgb(0 0 0 / 0.6);
 		color-scheme: dark;
@@ -144,6 +161,12 @@
 	--added: #3ddc84;
 	--side: #0b0c0d;
 	--side-sel: #232529;
+	--side-raised: #1d1f23;
+	--side-edge: #3a3d43;
+	--sel-bg: #2a2d32;
+	--sel-ink: #f1f2f3;
+	--sel-edge: #a0a6af;
+	--modal-edge: #4a4e55;
 	--knob-on: #121315;
 	--scrim: rgb(0 0 0 / 0.6);
 	color-scheme: dark;
@@ -4858,7 +4881,7 @@ button.primary.danger {
  * the title, a line in the pages' text size, then the buttons at the foot, Cancel before the action.
  */
 .token {
-	border: 1px solid var(--rule);
+	border: 1px solid var(--modal-edge);
 	border-radius: var(--radius-lg);
 	background: var(--surface);
 	color: var(--text);
@@ -5012,7 +5035,8 @@ button.primary.danger {
 	gap: 12px 16px;
 	padding: 16px 18px;
 	border-radius: var(--radius-lg);
-	background: var(--side);
+	background: var(--side-raised);
+	box-shadow: inset 0 0 0 1px var(--side-edge);
 	color: var(--side-ink);
 }
 .today-now-text {
@@ -8319,9 +8343,9 @@ body:not([data-tab="agent"]) .agent-next {
 	font: var(--type-control);
 }
 .agent-form .agent-chip[aria-pressed="true"] {
-	background: var(--text);
-	border-color: var(--text);
-	color: var(--bg);
+	background: var(--sel-bg);
+	border-color: var(--sel-edge);
+	color: var(--sel-ink);
 }
 .agent-check {
 	display: flex;
@@ -8775,6 +8799,8 @@ a.setup-chip:hover {
 	.sidebar {
 		background: var(--sidebar);
 		border-right: 0;
+		/* Its edge against the chat: none in light, where graphite meets white; a rule in dark, where they are close. */
+		box-shadow: inset -1px 0 0 var(--side-edge);
 	}
 }
 /*
@@ -9105,9 +9131,9 @@ button.primary:hover:not(:disabled),
 	background: var(--surface-2);
 }
 .temp-toggle[aria-pressed="true"] {
-	background: var(--primary);
-	border-color: var(--primary);
-	color: var(--on-primary);
+	background: var(--sel-bg);
+	border-color: var(--sel-edge);
+	color: var(--sel-ink);
 }
 .round.add[aria-expanded="true"] {
 	background: var(--surface-2);
@@ -9241,7 +9267,7 @@ button.primary:hover:not(:disabled),
 @media (min-width: 720px) {
 	.sheet.modal[open] {
 		background: var(--surface);
-		border: 1px solid var(--rule);
+		border: 1px solid var(--modal-edge);
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
@@ -9308,10 +9334,10 @@ button.primary:hover:not(:disabled),
 .theme-option:has(:checked),
 .segmented > button[aria-pressed="true"],
 .artifact-filter > button[aria-pressed="true"] {
-	background: var(--text);
-	color: var(--bg);
+	background: var(--sel-bg);
+	color: var(--sel-ink);
 	font-weight: 500;
-	box-shadow: none;
+	box-shadow: inset 0 0 0 1px var(--sel-edge);
 }
 .theme-option .icon {
 	display: none;
@@ -9576,7 +9602,8 @@ button.primary:hover:not(:disabled),
 	min-width: 0;
 	margin: 0 -16px;
 	padding: 9px 16px;
-	background: var(--side);
+	background: var(--side-raised);
+	box-shadow: inset 0 -1px 0 var(--side-edge);
 	color: var(--side-ink);
 	font: 500 14.5px/1.4 var(--body);
 }
@@ -10008,9 +10035,9 @@ button.primary:hover:not(:disabled),
 
 /* Files (Files.dc.html): the tree's selection in neutral ink, the file's name over its facts, then the file. */
 .folders-tree {
-	--trees-selected-bg-override: var(--text);
-	--trees-selected-fg-override: var(--bg);
-	--trees-selected-focused-border-color-override: var(--text);
+	--trees-selected-bg-override: var(--sel-bg);
+	--trees-selected-fg-override: var(--sel-ink);
+	--trees-selected-focused-border-color-override: var(--sel-edge);
 	--trees-focus-ring-color-override: var(--text);
 	--trees-fg-muted-override: var(--muted);
 }
@@ -10231,8 +10258,9 @@ button.primary:hover:not(:disabled),
 		background: var(--surface-2);
 	}
 	.settings-nav .nav-row[aria-current="page"] {
-		background: var(--text);
-		color: var(--bg);
+		background: var(--sel-bg);
+		color: var(--sel-ink);
+		box-shadow: inset 0 0 0 1px var(--sel-edge);
 		font-weight: 500;
 	}
 	.settings-body {
