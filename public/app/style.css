@@ -7525,10 +7525,6 @@ a.integration-out:hover {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
-	/* Back to the main chat, beside the menu; a computer's docked sidebar has Main's row instead. */
-	.bar .chat-back {
-		display: inline-grid;
-	}
 	/* The agent and the model on one line, the thread's title centered under them. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;
@@ -8566,7 +8562,17 @@ body:not([data-tab="agent"]) .agent-next {
 		padding: 12px 20px 20px;
 		margin-bottom: -20px;
 		background: var(--surface);
+		--foot-bg: var(--surface);
 	}
+}
+/* What scrolls under the held foot fades out at its edge rather than being sliced (a label cut in half). */
+.agent-form > .agent-actions::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 100%;
+	height: 16px;
+	background: linear-gradient(to top, var(--foot-bg, var(--bg)), transparent);
+	pointer-events: none;
 }
 @media (max-width: 719px) {
 	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
@@ -8830,13 +8836,13 @@ a.setup-chip:hover {
 /* Rows scrolled under the header (or with more below, over Settings) fade out at that edge instead of being sliced
    (Sidebar.tsx sets the attributes as it scrolls). */
 .sidebar-scroll[data-scrolled] {
-	mask-image: linear-gradient(to bottom, transparent, #000 28px);
+	mask-image: linear-gradient(to bottom, transparent, #000 10px);
 }
 .sidebar-scroll[data-more-below] {
-	mask-image: linear-gradient(to top, transparent, #000 28px);
+	mask-image: linear-gradient(to top, transparent, #000 10px);
 }
 .sidebar-scroll[data-scrolled][data-more-below] {
-	mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+	mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
 }
 .sidebar :is(.sidebar-section, .agent-list, .agent-rows, .sidebar-nav) {
 	gap: 2px;
@@ -9913,6 +9919,16 @@ body:has(#mention-menu) .starters {
 	flex-wrap: wrap;
 	margin-left: auto;
 }
+/* Usage's period and measure: one row on a phone, so the figures start right under them. */
+@media (max-width: 640px) {
+	.page-head-inline .page-actions:has(> [aria-label="Period"]) {
+		flex-wrap: nowrap;
+		margin-left: 0;
+	}
+	.page-actions:has(> [aria-label="Period"]) .artifact-filter > button {
+		padding-inline: 10px;
+	}
+}
 
 /* The header's and the pages' buttons: one outlined control, 36px (a finger's 44px on a touch screen). */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost {
@@ -10561,12 +10577,17 @@ body:has(#mention-menu) .starters {
 	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */
 	.face-picks {
 		display: grid;
-		grid-template-columns: repeat(4, 64px);
-		gap: 8px;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 10px;
 	}
 	.face-pick {
-		width: 64px;
-		height: 64px;
+		width: auto;
+		height: auto;
+		aspect-ratio: 1;
+		padding: 8px;
+	}
+	.face-pick[aria-pressed="true"] {
+		padding: 7px;
 	}
 	.face-preview {
 		grid-template-columns: repeat(2, minmax(0, 1fr));

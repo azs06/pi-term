@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { delimiterFor, numericColumns, parseCsv, type Table } from "../../lib/csv.ts";
 import { markdown } from "../../lib/markdown.ts";
+import { enhanceCodeBlocks } from "../transcript/codeBlocks.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { textMode } from "./viewing.ts";
 
@@ -65,6 +66,8 @@ function Rendered({ text }: { text: string }) {
 		};
 		// Error events don't bubble: caught on the way down. Ones that failed before this ran are found by their size.
 		el.addEventListener("error", failed, true);
+		// Code blocks as a reply's: the language and Copy over each, the box scrolling sideways with its edge faded.
+		enhanceCodeBlocks(el);
 		for (const img of el.querySelectorAll("img")) if (img.complete && img.naturalWidth === 0) missing(img);
 		return () => el.removeEventListener("error", failed, true);
 	}, [html]);
