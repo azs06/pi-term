@@ -5178,6 +5178,13 @@ button.primary.danger {
 	font: 400 13.5px/1.45 var(--body);
 	color: var(--muted);
 }
+/* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
+   "in") or a hyphenation point. */
+.today-text > span,
+.confirm-dialog :is(#confirm-title, #confirm-text) {
+	hyphens: none;
+	text-wrap: balance;
+}
 .today-actions {
 	display: flex;
 	gap: 8px;

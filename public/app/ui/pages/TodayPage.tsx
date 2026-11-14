@@ -29,7 +29,10 @@ const todayQuery = {
 
 const BELL_ICON = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
 const REPEAT_ICON = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
+/** Resume: the play mark, as the sidebar's Resume has it. */
 const RUN_ICON = "M7 5.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L7.9 4.7a.6.6 0 0 0-.9.5Z";
+/** Run now: play to a bar (skip ahead to a run now), unlike Resume's plain play mark, so no glyph means two verbs. */
+const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.9.5ZM15.5 5v10";
 const PAUSE_ICON = "M7 5v10M13 5v10";
 const CANCEL_ICON = "M6 6l8 8M14 6l-8 8";
 
@@ -85,7 +88,7 @@ function JobActions({ job }: { job: JobLine }) {
 	const paused = job.status === "paused";
 	return (
 		<>
-			{!paused && !job.running && <Action label="Run now" name={job.title} icon={RUN_ICON} run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
+			{!paused && !job.running && <Action label="Run now" name={job.title} icon={RUN_NOW_ICON} run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
 			<Action key={paused ? "resume" : "pause"} label={paused ? "Resume" : "Pause"} name={job.title} icon={paused ? RUN_ICON : PAUSE_ICON} run={() => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" })} />
 		</>
 	);
