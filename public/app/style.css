@@ -3847,7 +3847,8 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	text-align: left;
 	background: transparent;
-	border: 1px solid var(--rule);
+	/* A control's edge, 3:1 on the page: the rule's grey was a hairline nobody could see as a button. */
+	border: 1px solid var(--edge);
 	border-radius: var(--radius-lg);
 	cursor: pointer;
 }
