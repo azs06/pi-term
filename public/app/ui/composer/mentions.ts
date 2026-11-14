@@ -3,7 +3,21 @@
  * text. Agents get the message in their own chats (src/agents/mentions.ts); chats, projects, artifacts and files are
  * named to the model by a line under the message (state.js `tagLine`), as attached files are.
  */
+import type { SummaryAgent } from "../../state.js";
 import type { Mention, Tile } from "../../store/types.ts";
+import type { FaceExpression } from "../common/faces.ts";
+
+/** An agent's row in the picker: its tile, and "paused" beside a paused one, whose face sleeps as its sidebar row's does. */
+export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused">): Candidate {
+	return {
+		key: `agent:${agent.id}`,
+		section: "Agents",
+		label: agent.name,
+		...(agent.paused && { detail: "paused", expression: "asleep" as const }),
+		tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) },
+		mention: { kind: "agent", id: agent.id, label: agent.name },
+	};
+}
 
 /** A "@" being typed: where it starts in the text, and what follows it up to the caret. */
 export type Token = { start: number; query: string };
@@ -15,6 +29,8 @@ export type Candidate = {
 	label: string;
 	detail?: string;
 	tile?: Tile;
+	/** The face's expression, for a tile that wears one (a paused agent's eyes are closed, as on its sidebar row). */
+	expression?: FaceExpression;
 	mention?: Mention;
 	folder?: boolean;
 };

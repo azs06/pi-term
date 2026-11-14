@@ -12,7 +12,7 @@ import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, Icon } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
-import { type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
+import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
 const ICONS: Record<Section, string> = {
 	Agents: "M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4.5 16.5a5.5 5.5 0 0 1 11 0",
@@ -53,7 +53,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		for (const row of more ? summaries : []) {
 			const agent = row.agent;
 			if (row.kind !== "agent" || agent === undefined || agent.id === shownAgent || taggedAgents.includes(agent.id)) continue;
-			all.push({ key: `agent:${agent.id}`, section: "Agents", label: agent.name, detail: agent.paused ? "paused" : undefined, tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) }, mention: { kind: "agent", id: agent.id, label: agent.name } });
+			all.push(agentCandidate(agent));
 		}
 		for (const chat of conversations) {
 			// Not the chat shown, Main, agents' chats (tagged as agents), or a new chat with nothing said in it yet.
@@ -105,7 +105,7 @@ export function MentionMenu({ candidates, active, onPick, onHover }: { candidate
 						onMouseMove={() => index !== active && onHover(index)}
 						onClick={() => onPick(candidate)}
 					>
-						{candidate.tile ? <Avatar agent={candidate.tile} className="agent-avatar mention-avatar" /> : <Icon path={candidate.folder ? FOLDER_ICON : ICONS[candidate.section]} size={18} />}
+						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : <Icon path={candidate.folder ? FOLDER_ICON : ICONS[candidate.section]} size={18} />}
 						<span className="mention-label">{candidate.label}</span>
 						{candidate.detail && <span className="mention-detail">{candidate.detail}</span>}
 					</div>

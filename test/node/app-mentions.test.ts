@@ -5,7 +5,7 @@ import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import type { Mention } from "../../public/app/store/types.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
-import { type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
+import { agentCandidate, type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
 // Tagging with "@" (src/agents/mentions.ts, public/app/ui/composer/mentions.ts): the picker's token, what a pick types,
@@ -15,6 +15,18 @@ beforeEach(() => {
 	resetBridge({ schedule: () => {} });
 	protocol.outbox.clear();
 	patch("composer", { draft: newDraft() });
+});
+
+describe("an agent's row in the picker", () => {
+	it("closes a paused agent's eyes beside the word paused, and leaves an active one's face as it is", () => {
+		const paused = agentCandidate({ id: "owl", name: "Night owl", avatar: "", face: "moggy", paused: true });
+		expect(paused).toMatchObject({ label: "Night owl", detail: "paused", expression: "asleep", tile: { name: "Night owl", face: "moggy" }, mention: { kind: "agent", id: "owl", label: "Night owl" } });
+		const active = agentCandidate({ id: "scout", name: "Scout", avatar: "", face: "fox", paused: false });
+		expect(active.detail).toBeUndefined();
+		expect(active.expression).toBeUndefined();
+		// A letter tile keeps its colour; there is no face to close.
+		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: true }).tile).toEqual({ name: "Trip planner", avatar: "", color: "orange" });
+	});
 });
 
 describe("the token at the caret", () => {
