@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-// @ts-expect-error plain JS module shared with the browser
 import { renderUsage } from "../../public/app/usage.js";
 
 const model = (id: string, calls: number, cost: number) => ({ model: id, calls, input: calls * 1000, output: 0, cacheRead: 0, cacheWrite: 0, cost, listCost: 0 });

@@ -7295,11 +7295,11 @@ a.integration-out:hover {
 	color: var(--text);
 	font-weight: 500;
 }
+/* Across the lead, its amounts at the same right edge as the table's under it. */
 .usage-detail-list {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	max-width: 440px;
 }
 .usage-detail-list li {
 	display: flex;
@@ -9959,8 +9959,10 @@ body:has(#mention-menu) .starters {
 	max-width: var(--page-lead);
 	min-width: 0;
 }
+/* The rail gives way first (from 240px), so the lead keeps its full width wherever both fit, and a page with a rail
+   lines up with one without (Today and Usage end where Memory does). */
 .page-rail {
-	flex: 1 1 260px;
+	flex: 1 1 240px;
 	max-width: var(--page-rail);
 	min-width: 0;
 }
@@ -10038,6 +10040,8 @@ body:has(#mention-menu) .starters {
 }
 #artifacts .artifact-grid {
 	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	/* Every tile as tall as the tallest (one with a third line), row after row. */
+	grid-auto-rows: 1fr;
 	gap: 20px;
 }
 #artifacts .artifact-card {
