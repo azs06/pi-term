@@ -10289,40 +10289,42 @@ button.primary:hover:not(:disabled),
 	padding-left: 0;
 	padding-right: 0;
 }
-/* Settings' legend of the status dot: each state on the machine's graphite, the dot beside its word. */
+/* Settings' legend of the status dot: a quiet line of the four states, each its dot, its word, and what it means in
+   the muted voice, so the settings around it stay what the page is about. On the page's white the amber dot carries
+   an ink edge (amber's own on near-black), as the empty chat's does. */
 .dot-legend {
 	list-style: none;
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 12px;
-	margin: 12px 0 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 28px;
+	margin: 10px 0 0;
 	padding: 0;
 }
 .dot-legend li {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	align-items: center;
-	gap: 4px 8px;
-	padding: 12px 14px;
-	border-radius: var(--radius);
-	background: var(--side);
-	color: var(--side-ink);
+	display: inline-flex;
+	align-items: baseline;
+	gap: 8px;
+	font: 400 14px/1.45 var(--body);
+}
+.dot-legend .page-dot {
+	align-self: center;
+	width: 8px;
+	height: 8px;
+}
+.dot-legend .page-dot:not(.live, .failed, .paused) {
+	box-shadow: 0 0 0 1.5px var(--go-edge);
 }
 .dot-legend-name {
-	font: 500 15px/1.4 var(--body);
+	font-weight: 500;
+	color: var(--text);
+	white-space: nowrap;
 }
 .dot-legend small {
-	grid-column: 1 / -1;
-	font: 400 13px/1.4 var(--body);
-	color: var(--side-muted);
+	font: inherit;
+	color: var(--muted);
 }
 .dot-legend .page-dot.failed {
-	background: #ff6b5e;
-}
-@media (max-width: 719px) {
-	.dot-legend {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
+	background: var(--danger);
 }
 /* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
 :is(.page-actions, .project-page) .project-head-more,
