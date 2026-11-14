@@ -69,10 +69,22 @@ export type SessionSlice = {
 };
 
 export type Theme = "system" | "light" | "dark";
-/** A style's stored key; Settings names them PiTerm, Navy, Graphite, Stark, Warm and Soft (SettingsDialog.tsx). */
-export type Style = "shadcn" | "pi-term" | "chatgpt" | "vercel" | "claude" | "macos";
+/**
+ * A style's stored key; Settings names them PiTerm, Neutral, Navy, Graphite, Stark, Warm and Soft (SettingsDialog.tsx).
+ * index.html's boot script lists the same keys, the default aside.
+ */
+export const STYLES = ["cursor", "neutral", "pi-term", "chatgpt", "vercel", "claude", "macos"] as const;
+export type Style = (typeof STYLES)[number];
 /** The style a device has until Settings picks another (and the one it stores no key for): PiTerm's own. */
-export const DEFAULT_STYLE: Style = "shadcn";
+export const DEFAULT_STYLE: Style = "cursor";
+/**
+ * The style a device's stored key names. The default is never stored, so no key is the default; so is "shadcn", the key
+ * of Neutral's look while it was the default: stored only by a device that picked that look before it became the
+ * default, it is read as the default now, as the boot script reads it.
+ */
+export function storedStyle(stored: string | undefined): Style {
+	return (STYLES as readonly string[]).includes(stored ?? "") ? (stored as Style) : DEFAULT_STYLE;
+}
 
 export type PrefsSlice = {
 	theme: Theme;

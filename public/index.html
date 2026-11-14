@@ -4,7 +4,7 @@
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 	<title>PiTerm</title>
-	<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+	<meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)" />
 	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
 	<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -41,12 +41,12 @@
 			if (fonts?.sheet) fonts.media = "all";
 			else fonts?.addEventListener("load", () => (fonts.media = "all"));
 		}
-		document.documentElement.dataset.palette = "shadcn";
+		document.documentElement.dataset.palette = "cursor";
 		try {
 			const theme = localStorage.getItem("pi-term.theme");
 			if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 			const style = localStorage.getItem("pi-term.style");
-			if (["pi-term", "chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
+			if (["neutral", "pi-term", "chatgpt", "vercel", "claude", "macos"].includes(style)) document.documentElement.dataset.palette = style;
 		} catch {}
 		try {
 			if (matchMedia("(min-width: 960px)").matches && localStorage.getItem("pi-term.sidebar") !== "closed") document.body.dataset.sidebar = "open";

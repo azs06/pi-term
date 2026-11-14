@@ -104,6 +104,11 @@ function itemDetail(item: AgendaItem, zone: string | undefined, now: number): st
 	return item.kind === "reminder" ? "Reminder" : jobDetail(item.job, zone, now);
 }
 
+/** What a job is doing, for the style to draw (data-state): running, waiting for the Mac, paused; nothing otherwise. */
+function jobState(job: JobLine): string | undefined {
+	return job.status === "paused" ? "paused" : job.waitingSince !== undefined ? "waiting" : job.running ? "running" : undefined;
+}
+
 /** When an item comes, in Next up's words; a job running or waiting says so instead. */
 function itemWhen(item: AgendaItem, zone: string | undefined, now: number): string {
 	if (item.kind === "job" && item.job.waitingSince !== undefined) return "Waiting for the Mac";
@@ -120,7 +125,7 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 	const time = clock(item.at, zone);
 	const showTime = item.kind === "reminder" || !(item.job.running || item.job.waitingSince !== undefined);
 	return (
-		<div className="today-next-item">
+		<div className="today-next-item" data-state={item.kind === "job" ? jobState(item.job) : undefined}>
 			<p className="today-next-when">
 				<span>{words}</span>
 				{showTime && !words.endsWith(time) && <span className="today-next-time">{time}</span>}
@@ -136,9 +141,9 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 }
 
 /** A row of the list after Next up: its time, what it is, its actions. */
-function Row({ icon, time, quiet = false, main, sub, children }: { icon: string; time: string; quiet?: boolean; main: string; sub?: string; children?: ReactNode }) {
+function Row({ icon, time, quiet = false, main, sub, state, children }: { icon: string; time: string; quiet?: boolean; main: string; sub?: string; state?: string; children?: ReactNode }) {
 	return (
-		<li className="today-row">
+		<li className="today-row" data-state={state}>
 			{/* quiet: a state in the time's place (Paused), not a time. */}
 			<span className={quiet ? "today-time quiet" : "today-time"}>{time}</span>
 			<span className="today-kind">
@@ -162,7 +167,7 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 		);
 	const live = item.job.running || item.job.waitingSince !== undefined;
 	return (
-		<Row icon={REPEAT_ICON} time={live ? "Now" : clock(item.at, zone)} main={item.job.title} sub={itemDetail(item, zone, now)}>
+		<Row icon={REPEAT_ICON} time={live ? "Now" : clock(item.at, zone)} main={item.job.title} sub={itemDetail(item, zone, now)} state={jobState(item.job)}>
 			<JobActions job={item.job} />
 		</Row>
 	);
@@ -248,7 +253,7 @@ export function TodayPage() {
 								</h2>
 								<ul className="today-list">
 									{idle.map((job) => (
-										<Row key={job.id} icon={REPEAT_ICON} time={job.status === "paused" ? "Paused" : "No time"} quiet main={job.title} sub={jobDetail(job, zone, now)}>
+										<Row key={job.id} icon={REPEAT_ICON} time={job.status === "paused" ? "Paused" : "No time"} quiet main={job.title} sub={jobDetail(job, zone, now)} state={jobState(job)}>
 											<JobActions job={job} />
 										</Row>
 									))}

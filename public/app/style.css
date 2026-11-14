@@ -89,11 +89,12 @@
  * Styles, chosen in Settings: each a palette for dark and for light, and its fonts. On <html> it styles the page; on a
  * Settings card it styles that card's preview. Dark is the default; light follows the system or the chosen mode, as above.
  * The keys are stored on devices and listed by index.html's boot script, so they keep their old names; what Settings
- * calls each (SettingsDialog.tsx STYLE_OPTIONS): shadcn is "PiTerm", the default; pi-term is "Navy"; chatgpt is
- * "Graphite"; vercel is "Stark"; claude is "Warm"; macos is "Soft".
+ * calls each (SettingsDialog.tsx STYLE_OPTIONS): cursor is "PiTerm", the default (below the others); neutral is
+ * "Neutral"; pi-term is "Navy"; chatgpt is "Graphite"; vercel is "Stark"; claude is "Warm"; macos is "Soft". The key
+ * shadcn, Neutral's while it was the default, is read as the default (store/app.ts storedStyle).
  */
-/* Only PiTerm (shadcn) has a brand accent: a card of another style in Settings doesn't inherit the page's. */
-[data-palette]:not([data-palette="shadcn"]) {
+/* Only PiTerm and Neutral have a brand accent: a card of another style in Settings doesn't inherit the page's. */
+[data-palette]:not([data-palette="neutral"], [data-palette="cursor"]) {
 	--brand: initial;
 	--on-brand: initial;
 }
@@ -330,15 +331,16 @@
 }
 
 /*
- * PiTerm, the default style (key shadcn, built on shadcn/ui's neutral theme, ui.shadcn.com/docs/theming): its grays
+ * Neutral (key neutral; PiTerm's default look until the cursor style, below, took its name), built on shadcn/ui's neutral
+ * theme (ui.shadcn.com/docs/theming): its grays
  * cast in PiTerm's ink, the faint blue of the original Prussian-ink-on-paper and navy palette (Navy, key pi-term,
  * above), kept low enough that every gray still reads as a gray; the same ink at full strength is its one accent,
  * --brand, used in a few marked places (below). A white or near-black page, visible 1px edges,
  * Tailwind's shadow scale on what is raised, and a primary filled with the text's color. Its treatments beyond color
- * (the composer as a card, tabs, switches, the bubble) are at the end of this file, under [data-palette="shadcn"]; what
+ * (the composer as a card, tabs, switches, the bubble) are at the end of this file, shared with PiTerm's; what
  * differs between dark and light is a token here, so System mode (no data-theme) gets them too.
  */
-[data-palette="shadcn"] {
+[data-palette="neutral"] {
 	--body: Geist, ui-sans-serif, system-ui, sans-serif;
 	--mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 	--reading: var(--body);
@@ -399,8 +401,8 @@
 	color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="shadcn"],
-	:root:not([data-theme="dark"]) [data-palette="shadcn"] {
+	:root:not([data-theme="dark"])[data-palette="neutral"],
+	:root:not([data-theme="dark"]) [data-palette="neutral"] {
 		--bg: #ffffff;
 		--surface: #ffffff;
 		--surface-2: #f3f5f8;
@@ -436,8 +438,8 @@
 		color-scheme: light;
 	}
 }
-:root[data-theme="light"][data-palette="shadcn"],
-:root[data-theme="light"] [data-palette="shadcn"] {
+:root[data-theme="light"][data-palette="neutral"],
+:root[data-theme="light"] [data-palette="neutral"] {
 	--bg: #ffffff;
 	--surface: #ffffff;
 	--surface-2: #f3f5f8;
@@ -469,6 +471,159 @@
 	--added: #2f6f3a;
 	--mine: var(--brand);
 	--signal: var(--brand);
+	color-scheme: light;
+}
+
+
+/*
+ * PiTerm, the default style (key cursor): the terminal it comes from, kept clean. Two voices: Martian Mono, narrowed, for
+ * what the machine says about itself (labels, times, states, tool lines, the meter, the model), and Geist for everything
+ * a person reads as a sentence. Graphite neutrals with no colour cast; the sidebar is a terminal's graphite pane in light
+ * as in dark. Small flat corners and 1px edges: panes, not cards. One accent, amber (the icon's cursor): Send, the focus
+ * ring, links, the selected row's bar, a switch that is on, the prompt sign. Green still only ever means "working right
+ * now". Its signature is the block cursor, which says what the agent is doing (the cursor states, with its treatments at
+ * the end of this file).
+ */
+[data-palette="cursor"] {
+	--body: Geist, ui-sans-serif, system-ui, sans-serif;
+	--reading: var(--body);
+	--mono: "Martian Mono", ui-monospace, monospace;
+	/* The machine's voice: Martian Mono at its narrowest width (font-variation-settings "wdth" 75 where it is used). */
+	--chrome: 400 11.5px/1.4 "Martian Mono", ui-monospace, monospace;
+	--radius: 4px;
+	--radius-lg: 6px;
+	/* Flat: what is raised gets an edge, not a shadow; only menus and dialogs, which float, cast one. */
+	--shadow-xs: none;
+	--shadow-sm: none;
+	--shadow-lg: 0 10px 30px -6px rgb(0 0 0 / 0.45);
+	--shadow-xl: 0 20px 40px -8px rgb(0 0 0 / 0.5);
+	--bg: #161616;
+	--surface: #1c1c1c;
+	--surface-2: #262626;
+	--sidebar: #101010;
+	--sidebar-drawer: #1c1c1c;
+	--sidebar-accent: rgb(255 255 255 / 0.09);
+	--text: #f0f0ed;
+	--muted: #a6a6a2;
+	--rule: rgb(255 255 255 / 0.12);
+	--line: var(--rule);
+	/* A control's edge (an outlined button, a field, the composer): 3:1 or more on the page and the panes. */
+	--border-strong: #76766f;
+	--input: #2a2a2a;
+	--primary: #ededea;
+	--on-primary: #161616;
+	--ring: #76766f;
+	--brand: #f2ae3d;
+	--on-brand: #1a1206;
+	--focus: var(--brand);
+	--cursor: var(--brand);
+	--bubble: #262626;
+	--on-bubble: var(--text);
+	--bubble-edge: rgb(255 255 255 / 0.1);
+	--pressed: color-mix(in srgb, var(--text) 10%, transparent);
+	--pressed-edge: var(--rule);
+	--knob: var(--muted);
+	--knob-on: var(--on-primary);
+	--scrim: rgb(0 0 0 / 0.6);
+	--live: #4ade80;
+	--on-live: #0a0a0a;
+	--danger: #ff6467;
+	--added: #7fcf9a;
+	--mine: var(--brand);
+	--signal: var(--brand);
+	/* Usage's chart: data colours clear of the amber accent and the working green. */
+	--series-1: #6ea8fe;
+	--series-2: #c58af9;
+	--series-3: #5fd0d0;
+	--series-4: #f59ac8;
+	--series-5: #a3a8ff;
+	--series-6: #f08a7a;
+	--series-7: #d6d3c4;
+	--series-other: #77776f;
+	color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme="dark"])[data-palette="cursor"],
+	:root:not([data-theme="dark"]) [data-palette="cursor"] {
+		--shadow-lg: 0 10px 30px -6px rgb(0 0 0 / 0.14);
+		--shadow-xl: 0 20px 40px -8px rgb(0 0 0 / 0.18);
+		--bg: #ffffff;
+		--surface: #ffffff;
+		--surface-2: #f3f3f2;
+		--sidebar: #1b1b1b;
+		--sidebar-drawer: #1b1b1b;
+		--sidebar-accent: rgb(255 255 255 / 0.09);
+		--text: #141414;
+		--muted: #5c5c59;
+		--rule: #e3e3e0;
+		--border-strong: #8a8a86;
+		--input: #e3e3e0;
+		--primary: #161616;
+		--on-primary: #fafafa;
+		--ring: #8a8a86;
+		--brand: #945400;
+		--on-brand: #ffffff;
+		--bubble: #f3f3f2;
+		--bubble-edge: #e3e3e0;
+		--pressed: var(--bg);
+		--pressed-edge: transparent;
+		--knob-on: #ffffff;
+		--scrim: rgb(0 0 0 / 0.45);
+		--live: #15803d;
+		--on-live: #ffffff;
+		--danger: #dc2626;
+		--added: #2f6f3a;
+		/* Usage's chart: data colours clear of the amber accent and the working green. */
+		--series-1: #3b7ddd;
+		--series-2: #9b5de5;
+		--series-3: #0f9aa3;
+		--series-4: #d0508f;
+		--series-5: #5b5fd6;
+		--series-6: #d9634f;
+		--series-7: #8a8370;
+		--series-other: #a3a39d;
+		color-scheme: light;
+	}
+}
+:root[data-theme="light"][data-palette="cursor"],
+:root[data-theme="light"] [data-palette="cursor"] {
+	--shadow-lg: 0 10px 30px -6px rgb(0 0 0 / 0.14);
+	--shadow-xl: 0 20px 40px -8px rgb(0 0 0 / 0.18);
+	--bg: #ffffff;
+	--surface: #ffffff;
+	--surface-2: #f3f3f2;
+	--sidebar: #1b1b1b;
+	--sidebar-drawer: #1b1b1b;
+	--sidebar-accent: rgb(255 255 255 / 0.09);
+	--text: #141414;
+	--muted: #5c5c59;
+	--rule: #e3e3e0;
+	--border-strong: #8a8a86;
+	--input: #e3e3e0;
+	--primary: #161616;
+	--on-primary: #fafafa;
+	--ring: #8a8a86;
+	--brand: #945400;
+	--on-brand: #ffffff;
+	--bubble: #f3f3f2;
+	--bubble-edge: #e3e3e0;
+	--pressed: var(--bg);
+	--pressed-edge: transparent;
+	--knob-on: #ffffff;
+	--scrim: rgb(0 0 0 / 0.45);
+	--live: #15803d;
+	--on-live: #ffffff;
+	--danger: #dc2626;
+	--added: #2f6f3a;
+	/* Usage's chart: data colours clear of the amber accent and the working green. */
+	--series-1: #3b7ddd;
+	--series-2: #9b5de5;
+	--series-3: #0f9aa3;
+	--series-4: #d0508f;
+	--series-5: #5b5fd6;
+	--series-6: #d9634f;
+	--series-7: #8a8370;
+	--series-other: #a3a39d;
 	color-scheme: light;
 }
 
@@ -9240,12 +9395,13 @@ a.setup-chip:hover {
 }
 
 /*
- * PiTerm's treatments (key shadcn) beyond color (its palette is with the others at the top). Scoped to the style, so
+ * The treatments Neutral and PiTerm (cursor) share beyond color (their palettes are with the others at the top); PiTerm's
+ * own follow them. Scoped to the two styles, so
  * the others draw as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
  * element selector does: the sheet's states (recording, busy, a temporary chat's composer, a settled approval, your own
  * reaction) are more specific and still win, as they do in every other style. Its focus ring is the --focus token.
  */
-:where(:root[data-palette="shadcn"]) .composer textarea:focus-visible {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer textarea:focus-visible {
 	outline: none;
 }
 
@@ -9254,34 +9410,34 @@ a.setup-chip:hover {
  * sheet above it as a phone's drawer), the chat's bar on the page with no rule under it (a view's keeps its rule, above),
  * and the bar's Temporary a quiet button until it is on. The sidebar's icons are muted, so its names lead.
  */
-:where(:root[data-palette="shadcn"]) .sidebar {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar {
 	background: var(--sidebar-drawer);
 }
 @media (min-width: 960px) {
-	:where(:root[data-palette="shadcn"]) .sidebar {
+	:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar {
 		background: var(--sidebar);
 		border-right: 1px solid var(--rule);
 	}
 }
-:where(:root[data-palette="shadcn"]) .sidebar .nav-row .icon {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .nav-row .icon {
 	color: var(--muted);
 }
-:where(:root[data-palette="shadcn"]) .sidebar .nav-row:is(:hover, [aria-current="page"]) .icon {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .nav-row:is(:hover, [aria-current="page"]) .icon {
 	color: var(--text);
 }
 /* A row under the pointer: half the selected row's fill, so the one on screen stays the one that stands out. */
-:where(:root[data-palette="shadcn"]) .nav-row:hover,
-:where(:root[data-palette="shadcn"]) .agent-item:hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .nav-row:hover,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .agent-item:hover {
 	background: color-mix(in srgb, var(--sidebar-accent) 50%, transparent);
 }
-:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .bar .temp-toggle:not([aria-pressed="true"]) {
 	background: transparent;
 	border-color: transparent;
 	box-shadow: none;
 	color: var(--muted);
 }
 @media (hover: hover) {
-	:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]):hover {
+	:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .bar .temp-toggle:not([aria-pressed="true"]):hover {
 		background: color-mix(in srgb, var(--text) 7%, transparent);
 		color: var(--text);
 	}
@@ -9290,43 +9446,43 @@ a.setup-chip:hover {
  * The sidebar's groups: shadcn's SidebarGroupLabel, a small grey label, and rows whose state sits at the far edge with
  * no rule leading to it. A machine that is asleep is not a fault: its state is grey, in the sidebar's own type.
  */
-:where(:root[data-palette="shadcn"]) .sidebar-heading {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar-heading {
 	font: 500 12px/1.3 var(--body);
 	color: var(--muted);
 	margin-bottom: 2px;
 }
-:where(:root[data-palette="shadcn"]) .sidebar-heading::after,
-:where(:root[data-palette="shadcn"]) .sidebar .git-leader {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar-heading::after,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .git-leader {
 	background: transparent;
 }
-:where(:root[data-palette="shadcn"]) .sidebar .device {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .device {
 	font: var(--type-text);
 	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) .sidebar .device .device-state {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .device .device-state {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-:where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .device[data-state="online"] .device-state {
 	color: var(--text);
 }
 /* A row's state at its far edge ("2 files", "clean", "4 changed", a run's time) in the sidebar's small type, with
    figures of one width; the mono face stays for what is code (a branch, a path). */
-:where(:root[data-palette="shadcn"]) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
 	font: var(--type-hint);
 	font-variant-numeric: tabular-nums;
 }
 /* Awake is not working: an online machine's dot is filled in the text's color, not the accent. And the phone's menu
    button marks a sleeping Mac in the same grey as its row, not as a fault. */
-:where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state::before {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar .device[data-state="online"] .device-state::before {
 	background: currentColor;
 	border-color: currentColor;
 }
-:where(:root[data-palette="shadcn"]) body[data-mac="offline"] #sidebar-toggle::after {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) body[data-mac="offline"] #sidebar-toggle::after {
 	background: var(--muted);
 }
-:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
-:where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .nav-row[aria-current="page"],
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .agent-item:has(.agent-row[aria-current="page"]) {
 	background: color-mix(in srgb, var(--brand) 13%, transparent);
 	font-weight: 500;
 }
@@ -9337,80 +9493,80 @@ a.setup-chip:hover {
  * ring takes it through --focus. A task running is still the green (--live) alone: Stop stays ink, and Send, while a
  * task runs, is the outlined Steer.
  */
-:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"] .icon {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .nav-row[aria-current="page"] .icon {
 	color: var(--brand);
 }
-:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) #send.primary:not(:disabled) {
 	background: var(--brand);
 	border-color: var(--brand);
 	color: var(--on-brand);
 }
-:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled):hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) #send.primary:not(:disabled):hover {
 	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
 }
-:where(:root[data-palette="shadcn"]) .body a {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body a {
 	color: var(--brand);
 	text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
 }
-:where(:root[data-palette="shadcn"]) .body a:hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body a:hover {
 	text-decoration-color: currentColor;
 }
 /* A switch that is on: its track and knob as the switch's own rules draw them, from these two tokens. */
-:where(:root[data-palette="shadcn"]) .switch:checked {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .switch:checked {
 	--primary: var(--brand);
 	--knob-on: var(--on-brand);
 }
-:where(:root[data-palette="shadcn"]) .style-picker {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .style-picker {
 	--picker-ring: var(--brand);
 }
 /* In the theme tray the chosen one's icon (a phone shows them); its word stays the text's color, which the accent on the
    dark tray's lifted tab would put under 4.5:1. */
-:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) .icon {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .theme-option:has(:checked) .icon {
 	color: var(--brand);
 }
-:where(:root[data-palette="shadcn"]) .agent-avatar {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .agent-avatar {
 	border-radius: var(--radius);
 }
-:where(:root[data-palette="shadcn"]) .agent-avatar:not([data-color]) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .agent-avatar:not([data-color]) {
 	background: var(--primary);
 	color: var(--on-primary);
 }
 
 /* Buttons: primary filled with --primary (the composer's Stop too, while a task runs); outlined ones lifted by
    shadow-xs. The mic keeps its danger outline while recording. */
-:where(:root[data-palette="shadcn"]) button.primary,
-:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) button.primary,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) #voice.primary:not(.recording) {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
-:where(:root[data-palette="shadcn"]) button.primary:hover:not(:disabled),
-:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording):hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) button.primary:hover:not(:disabled),
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) #voice.primary:not(.recording):hover {
 	background: color-mix(in srgb, var(--primary) 80%, transparent);
 }
-:where(:root[data-palette="shadcn"]) .project-chip,
-:where(:root[data-palette="shadcn"]) .temp-toggle,
-:where(:root[data-palette="shadcn"]) .round.add {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .project-chip,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .temp-toggle,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .round.add {
 	background: var(--bg);
 	border: 1px solid var(--border-strong);
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .project-chip:hover,
-:where(:root[data-palette="shadcn"]) .temp-toggle:hover,
-:where(:root[data-palette="shadcn"]) .round.add:hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .project-chip:hover,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .temp-toggle:hover,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .round.add:hover {
 	background: var(--surface-2);
 }
-:where(:root[data-palette="shadcn"]) .temp-toggle[aria-pressed="true"] {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .temp-toggle[aria-pressed="true"] {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
-:where(:root[data-palette="shadcn"]) .round.add[aria-expanded="true"] {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .round.add[aria-expanded="true"] {
 	background: var(--surface-2);
 }
 /* A phone's header keeps the temporary toggle a bare icon until it is on. */
 @media (max-width: 640px) {
-	:where(:root[data-palette="shadcn"]) .temp-toggle:not([aria-pressed="true"]) {
+	:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .temp-toggle:not([aria-pressed="true"]) {
 		background: transparent;
 		border-color: transparent;
 		box-shadow: none;
@@ -9418,35 +9574,35 @@ a.setup-chip:hover {
 }
 
 /* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
-:where(:root[data-palette="shadcn"]) .item.user .body {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .item.user .body {
 	background: var(--bubble);
 	color: var(--on-bubble);
 	border: 1px solid var(--bubble-edge);
 	border-radius: 14px;
 }
-:where(:root[data-palette="shadcn"]) .item.user .body .mention {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .item.user .body .mention {
 	color: inherit;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
-:where(:root[data-palette="shadcn"]) .item.agent-message .body {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .item.agent-message .body {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .body code,
-:where(:root[data-palette="shadcn"]) .body pre,
-:where(:root[data-palette="shadcn"]) .tool-output,
-:where(:root[data-palette="shadcn"]) .modal .body :is(pre, code) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body code,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body pre,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .tool-output,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .modal .body :is(pre, code) {
 	background: var(--surface-2);
 }
-:where(:root[data-palette="shadcn"]) .body pre {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body pre {
 	border: 1px solid var(--rule);
 }
-:where(:root[data-palette="shadcn"]) .body pre code {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .body pre code {
 	background: none;
 }
-:where(:root[data-palette="shadcn"]) .reaction {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .reaction {
 	background: var(--surface-2);
 	border-color: transparent;
 	border-radius: 999px;
@@ -9457,47 +9613,47 @@ a.setup-chip:hover {
  * one a step lighter than the page (a shadow doesn't show on near-black). Focus darkens its edge: --focus, not shadcn's
  * --ring (#a1a1a1 on white is 2.6:1, under the 3:1 a focus mark needs).
  */
-:where(:root[data-palette="shadcn"]) .composer {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer {
 	background: var(--surface);
 	background: light-dark(var(--surface), color-mix(in srgb, var(--surface) 25%, var(--surface-2)));
 	border: 1px solid var(--border-strong);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.14);
 }
-:where(:root[data-palette="shadcn"]) .composer:focus-within {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer:focus-within {
 	border-color: var(--focus);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -8px rgb(0 0 0 / 0.18);
 }
 /* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
-:where(:root[data-palette="shadcn"]) .composer .round.add {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer .round.add {
 	background: transparent;
 	box-shadow: none;
 }
-:where(:root[data-palette="shadcn"]) .composer .round.add:hover,
-:where(:root[data-palette="shadcn"]) .composer .round.add[aria-expanded="true"] {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer .round.add:hover,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .composer .round.add[aria-expanded="true"] {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 /* A waiting card is the one raised thing over the chat: the stronger edge and the large shadow, a step above the composer. */
-:where(:root[data-palette="shadcn"]) .approval:not(.approval-gone) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .approval:not(.approval-gone) {
 	border: 1px solid var(--border-strong);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), var(--shadow-lg);
 }
 /* On a dark page a shadow doesn't show: the card takes the composer's lifted surface, and its code box sinks to the page's. */
-:where(:root[data-palette="shadcn"]) .approval {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .approval {
 	background: light-dark(var(--surface), color-mix(in srgb, var(--surface) 25%, var(--surface-2)));
 }
-:where(:root[data-palette="shadcn"]) .approval-command {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .approval-command {
 	--box: light-dark(var(--surface-2), var(--bg));
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
    Main's Deny is, not alarms. */
-:where(:root[data-palette="shadcn"]) :is(.approval-links a, .approval-quote-head a) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) :is(.approval-links a, .approval-quote-head a) {
 	color: var(--brand);
 }
-:where(:root[data-palette="shadcn"]) :is(.agent-proposal-reject, .approval-agent .approval-deny) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) :is(.agent-proposal-reject, .approval-agent .approval-deny) {
 	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) .mention-menu,
-:where(:root[data-palette="shadcn"]) .message-menu {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .mention-menu,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .message-menu {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-lg);
@@ -9507,90 +9663,90 @@ a.setup-chip:hover {
  * Cards (Today, Memory, Settings, a project's, Usage's figures, an artifact) and the dialog: one card, its edge and the
  * smallest shadow, in light as in dark (on a white page the surface alone draws no card at all).
  */
-:where(:root[data-palette="shadcn"]) .settings-card,
-:where(:root[data-palette="shadcn"]) .project-card,
-:where(:root[data-palette="shadcn"]) .usage-stats li,
-:where(:root[data-palette="shadcn"]) .artifact-card,
-:where(:root[data-palette="shadcn"]) .trash-cards > .project-file,
-:where(:root[data-palette="shadcn"]) .setup-step,
-:where(:root[data-palette="shadcn"]) .integration-notice {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .settings-card,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .project-card,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .usage-stats li,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .artifact-card,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .trash-cards > .project-file,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .setup-step,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .integration-notice {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
 /* A phone's Recently deleted row closes the project's card of rows (hidden on a wide screen). */
-:where(:root[data-palette="shadcn"]) .project-trash-row {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .project-trash-row {
 	border: 1px solid var(--rule);
 	border-top: 0;
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .artifact-card:hover {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .artifact-card:hover {
 	border-color: var(--border-strong);
 }
-:where(:root[data-palette="shadcn"]) .artifact-preview {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .artifact-preview {
 	background: var(--surface-2);
 	border-bottom-color: var(--rule);
 }
-:where(:root[data-palette="shadcn"]) .settings-head {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .settings-head {
 	color: var(--text);
 	font-weight: 600;
 }
 @media (min-width: 720px) {
-	:where(:root[data-palette="shadcn"]) .sheet.modal[open] {
+	:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sheet.modal[open] {
 		background: var(--surface);
 		border: 1px solid var(--rule);
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	:where(:root[data-palette="shadcn"]) .modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
+	:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
 		background: transparent;
 		box-shadow: none;
 	}
 }
 /* The scrim, one token for dialogs, sheets and the drawer. A browser that doesn't pass custom properties into
    ::backdrop gets the half-black it had before. */
-:where(:root[data-palette="shadcn"]) .sheet::backdrop,
-:where(:root[data-palette="shadcn"]) .token::backdrop {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sheet::backdrop,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .token::backdrop {
 	background: var(--scrim, rgb(0 0 0 / 0.5));
 }
-:where(:root[data-palette="shadcn"]) .sidebar-backdrop {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .sidebar-backdrop {
 	background: var(--scrim);
 }
 
 /* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
-:where(:root[data-palette="shadcn"]) .theme-picker {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .theme-picker {
 	background: var(--surface-2);
 	padding: 3px;
 	border-radius: 10px;
 }
-:where(:root[data-palette="shadcn"]) .theme-option {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .theme-option {
 	border-radius: var(--radius);
 	border: 1px solid transparent;
 }
-:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .theme-option:has(:checked) {
 	background: var(--pressed);
 	border-color: var(--pressed-edge);
 	color: var(--text);
 	box-shadow: var(--shadow-sm);
 }
-:where(:root[data-palette="shadcn"]) .segmented,
-:where(:root[data-palette="shadcn"]) .artifact-filter {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .segmented,
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .artifact-filter {
 	background: var(--surface-2);
 	border: 0;
 	padding: 3px;
 	border-radius: 10px;
 }
-:where(:root[data-palette="shadcn"]) .segmented > button[aria-pressed="true"],
-:where(:root[data-palette="shadcn"]) .artifact-filter button[aria-pressed="true"] {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .segmented > button[aria-pressed="true"],
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .artifact-filter button[aria-pressed="true"] {
 	background: var(--pressed);
 	color: var(--text);
 	box-shadow: var(--shadow-sm);
 }
-:where(:root[data-palette="shadcn"]) .style-option {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .style-option {
 	border-radius: 10px;
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .style-option:has(:checked) {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .style-option:has(:checked) {
 	box-shadow: 0 0 0 2px var(--picker-ring);
 }
 
@@ -9600,16 +9756,434 @@ a.setup-chip:hover {
  * (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and the cards, and the knob
  * 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
-:where(:root[data-palette="shadcn"]) .switch {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .switch {
 	background: light-dark(#848c96, #666d77);
 }
-:where(:root[data-palette="shadcn"]) .switch::before {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .switch::before {
 	background: var(--surface);
 	box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), var(--shadow-sm);
 }
-:where(:root[data-palette="shadcn"]) .switch:checked {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .switch:checked {
 	background: var(--primary);
 }
-:where(:root[data-palette="shadcn"]) .switch:checked::before {
+:where(:root:is([data-palette="neutral"], [data-palette="cursor"])) .switch:checked::before {
 	background: var(--on-primary);
+}
+
+/*
+ * PiTerm's own treatments (key cursor), after the ones it shares with Neutral, so each wins at the same weight; still in
+ * :where(), so the sheet's states keep winning. Its palette is with the others at the top of this file.
+ */
+
+/* ---- The frame: the sidebar is the machine's pane, graphite in light as in dark; the chat beside it is the page. */
+:where(:root[data-palette="cursor"][data-theme="light"]) .sidebar {
+	--bg: #1b1b1b;
+	--surface: #232323;
+	--surface-2: #2b2b2b;
+	--sidebar: #1b1b1b;
+	--sidebar-drawer: #1b1b1b;
+	--sidebar-accent: rgb(255 255 255 / 0.09);
+	--text: #f0f0ed;
+	--muted: #a9a9a5;
+	--rule: rgb(255 255 255 / 0.12);
+	--border-strong: #76766f;
+	--primary: #ededea;
+	--on-primary: #161616;
+	--brand: #f2ae3d;
+	--on-brand: #1a1206;
+	--focus: #f2ae3d;
+	--cursor: #f2ae3d;
+	--live: #4ade80;
+	--on-live: #0a0a0a;
+	--danger: #ff6467;
+	--added: #7fcf9a;
+	color: var(--text);
+	color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+	:where(:root[data-palette="cursor"]:not([data-theme="dark"])) .sidebar {
+		--bg: #1b1b1b;
+		--surface: #232323;
+		--surface-2: #2b2b2b;
+		--sidebar: #1b1b1b;
+		--sidebar-drawer: #1b1b1b;
+		--sidebar-accent: rgb(255 255 255 / 0.09);
+		--text: #f0f0ed;
+		--muted: #a9a9a5;
+		--rule: rgb(255 255 255 / 0.12);
+		--border-strong: #76766f;
+		--primary: #ededea;
+		--on-primary: #161616;
+		--brand: #f2ae3d;
+		--on-brand: #1a1206;
+		--focus: #f2ae3d;
+		--cursor: #f2ae3d;
+		--live: #4ade80;
+		--on-live: #0a0a0a;
+		--danger: #ff6467;
+		--added: #7fcf9a;
+		color: var(--text);
+		color-scheme: dark;
+	}
+}
+/* The wordmark: the name as typed at a prompt, set wide, and the icon's cursor after it in the accent, at rest. */
+:where(:root[data-palette="cursor"]) .sidebar-title {
+	font: 500 15px/1 var(--mono);
+	font-variation-settings: "wdth" 112.5;
+	text-transform: lowercase;
+	letter-spacing: -0.01em;
+	gap: 10px;
+}
+:where(:root[data-palette="cursor"]) .sidebar-title::after {
+	content: "";
+	width: 0.6em;
+	height: 1.15em;
+	margin-left: -7px;
+	background: var(--cursor);
+}
+:where(:root[data-palette="cursor"]) .brand-mark-tile {
+	rx: 64px;
+}
+/* The row on screen: the cursor's bar at its edge on a neutral fill, not a tint. */
+:where(:root[data-palette="cursor"]) .nav-row[aria-current="page"],
+:where(:root[data-palette="cursor"]) .agent-item:has(.agent-row[aria-current="page"]),
+:where(:root[data-palette="cursor"]) a.side-row[aria-current="page"],
+:where(:root[data-palette="cursor"]) .chat-row:has(.chat-link[aria-current="page"]) {
+	background: var(--sidebar-accent);
+	box-shadow: inset 3px 0 0 var(--brand);
+	border-radius: 2px var(--radius) var(--radius) 2px;
+}
+:where(:root[data-palette="cursor"]) .agent-avatar {
+	border-radius: 3px;
+}
+
+/*
+ * ---- The machine's voice. Martian Mono, at its narrowest, for what the machine says about itself in a few words: a
+ * group's label, a time, a count, a state, a tool's line, the context meter, the model's name. Never for a sentence a
+ * person reads (a reply, a note, a hint, a setting's explanation, a job's description): those stay Geist.
+ */
+:where(:root[data-palette="cursor"]) :is(.sidebar-heading, .agent-time, .sidebar .device-state, .tool-group > summary, .item.thinking summary, .item.working, .meter summary, .today-time, .today-next-time, .today-day-name, .settings-head small, .approval-kicker) {
+	font: var(--chrome);
+	font-variation-settings: "wdth" 75;
+	letter-spacing: 0;
+}
+/* A heading's small aside (a path, an order) in the machine's voice, at full strength: at 11.5px it can't afford a fade. */
+:where(:root[data-palette="cursor"]) .settings-head small {
+	opacity: 1;
+	color: var(--muted);
+}
+:where(:root[data-palette="cursor"]) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: var(--chrome);
+	font-variation-settings: "wdth" 75;
+}
+:where(:root[data-palette="cursor"]) #model {
+	font: var(--chrome);
+	font-size: 12.5px;
+	font-variation-settings: "wdth" 87.5;
+}
+/* Code in a reply and a tool's output: Martian's x-height is large, so it is set down a step, and narrowed. */
+:where(:root[data-palette="cursor"]) .body :is(code, pre) {
+	font-size: 0.84em;
+	font-variation-settings: "wdth" 87.5;
+}
+:where(:root[data-palette="cursor"]) .body pre code {
+	font-size: 1em;
+}
+/* A phone: code at its narrowest, so a line holds forty-odd characters before it scrolls or wraps. */
+@media (max-width: 640px) {
+	:where(:root[data-palette="cursor"]) .body pre {
+		font-size: 0.8em;
+		font-variation-settings: "wdth" 75;
+	}
+}
+:where(:root[data-palette="cursor"]) .code-lang {
+	font: var(--chrome);
+	font-variation-settings: "wdth" 75;
+}
+:where(:root[data-palette="cursor"]) .body pre,
+:where(:root[data-palette="cursor"]) .body code {
+	border-radius: var(--radius);
+}
+
+/*
+ * ---- Controls: an outlined control's edge is 3:1 or more against what it sits on (an outlined button, a field, a
+ * search box), so it reads as something to press or fill without a fill of its own.
+ */
+:where(:root[data-palette="cursor"]) :is(button.ghost, .composer .round:not(.primary), .approval-actions button:not(.primary), .approval-folded, .starter, .project-open-button, .project-head-more, .project-edit-actions button:not(.primary), .agent-form .agent-chip, .sheet-filter, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], [type="color"]), select, textarea:not(#input)) {
+	border-color: var(--border-strong);
+}
+:where(:root[data-palette="cursor"]) button.danger:not(.primary) {
+	border-color: var(--danger);
+}
+
+/* Corners: the small one everywhere a pill was (chips, the bar's Temporary, a project's Open in chat, Show earlier). */
+:where(:root[data-palette="cursor"]) :is(.meter summary, .project-chip, .project-open-button, .project-repos button.repo-add, .changes-chip, .agent-proposal-chip, .temp-toggle, .temp-pill, .agent-form .agent-chip, a.setup-chip, .show-earlier, .reaction, .integration-setup, .report-source) {
+	border-radius: var(--radius);
+}
+:where(:root[data-palette="cursor"]) :is(.theme-picker, .segmented, .artifact-filter, .style-option) {
+	border-radius: var(--radius-lg);
+}
+:where(:root[data-palette="cursor"]) :is(.theme-option, .segmented > button, .artifact-filter button) {
+	border-radius: var(--radius);
+}
+
+/* ---- The chat. The person's turn: a square-shouldered block. */
+:where(:root[data-palette="cursor"]) .item.user .body {
+	border-radius: var(--radius-lg);
+	padding: 10px 14px;
+}
+/* The composer: a prompt, its sign in the accent; its controls a status line under a rule; square controls. */
+:where(:root[data-palette="cursor"]) .composer {
+	border-radius: var(--radius-lg);
+	box-shadow: none;
+	background: var(--surface);
+}
+:where(:root[data-palette="cursor"]) .composer:focus-within {
+	box-shadow: none;
+}
+:where(:root[data-palette="cursor"]) .composer::before {
+	content: ">";
+	position: absolute;
+	left: 18px;
+	top: 15px;
+	font: 500 16px/1.45 var(--mono);
+	color: var(--brand);
+	pointer-events: none;
+}
+:where(:root[data-palette="cursor"]) .composer textarea {
+	padding-left: 30px;
+}
+:where(:root[data-palette="cursor"]) .composer .actions {
+	margin: 2px -10px -10px;
+	padding: 6px 10px;
+	border-top: 1px solid var(--rule);
+	background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+:where(:root[data-palette="cursor"]) .composer .round {
+	border-radius: var(--radius);
+}
+
+/* Tool calls read as code at the machine's size: the name, its state in the machine's voice, what it was given narrowed. */
+:where(:root[data-palette="cursor"]) .tool-name {
+	font: 500 12.5px/1.6 var(--mono);
+	font-variation-settings: "wdth" 87.5;
+}
+:where(:root[data-palette="cursor"]) .tool-cmd {
+	font: 400 12.5px/1.6 var(--mono);
+	font-variation-settings: "wdth" 75;
+}
+:where(:root[data-palette="cursor"]) .tool-state {
+	margin-left: -2px;
+}
+:where(:root[data-palette="cursor"]) :is(.tool-output, .approval-command) {
+	font-size: 12px;
+	font-variation-settings: "wdth" 87.5;
+}
+
+/*
+ * ---- The cursor says what the agent is doing. One mark, its shape the state (so it reads without colour), its motion
+ * only while it works, and only one moving on screen: the chat's live line. Everywhere else (the sidebar, the bar, the
+ * composer, a tool call, Today) it is lit and still; under reduced motion every state keeps its shape and stands still.
+ *   at rest       a full block in the accent (the wordmark)
+ *   thinking      a half block in the green, glancing side to side
+ *   working       a full block in the green, blinking (writing to you too, at the end of the words)
+ *   waiting       a hollow block: the run waits on you, so nothing moves
+ *   stuck         a hollow block struck through, in the danger red (a call that failed)
+ *   asleep        an underscore in grey (a paused job or agent, a machine asleep)
+ */
+@keyframes cursor-blink {
+	0%,
+	55% {
+		opacity: 1;
+	}
+	56%,
+	100% {
+		opacity: 0;
+	}
+}
+@keyframes cursor-glance {
+	0%,
+	100% {
+		transform: translateX(-0.22em);
+	}
+	50% {
+		transform: translateX(0.22em);
+	}
+}
+/* The live line: "Working" (or "Thinking") in the machine's voice, the cursor after the word, not a dot before it. */
+:where(:root[data-palette="cursor"]) .item.working,
+:where(:root[data-palette="cursor"]) .item.thinking[data-live="true"]:has(+ .item.working) summary {
+	gap: 0.45em;
+	font: 500 12.5px/1.4 var(--mono);
+	font-variation-settings: "wdth" 75;
+}
+:where(:root[data-palette="cursor"]) .item.working .live-mark,
+:where(:root[data-palette="cursor"]) .item.thinking summary .live-mark {
+	order: 1;
+	width: 0.62em;
+	height: 1.2em;
+	border-radius: 0;
+	background: var(--live);
+	animation: cursor-blink 1.1s infinite;
+}
+:where(:root[data-palette="cursor"]) .item.thinking summary::after {
+	order: 2;
+}
+/* Thinking: half a block, low, glancing side to side. */
+:where(:root[data-palette="cursor"]) .item.thinking summary .live-mark {
+	height: 0.6em;
+	margin-top: 0.6em;
+	animation: cursor-glance 2.4s ease-in-out infinite;
+}
+/* Writing to you: the blinking block at the end of the words. */
+:where(:root[data-palette="cursor"]) .item[data-live="true"]:has(+ .item.working) .body > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+:where(:root[data-palette="cursor"]) .item[data-live="true"]:has(+ .item.working) .body > :is(ul, ol):last-child > li:last-child::after,
+:where(:root[data-palette="cursor"]) .item[data-live="true"]:has(+ .item.working) .body:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
+	width: 0.55em;
+	height: 1.1em;
+	vertical-align: -0.18em;
+	border-radius: 0;
+	animation: cursor-blink 1.1s infinite;
+}
+/* The sidebar's busy mark (an agent, a chat, a background run): a small lit block, still (the live line is the one that
+   moves, and several runs at once would otherwise blink together); the chat on screen's own, while its run waits on you,
+   hollow. */
+:where(:root[data-palette="cursor"]) :is(.agent-busy, .chat-busy),
+:where(:root[data-palette="cursor"]) .run-pulse::before {
+	width: 7px;
+	height: 13px;
+	border-radius: 0;
+	animation: none;
+}
+:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) :is(.agent-item:has(.agent-row[aria-current="page"]) .agent-busy, .chat-row:has(.chat-link[aria-current="page"]) .chat-busy) {
+	background: none;
+	box-shadow: inset 0 0 0 1.5px var(--text);
+}
+/* The bar, after the agent's name: lit while its chat works, hollow while the run waits on you. */
+:where(:root[data-palette="cursor"]) body:has(.item.working) #bar-agent-name::after,
+:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) #bar-agent-name::after {
+	content: "";
+	display: inline-block;
+	width: 0.45em;
+	height: 0.9em;
+	margin-left: 0.4em;
+	vertical-align: -0.1em;
+	background: var(--live);
+}
+:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) #bar-agent-name::after {
+	background: none;
+	box-shadow: inset 0 0 0 1.5px var(--text);
+}
+/* The composer while the run goes on: its prompt sign is the cursor, lit (working) or hollow (waiting on you). */
+:where(:root[data-palette="cursor"]) body:has(.item.working, .approval-kicker > .icon) .composer::before {
+	content: "";
+	top: 21px;
+	left: 19px;
+	width: 9px;
+	height: 16px;
+	background: var(--live);
+}
+:where(:root[data-palette="cursor"]) body:has(.approval-kicker > .icon) .composer::before {
+	background: none;
+	box-shadow: inset 0 0 0 1.5px var(--text);
+}
+/* A call still going: a lit block, still (the live line is the one that moves); waiting on you, hollow. */
+:where(:root[data-palette="cursor"]) .item.tool:is([data-state="running"], [data-state="starting"], [data-state="waiting"], [data-state="failed"]) .tool-node {
+	border-radius: 0;
+	fill: none;
+	stroke: none;
+	width: 7px;
+	height: 12px;
+	margin-left: 2.5px;
+}
+:where(:root[data-palette="cursor"]) .item.tool:is([data-state="running"], [data-state="starting"]) .tool-node {
+	background: var(--live);
+}
+:where(:root[data-palette="cursor"]) .item.tool[data-state="waiting"] .tool-node {
+	background: var(--bg);
+	box-shadow: inset 0 0 0 1.5px var(--text);
+}
+/* A call that failed: the stuck cursor, hollow and struck through. */
+:where(:root[data-palette="cursor"]) .item.tool[data-state="failed"] .tool-node {
+	width: 8px;
+	margin-left: 2px;
+	background: linear-gradient(to top right, transparent calc(50% - 0.8px), var(--danger) calc(50% - 0.8px), var(--danger) calc(50% + 0.8px), transparent calc(50% + 0.8px)) var(--bg);
+	box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+/* The approval card's "Paused until you answer": the hollow cursor in the pause sign's place. */
+:where(:root[data-palette="cursor"]) .approval-kicker > .icon {
+	display: none;
+}
+:where(:root[data-palette="cursor"]) .approval-kicker:has(> .icon)::before {
+	content: "";
+	flex: none;
+	width: 7px;
+	height: 12px;
+	margin-right: 2px;
+	box-shadow: inset 0 0 0 1.5px currentColor;
+}
+/* A folded card further down the stack: the same hollow cursor before its line. */
+:where(:root[data-palette="cursor"]) .approval-folded > .icon:first-child {
+	display: none;
+}
+:where(:root[data-palette="cursor"]) .approval-folded::before {
+	content: "";
+	flex: none;
+	width: 8px;
+	height: 14px;
+	margin: 0 4px;
+	box-shadow: inset 0 0 0 1.5px currentColor;
+}
+/* Machines: awake is a lit block in the text's colour (not the green: awake is not working); asleep the grey underscore. */
+:where(:root[data-palette="cursor"]) .sidebar .device .device-state::before {
+	width: 6px;
+	height: 11px;
+	border: 0;
+	border-radius: 0;
+	background: currentColor;
+}
+:where(:root[data-palette="cursor"]) .sidebar .device:not([data-state="online"]) .device-state::before {
+	height: 2px;
+	transform: translateY(4px);
+	background: var(--muted);
+}
+/* An agent paused: its name and avatar keep their contrast (the underscore and "Paused" say it), not a fade to 0.6. */
+:where(:root[data-palette="cursor"]) .agent-item[data-state="paused"] :is(.agent-name, .agent-avatar) {
+	opacity: 1;
+}
+:where(:root[data-palette="cursor"]) .agent-item[data-state="paused"] .agent-avatar {
+	filter: grayscale(1);
+}
+/* An agent paused: the grey underscore in the pause sign's place. */
+:where(:root[data-palette="cursor"]) .agent-glyph-paused > .icon {
+	display: none;
+}
+:where(:root[data-palette="cursor"]) .agent-glyph-paused::before {
+	content: "";
+	display: block;
+	width: 8px;
+	height: 2px;
+	transform: translateY(4px);
+	background: var(--muted);
+}
+/* Today: a job running wears the lit cursor after its name, one waiting for the Mac the hollow one, a paused one the underscore. */
+:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state] :is(.today-text > span:first-child, .today-next-text > span)::after {
+	content: "";
+	display: inline-block;
+	width: 0.55em;
+	height: 1.05em;
+	margin-left: 0.45em;
+	vertical-align: -0.18em;
+}
+:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="running"] :is(.today-text > span:first-child, .today-next-text > span)::after {
+	background: var(--live);
+}
+:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="waiting"] :is(.today-text > span:first-child, .today-next-text > span)::after {
+	box-shadow: inset 0 0 0 1.5px var(--text);
+}
+:where(:root[data-palette="cursor"]) :is(.today-row, .today-next-item)[data-state="paused"] :is(.today-text > span:first-child, .today-next-text > span)::after {
+	height: 2px;
+	vertical-align: 0;
+	background: var(--muted);
 }

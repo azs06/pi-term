@@ -5,9 +5,12 @@ import { modelLabel, money, tokens } from "./state.js";
  * DOM, no chart library: one stacked bar per day, a bar per model, and a table of the figures.
  */
 
-/** Data colours, readable on both the dark and light palettes; models past the last share the grey. */
-export const SERIES_COLORS = ["#6ea8fe", "#f0a35e", "#7fcf9a", "#c58af9", "#f08a7a", "#5fd0d0", "#e5c55c"];
-export const OTHER_COLOR = "#8d95a3";
+/**
+ * Data colours, readable on both the dark and light palettes; models past the last share the grey. A style may set its
+ * own (style.css --series-1 to 7, --series-other: PiTerm's keep clear of its amber accent and the working green).
+ */
+export const SERIES_COLORS = ["#6ea8fe", "#f0a35e", "#7fcf9a", "#c58af9", "#f08a7a", "#5fd0d0", "#e5c55c"].map((color, i) => `var(--series-${i + 1}, ${color})`);
+export const OTHER_COLOR = "var(--series-other, #8d95a3)";
 const OTHER = "other";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -138,7 +141,7 @@ export function drawChart(report, metric, onPick, width = 640, name = rawName) {
 		for (const segment of day.segments) {
 			const from = y(floor);
 			const to = y(floor + segment.value);
-			const bar = svg("rect", { x, y: to, width: barW, height: Math.max(0.5, from - to), fill: segment.color, class: "usage-bar" });
+			const bar = svg("rect", { x, y: to, width: barW, height: Math.max(0.5, from - to), style: `fill: ${segment.color}`, class: "usage-bar" });
 			bar.append(svg("title", {}, `${dayLabel(day.day)} · ${name(segment.model)} · ${format(metric)(segment.value)}`));
 			column.append(bar);
 			floor += segment.value;

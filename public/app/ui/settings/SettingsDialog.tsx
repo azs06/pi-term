@@ -38,7 +38,8 @@ const THEME_OPTIONS: [Theme, string, string][] = [
  * them (and as index.html's boot script lists them); only the names changed.
  */
 const STYLE_OPTIONS: [Style, string][] = [
-	["shadcn", "PiTerm"],
+	["cursor", "PiTerm"],
+	["neutral", "Neutral"],
 	["pi-term", "Navy"],
 	["chatgpt", "Graphite"],
 	["vercel", "Stark"],

@@ -8,7 +8,7 @@
 import { THREADS_FLAG_KEY, threadsFlag } from "../state.js";
 import { MEDIA, mediaQuery } from "../lib/media.ts";
 import { readKey, safeStorage, writeKey } from "../lib/storage.ts";
-import { app, DEFAULT_STYLE, patch, type Style, type Theme } from "./app.ts";
+import { app, DEFAULT_STYLE, patch, storedStyle, type Style, type Theme } from "./app.ts";
 import type { Mark } from "./types.ts";
 
 const THEME_KEY = "pi-term.theme";
@@ -21,14 +21,14 @@ const SEEN_KEY = "pi-term.seen";
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
 /** Each style's page colour in dark and light (style.css), for the browser's own bar. */
 export const STYLE_COLORS: Record<Style, { dark: string; light: string }> = {
-	shadcn: { dark: "#0d1116", light: "#ffffff" },
+	cursor: { dark: "#161616", light: "#ffffff" },
+	neutral: { dark: "#0d1116", light: "#ffffff" },
 	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
 	chatgpt: { dark: "#212121", light: "#ffffff" },
 	vercel: { dark: "#000000", light: "#ffffff" },
 	claude: { dark: "#262624", light: "#faf9f5" },
 	macos: { dark: "#1e1e1e", light: "#f5f5f7" },
 };
-const isStyle = (style: string | undefined): style is Style => style !== undefined && style in STYLE_COLORS;
 
 function applyTheme(theme: Theme, style: Style): void {
 	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -90,7 +90,7 @@ export function installPrefs(): void {
 	app.setState({
 		prefs: {
 			theme: THEMES.includes(theme as Theme) ? (theme as Theme) : "system",
-			style: isStyle(style) ? style : DEFAULT_STYLE,
+			style: storedStyle(style),
 			// The page's pre-paint script opened it already, by the same rule (index.html).
 			sidebarOpen: mediaQuery(MEDIA.wide).matches && readKey(SIDEBAR_KEY) !== "closed",
 			agentsOpen: readKey(AGENTS_OPEN_KEY) !== "closed",
@@ -99,6 +99,8 @@ export function installPrefs(): void {
 		},
 		chats: { ...app.getState().chats, marks: readMarks() },
 	});
+	// A key that names no style (the old default's "shadcn") is dropped: the device is on the default, which stores none.
+	if (style !== undefined && storedStyle(style) !== style) writeKey(STYLE_KEY, undefined);
 	const { prefs } = app.getState();
 	applyStyle(prefs.style);
 	applyTheme(prefs.theme, prefs.style);
