@@ -284,21 +284,33 @@ const PROSE = new Set(["Send an email", "Comment on GitHub", "Open a pull reques
  * its words as prose, in the reading face.
  */
 function Detail({ what, detail }: { what?: string; detail: string }) {
-	// When the strip is too short for all of it, it scrolls in its box (style.css): its foot fades while there is more.
+	// When the strip is too short for all of it, it scrolls in its box (style.css): its foot fades while there is more,
+	// and Show all lets the card grow to all of it (the card scrolls then, its choices held at its foot).
 	const box = useRef<HTMLElement>(null);
-	useScrollEdges(box, true);
-	const cut = detail.indexOf("\n\n");
-	if (!PROSE.has(what ?? "") || cut < 0)
-		return (
-			<pre className="approval-command" ref={box as RefObject<HTMLPreElement>}>
-				{detail}
-			</pre>
-		);
-	return (
-		<div className="approval-command approval-mail" ref={box as RefObject<HTMLDivElement>}>
-			<pre className="approval-mail-head">{detail.slice(0, cut)}</pre>
-			<p className="approval-prose">{detail.slice(cut + 2)}</p>
+	const [cut, setCut] = useState(false);
+	const [all, setAll] = useState(false);
+	useScrollEdges(box, true, setCut);
+	const split = detail.indexOf("\n\n");
+	const prose = PROSE.has(what ?? "") && split >= 0;
+	const shown = prose ? (
+		<div className="approval-command approval-mail" ref={box as RefObject<HTMLDivElement>} data-all={all || undefined}>
+			<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
+			<p className="approval-prose">{detail.slice(split + 2)}</p>
 		</div>
+	) : (
+		<pre className="approval-command" ref={box as RefObject<HTMLPreElement>} data-all={all || undefined}>
+			{detail}
+		</pre>
+	);
+	return (
+		<>
+			{shown}
+			{(cut || all) && (
+				<button type="button" className="text-button approval-show-all" aria-expanded={all} onClick={() => setAll(!all)}>
+					{all ? "Show less" : "Show all"}
+				</button>
+			)}
+		</>
 	);
 }
 

@@ -5,9 +5,17 @@
  * size (another page shown, a list come in). Its whole height is kept as --content-height, for a floor no style can
  * otherwise say: "a few lines, or all of it when it is shorter".
  */
-import { type RefObject, useLayoutEffect } from "react";
+import { type RefObject, useLayoutEffect, useRef } from "react";
 
-export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boolean): void {
+/** Whether a box at rest hides some of what is in it (more than a rounding pixel), however far it is scrolled. */
+export function cutShort(box: { scrollHeight: number; clientHeight: number }): boolean {
+	return box.scrollHeight - box.clientHeight > 2;
+}
+
+/** `onCut`, when given, hears whether the box is cut short (cutShort) each time its size or its content's changes. */
+export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boolean, onCut?: (cut: boolean) => void): void {
+	const heard = useRef(onCut);
+	heard.current = onCut;
 	useLayoutEffect(() => {
 		const box = ref.current;
 		if (!box || !active) return;
@@ -22,6 +30,7 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 			box.style.removeProperty("--content-height");
 			box.style.setProperty("--content-height", `${box.scrollHeight}px`);
 			update();
+			heard.current?.(cutShort(box));
 		};
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {

@@ -9623,6 +9623,30 @@ button.primary:hover:not(:disabled),
 .approval > :is(.approval-command, .approval-body)[data-more-below] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
 }
+/* Show all (ApprovalCards.tsx Detail, offered only while the request is cut short): the request takes its whole height
+   and the card scrolls instead, its choices held at its foot; the strip may then take the screen down to the composer. */
+.approval-show-all {
+	align-self: flex-start;
+	margin-top: -4px;
+}
+.approval > .approval-command[data-all] {
+	flex: none;
+	min-height: 0;
+	overflow: visible;
+	mask-image: none;
+}
+.approvals:has(.approval-command[data-all]) {
+	max-height: calc(100dvh - 200px);
+}
+/* Scrolling under its held choices, the request fades out at their edge rather than being sliced. */
+.approval:has(> .approval-command[data-all]) > .approval-actions::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 100%;
+	height: 20px;
+	background: linear-gradient(to top, var(--bg), transparent);
+	pointer-events: none;
+}
 .approval-command {
 	max-height: none;
 	background: var(--surface-2);
@@ -10574,14 +10598,18 @@ button.primary:hover:not(:disabled),
 	}
 
 	/*
-	 * The chat's foot: an approval card and the composer together take about half the screen at most, so the chat stays
-	 * in view above them (the card's request scrolls in its box; see the approval card above). With the keyboard up the
-	 * strip keeps room for a few lines of the request rather than shrinking it away. The composer sits just clear of the
-	 * home indicator, not a full gap above it.
+	 * The chat's foot: an approval card grows to the request it shows until it and the composer take about 70% of the
+	 * screen, so what is approved is read whole in most cases and a little of the chat stays in view above; beyond that
+	 * the request scrolls in its box, its foot fading, with Show all under it (see the approval card above). With the
+	 * keyboard up the strip keeps room for a few lines of the request rather than shrinking it away. The composer sits
+	 * just clear of the home indicator, not a full gap above it.
 	 */
 	.approvals {
 		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
-		max-height: min(max(38dvh, 280px), calc(100dvh - 190px));
+		max-height: min(max(calc(70dvh - 120px), 280px), calc(100dvh - 190px));
+	}
+	.approvals:has(.approval-command[data-all]) {
+		max-height: calc(100dvh - 190px);
 	}
 	.composer {
 		margin-bottom: max(10px, env(safe-area-inset-bottom));
