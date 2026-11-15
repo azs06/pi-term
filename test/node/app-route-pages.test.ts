@@ -91,6 +91,35 @@ it("asks before a way off a page with unsaved edits, puts the page back, and goe
 	expect(app.getState().ui.tab).toBe("today");
 });
 
+it("keeps the entry behind when the browser's Back is refused, and goes there once discarded", async () => {
+	replaceUrl("#today");
+	applyRoute();
+	goTo("#a/a92ce");
+	await settle();
+	goTo("#a/a92ce/edit");
+	await settle();
+	let dirty = true;
+	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => (dirty ? "its name" : undefined), discard: () => (dirty = false) });
+	// The browser's Back, then Keep editing: the edit is back on its own entry, and the summary's is still behind it.
+	history.back();
+	await settle();
+	expect(location.hash).toBe("#a/a92ce/edit");
+	expect(confirming.getState().ask?.title).toBe("Discard your changes?");
+	dismissConfirm();
+	expect(entryBehind()).toBe("#a/a92ce");
+	// Back again, then Discard: the summary, with Today still behind it.
+	history.back();
+	await settle();
+	expect(location.hash).toBe("#a/a92ce/edit");
+	void confirmNow();
+	await settle();
+	expect(location.hash).toBe("#a/a92ce");
+	expect(entryBehind()).toBe("#today");
+	history.back();
+	await settle();
+	expect(location.hash).toBe("#today");
+});
+
 it("lets a page drawn over it, and a way off with nothing typed, through without asking", () => {
 	replaceUrl("#a/a92ce/edit");
 	applyRoute();

@@ -107,9 +107,18 @@ export function replaceUrl(url: string): void {
 /** history.pushState, told to useRoute; the entry remembers the hash it was pushed from (entryBehind). */
 export function pushUrl(url: string): void {
 	const from = location.hash;
-	history.pushState({ from }, "", url);
+	history.pushState({ from, n: entryNumber() + 1 }, "", url);
 	told();
 	checkLeave();
+}
+
+/**
+ * How far along this entry is among the ones the app pushed (goTo, pushUrl): one more than the entry it was pushed
+ * from; 0 on an entry the app didn't push. Tells Back from Forward where there is no Navigation API (movedFromGuarded).
+ */
+function entryNumber(): number {
+	const n = (history.state as { n?: unknown } | null)?.n;
+	return typeof n === "number" ? n : 0;
 }
 
 /** This page's address without its hash: the main chat's. */
@@ -167,9 +176,11 @@ export function goTo(hash: string): void {
 	opener = before instanceof HTMLElement && before !== document.body ? before : undefined;
 	if (from === hash) applyRoute();
 	else {
+		const n = entryNumber() + 1;
 		location.hash = hash;
-		// The new entry remembers where it came from, for a page's Back where the Navigation API can't say (entryBehind).
-		history.replaceState({ from }, "");
+		// The new entry remembers where it came from, for a page's Back where the Navigation API can't say (entryBehind),
+		// and how far along it is (entryNumber).
+		history.replaceState({ from, n }, "");
 	}
 	// Moving to a fragment takes focus off the control that asked (the browser blurs it on the spot), so the page's
 	// dialog, shown after, would have nothing to give focus back to on closing: it is put back, as app.js's dialog found it.
@@ -233,19 +244,25 @@ export function leaveProject(): void {
  * would be lost in words (undefined: nothing), `discard` drops it once the person chooses to.
  */
 export type LeaveGuard = { at: string; unsaved: () => string | undefined; discard: () => void };
-let guard: (LeaveGuard & { url: string; entry?: string }) | undefined;
+let guard: (LeaveGuard & { url: string; entry?: string; n: number }) | undefined;
 /** Going back to the guarded page after a way out was taken: routes in between are not shown. */
 let restoring: ReturnType<typeof setTimeout> | undefined;
 
 /** Guard the page on screen now (or stop guarding, with none): every way off it asks first while it says something is unsaved. */
 export function setLeaveGuard(next: LeaveGuard | undefined): void {
-	guard = next && { ...next, url: location.href, entry: navigation()?.currentEntry?.key };
+	guard = next && { ...next, url: location.href, entry: navigation()?.currentEntry?.key, n: entryNumber() };
 }
 
-/** How many entries the history moved since the guarded page's (forward is positive); 0 when it is that entry still, or that isn't known. */
-function movedFromGuarded(): number {
+/**
+ * How many entries the history moved since the guarded page's (forward is positive); 0 when it is that entry still, or
+ * that isn't known. `popped`: the URL changed by Back or Forward, not by the app writing it. The Navigation API says;
+ * without it, the entries' own numbers do (entryNumber), which differ only when the history moved between entries the
+ * app pushed.
+ */
+function movedFromGuarded(popped: boolean): number {
+	if (!guard) return 0;
 	const nav = navigation();
-	if (!nav?.currentEntry || guard?.entry === undefined) return 0;
+	if (!nav?.currentEntry || guard.entry === undefined) return popped ? entryNumber() - guard.n : 0;
 	const at = nav.entries().findIndex((entry) => entry.key === guard?.entry);
 	return at < 0 ? 0 : nav.currentEntry.index - at;
 }
@@ -255,12 +272,12 @@ function movedFromGuarded(): number {
  * URL in this entry's place), then ask; Discard goes where the person was going. Whether it did (and the route shouldn't
  * go on). Pages drawn over it (a diff) don't count as leaving.
  */
-function checkLeave(): boolean {
+function checkLeave(popped = false): boolean {
 	if (!guard || restoring !== undefined || !leavesPage(guard.at, location.hash, [...PAGES])) return false;
 	const words = guard.unsaved();
 	if (words === undefined) return false;
 	const target = location.href;
-	const moved = movedFromGuarded();
+	const moved = movedFromGuarded(popped);
 	const { url } = guard;
 	if (moved !== 0) {
 		// The routes the history passes through on its way back are not shown (applyRoute waits for it to land).
@@ -305,7 +322,7 @@ export function applyRoute(event?: Event): void {
 		if (guard && leavesPage(guard.at, location.hash, [...PAGES])) return;
 		clearTimeout(restoring);
 		restoring = undefined;
-	} else if (checkLeave()) return;
+	} else if (checkLeave(event?.type === "popstate")) return;
 	if (event?.type === "popstate") leavingPage = isPage(shownName) && !isPage(readRoute().name);
 	// Back fires popstate, then hashchange; the focus may move off between them, to the body or to the section the
 	// fragment names (#memory's can take focus).
