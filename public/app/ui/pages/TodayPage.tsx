@@ -4,7 +4,7 @@ import { useNow } from "../../lib/time.ts";
 import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { Icon } from "../common/Icon.tsx";
+import { Icon, StatusDot } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
@@ -126,7 +126,7 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 		<section className="today-now" aria-label={`Running now: ${job.title}`}>
 			<div className="today-now-text">
 				<p className="today-now-state">
-					<span className="page-dot live" aria-hidden="true"></span>
+					<StatusDot tone="working" />
 					{state}
 				</p>
 				<p className="today-now-title">{job.title}</p>
@@ -167,7 +167,7 @@ function Row({ time, quiet = false, paused = false, main, sub, children }: { tim
 	return (
 		<li className="today-row">
 			<span className={quiet ? "today-time quiet" : "today-time"}>
-				{paused && <span className="page-dot paused" aria-hidden="true"></span>}
+				{paused && <StatusDot tone="idle" />}
 				{time}
 			</span>
 			<div className="today-text">

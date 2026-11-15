@@ -41,7 +41,13 @@
 	--live-mark: #17a34a;
 	--on-live: #ffffff;
 	--danger: #c4281c;
+	/* The words on a filled destructive button (a confirm's Delete): one colour per theme, whatever surface the
+	   dialog redefines as its own --bg. White on crimson; near-black on dark's salmon, which white fails. */
+	--on-danger: #ffffff;
 	--added: #12813f;
+	/* The status dot's ink edge on the page (amber on white needs it for 3:1, and every dot on the page carries it so
+	   none reads as another kind of state); none in dark or on graphite, where every dot clears 3:1 alone. */
+	--dot-edge: #101214;
 	/* A warning in words (an integration that needs setting up): ink, as amber text on white is under 4.5:1. */
 	--waiting: var(--text);
 	/* Graphite: the sidebar, the approval card's header, the phone's top bar. */
@@ -128,6 +134,8 @@
 		--live-mark: #3ddc84;
 		--on-live: #0b0c0d;
 		--danger: #ff6b5e;
+		--on-danger: #121315;
+		--dot-edge: transparent;
 		--added: #3ddc84;
 		--side: #0b0c0d;
 		--side-sel: #232529;
@@ -161,6 +169,8 @@
 	--live-mark: #3ddc84;
 	--on-live: #0b0c0d;
 	--danger: #ff6b5e;
+	--on-danger: #121315;
+	--dot-edge: transparent;
 	--added: #3ddc84;
 	--side: #0b0c0d;
 	--side-sel: #232529;
@@ -5072,22 +5082,6 @@ button.primary.danger {
 .today-now button.ghost.today-action:focus-visible {
 	outline-color: var(--side-ink);
 }
-/* The status dot (Settings.dc.html's legend): green working, hollow paused; always beside its word. */
-.page-dot {
-	display: inline-block;
-	flex: none;
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--amber);
-}
-.page-dot.live {
-	background: var(--live-mark);
-}
-.page-dot.paused {
-	background: transparent;
-	border: 1.5px solid currentColor;
-}
 /* Next up: when, in words, as the section's lead; then its row, laid out as the rows under it are (the time in the
    time's column), with no second rule between them. */
 .today-next-item {
@@ -8678,10 +8672,12 @@ a.setup-chip:hover {
 .status-dot {
 	display: inline-block;
 	flex: none;
+	box-sizing: border-box;
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
 	background: var(--amber);
+	box-shadow: inset 0 0 0 1px var(--dot-edge);
 }
 .status-dot[data-tone="working"] {
 	background: var(--live-mark);
@@ -8691,7 +8687,20 @@ a.setup-chip:hover {
 }
 .status-dot[data-tone="idle"] {
 	background: transparent;
-	border: 1.5px solid currentColor;
+	border: 1.5px solid var(--dot-idle, var(--muted));
+	box-shadow: none;
+}
+/*
+ * Graphite (the sidebar, an approval card's header, the docked approval bar, Today's running block, the face picker's
+ * states, a phone's top bar): one set of dot colours for all of it, as the sidebar's own: the bright green, the light
+ * red, the ring in graphite's muted ink, and no ink edge. The page has its own set (the tokens above), so "failed" is
+ * one red on graphite and one on the page, each 3:1 or more on its surface.
+ */
+:is(.sidebar, .turn-head, .waitbar, .today-now, .face-state) {
+	--live-mark: #3ddc84;
+	--danger: #ff8a7f;
+	--dot-edge: transparent;
+	--dot-idle: var(--side-muted);
 }
 
 /*
@@ -10411,18 +10420,14 @@ body:has(#mention-menu) .starters {
 	gap: 8px;
 	font: 400 14px/1.45 var(--body);
 }
-/* Every dot the same size, each with the same ink edge inside it on the light page (amber needs it on white, and one
-   dot drawn unlike the others would read as another kind of state); none in dark, where every dot clears 3:1 alone.
-   The hollow ring's edge is the ring. */
+/* The shared dot (.status-dot: its size, and its ink edge on the page), as the sidebar draws it; Ready's place keeps
+   the column. */
 .dot-legend :is(.status-dot, .dot-legend-none) {
 	align-self: center;
 	flex: none;
-	box-sizing: border-box;
-	width: 10px;
-	height: 10px;
 }
-.dot-legend .status-dot:not([data-tone="idle"]) {
-	box-shadow: inset 0 0 0 1.5px light-dark(var(--go-edge), transparent);
+.dot-legend-none {
+	width: 8px;
 }
 .dot-legend-name {
 	font-weight: 500;
