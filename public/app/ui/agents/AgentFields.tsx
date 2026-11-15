@@ -4,8 +4,9 @@ import { AGENT_COLOR_NAMES, AGENT_COLORS, agentShellNote, agentTodayLine, agentT
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { SummaryAgent } from "../../state.js";
-import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, faceLabel, faceOf } from "../common/faces.ts";
-import { Avatar, FaceArt, StatusDot } from "../common/Icon.tsx";
+import { faceOf } from "../common/faces.ts";
+import { Avatar } from "../common/Icon.tsx";
+import { FacePicker } from "./FacePicker.tsx";
 import { agentModels, change, closeSheet, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
 
 /** The fields that are typed as text. */
@@ -84,64 +85,11 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 	);
 }
 
-/**
- * Face (Agent.dc.html): the eight characters as buttons, the one worn pressed (an ink ring), "Use the letter instead",
- * and how the face picked changes with what the agent is doing, on graphite as the sidebar shows it. Saved with the rest
- * of the fields (state.js agentPayload: `face`, or null for the letter).
- */
-function FacePicker({ sheet }: { sheet: Sheet }) {
+/** Face, in the sheet: the one picked kept with the rest of the fields (state.js agentPayload: `face`, or null for the letter). */
+function SheetFacePicker({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
-	const face = faceOf(fields);
-	const name = fields.name.trim() || "this agent";
-	const Name = name[0]!.toUpperCase() + name.slice(1);
-	return (
-		<section className="face-section" aria-labelledby="face-heading">
-			<h3 id="face-heading" className="agent-section">
-				Face
-			</h3>
-			<p className="face-note">
-				{face ? `${Name} wears ${FACES[face].name} in the sidebar, in its chat and on approval cards.` : `Pick a face for ${name} to wear in the sidebar, in its chat and on approval cards. Without one, it keeps its letter.`}
-			</p>
-			<div className="face-picks" role="group" aria-label="Choose a face">
-				{FACE_IDS.map((id) => (
-					<button key={id} type="button" className="face-pick" data-face={id} aria-pressed={face === id} aria-label={faceLabel(id)} title={FACES[id].name} onClick={() => setField(key, "face", id)}>
-						<FaceArt face={id} />
-					</button>
-				))}
-			</div>
-			{errors.face && (
-				<small className="agent-error" role="alert">
-					{errors.face}
-				</small>
-			)}
-			{face && (
-				<>
-					<button type="button" className="link-button face-letter" onClick={() => setField(key, "face", "")}>
-						Use the letter {avatarText(fields)} instead
-					</button>
-					<div className="face-preview" role="group" aria-label={`How ${FACES[face].name} looks with what ${name} is doing`}>
-						{FACE_EXPRESSIONS.map((expression) => (
-							<div key={expression} className="face-state" data-expression={expression}>
-								<span className="face-state-art">
-									<FaceArt face={face} expression={expression} />
-								</span>
-								<span className="face-state-word">
-									{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
-									{EXPRESSION_WORDS[expression].state}
-								</span>
-								<small>{EXPRESSION_WORDS[expression].means}</small>
-							</div>
-						))}
-					</div>
-					<small className="face-quiet">Faces never move on their own. The dot and its words still say what it is doing.</small>
-				</>
-			)}
-		</section>
-	);
+	return <FacePicker face={faceOf(fields)} name={fields.name.trim() || "this agent"} letter={avatarText(fields)} error={errors.face} headingId="face-heading" headingClassName="agent-section" onPick={(face) => setField(key, "face", face)} />;
 }
-
-/** The dot beside each expression's word in the preview, as the sidebar puts it beside that state. */
-const EXPRESSION_TONE = { working: "working", turn: "turn", asleep: "idle" } as const;
 
 /** The colour swatches (each showing the letter in its colours) and the letter, under the tile (Pick a colour and letter). */
 function Picker({ sheet }: { sheet: Sheet }) {
@@ -312,7 +260,7 @@ export function AgentFields({ sheet }: { sheet: Sheet }) {
 				</Field>
 			</div>
 			{!faceOf(fields) && (sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
-			<FacePicker sheet={sheet} />
+			<SheetFacePicker sheet={sheet} />
 			<Field label="What it's for" error={errors.purpose}>
 				<textarea
 					rows={3}
