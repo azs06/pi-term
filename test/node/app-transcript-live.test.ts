@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { agentRunState, faceExpression, failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -280,4 +280,33 @@ describe("an agent's face follows its state, as its dot and words do", () => {
 		expect(agentRunState({ ...scout, lastRun: { outcome: "failed" } }, false, false)).toBe("failed");
 		expect(agentRunState(undefined, false, false)).toBeUndefined();
 	});
+});
+
+describe("Main waits on you while its proposal does (display only)", () => {
+	const proposal = { id: "agent:p1", kind: "agent", code: "p1", agent: { name: "Forecast" }, at: 1 } as Approval;
+	const mainBusy = [{ id: 1, busy: true }];
+	it("says Main is waiting, not working, while a proposal of an agent waits, mid-run too", () => {
+		expect(mainWaiting([proposal])).toBe(true);
+		expect(mainRun(mainBusy, [proposal])).toBe("waiting");
+		expect(mainRun([{ id: 1, busy: false }], [proposal])).toBe("waiting");
+		// A proposed edit of an agent too.
+		expect(mainRun(mainBusy, [{ id: "agent:e", kind: "agent", edit: { agentId: "a1" }, at: 1 } as Approval])).toBe("waiting");
+	});
+	it("goes back to working once the proposal is answered or parked, and other chats' cards don't count", () => {
+		expect(mainRun(mainBusy, [{ ...proposal, decision: "approve" }])).toBe("working");
+		expect(mainRun(mainBusy, [{ ...proposal, parkedAt: 5 }])).toBe("working");
+		expect(mainRun(mainBusy, [{ id: "x", what: "Send an email", conversationId: "9", at: 1 } as Approval])).toBe("working");
+		expect(mainRun(mainBusy, [])).toBe("working");
+	});
+	it("leaves the proposal holding no task: holdsChat is unchanged, so sending isn't blocked", () => {
+		expect(holdsChat(proposal, { id: 1 })).toBe(false);
+	});
+});
+
+it("heads an empty chat with who a message goes to, never Your turn", () => {
+	expect(emptyTitle("main", undefined)).toBe("Message Main");
+	expect(emptyTitle("thread", "Bank follow-up")).toBe("Message Main");
+	expect(emptyTitle("agent", "Reader")).toBe("Message Reader");
+	expect(emptyTitle("temp", undefined)).toBe("Message Main, not saved");
+	for (const kind of ["main", "thread", "agent", "temp"] as const) expect(emptyTitle(kind, "Reader")).not.toMatch(/turn/i);
 });

@@ -16,6 +16,23 @@ export function waitingOnYou(approvals: readonly Approval[], focusId: number, ag
 }
 
 /**
+ * Whether Main waits on you, as Main's row, its chat's header and its chat's live line say it: a card that holds its
+ * chat (waitingOnYou), or Main's proposal of an agent or of an agent's new settings (`kind: "agent"`), undecided and not
+ * parked. Display only: the proposal holds no task (state.js holdsChat leaves it out, so sending and the composer are
+ * unchanged), but it is a question Main waits on you for, and waiting on you outranks working.
+ */
+export function mainWaiting(approvals: readonly Approval[]): boolean {
+	return waitingOnYou(approvals, MAIN_CONVERSATION) || approvals.some((approval) => approval.kind === "agent" && approval.decision === undefined && !approval.parkedAt);
+}
+
+/** An empty chat's heading: who a message there goes to ("Message Main", "Message Reader"); a temporary chat says it isn't saved. */
+export function emptyTitle(kind: "main" | "temp" | "agent" | "thread", name: string | undefined): string {
+	if (kind === "agent") return `Message ${name || "this agent"}`;
+	if (kind === "temp") return "Message Main, not saved";
+	return "Message Main";
+}
+
+/**
  * Whether the chat's running task is held up on the user's answer: waitingOnYou, less a proposed schedule, whose tool
  * has answered already (src/jobs/extension.ts), so the task runs on while its card waits. What the composer says a
  * message does reads this.
@@ -54,11 +71,11 @@ export function rowRun(row: { busy?: boolean; state?: string; agent?: { lastRun?
 
 /**
  * Main's run, the one rule every place Main shows reads (its sidebar row, its chat's header and empty screen, the "@"
- * list): waiting on you while a card holds its chat, else working while it runs. `busy`: its chat's own, while it is the
+ * list): waiting on you while a card holds its chat or its proposal waits (mainWaiting), else working while it runs. `busy`: its chat's own, while it is the
  * chat shown (its events are ahead of the rows); else its row's in the `summaries` frame.
  */
 export function mainRun(summaries: readonly { id: number; busy?: boolean }[], approvals: readonly Approval[], busy?: boolean): RunState | undefined {
-	return runState({ waiting: waitingOnYou(approvals, MAIN_CONVERSATION), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
+	return runState({ waiting: mainWaiting(approvals), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
 }
 
 /** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */

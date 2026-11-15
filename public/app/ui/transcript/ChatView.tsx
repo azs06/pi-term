@@ -12,7 +12,7 @@ import { faceOf } from "../common/faces.ts";
 import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { faceExpression, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
+import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -80,9 +80,12 @@ function Working() {
 	);
 }
 
-/** The chat shown's run (live.ts runState): waiting on you, working, or nothing while idle. */
+/**
+ * The chat shown's run (live.ts runState): waiting on you, working, or nothing while idle. Main's chat also waits on
+ * you while its proposal card does (live.ts mainWaiting), so nothing says "Working" beside it.
+ */
 function useRun(): RunState | undefined {
-	return useConv((c) => runState({ waiting: waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
+	return useConv((c) => runState({ waiting: c.focusId === MAIN_CONVERSATION ? mainWaiting(c.approvals) : waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
 }
 
 /**
@@ -220,10 +223,10 @@ function Empty() {
 			    one figure over the words, never both. */}
 			{kind === "main" && (faceOf(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
 			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
-			{/* Nothing is running and nothing is asked: the user's turn, in words alone. Amber means an agent waits on an
-			    answer (dots.ts), so a chat that is merely ready has no dot. */}
+			{/* Who a message here goes to, plainly (live.ts emptyTitle). "Your turn" means only that an agent waits on your
+			    answer (dots.ts), and a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">
-				Your turn
+				{emptyTitle(kind, agent?.name ?? title)}
 			</p>
 			{/* What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
 			    in storage until the next sweep, about a day at most. */}
