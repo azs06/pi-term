@@ -24,6 +24,7 @@ import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
+import { MainFaceSection } from "./MainFace.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 
 /** Settings' pages: one at a time (style.css shows only the sections whose data-page names it). */
@@ -229,6 +230,8 @@ export function SettingsDialog() {
 						</section>
 						<AlertsSection />
 						<ExperimentalSection />
+						{/* Main has no agent sheet: its face is picked here, with the same section an agent's settings have. */}
+						<MainFaceSection />
 						{/* On a phone, the Agent card's rows open the pages a wide screen lists on the left. */}
 						<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
 							<h3 id="agent-title" className="settings-head">

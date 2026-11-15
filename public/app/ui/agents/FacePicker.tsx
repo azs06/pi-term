@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef } from "react";
+import { type ComponentPropsWithoutRef, useRef } from "react";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, type FaceExpression, type FaceId, faceLabel } from "../common/faces.ts";
 import { FaceArt, StatusDot } from "../common/Icon.tsx";
 
@@ -26,7 +26,7 @@ export function FacePicker({
 	name: string;
 	letter: string;
 	error?: string;
-	/** A pick is being saved: the buttons wait for it. */
+	/** A pick is being saved: said to assistive tech; the buttons stay focusable (the place ignores picks meanwhile). */
 	busy?: boolean;
 	heading?: string;
 	headingId: string;
@@ -35,6 +35,7 @@ export function FacePicker({
 	onPick: (face: FaceId | "") => void;
 } & Omit<ComponentPropsWithoutRef<"section">, "children" | "aria-labelledby">) {
 	const Name = name[0]!.toUpperCase() + name.slice(1);
+	const picks = useRef<HTMLDivElement>(null);
 	return (
 		<section className={`face-section ${className}`.trim()} aria-labelledby={headingId} {...rest}>
 			<h3 id={headingId} className={headingClassName}>
@@ -43,9 +44,9 @@ export function FacePicker({
 			<p className="face-note">
 				{face ? `${Name} wears ${FACES[face].name} in the sidebar, in its chat and on approval cards.` : `Pick a face for ${name} to wear in the sidebar, in its chat and on approval cards. Without one, it keeps its letter.`}
 			</p>
-			<div className="face-picks" role="group" aria-label="Choose a face" aria-busy={busy || undefined}>
+			<div className="face-picks" role="group" aria-label="Choose a face" aria-busy={busy || undefined} ref={picks}>
 				{FACE_IDS.map((id) => (
-					<button key={id} type="button" className="face-pick" data-face={id} aria-pressed={face === id} aria-label={faceLabel(id)} title={FACES[id].name} disabled={busy} onClick={() => onPick(id)}>
+					<button key={id} type="button" className="face-pick" data-face={id} aria-pressed={face === id} aria-label={faceLabel(id)} title={FACES[id].name} onClick={() => onPick(id)}>
 						<FaceArt face={id} />
 					</button>
 				))}
@@ -57,7 +58,15 @@ export function FacePicker({
 			)}
 			{face && (
 				<>
-					<button type="button" className="link-button face-letter" disabled={busy} onClick={() => onPick("")}>
+					{/* It goes once the letter is back: the focus moves to the faces, not off the page. */}
+					<button
+						type="button"
+						className="link-button face-letter"
+						onClick={() => {
+							onPick("");
+							picks.current?.querySelector<HTMLButtonElement>(".face-pick")?.focus();
+						}}
+					>
 						Use the letter {letter} instead
 					</button>
 					<div className="face-preview" role="group" aria-label={`How ${FACES[face].name} looks with what ${name} is doing`}>

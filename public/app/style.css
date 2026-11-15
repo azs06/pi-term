@@ -10592,6 +10592,18 @@ body:has(#mention-menu) .starters {
 	color: var(--side-muted);
 	font: 400 12.5px/1.35 var(--body);
 }
+/* Main's face in Settings (settings/MainFace.tsx): the same section, on the page's rules as Settings' rows are (a rule
+   under its name, one closing it). */
+.settings .face-section.main-face {
+	gap: 12px;
+	padding-bottom: 16px;
+	border-bottom: 1px solid var(--rule);
+}
+.settings .main-face > .settings-head {
+	margin: 0;
+	padding-bottom: 8px;
+	border-bottom: 1px solid var(--rule);
+}
 @media (max-width: 640px) {
 	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */
 	.face-picks {
