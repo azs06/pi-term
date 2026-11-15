@@ -133,6 +133,18 @@ it("knows what leaving its page would lose, and drops it when the person leaves 
 	expect(sheetStore.getState().sheet?.fields.name).toBe("X");
 });
 
+it("says an agent is gone when its record is (its page gives way), and only then", async () => {
+	queryClient.setQueryData(agentsQuery.queryKey, list([]) as never);
+	await openAgentSheet({ mode: "settings", agentId: "gone" });
+	expect(sheetStore.getState().sheet).toMatchObject({ gone: true, busy: false });
+	expect(sheetStore.getState().sheet?.errors.form).toBeUndefined();
+	answers["GET /agents/x"] = () => ({ status: 500, body: { error: "down" } });
+	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
+	await openAgentSheet({ mode: "settings", agentId: "x" });
+	expect(sheetStore.getState().sheet?.gone).toBeUndefined();
+	expect(sheetStore.getState().sheet?.errors.form).toContain("Couldn't load the agent");
+});
+
 it("hands a new agent's chat to its page once made, the form closed", async () => {
 	queryClient.setQueryData(agentsQuery.queryKey, list([]) as never);
 	await openAgentSheet({ mode: "new" });

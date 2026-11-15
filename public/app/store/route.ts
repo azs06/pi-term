@@ -56,6 +56,8 @@ let focusBeforeBack: HTMLElement | undefined;
 /** The route's name as applyRoute last showed it, and whether the browser's Back is leaving a page now. */
 let shownName = "";
 let leavingPage = false;
+/** The route under the page over it (a diff over Settings' Connectors): where closing a page opened from its link returns. */
+let underPage: string | undefined;
 /** The control that last went somewhere through goTo: Settings and an agent's page give focus back to it on leaving. */
 let opener: HTMLElement | undefined;
 const listeners = new Set<() => void>();
@@ -349,6 +351,7 @@ export function applyRoute(event?: Event): void {
 	// An added project's page (#p/<id>): one gone, or never known, shows the main chat (projects region: leaveProject).
 	if (chat.kind === "project") showProject(chat.id);
 	shownName = readRoute().name;
+	if (!isPage(shownName)) underPage = location.hash;
 	if (event?.type === "hashchange") leavingPage = false;
 }
 
@@ -362,7 +365,8 @@ export function focusGivenBack(to: Element | null): void {
 
 /**
  * A page's dialog closed (Escape, its ×, the backdrop): the URL leaves it. Pushed, Back; opened from the URL, replaced
- * with the view under it. Call from the dialog's close event; a close because the route moved on does nothing here.
+ * with the route under it (Settings' section, an agent's page, a chat), or the view's own on a load straight onto it.
+ * Call from the dialog's close event; a close because the route moved on does nothing here.
  */
 export function closePage(key: Page): void {
 	if (readRoute().name !== key) return;
@@ -370,7 +374,7 @@ export function closePage(key: Page): void {
 		const opener = document.activeElement;
 		focusBeforeBack = opener instanceof HTMLElement && opener !== document.body ? opener : undefined;
 		history.back();
-	} else replaceUrl(tabHash(app.getState().ui.tab));
+	} else replaceUrl(underPage !== undefined ? here() + underPage : tabHash(app.getState().ui.tab));
 	pagePushed = false;
 }
 

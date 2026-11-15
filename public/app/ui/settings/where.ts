@@ -11,13 +11,17 @@ import { pluginsQuery } from "./types.ts";
 /** Each section's name: after "Settings" in a wider screen's header, the bar's title on a phone. */
 export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", connectors: "Connectors", approvals: "Approvals", token: "Access token", integration: "Connectors" };
 
+/** The section Settings last showed: kept while a page is drawn over it (a diff), which comes back to it on closing. */
+let last: { section: SettingsSection; plugin?: string } = { section: "general" };
+
 /** The section the URL names, as Settings shows it: the token is General's on a wider screen (MEDIA.twoPanes). */
 export function useSettingsAt(): { section: SettingsSection; plugin?: string } {
 	const { chat } = useRoute();
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	if (chat.kind === "page") return last;
 	if (chat.kind !== "settings") return { section: "general" };
-	if (chat.section === "token" && twoPanes) return { section: "general" };
-	return { section: chat.section, plugin: chat.plugin };
+	last = chat.section === "token" && twoPanes ? { section: "general" } : { section: chat.section, plugin: chat.plugin };
+	return last;
 }
 
 /** A built-in connector's name, once GET /plugins has listed it (the same answer Settings draws from). */

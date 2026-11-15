@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { app } from "../../public/app/store/app.ts";
-import { applyRoute, entryBehind, goBack, goTo, installRouter, replaceUrl, setLeaveGuard, showTab } from "../../public/app/store/route.ts";
+import { applyRoute, closePage, entryBehind, goBack, goTo, installRouter, replaceUrl, setLeaveGuard, showTab } from "../../public/app/store/route.ts";
 import { confirming, confirmNow, dismissConfirm } from "../../public/app/ui/common/confirm.ts";
 
 /** jsdom has no Navigation API: these run the fallback, what an entry pushed here remembers (history.state.from). */
@@ -103,6 +103,16 @@ it("lets a page drawn over it, and a way off with nothing typed, through without
 	showTab("today");
 	expect(location.hash).toBe("#today");
 	expect(confirming.getState().ask).toBeUndefined();
+});
+
+it("closes a page opened from its link over Settings back onto Settings' section, not General", async () => {
+	replaceUrl("#settings/connectors");
+	applyRoute();
+	location.hash = "#diff?repo=a&path=b";
+	await settle();
+	expect(app.getState().ui.tab).toBe("settings");
+	closePage("diff");
+	expect(location.hash).toBe("#settings/connectors");
 });
 
 // Last: installRouter's listeners stay.

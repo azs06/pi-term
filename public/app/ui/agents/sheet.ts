@@ -64,6 +64,8 @@ export type Sheet = {
 	editing?: boolean;
 	notesEditing?: NotesEdit;
 	reloading?: boolean;
+	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
+	gone?: boolean;
 	briefOpen?: boolean;
 	notesOpen?: boolean;
 	top: number;
@@ -165,7 +167,9 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 			if (!change(key, { record, fields: agentFormFields(record) })) return;
 		} else if (unknown) await queryClient.fetchQuery(agentsQuery);
 	} catch (error) {
-		change(key, { errors: { form: `Couldn't load the agent: ${words(error)}` } });
+		// Deleted (a link to it, or Back to its page after a delete): its page gives way (AgentPage).
+		if ((error as ApiError).status === 404 && sheet.mode === "settings") change(key, { gone: true });
+		else change(key, { errors: { form: `Couldn't load the agent: ${words(error)}` } });
 	}
 	change(key, { busy: false });
 }

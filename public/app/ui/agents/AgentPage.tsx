@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { agentPageHash, agentRows, chatHash, pageIdentity, type SummaryAgent } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { toast } from "../../lib/toast.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { applyRoute, type ChatRoute, goBack, goTo, here, replaceUrl, setLeaveGuard, showTab, takeOpener, useRoute } from "../../store/route.ts";
@@ -46,12 +47,13 @@ export function AgentPage() {
 
 	// Opening: what the URL names, once the socket is open (before the token is entered each read would be a 401). The
 	// proposal's form waits for its card (the approvals come with the socket); one gone by then opens as a plain form.
+	// A card's form stays its card's once open, the card answered or gone since (Create then says so: sheet.ts submitSheet).
 	const opened = useRef<string | undefined>(undefined);
 	const hadSheet = useRef(false);
 	useEffect(() => {
 		if (!target || !connected || !at) return;
 		const key = at.new ? `${target}:${proposal ? "card" : "plain"}` : target;
-		if (opened.current === key) return;
+		if (opened.current === key || opened.current === `${target}:card`) return;
 		// The plain form, upgraded to the card's once its card is in, only while nothing has been typed in it.
 		if (opened.current === `${target}:plain` && sheetUnsaved() !== undefined) return;
 		opened.current = key;
@@ -86,31 +88,43 @@ export function AgentPage() {
 		// Editing a moment ago, on this same opening (another agent's page starts afresh).
 		const before = was.current.key === sheet.key && was.current.editing;
 		was.current = { key: sheet.key, editing: Boolean(sheet.editing) };
+		// Back on its settings (saved, cancelled, or the browser's Back): focus on Edit, the control that opened the edit.
+		const focusEdit = () => requestAnimationFrame(() => document.getElementById("agent-edit")?.focus({ preventScroll: true }));
 		if (at.edit && !sheet.editing) {
-			if (before) goBack(agentPageHash({ id: at.id }));
-			else if (sheet.record && !sheet.busy) {
+			if (before) {
+				goBack(agentPageHash({ id: at.id }));
+				focusEdit();
+			} else if (sheet.record && !sheet.busy) {
 				startAgentEdit(sheet.key, pickOnEdit);
 				pickOnEdit = false;
 			}
-		} else if (!at.edit && sheet.editing) showAgentSummary(sheet.key);
+		} else if (!at.edit && sheet.editing) {
+			showAgentSummary(sheet.key);
+			focusEdit();
+		}
 	}, [at?.id, at?.edit, sheet?.key, sheet?.editing, sheet?.record, sheet?.busy]);
 
 	// A new agent made: its chat, in the form's place (Back from it goes where the form was opened from).
 	useEffect(() => {
 		if (!created) return;
+		hadSheet.current = false;
 		sheetStore.setState({ created: undefined });
 		if (created.conversationId === undefined) return leave();
 		replaceUrl(here() + chatHash(created.conversationId));
 		applyRoute();
 	}, [created]);
 
-	// Deleted while it shows (its menu, or Delete agent here): the chat in its place.
+	// Deleted while it shows (its menu, or Delete agent here), or gone before it opened (a link to it, Back to it after
+	// a delete): the chat in its place.
 	useEffect(() => {
-		if (shown && !sheet && hadSheet.current) {
+		if (!shown) return;
+		if (sheet?.gone) toast("info", "That agent was deleted.");
+		if ((!sheet && hadSheet.current) || sheet?.gone) {
 			hadSheet.current = false;
+			closeSheet();
 			showTab("agent");
 		}
-	}, [shown, sheet]);
+	}, [shown, sheet, sheet?.gone]);
 
 	// Arriving: at its top, focus on its title. Leaving: focus back on what opened it (an agent's menu's row, the +), where
 	// focus was lost with the page and it is still there.
@@ -213,7 +227,7 @@ function Head({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: 
 			<button type="button" className="ghost" disabled={sheet.busy || !record} onClick={() => void pauseAgent(id, !paused)}>
 				{paused ? "Resume" : "Pause"}
 			</button>
-			<button type="button" className="primary" disabled={sheet.busy || !record} onClick={() => goTo(agentPageHash({ id, edit: true }))}>
+			<button type="button" id="agent-edit" className="primary" disabled={sheet.busy || !record} onClick={() => goTo(agentPageHash({ id, edit: true }))}>
 				Edit
 			</button>
 		</PageHead>
