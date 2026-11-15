@@ -915,9 +915,18 @@ a.side-row.session-link[aria-current="page"] {
 	display: none;
 }
 .project-open-words {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	font: var(--type-text);
-	color: var(--muted);
+	font-weight: 500;
+	color: var(--text);
 	white-space: nowrap;
+}
+.project-open-words .icon {
+	width: 18px;
+	height: 18px;
+	stroke-width: 2;
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
 .project-head-more {
@@ -1034,10 +1043,12 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--muted);
 	cursor: pointer;
 }
-.text-button:hover,
-.link-button:hover:not(:disabled) {
-	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+@media (hover: hover) {
+	.text-button:hover,
+	.link-button:hover:not(:disabled) {
+		color: var(--text);
+		background: color-mix(in srgb, var(--text) 9%, transparent);
+	}
 }
 @media (pointer: coarse) {
 	.text-button,
@@ -4718,7 +4729,7 @@ button:disabled {
 }
 .memory-group-text {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-columns: minmax(6.5em, max-content) minmax(0, 1fr);
 	align-items: baseline;
 	gap: 3px 6px;
 	min-width: 0;
@@ -4728,6 +4739,15 @@ button:disabled {
 }
 .memory-group-text > small {
 	grid-column: 2;
+}
+@media (max-width: 640px) {
+	.memory-group-text {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
+	.memory-group-text > small {
+		grid-column: 1;
+	}
 }
 .memory-group-label {
 	font: var(--type-label);
@@ -5171,7 +5191,7 @@ button.primary.danger {
 .today-text > span,
 .confirm-dialog :is(#confirm-title, #confirm-text) {
 	hyphens: none;
-	text-wrap: balance;
+	text-wrap: pretty;
 }
 .keep-word {
 	display: inline-block;
@@ -7280,15 +7300,19 @@ a.integration-out:hover {
 .page-table {
 	width: 100%;
 	border-collapse: collapse;
+	table-layout: fixed;
 	font: 400 14.5px/1.4 var(--body);
+}
+.page-table :is(th, td).n {
+	width: 14%;
 }
 .page-table th {
 	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
 	text-align: left;
+	vertical-align: bottom;
 	padding: 8px 12px 8px 0;
 	border-bottom: 1px solid var(--edge);
-	white-space: nowrap;
 }
 .page-table td {
 	padding: 9px 12px 9px 0;
@@ -7938,6 +7962,7 @@ body:not([data-tab="agent"]) .temp-banner {
 	.temp-toggle:not([aria-pressed="true"]):hover {
 		color: var(--text);
 	}
+
 	.temp-toggle-label {
 		display: none;
 	}
@@ -9661,7 +9686,7 @@ body:has(#mention-menu) .starters {
 	overscroll-behavior: contain;
 }
 .approval > .approval-room[data-more-below] {
-	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+	mask-image: linear-gradient(to bottom, #000 max(35%, 100% - 48px), transparent calc(100% - 8px));
 }
 /* A body that holds controls (a link, Exact request, Main's brief) is never faded, so no control ever looks disabled:
    cut short, it ends on a rule instead, what is under it clipped at the edge. */
@@ -9679,6 +9704,8 @@ body:has(#mention-menu) .starters {
 }
 .approvals:has(.approval-room[data-all]) {
 	max-height: calc(100dvh - 200px);
+	padding-top: 12px;
+	box-shadow: 0 -1px 0 var(--rule);
 }
 /* While the card scrolls past its held foot (a short phone, the keyboard up), the foot is raised over what passes under
    it: a rule and a shadow at its top edge, nothing faded, so no control in the card ever looks disabled. Only content
@@ -10006,6 +10033,7 @@ body:has(#mention-menu) .starters {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
+	justify-content: space-between;
 	gap: 8px 12px;
 	margin: -4px 0 20px;
 }
@@ -10016,7 +10044,6 @@ body:has(#mention-menu) .starters {
 }
 .page-head-inline .page-actions {
 	flex-wrap: wrap;
-	margin-left: auto;
 }
 /* Usage's period and measure: one row on a phone, so the figures start right under them. */
 @media (max-width: 640px) {
@@ -10712,6 +10739,14 @@ body:has(#mention-menu) .starters {
 	.bar .icon-button {
 		min-width: 44px;
 		min-height: 44px;
+	}
+	/* The pressed Temporary: a 36px disc inside its 44px target, clear of the bar's edge, not a 44px pale disc against
+	   it. */
+	.bar .temp-toggle[aria-pressed="true"] {
+		padding: 4px;
+		border-color: transparent;
+		background-clip: content-box;
+		box-shadow: none;
 	}
 	/* The drawer's views have the drawer for the way back, as the mock-up's and the ChatGPT app's pages do; a project's
 	   page keeps its Back. */

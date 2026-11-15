@@ -16,6 +16,7 @@ import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { Icon } from "../common/Icon.tsx";
+import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
@@ -123,9 +124,9 @@ function Where({ project }: { project: Project | undefined }) {
 }
 
 /**
- * Open in chat: closed, one outlined button opens it; open, the state as a sentence in the muted voice ("Open in Main's
- * chat": a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A
- * folder's only (src/projects: it opens in the main chat).
+ * Open in chat: closed, one outlined button opens it; open, the state as a check and words in ink ("Open in Main's chat":
+ * a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A folder's
+ * only (src/projects: it opens in the main chat).
  */
 function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
@@ -135,7 +136,10 @@ function OpenButton({ project }: { project: Project | undefined }) {
 	if (open && project)
 		return (
 			<span id="project-open" className="project-open-state" hidden={hidden}>
-				<span className="project-open-words">Open in Main's chat</span>
+				<span className="project-open-words">
+					<Icon path={CHECK} />
+					Open in Main's chat
+				</span>
 				<ProjectButton className="ghost project-close-button" title={`The chat stops working in ${project.name}`} aria-label={`Close ${project.name} in the chat`} run={run}>
 					Close
 				</ProjectButton>
