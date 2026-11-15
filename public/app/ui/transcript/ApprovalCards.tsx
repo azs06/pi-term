@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
-import { patch } from "../../store/app.ts";
+import { openNewAgent } from "../agents/sheet.ts";
 import { composeIn } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
@@ -530,7 +530,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 						key={choice.action}
 						choice={choice}
 						busy={busy}
-						onClick={() => (choice.action === "edit" ? patch("ui", { agentSheet: { mode: "proposal", approval } }) : void decide(choice.action === "approve" ? "approve" : "reject"))}
+						onClick={() => (choice.action === "edit" ? openNewAgent(approval) : void decide(choice.action === "approve" ? "approve" : "reject"))}
 					/>
 				))}
 			</CardFoot>

@@ -1,70 +1,153 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { useApp } from "../../store/hooks.ts";
-import { Avatar } from "../common/Icon.tsx";
-import { Dialog } from "../common/Dialog.tsx";
-import { AgentFields } from "./AgentFields.tsx";
+import { agentPageHash, agentRows, chatHash, pageIdentity, type SummaryAgent } from "../../state.js";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { goToChat } from "../../store/chat.ts";
+import { useApp, useConv, useTab } from "../../store/hooks.ts";
+import { applyRoute, type ChatRoute, goBack, goTo, here, replaceUrl, setLeaveGuard, showTab, takeOpener, useRoute } from "../../store/route.ts";
+import type { Approval } from "../../store/types.ts";
+import { Avatar, StatusDot } from "../common/Icon.tsx";
+import { PageHead } from "../pages/PageHead.tsx";
+import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
+import { AgentFields, AgentFormActions } from "./AgentFields.tsx";
 import { AgentSummary } from "./AgentSummary.tsx";
-import { closeSheet, openAgentSheet, refreshBriefShown, sheetStore, startAgentEdit, submitSheet } from "./sheet.ts";
+import { closeSheet, discardSheetEdits, openAgentSheet, pauseAgent, refreshBriefShown, type Sheet, sheetStore, sheetUnsaved, showAgentSummary, startAgentEdit, submitSheet } from "./sheet.ts";
+
+type AgentRoute = Extract<ChatRoute, { kind: "agent-page" }>;
+
+/** The tile, opening its edit with the colour and letter picker: asked for by a tap on it, taken as the edit starts. */
+let pickOnEdit = false;
 
 /**
- * #agent-sheet: New agent's form and an agent's settings, one sheet, a modal as Settings is (the whole screen on a
- * phone, a dialog in the middle of a wide one). It opens on ui.agentSheet, which New agent, an agent's menu and Main's
- * proposal card set; closing it clears that.
+ * #agent-page: an agent's page in the chat's place, as Settings is (AgentView.dc.html, Agent.dc.html): its settings
+ * (#a/<id>), the same being edited (#a/<id>/edit, pushed from Edit, so Back and Cancel return), or the New agent form
+ * (#a/new, from Main's proposal card #a/new?from=<card>). The URL says which; the sheet store (sheet.ts) holds what is
+ * read and typed, and follows it. Leaving with edits not saved asks first (route.ts setLeaveGuard).
  */
-export function AgentSheet() {
-	const target = useApp((s) => s.ui.agentSheet);
+export function AgentPage() {
+	const shown = useTab() === "agent-page";
+	const { chat } = useRoute();
 	const sheet = useStore(sheetStore, (s) => s.sheet);
-	const dialog = useRef<HTMLDialogElement>(null);
+	const created = useStore(sheetStore, (s) => s.created);
+	const connected = useApp((s) => s.session.connected);
+	const approvals = useConv((c) => c.approvals);
+	const wide = useMediaQuery(MEDIA.wide);
+	const page = useRef<HTMLElement>(null);
 	const form = useRef<HTMLFormElement>(null);
-	// Each ask opens afresh, even over the sheet already open (a new object each time).
+
+	// The agent route last shown: the URL passes through others while the guard takes a way out back (route.ts checkLeave),
+	// and the page keeps to the one it shows meanwhile.
+	const last = useRef<AgentRoute | undefined>(undefined);
+	if (chat.kind === "agent-page") last.current = chat;
+	const at = shown ? last.current : undefined;
+	/** Which page this is: an agent's (edited or not), or the form (from a card, or not). */
+	const target = at ? (at.new ? `new:${at.from ?? ""}` : `id:${at.id}`) : undefined;
+	const proposal = at?.new && at.from ? approvals.find((each) => each.id === at.from && each.kind === "agent") : undefined;
+
+	// Opening: what the URL names, once the socket is open (before the token is entered each read would be a 401). The
+	// proposal's form waits for its card (the approvals come with the socket); one gone by then opens as a plain form.
+	const opened = useRef<string | undefined>(undefined);
+	const hadSheet = useRef(false);
 	useEffect(() => {
-		if (target) void openAgentSheet(target);
-	}, [target]);
-	// The sheet back at its top (opened, or turned from the summary to its fields and back).
+		if (!target || !connected || !at) return;
+		const key = at.new ? `${target}:${proposal ? "card" : "plain"}` : target;
+		if (opened.current === key) return;
+		// The plain form, upgraded to the card's once its card is in, only while nothing has been typed in it.
+		if (opened.current === `${target}:plain` && sheetUnsaved() !== undefined) return;
+		opened.current = key;
+		hadSheet.current = false;
+		void openAgentSheet(at.new ? (proposal ? { mode: "proposal", approval: proposal as Approval } : { mode: "new" }) : { mode: "settings", agentId: at.id });
+	}, [target, connected, proposal?.id]);
+	if (sheet) hadSheet.current = true;
+
+	// Leaving the page: nothing of it is kept, and nothing guards it.
+	useEffect(() => {
+		if (shown) return;
+		opened.current = undefined;
+		hadSheet.current = false;
+		last.current = undefined;
+		setLeaveGuard(undefined);
+		closeSheet();
+	}, [shown]);
+
+	// Guarded while it shows: each way off it asks first while something typed is not saved. Set again on each of its
+	// routes (its settings, its edit), only while the URL is on it.
+	const identity = at ? pageIdentity(agentPageHash(at.new ? { from: at.from } : { id: at.id, edit: at.edit })) : undefined;
+	useEffect(() => {
+		if (!identity || chat.kind !== "agent-page") return;
+		setLeaveGuard({ at: identity, unsaved: () => sheetUnsaved(), discard: discardSheetEdits });
+	}, [identity, chat.kind === "agent-page"]);
+
+	// Its edit follows the URL: arriving at #a/<id>/edit edits (once the record is read), Back from it shows the summary
+	// (the guard asked first). A Save or Cancel ends the edit: the URL goes back to its settings.
+	const wasEditing = useRef(false);
+	useEffect(() => {
+		if (!at || at.new || !sheet || sheet.mode !== "settings") return;
+		const before = wasEditing.current;
+		wasEditing.current = Boolean(sheet.editing);
+		if (at.edit && !sheet.editing) {
+			if (before) goBack(agentPageHash({ id: at.id }));
+			else if (sheet.record && !sheet.busy) {
+				startAgentEdit(sheet.key, pickOnEdit);
+				pickOnEdit = false;
+			}
+		} else if (!at.edit && sheet.editing) showAgentSummary(sheet.key);
+	}, [at?.id, at?.edit, sheet?.key, sheet?.editing, sheet?.record, sheet?.busy]);
+
+	// A new agent made: its chat, in the form's place (Back from it goes where the form was opened from).
+	useEffect(() => {
+		if (!created) return;
+		sheetStore.setState({ created: undefined });
+		if (created.conversationId === undefined) return leave();
+		replaceUrl(here() + chatHash(created.conversationId));
+		applyRoute();
+	}, [created]);
+
+	// Deleted while it shows (its menu, or Delete agent here): the chat in its place.
+	useEffect(() => {
+		if (shown && !sheet && hadSheet.current) {
+			hadSheet.current = false;
+			showTab("agent");
+		}
+	}, [shown, sheet]);
+
+	// Arriving: at its top, focus on its title. Leaving: focus back on what opened it (an agent's menu's row, the +), where
+	// focus was lost with the page and it is still there.
+	const opener = useRef<HTMLElement>(undefined);
 	useLayoutEffect(() => {
-		if (dialog.current) dialog.current.scrollTop = 0;
-		if (form.current) form.current.scrollTop = 0;
+		if (shown) {
+			opener.current = takeOpener();
+			if (page.current) page.current.scrollTop = 0;
+			requestAnimationFrame(() => document.getElementById("view-title")?.focus({ preventScroll: true }));
+			return;
+		}
+		const back = opener.current;
+		opener.current = undefined;
+		const lost = document.activeElement === document.body || (document.activeElement !== null && page.current?.contains(document.activeElement));
+		if (back?.isConnected && lost && !back.closest("[inert]") && back.checkVisibility?.() !== false) back.focus({ preventScroll: true });
+	}, [shown]);
+	// Back at its top (turned from the summary to its fields and back).
+	useLayoutEffect(() => {
+		if (page.current) page.current.scrollTop = 0;
 	}, [sheet?.top]);
 	// What the last change asked to focus, once it is drawn (the first field on Edit, a refused one, the notes).
 	useLayoutEffect(() => {
 		if (sheet?.focus) form.current?.querySelector<HTMLElement>(sheet.focus.selector)?.focus();
 	}, [sheet?.focus?.seq]);
-	// An open settings sheet reads its agent again when Main has set a new brief.
+	// Its settings read again when Main has set a new brief.
 	const briefAt = useApp((s) => (sheet?.mode === "settings" ? (s.conv.summaries.find((r) => r.agent?.id === sheet.id)?.agent as { briefAt?: number } | undefined)?.briefAt : undefined));
 	useEffect(() => refreshBriefShown(), [briefAt, sheet?.record?.briefAt]);
 
 	const settings = sheet?.mode === "settings";
 	const summary = settings && !sheet.editing;
+	/** The form's Cancel: back where it was opened from (the main chat, after a reload on it). */
+	const leave = () => goBack("", () => true);
 	return (
-		<Dialog
-			ref={dialog}
-			id="agent-sheet"
-			className="sheet page modal agent-sheet"
-			aria-labelledby="agent-sheet-title"
-			data-mode={sheet?.mode ?? "new"}
-			open={sheet !== undefined}
-			onClose={closeSheet}
-			closeOnBackdrop
-		>
-			<header className="panel-head">
-				{/* The agent's tile in the head, the same in its summary and while it is edited (the form's own tile shows a
-				    new pick before it is saved); a tap on it edits, from the summary. */}
-				<Avatar
-					agent={sheet && settings ? (sheet.record ?? sheet.fields) : undefined}
-					id="agent-sheet-avatar"
-					hidden={!settings}
-					onClick={() => sheet && summary && sheet.record && !sheet.busy && startAgentEdit(sheet.key, true)}
-				/>
-				<h2 id="agent-sheet-title">{settings ? (sheet.record?.name ?? "Agent") : sheet?.proposal ? "New agent from Main" : "New agent"}</h2>
-				{/* Only Close here, as on the other sheets: Edit is in the summary's foot, which stays in view while it scrolls. */}
-				<button type="button" id="agent-sheet-close" className="icon-button" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
-				</button>
-			</header>
+		<section id="agent-page" className="page-view agent-page" aria-label={settings ? `${sheet.record?.name ?? "Agent"} settings` : "New agent"} hidden={!shown} data-mode={sheet?.mode ?? "new"} ref={page}>
+			{sheet && <Head sheet={sheet} wide={wide} onLeave={leave} />}
 			<form
 				id="agent-form"
-				className="agent-form modal-body"
+				className="agent-form page-lead"
 				noValidate
 				ref={form}
 				onSubmit={(event) => {
@@ -72,8 +155,66 @@ export function AgentSheet() {
 					void submitSheet();
 				}}
 			>
-				{sheet && (summary ? <AgentSummary sheet={sheet} /> : <AgentFields sheet={sheet} />)}
+				{sheet && (summary ? <AgentSummary sheet={sheet} /> : <AgentFields sheet={sheet} foot={!wide} onCancel={leave} />)}
 			</form>
-		</Dialog>
+		</section>
+	);
+}
+
+/**
+ * The page's header (AgentView.dc.html): on its settings, its face, "Agent settings" and its state in words beside
+ * its dot, then Open chat, Pause or Resume, and Edit; editing, "Editing" and Cancel and Save; the form, Cancel and
+ * Create agent. A phone has the face in the drawer and the chat, and Cancel and Save at the form's foot.
+ */
+function Head({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
+	const settings = sheet.mode === "settings";
+	const record = sheet.record;
+	const row = useConv((c) => (settings ? c.summaries.find((r) => r.agent?.id === sheet.id) : undefined));
+	const approvals = useConv((c) => c.approvals);
+	const summaries = useConv((c) => c.summaries);
+	// Its state as its sidebar row says it (agentRows, live.ts): waiting on you, working, paused, over today's limit, failed.
+	const state = useMemo(() => agentRows(summaries, approvals).find((r) => r.agent?.id === sheet.id)?.state, [summaries, approvals, sheet.id]);
+	const agent = row?.agent as SummaryAgent | undefined;
+	const run = row ? rowRun({ busy: row.busy, state, agent }) : undefined;
+	const words = runWords(run, agent?.pausedReason);
+	const paused = record?.status === "paused";
+	if (!settings) return <PageHead shown>{wide && <AgentFormActions sheet={sheet} onCancel={onLeave} />}</PageHead>;
+	if (sheet.editing)
+		return (
+			<PageHead shown lead={<Avatar agent={record ?? sheet.fields} className="agent-avatar page-face" />} summary="Editing">
+				{wide && <AgentFormActions sheet={sheet} onCancel={onLeave} />}
+			</PageHead>
+		);
+	const id = sheet.id ?? "";
+	return (
+		<PageHead
+			shown
+			lead={
+				<button type="button" className="page-face-button" aria-label="Pick a face, colour or letter" title="Edit its face" disabled={!record || sheet.busy} onClick={() => ((pickOnEdit = true), goTo(agentPageHash({ id, edit: true })))}>
+					<Avatar agent={record ?? sheet.fields} expression={faceExpression(run)} className="agent-avatar page-face" />
+				</button>
+			}
+			summary={
+				<>
+					<span>Agent settings</span>
+					{words && run && (
+						<span className="page-state">
+							<StatusDot tone={RUN_TONE[run]} />
+							{words}
+						</span>
+					)}
+				</>
+			}
+		>
+			<button type="button" className="ghost" disabled={record?.conversationId === undefined} onClick={() => record?.conversationId !== undefined && goToChat(record.conversationId)}>
+				Open chat
+			</button>
+			<button type="button" className="ghost" disabled={sheet.busy || !record} onClick={() => void pauseAgent(id, !paused)}>
+				{paused ? "Resume" : "Pause"}
+			</button>
+			<button type="button" className="primary" disabled={sheet.busy || !record} onClick={() => goTo(agentPageHash({ id, edit: true }))}>
+				Edit
+			</button>
+		</PageHead>
 	);
 }

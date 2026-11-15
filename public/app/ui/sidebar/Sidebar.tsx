@@ -45,22 +45,34 @@ export function Sidebar() {
 				</div>
 				<SidebarLists />
 				<div className="sidebar-foot">
-					<button
-						type="button"
-						id="settings-open"
-						className="nav-row"
-						onClick={() => {
-							closeDrawer();
-							goTo("#settings");
-						}}
-					>
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 14h12M7.5 4v4M12.5 12v4" /></svg><span>Settings</span>
-					</button>
+					<SettingsRow />
 				</div>
 			</aside>
 			<WindowTitle />
 			<DrawerSwipe />
 		</>
+	);
+}
+
+/**
+ * #settings-open: Settings, a page in the chat's place (pushed, so Back returns), marked while it is on screen as a
+ * view's row is. Picked again while it shows, it goes to General.
+ */
+function SettingsRow() {
+	const shown = useTab() === "settings";
+	return (
+		<button
+			type="button"
+			id="settings-open"
+			className="nav-row"
+			aria-current={shown ? "page" : undefined}
+			onClick={() => {
+				closeDrawer();
+				goTo("#settings");
+			}}
+		>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 14h12M7.5 4v4M12.5 12v4" /></svg><span>Settings</span>
+		</button>
 	);
 }
 
@@ -112,7 +124,7 @@ function Agents() {
 /** Each view's row in the sidebar's list (the chat's is Main's row), marked while it is on screen. */
 function Views() {
 	const tab = useTab();
-	const row = (name: Exclude<Tab, "agent" | "project">) => ({
+	const row = (name: Exclude<Tab, "agent" | "project" | "settings" | "agent-page">) => ({
 		id: `nav-${name}`,
 		"aria-current": tab === name ? ("page" as const) : undefined,
 		// Picking a view closes the drawer on a phone; a docked sidebar stays.

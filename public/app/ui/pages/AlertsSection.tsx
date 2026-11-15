@@ -65,7 +65,7 @@ export function AlertsSection() {
 
 	return (
 		<section id="setting-alerts" data-page="general" aria-labelledby="alerts-title" hidden={!shown}>
-			<h3 id="alerts-title" className="settings-head">Notifications</h3>
+			<h2 id="alerts-title" className="settings-head">Notifications</h2>
 			<div className="settings-card">
 				<label className="setting">
 					<span className="setting-text">

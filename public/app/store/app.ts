@@ -82,7 +82,7 @@ export type PrefsSlice = {
 	changesOpen: boolean;
 };
 
-/** What New agent, an agent's Settings, or a proposal's Change opens (agents region). */
+/** What an agent's page shows (agents region): the New agent form, an agent's settings, or Main's proposal's form. */
 export type AgentSheetTarget = { mode: "new" } | { mode: "settings"; agentId: string } | { mode: "proposal"; approval: Approval };
 
 export type UiSlice = {
@@ -91,13 +91,6 @@ export type UiSlice = {
 	viewAsked: number;
 	/** The added project whose page is shown (#p/<id>), while one is. */
 	projectShown?: string;
-	/** The page Settings opens on next: General, unless a sign-in or a setup link sends it elsewhere. */
-	settingsStart: string;
-	/** The integration whose page Settings shows (or opens on). */
-	integrationShown?: string;
-	/** Bumped by route.ts settingsAt: an open Settings goes to `settingsStart` now (a setup link while it is open). */
-	settingsJump: number;
-	agentSheet?: AgentSheetTarget;
 	/** Add project's sheet is open. */
 	projectSheet: boolean;
 	/** Leaving a temporary chat with messages asks first (composer's #temp-end dialog); `keep`: Keep it is offered. */
@@ -165,7 +158,7 @@ export const app = createStore<AppState>()(
 		composer: { draft: newDraft() },
 		chats: { marks: {} },
 		prefs: startPrefs,
-		ui: { tab: "agent", viewAsked: 0, settingsStart: "general", settingsJump: 0, projectSheet: false, stick: 0 },
+		ui: { tab: "agent", viewAsked: 0, projectSheet: false, stick: 0 },
 	})),
 );
 

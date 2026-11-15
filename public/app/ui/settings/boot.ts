@@ -1,9 +1,11 @@
 /*
  * What Settings does as the page starts, before the first route (main.tsx calls it): back from a connector's or an
- * integration's sign-in, Settings opens on it with what happened. What a sign-in left to say waits here, outside
- * React, until the dialog takes it (SettingsDialog, on opening and as its lists load).
+ * integration's sign-in, Settings opens on Connectors or on the integration's page (its URL, in the returned one's place),
+ * with what happened. What a sign-in left to say waits here, outside React, until the page takes it (SettingsPage on
+ * arriving at the integration's page, Connectors and Integrations as their lists load).
  */
-import { goTo, replaceUrl, settingsAt } from "../../store/route.ts";
+import { settingsHash } from "../../state.js";
+import { replaceUrl } from "../../store/route.ts";
 import type { ConnectorNote, IntegrationNotice } from "./types.ts";
 
 export const handoff: {
@@ -27,24 +29,18 @@ export function signInReturn(): void {
 		const error = params.get("plugin-error");
 		const id = params.get("plugin");
 		const result = params.get("plugin-result");
-		replaceUrl(location.pathname);
 		// On the integration's own page, in its words: cancelled and a Client Secret refused each have theirs.
-		if (id) {
-			handoff.integrationNotice = { plugin: id, kind: result === "cancelled" || result === "invalid-client" ? result : error ? "fault" : "signed-in", text: error ?? "" };
-			settingsAt("integration", id);
-		} else {
-			handoff.integrationsListNote = error ?? undefined;
-			settingsAt("connectors");
-		}
-		goTo("#settings");
+		if (id) handoff.integrationNotice = { plugin: id, kind: result === "cancelled" || result === "invalid-client" ? result : error ? "fault" : "signed-in", text: error ?? "" };
+		else handoff.integrationsListNote = error ?? undefined;
+		// In the returned address's place (a push while the page loads is a replace anyway): the page's Back goes to
+		// Connectors, the browser's to where the sign-in was.
+		replaceUrl(location.pathname + (id ? settingsHash("integration", id) : settingsHash("connectors")));
 		return;
 	}
 	if (!params.has("connector") && !params.has("connector-error")) return;
 	const error = params.get("connector-error");
 	const name = params.get("connector");
-	replaceUrl(location.pathname);
 	if (name) connectorsOpen.add(name);
 	handoff.connectorNotice = error ? { text: `${name ? `${name}: ` : ""}${error}` } : { text: `Signed in to ${name}.`, ok: true };
-	settingsAt("connectors");
-	goTo("#settings");
+	replaceUrl(location.pathname + settingsHash("connectors"));
 }

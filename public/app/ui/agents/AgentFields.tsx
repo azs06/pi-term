@@ -7,7 +7,7 @@ import type { SummaryAgent } from "../../state.js";
 import { faceOf } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
 import { FacePicker } from "./FacePicker.tsx";
-import { agentModels, change, closeSheet, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
+import { agentModels, change, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
 
 /** The fields that are typed as text. */
 type TextField = "name" | "avatar" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
@@ -206,8 +206,8 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** The sheet's fields, as typed: New agent's form, and settings once Edit is tapped. */
-export function AgentFields({ sheet }: { sheet: Sheet }) {
+/** The fields, as typed: New agent's form, and an agent's settings once Edit is tapped; `foot`: Cancel and Save under them. */
+export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
 	const { key, fields, errors } = sheet;
 	const settings = sheet.mode === "settings";
 	// The open sheet's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
@@ -335,7 +335,7 @@ export function AgentFields({ sheet }: { sheet: Sheet }) {
 			{/* Limits: behind a disclosure on the form (its defaults are fine to start); in settings, with the day so far. */}
 			{settings ? (
 				<section className="agent-limits">
-					<h3 className="agent-section">Limits</h3>
+					<h2 className="agent-section">Limits</h2>
 					{limits}
 				</section>
 			) : (
@@ -350,16 +350,31 @@ export function AgentFields({ sheet }: { sheet: Sheet }) {
 					{errors.form}
 				</p>
 			)}
-			<div className="agent-actions">
-				<span className="actions-gap"></span>
-				{/* Settings' Cancel goes back to the summary, what was typed dropped; the form's closes it. */}
-				<button type="button" className="ghost" onClick={() => (settings ? showAgentSummary(key) : closeSheet())}>
-					Cancel
-				</button>
-				<button type="submit" className="primary" disabled={sheet.busy}>
-					{settings ? "Save" : "Create agent"}
-				</button>
-			</div>
+			{/* On a phone, Cancel and Save at the form's foot, after what they save (a computer has them in the page's header). */}
+			{foot && (
+				<div className="agent-actions">
+					<span className="actions-gap"></span>
+					<AgentFormActions sheet={sheet} onCancel={onCancel} />
+				</div>
+			)}
+		</>
+	);
+}
+
+/**
+ * Cancel and Save (Create agent on the form): settings' Cancel goes back to its summary, what was typed dropped; the
+ * form's leaves the page (`onCancel`). Save submits #agent-form from wherever it is drawn (the header's is outside it).
+ */
+export function AgentFormActions({ sheet, onCancel }: { sheet: Sheet; onCancel: () => void }) {
+	const settings = sheet.mode === "settings";
+	return (
+		<>
+			<button type="button" className="ghost" onClick={() => (settings ? showAgentSummary(sheet.key) : onCancel())}>
+				Cancel
+			</button>
+			<button type="submit" form="agent-form" className="primary" disabled={sheet.busy}>
+				{settings ? "Save" : "Create agent"}
+			</button>
 		</>
 	);
 }

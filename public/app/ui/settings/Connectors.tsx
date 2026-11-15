@@ -55,9 +55,9 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	const servers = data?.servers;
 	return (
 		<section className="connectors" data-page="connectors" aria-labelledby="connectors-title">
-			<h3 id="connectors-title" className="settings-head">
+			<h2 id="connectors-title" className="settings-head">
 				Your MCP servers
-			</h3>
+			</h2>
 			<p className="sheet-note">Servers that give the agent more tools: mail, calendars, issue trackers. A tool that changes something waits for your approval unless you say otherwise.</p>
 			<p id="connectors-note" className={`sheet-note connectors-warn${note?.ok === true ? " connectors-ok" : ""}`} hidden={note === undefined}>
 				{note?.text ?? ""}
