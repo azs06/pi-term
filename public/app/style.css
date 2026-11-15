@@ -913,7 +913,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-grid {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 20px;
 	align-items: start;
 }
@@ -988,24 +987,6 @@ a.side-row.session-link[aria-current="page"] {
 	font: var(--type-label);
 	font-weight: 600;
 	margin: 0;
-}
-/*
- * A wide page: the work in the main column (sessions, instructions, files, on cards), the agent's notes beside it as a
- * quieter reading column behind a hairline, not a card of their own.
- */
-@media (min-width: 720px) {
-	.project-grid {
-		grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
-		gap: 20px 36px;
-	}
-	#project-notes.project-card {
-		background: none;
-		border: 0;
-		border-left: 1px solid var(--rule);
-		border-radius: 0;
-		box-shadow: none;
-		padding: 0 0 0 28px;
-	}
 }
 /* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
 .project-card-head > .project-card-add {
@@ -5024,7 +5005,7 @@ button.primary.danger {
 /*
  * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
  * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
- * mono, and paused jobs. The notes waiting for Main in the rail.
+ * mono, paused jobs, and last the notes waiting for Main.
  */
 #today {
 	container: today / inline-size;
@@ -5219,7 +5200,8 @@ button.primary.danger {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-/* The rail: each note ruled above, its words then when it was saved, in the mono. */
+/* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
+   mono at the far edge (TodayWide.dc.html), then Write a note. */
 .today-side {
 	display: flex;
 	flex-direction: column;
@@ -5234,14 +5216,19 @@ button.primary.danger {
 }
 .today-notes > li {
 	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	align-items: baseline;
+	gap: 4px 16px;
 	padding: 11px 0;
 	border-top: 1px solid var(--rule);
 	font: 400 15px/1.45 var(--body);
 	overflow-wrap: anywhere;
 }
+.today-notes > li > span {
+	flex: 1 1 auto;
+	min-width: 0;
+}
 .today-notes small {
+	flex: none;
 	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	color: var(--muted);
 }
@@ -7186,9 +7173,14 @@ a.integration-out:hover {
 
 /*
  * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
- * then a table per model; the sources and the footnote in the rail. The page's palette only: ink, muted, and nothing
- * else on the chart.
+ * then a table per model, then the sources and the footnote, all in the one column. The page's palette only: ink,
+ * muted, and nothing else on the chart.
  */
+.usage-column {
+	display: flex;
+	flex-direction: column;
+	gap: 28px;
+}
 #usage-body {
 	display: flex;
 	flex-direction: column;
@@ -9860,17 +9852,17 @@ body:has(#mention-menu) .starters {
  * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
  * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
  * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
- * bar is the phone's, the summary and actions sit on a line at the top of the page. The grid: a lead column (760px at
- * most) and an optional rail (260 to 340px) beside it, wrapping under it when there is no room, in one box as wide as
- * both, the same gutters and section spacing on every page.
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. One column on every page: the lead
+ * (760px at most), its sections in order, nothing off to the side; Files' tree and file are a split view, not a rail.
+ * The column starts at the left edge of a box 1156px wide (the lead and the rail pages once had), so it stays where it
+ * was on a very wide screen, with the same gutters and section spacing on every page.
  * ===================================================================================================================== */
 :root {
 	--page-x: 16px;
 	--page-top: 20px;
 	--page-lead: 760px;
-	--page-rail: 340px;
 	--page-gap: 56px;
-	--page-max: calc(var(--page-lead) + var(--page-gap) + var(--page-rail));
+	--page-max: 1156px;
 }
 @media (min-width: 720px) {
 	:root {
@@ -10016,34 +10008,12 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* The grid: a lead column and a rail beside it, the rail under it once there is no room for both. */
-.page-grid {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: flex-start;
-	gap: 36px var(--page-gap);
-}
+/* The column: the lead's width, its sections one under another (Today's and Usage's in a box of their own). */
 .page-lead {
-	flex: 999 1 460px;
 	max-width: var(--page-lead);
 	min-width: 0;
 }
-/* The rail gives way first (from 240px), so the lead keeps its full width wherever both fit, and a page with a rail
-   lines up with one without (Today and Usage end where Memory does). */
-.page-rail {
-	flex: 1 1 240px;
-	max-width: var(--page-rail);
-	min-width: 0;
-}
-@media (max-width: 719px) {
-	.page-grid {
-		gap: 28px;
-	}
-	.page-rail {
-		max-width: none;
-	}
-}
-/* A page with no rail: its lead alone, at the lead's width. */
+/* A page whose sections are its own children: each at the lead's width. */
 .page-solo > * {
 	max-width: var(--page-lead);
 }
@@ -10083,24 +10053,34 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* A project's page: its work in the lead, the agent's notes in the rail. */
+/* A project's page: one column. Its coding sessions and instructions, then the agent's notes (what it knows of where the
+   work stands, short), then the files (which can run long); a phone keeps its own order, files then notes, on one card. */
 @media (min-width: 720px) {
 	.project-grid {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 36px var(--page-gap);
-	}
-	.project-grid > .project-col {
-		flex: 999 1 460px;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 30px;
 		max-width: var(--page-lead);
 	}
-	/* The rail as every page's (.page-rail): it gives way first, from 240px, so the lead ends and the rail starts where
-	   they do on Today and Usage. */
+	.project-grid > .project-col {
+		display: contents;
+	}
+	#project-sessions {
+		order: 1;
+	}
+	#project-instructions {
+		order: 2;
+	}
 	.project-grid > #project-notes {
-		flex: 1 1 240px;
-		max-width: var(--page-rail);
+		order: 3;
 		min-width: 0;
+	}
+	#project-files {
+		order: 4;
+	}
+	.project-grid > .project-trash-row {
+		order: 5;
 	}
 }
 
@@ -10331,17 +10311,12 @@ body:has(#mention-menu) .starters {
 		border-radius: 0;
 		box-shadow: none;
 	}
-	.project-page .project-col {
-		display: flex;
-		flex-direction: column;
-		gap: 30px;
-	}
 	.project-page .project-card-head {
 		min-height: 0;
 		margin: 0 0 8px;
 	}
 	/* What sits at a section name's far end (Edit, +, when the notes changed) doesn't make its row taller than the name,
-	   so every section's name starts at the page's top line, the lead's and the rail's alike. */
+	   so every section's name sits the same distance under the one before it. */
 	.project-page .project-card-head > :not(h2) {
 		margin-block: -8px;
 	}

@@ -16,7 +16,7 @@ const METRICS: [string, string][] = [
 	["tokens", "Tokens"],
 ];
 
-/** #usage: what the models cost, by day, by model and by source (usage.js draws it); the period and measure in the header. */
+/** #usage: what the models cost, by day, by model and then by source (usage.js draws it), one column; the period and measure in the header. */
 export function UsagePage() {
 	const shown = useTab() === "usage";
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
@@ -73,9 +73,10 @@ export function UsagePage() {
 				</div>
 			</PageHead>
 			<p id="usage-status" className="sheet-note">{status}</p>
-			<div className="page-grid">
-				<div id="usage-body" className="page-lead" ref={lead}></div>
-				<aside id="usage-rail" className="page-rail" aria-label="By source" ref={rail} hidden></aside>
+			{/* One column: the figures, the chart and the models, then by source and the footnote under them. */}
+			<div className="usage-column page-lead">
+				<div id="usage-body" ref={lead}></div>
+				<section id="usage-rail" aria-label="By source" ref={rail} hidden></section>
 			</div>
 		</section>
 	);
