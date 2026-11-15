@@ -8441,9 +8441,6 @@ body:not([data-tab="agent"]) .agent-next {
 	.agent-summary dd + dt {
 		margin-top: 12px;
 	}
-	.agent-summary dt {
-		font: var(--type-hint);
-	}
 }
 .agent-summary dd {
 	margin: 0;
