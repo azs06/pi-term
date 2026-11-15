@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Summary } from "../../public/app/store/types.ts";
-import { approvalActions, askerName, type CardAction, cardActions, cloudWakeActions, proposalActions } from "../../public/app/ui/transcript/approvalActions.ts";
+import { approvalActions, askerName, type CardAction, cardActions, cardChat, cloudWakeActions, docksCards, proposalActions, shownCards, waitLine } from "../../public/app/ui/transcript/approvalActions.ts";
 
 // Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx). The one
 // look unified the cards' header and layout; these pin that each kept its own choices, words and meanings.
@@ -151,4 +151,45 @@ it("names who asked, for a card's header in another chat, and says Main only for
 	// The server's proposal cards carry no chat id: they are Main's all the same, never "Another chat".
 	expect(askerName({ id: "agent:abc", kind: "agent", agent: { name: "Scout" } } as never, [])).toBe("Main");
 	expect(askerName({ id: "agent:def", kind: "agent", edit: { agentId: "a1" } } as never, [scout])).toBe("Main");
+});
+
+describe("off the chat, a waiting card docks as one bar", () => {
+	it("docks on every page that is not a chat, and stays whole in the chat", () => {
+		expect(docksCards("agent")).toBe(false);
+		for (const tab of ["settings", "agent-page", "today", "usage", "memory", "project", "files", "artifacts"]) expect(docksCards(tab)).toBe(true);
+	});
+
+	it("leaves the proposal out on its own New agent form, and nowhere else", () => {
+		const cards = [card({ id: "p1", kind: "agent", agent: { name: "Forecast" } }), card({ id: "g1" })];
+		const ids = (route: Parameters<typeof shownCards>[1]) => shownCards(cards, route).map((each) => each.id);
+		expect(ids({ kind: "agent-page", new: true, from: "p1" })).toEqual(["g1"]);
+		// Another card's form, the plain form, an agent's own page, the chat, Settings: every card shows.
+		expect(ids({ kind: "agent-page", new: true, from: "zz" })).toEqual(["p1", "g1"]);
+		expect(ids({ kind: "agent-page", new: true })).toEqual(["p1", "g1"]);
+		expect(ids({ kind: "agent-page", id: "p1", edit: false } as never)).toEqual(["p1", "g1"]);
+		expect(ids({ kind: "main" })).toEqual(["p1", "g1"]);
+		expect(ids({ kind: "settings" })).toEqual(["p1", "g1"]);
+	});
+
+	it("says who waits for what in the card header's words", () => {
+		const inbox = card({ id: "g1", what: "Send an email", conversationId: "54", agent: { id: "a2", name: "Inbox", conversationId: 54 } });
+		expect(waitLine(inbox, [])).toEqual({ turn: true, words: "Inbox is waiting for your approval to send an email" });
+		expect(waitLine(inbox, [], 1).words).toBe("Inbox is waiting for your approval to send an email, and 1 more");
+		expect(waitLine(card({ what: "Send an email" }), []).words).toBe("Main is waiting for your approval to send an email");
+		expect(waitLine(card({ kind: "agent", agent: { name: "Forecast" } }), []).words).toBe("Main is waiting for your approval to make a new agent, Forecast");
+		expect(waitLine(card({ kind: "agent", edit: { agentId: "a1", name: "Scout" } }), [scout]).words).toBe("Main is waiting for your approval to change Scout's settings");
+		expect(waitLine(card({ kind: "cloud-wake" }), []).words).toBe("Main is waiting for your approval to wake the cloud machine again");
+		expect(waitLine(card({ what: "GitHub push", ci: { repo: "me/app" } }), []).words).toBe("Main is waiting for your approval to push to me/app");
+		// A card its agent stopped waiting on holds no turn.
+		expect(waitLine({ ...inbox, parkedAt: 5 }, [])).toEqual({ turn: false, words: "Inbox stopped waiting" });
+	});
+
+	it("takes Review to the chat that holds the card", () => {
+		expect(cardChat(card({ conversationId: "1" }))).toBe(1);
+		expect(cardChat(card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 9 } }))).toBe(9);
+		expect(cardChat(card({ conversationId: "12" }))).toBe(12);
+		// A proposal names the agent proposed, not who asks: Main's chat. One with no chat id at all: Main's too.
+		expect(cardChat({ id: "agent:abc", kind: "agent", agent: { name: "Scout", conversationId: 9 } } as never)).toBe(1);
+		expect(cardChat({ id: "w1", kind: "cloud-wake" } as never)).toBe(1);
+	});
 });

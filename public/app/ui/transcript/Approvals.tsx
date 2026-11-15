@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { approvalView, cloudWakeView } from "../../state.js";
-import { useConv } from "../../store/hooks.ts";
+import { goToChat } from "../../store/chat.ts";
+import { useConv, useTab } from "../../store/hooks.ts";
+import { useRoute } from "../../store/route.ts";
 import type { Approval } from "../../store/types.ts";
-import { Icon } from "../common/Icon.tsx";
+import { useMainTile } from "../agents/main.ts";
+import { faceOf } from "../common/faces.ts";
+import { Avatar, Icon, StatusDot } from "../common/Icon.tsx";
 import { AgentProposalCard, ApprovalCard, CloudWakeCard } from "./ApprovalCards.tsx";
+import { askedByMain, cardChat, docksCards, shownCards, waitLine } from "./approvalActions.ts";
 import { openCard } from "./live.ts";
 import { CHEVRON_DOWN } from "./text.ts";
 
@@ -16,6 +21,11 @@ import { CHEVRON_DOWN } from "./text.ts";
  * Several at once: one is open, the first unless the user opened another, and the rest wait under it as one line each
  * ("Next:" and its question, its place among them, and a chevron to open it), so every card's buttons stay in reach above the composer. A folded card is
  * only hidden, never unmounted: its deadline and anything opened in it are kept.
+ *
+ * Off the chat (approvalActions.ts docksCards) the cards stay mounted but hidden, and the open one is said in one docked
+ * bar at the page's foot instead (WaitBar), on the page's own column, the page shortened to make room for it: who waits
+ * and for what, and Review, which goes to the chat that holds the card with that card open. On the New agent form opened
+ * from Main's proposal, that proposal is the form's own decision and is left out (shownCards).
  */
 export function Approvals() {
 	const approvals = useConv((c) => c.approvals);
@@ -26,21 +36,37 @@ export function Approvals() {
 	const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
 	/** The card the user opened in a stack. */
 	const [picked, setPicked] = useState<string | undefined>(undefined);
-	const pending = approvals.filter((a) => !dismissed.has(a.id));
+	const docked = docksCards(useTab());
+	const { chat } = useRoute();
+	const pending = shownCards(
+		approvals.filter((a) => !dismissed.has(a.id)),
+		chat,
+	);
 	const dismiss = (id: string) => setDismissed((set) => new Set(set).add(id));
 	const open = openCard(
 		pending.map((a) => a.id),
 		picked,
 	);
+	const openOne = pending.find((each) => each.id === open);
 	return (
-		<section id="approvals" className="approvals" aria-label="Waiting for your approval" hidden={pending.length === 0}>
+		<section id="approvals" className={docked ? "approvals approvals-docked" : "approvals"} aria-label="Waiting for your approval" hidden={pending.length === 0}>
+			{docked && openOne && (
+				<WaitBar
+					approval={openOne}
+					more={pending.length - 1}
+					onReview={(approval) => {
+						setPicked(approval.id);
+						goToChat(cardChat(approval));
+					}}
+				/>
+			)}
 			{pending.map((approval, i) => {
 				const folded = approval.id !== open;
 				// Where it stands among the cards waiting ("2 of 3"), said only while there are several.
 				const place = pending.length > 1 ? `${i + 1} of ${pending.length}` : undefined;
 				const after = i > pending.findIndex((each) => each.id === open);
 				return (
-					<div key={cardKey(approval, macOnline)} className="approval-slot">
+					<div key={cardKey(approval, macOnline)} className="approval-slot" hidden={docked}>
 						{folded && (
 							<button type="button" className="approval-folded" aria-expanded="false" onClick={() => setPicked(approval.id)}>
 								<span className="approval-folded-what">{`${after ? "Next" : "Also waiting"}: ${foldedLine(approval, summaries, macOnline)}`}</span>
@@ -55,6 +81,31 @@ export function Approvals() {
 				);
 			})}
 		</section>
+	);
+}
+
+/**
+ * The docked bar (SettingsApprovals.dc.html .waitbar): on graphite, the card's dot and the asker's face, "Your turn:"
+ * and who waits for what in one line, then Review, the bar's one primary.
+ */
+function WaitBar({ approval, more, onReview }: { approval: Approval; more: number; onReview: (approval: Approval) => void }) {
+	const summaries = useConv((c) => c.summaries);
+	const main = useMainTile();
+	const view = approvalView(approval, summaries);
+	const tile = view?.agent ?? (askedByMain(approval) ? main : undefined);
+	const line = waitLine(approval, summaries, more);
+	return (
+		<div className="waitbar">
+			<StatusDot tone={line.turn ? "turn" : "idle"} />
+			{faceOf(tile) && <Avatar agent={tile} expression={line.turn ? "turn" : "ready"} className="agent-avatar waitbar-face" />}
+			<p className="waitbar-words">
+				{line.turn && <b>Your turn: </b>}
+				{line.words}
+			</p>
+			<button type="button" className="primary waitbar-review" onClick={() => onReview(approval)}>
+				Review
+			</button>
+		</div>
 	);
 }
 

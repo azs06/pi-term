@@ -9740,6 +9740,78 @@ body:has(#mention-menu) .starters {
 .approval-actions button.primary:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--amber) 86%, #000);
 }
+/*
+ * Off the chat, a waiting card docks as one bar at the page's foot (Approvals.tsx WaitBar, SettingsApprovals.dc.html):
+ * the card header's graphite across the page's width, its words on the page's column, the page shortened above it (the
+ * strip is the body's own row under the page, so it covers nothing). The dot, the asker's face, "Your turn:" and who
+ * waits for what, then Review in the card's amber. On a phone the line may take two, Review a finger's size.
+ */
+.approvals.approvals-docked {
+	display: block;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	overflow: visible;
+}
+.waitbar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 56px;
+	padding: 10px var(--col-end-pad) calc(10px + env(safe-area-inset-bottom)) var(--col-start);
+	margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+	background: var(--side-raised);
+	box-shadow: inset 0 1px 0 var(--side-edge);
+	color: var(--side-ink);
+	font: 400 14.5px/1.4 var(--body);
+}
+.waitbar > .status-dot,
+.waitbar > .waitbar-face {
+	flex: none;
+}
+.agent-avatar.waitbar-face {
+	width: 22px;
+	height: 22px;
+	font-size: 11px;
+}
+.waitbar-words {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	overflow: hidden;
+}
+.waitbar-words b {
+	font-weight: 600;
+}
+.waitbar .waitbar-review {
+	flex: none;
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 16px;
+	border: 1px solid var(--go-edge);
+	border-radius: var(--radius);
+	background: var(--amber);
+	color: var(--on-amber);
+	font: 600 14px/1 var(--body);
+}
+.waitbar .waitbar-review:hover {
+	background: color-mix(in srgb, var(--amber) 86%, #000);
+}
+.waitbar .waitbar-review:focus-visible {
+	outline-color: var(--side-ink);
+}
+@media (max-width: 640px) {
+	.waitbar {
+		gap: 10px;
+	}
+	.waitbar .waitbar-review {
+		min-height: 44px;
+	}
+}
 .approval :is(.approval-links a, .approval-quote-head a) {
 	color: var(--text);
 	text-decoration: underline;

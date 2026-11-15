@@ -79,6 +79,62 @@ export function askedByMain(approval: Approval): boolean {
 	return String(a.conversationId ?? "") === String(MAIN_CONVERSATION);
 }
 
+/**
+ * Where the waiting cards show (Approvals.tsx): whole in a chat, above the composer; on any page that is not a chat
+ * (Settings, an agent's page, Today, Usage, Memory, a project's, Files, Artifacts) docked as one slim bar at the page's
+ * foot, whose Review takes the person to the chat that holds the card. `tab` is the view shown (store ui.tab; "agent" is
+ * the chat).
+ */
+export function docksCards(tab: string): boolean {
+	return tab !== "agent";
+}
+
+/**
+ * The cards a view shows: all of them, except on the New agent form opened from Main's proposal (#a/new?from=<card>),
+ * where that proposal is the form's own decision (its Create answers it) and is not shown again as a card or a bar.
+ * Other cards still show there.
+ */
+export function shownCards<T extends { id: string }>(cards: readonly T[], route: { kind: string; new?: boolean; from?: string }): T[] {
+	const form = route.kind === "agent-page" && route.new ? route.from : undefined;
+	return form === undefined ? [...cards] : cards.filter((card) => card.id !== form);
+}
+
+/** The chat that holds a card, where Review on the docked bar goes: the asking agent's, else the card's own, else Main's. */
+export function cardChat(approval: Approval): number {
+	const a = approval as Card & { agent?: { conversationId?: unknown } };
+	// A proposal's `agent` is the agent proposed, not who asks: Main's chat holds it.
+	if (a.kind !== "agent" && typeof a.agent?.conversationId === "number") return a.agent.conversationId;
+	const id = Number(a.conversationId);
+	return Number.isInteger(id) && id > 0 ? id : MAIN_CONVERSATION;
+}
+
+/**
+ * The docked bar's line for a card, in its header's words (ApprovalCards.tsx TurnHead) and what it waits for:
+ * "Your turn:" then "Inbox is waiting for your approval to send an email". A card the agent stopped waiting on holds no
+ * turn: no "Your turn", "Inbox stopped waiting". `more`: how many others wait besides it.
+ */
+export function waitLine(approval: Approval, summaries: readonly Summary[], more = 0): { turn: boolean; words: string } {
+	const a = approval as Card & { agent?: { name?: string }; edit?: { name?: string } };
+	const name = askerName(approval, summaries);
+	const also = more > 0 ? `, and ${more} more` : "";
+	if (approval.parkedAt) return { turn: false, words: `${name} stopped waiting${also}` };
+	const view = approvalView(a, summaries as Summary[]);
+	const lower = (what: string) => (what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what);
+	const what =
+		a.kind === "agent"
+			? a.edit
+				? `change ${a.edit.name ?? "an agent"}'s settings`
+				: `make a new agent${a.agent?.name ? `, ${a.agent.name}` : ""}`
+			: a.kind === "cloud-wake"
+				? "wake the cloud machine again"
+				: view
+					? view.wants
+					: a.ci
+						? `push to ${a.ci.repo}`
+						: lower(String(a.what ?? "").trim());
+	return { turn: true, words: `${name} is waiting for your approval${what ? ` to ${what}` : ""}${also}` };
+}
+
 /** Every card's choices, by its kind (Approvals.tsx Card picks the card the same way). */
 export function cardActions(approval: Approval, summaries: readonly Summary[], macOnline: boolean): CardAction[] {
 	if (approval.kind === "agent") return proposalActions(approval);
