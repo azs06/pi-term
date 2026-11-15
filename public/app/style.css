@@ -9785,6 +9785,11 @@ body:has(#mention-menu) .starters {
 	--page-lead: 760px;
 	--page-gap: 56px;
 	--page-max: 1156px;
+	/* The column's edges, for what lines up with it from outside the page (the header's title and actions, the docked
+	   approval bar): its start is the page's own left padding, its end that plus the lead, as measured in a box as wide
+	   as the page (each is resolved where it is used, against that element's containing block). */
+	--col-start: max(var(--page-x), (100% - var(--page-max)) / 2);
+	--col-end-pad: max(var(--page-x), 100% - var(--col-start) - var(--page-lead));
 }
 @media (min-width: 720px) {
 	:root {
@@ -9876,6 +9881,17 @@ body:has(#mention-menu) .starters {
 	}
 	.bar .page-actions {
 		margin-right: 8px;
+	}
+	/*
+	 * A column page (all but Files and Artifacts, which are full width): the header lines up with the column under it.
+	 * Its actions end at the column's right edge; its title starts at the column's left edge once the window is wide
+	 * enough for the menu button to sit in the gutter before it (40px: the button and the gap after it), and after the
+	 * button nearer than that. The board put the actions at the window's edge; they follow the column here, so the page
+	 * reads as one block.
+	 */
+	body:is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
+		padding-left: max(var(--gutter), var(--col-start) - 40px);
+		padding-right: var(--col-end-pad);
 	}
 }
 /* Narrower: the summary and the actions on one line over the page. */
