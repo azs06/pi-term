@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { approvalView, cloudWakeView } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
@@ -48,13 +48,25 @@ export function Approvals() {
 		picked,
 	);
 	const openOne = pending.find((each) => each.id === open);
+	// Review took the person to the chat: the cards take the focus there (the bar that had it is gone), so the keyboard
+	// and a screen reader go on from the card, not from the top of the page.
+	const strip = useRef<HTMLElement>(null);
+	// When Review was pressed: a way off the page refused (unsaved edits kept) leaves it, and only a chat shown soon
+	// after takes it up.
+	const reviewed = useRef(0);
+	useEffect(() => {
+		if (docked || Date.now() - reviewed.current > 3000) return;
+		reviewed.current = 0;
+		strip.current?.focus({ preventScroll: true });
+	}, [docked]);
 	return (
-		<section id="approvals" className={docked ? "approvals approvals-docked" : "approvals"} aria-label="Waiting for your approval" hidden={pending.length === 0}>
+		<section id="approvals" ref={strip} tabIndex={-1} className={docked ? "approvals approvals-docked" : "approvals"} aria-label="Waiting for your approval" hidden={pending.length === 0}>
 			{docked && openOne && (
 				<WaitBar
 					approval={openOne}
 					more={pending.length - 1}
 					onReview={(approval) => {
+						reviewed.current = Date.now();
 						setPicked(approval.id);
 						goToChat(cardChat(approval));
 					}}

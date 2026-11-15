@@ -9805,8 +9805,14 @@ body:has(#mention-menu) .starters {
  * Off the chat, a waiting card docks as one bar at the page's foot (Approvals.tsx WaitBar, SettingsApprovals.dc.html):
  * the card header's graphite across the page's width, its words on the page's column, the page shortened above it (the
  * strip is the body's own row under the page, so it covers nothing). The dot, the asker's face, "Your turn:" and who
- * waits for what, then Review in the card's amber. On a phone the line may take two, Review a finger's size.
+ * waits for what, then Review in the card's amber. A longer ask wraps (the bar grows, nothing is cut); Review is a
+ * finger's size on a phone.
  */
+/* The strip takes the focus as Review lands in the chat (a region, not a control): no ring of its own; Tab goes on to
+   the card's buttons, which have theirs. */
+#approvals:focus {
+	outline: none;
+}
 .approvals.approvals-docked {
 	display: block;
 	max-width: none;
@@ -9827,8 +9833,12 @@ body:has(#mention-menu) .starters {
 	color: var(--side-ink);
 	font: 400 14.5px/1.4 var(--body);
 }
-body:is([data-tab="files"], [data-tab="artifacts"]) .waitbar {
+body[data-tab="artifacts"] .waitbar {
 	padding-right: var(--col-start);
+}
+/* Files' split view ends at the tree, the gap and the lead (or the page's gutter, narrower). */
+body[data-tab="files"] .waitbar {
+	padding-right: max(var(--col-start), 100% - var(--col-start) - 260px - var(--page-gap) - var(--page-lead));
 }
 .waitbar > .status-dot,
 .waitbar > .waitbar-face {
@@ -9843,11 +9853,7 @@ body:is([data-tab="files"], [data-tab="artifacts"]) .waitbar {
 	flex: 1 1 auto;
 	min-width: 0;
 	margin: 0;
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
-	overflow: hidden;
+	overflow-wrap: anywhere;
 }
 .waitbar-words b {
 	font-weight: 600;
