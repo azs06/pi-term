@@ -9702,7 +9702,7 @@ body:has(#mention-menu) .starters {
 	overflow: visible;
 	mask-image: none;
 }
-.approvals:has(.approval-room[data-all]) {
+.approvals:not(.approvals-docked):has(.approval-room[data-all]) {
 	max-height: calc(100dvh - 200px);
 	padding-top: 12px;
 	box-shadow: 0 -1px 0 var(--rule);
@@ -9828,6 +9828,9 @@ body:has(#mention-menu) .starters {
 	color: var(--side-ink);
 	font: 400 14.5px/1.4 var(--body);
 }
+body:is([data-tab="files"], [data-tab="artifacts"]) .waitbar {
+	padding-right: var(--col-start);
+}
 .waitbar > .status-dot,
 .waitbar > .waitbar-face {
 	flex: none;
@@ -9860,7 +9863,7 @@ body:has(#mention-menu) .starters {
 	color: var(--on-amber);
 	font: 600 14px/1 var(--body);
 }
-.waitbar .waitbar-review:hover {
+.waitbar .waitbar-review:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--amber) 86%, #000);
 }
 .waitbar .waitbar-review:focus-visible {
@@ -10892,7 +10895,7 @@ body:has(#mention-menu) .starters {
 		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
 		max-height: min(max(calc(70dvh - 120px), 280px), calc(100dvh - 190px));
 	}
-	.approvals:has(.approval-room[data-all]) {
+	.approvals:not(.approvals-docked):has(.approval-room[data-all]) {
 		max-height: calc(100dvh - 190px);
 	}
 	/* A short screen (a small phone, the keyboard up): the card's fixed parts close up so the request keeps a few lines;
