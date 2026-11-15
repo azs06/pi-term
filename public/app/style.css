@@ -4158,6 +4158,7 @@ textarea {
 .mention-row[aria-selected="true"] {
 	--muted: var(--sel-ink);
 	--dot-idle: var(--sel-ink);
+	--dot-edge: var(--sel-ink);
 	background: var(--sel-bg);
 	color: var(--sel-ink);
 	box-shadow: inset 0 0 0 1px var(--sel-edge);
@@ -6251,6 +6252,7 @@ a.side-row > * {
 	height: 8px;
 	content: "";
 	border-radius: 50%;
+	box-shadow: inset 0 0 0 1px var(--dot-edge);
 }
 /* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
 .deploy-build {
@@ -10700,6 +10702,8 @@ body:is([data-tab="files"], [data-tab="artifacts"]) .waitbar {
 	 */
 	.bar,
 	.sheet.page > .panel-head {
+		--dot-edge: transparent;
+		--dot-idle: var(--side-muted);
 		--bg: var(--side);
 		--surface: var(--side);
 		--surface-2: var(--side-sel);
