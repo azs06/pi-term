@@ -1043,11 +1043,12 @@ export function tokens(n) {
 /**
  * What a URL's hash asks the web app to show (docs/threads.md §5): the main chat (no hash, or `#agent`), a thread
  * (`#c/<id>`), the temporary chat (`#temp`: its id is held in memory only), an added project's page (`#p/<id>`), one
- * of the views in the chat's place (`#files`), or a page over it (`#settings`, `#diff?…`). Only the first three say
- * which chat to watch: a project, view or page keeps the chat as it was.
+ * of the views in the chat's place (`#files`), Settings (`#settings…`, settingsRoute) or an agent's page (`#a/<id>`,
+ * `#a/<id>/edit`, `#a/new`) in the chat's place, or a page over it (`#diff?…`). Only the first three say which chat to
+ * watch: a project, view or page keeps the chat as it was.
  * @param {string} hash `location.hash`, with or without its `#`
  * @param {{ views?: string[], pages?: string[] }} [known] the view and page names the app has
- * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "project", id: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
+ * @returns {{ kind: "main", fallback?: true } | { kind: "thread", id: number } | { kind: "temp" } | { kind: "project", id: string } | { kind: "settings", section: string, plugin?: string, legacy?: true, fallback?: true } | { kind: "agent-page", id: string, edit: boolean } | { kind: "agent-page", new: true, from?: string } | { kind: "view", name: string } | { kind: "page", name: string, params: URLSearchParams } | { kind: "unknown", name: string }}
  */
 export function parseRoute(hash, known = {}) {
 	const [name, query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
@@ -1071,9 +1072,139 @@ export function parseRoute(hash, known = {}) {
 	if (project) return { kind: "project", id: project[1] };
 	// A project's link cut short or mangled: the main chat, and the URL says so.
 	if (name.startsWith("p/")) return { kind: "main", fallback: true };
+	// Settings, a page in the chat's place: its section, or a built-in connector's own page (settingsRoute).
+	const settings = settingsRoute(name);
+	if (settings) return { kind: "settings", ...settings };
+	// An agent's page: its settings (#a/<id>), the same being edited (#a/<id>/edit), or the New agent form (#a/new),
+	// opened from Main's proposal card with the card's id (#a/new?from=<approval id>).
+	const agent = /^a\/(new|[a-z0-9]{1,32})(\/edit)?$/.exec(name);
+	if (agent && agent[1] === "new" && !agent[2]) {
+		const from = new URLSearchParams(query).get("from");
+		return { kind: "agent-page", new: true, ...(from ? { from } : {}) };
+	}
+	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], edit: Boolean(agent[2]) };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
 	return { kind: "unknown", name };
+}
+
+/** Settings' sections as its URL names them; the token is a section of its own on a phone only. */
+export const SETTINGS_SECTIONS = ["general", "connectors", "approvals", "token"];
+
+/**
+ * What a Settings URL names (its hash's name, without the `#` or a query): `settings` is General, `settings/<section>`
+ * one of the others, `settings/connectors/<id>` a built-in connector's page (as Main's setup links name it), and
+ * `settings/integrations/<id>` the same from before Integrations moved into Connectors (`legacy`: the app puts the
+ * newer form in its place). A section it doesn't know is General (`fallback`, also put right in the URL). Undefined
+ * for any other route.
+ * @param {string} name
+ * @returns {{ section: "general" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
+ */
+export function settingsRoute(name) {
+	if (name === "settings") return { section: "general" };
+	if (!name.startsWith("settings/")) return undefined;
+	const plugin = setupTarget(`#${name}`);
+	if (plugin !== undefined) return { section: "integration", plugin, ...(name.startsWith("settings/integrations/") ? { legacy: true } : {}) };
+	const section = name.slice("settings/".length);
+	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"connectors" | "approvals" | "token"} */ (section) };
+	return { section: "general", fallback: true };
+}
+
+/**
+ * The hash that shows Settings on `section` (a built-in connector's page: `plugin`'s), as settingsRoute reads it.
+ * @param {string} section
+ * @param {string} [plugin]
+ */
+export function settingsHash(section, plugin) {
+	if (section === "integration" && plugin) return `#settings/connectors/${plugin}`;
+	return section === "general" || !SETTINGS_SECTIONS.includes(section) ? "#settings" : `#settings/${section}`;
+}
+
+/**
+ * The hash that shows an agent's page: its settings, or the same being edited; with no id, the New agent form (from
+ * Main's proposal card `from`, when there is one).
+ * @param {{ id?: string, edit?: boolean, from?: string }} target
+ */
+export function agentPageHash({ id, edit = false, from } = {}) {
+	if (id === undefined) return from ? `#a/new?from=${encodeURIComponent(from)}` : "#a/new";
+	return `#a/${id}${edit ? "/edit" : ""}`;
+}
+
+/**
+ * Whether going to `hash` leaves the page `at` names (pageIdentity's), so unsaved edits on it would be lost: anywhere
+ * else does, except a page drawn over it (`pages`: a diff, a session's changes), which comes back to it on closing.
+ * @param {string} at
+ * @param {string} hash
+ * @param {string[]} [pages]
+ */
+export function leavesPage(at, hash, pages = []) {
+	const [name = ""] = String(hash ?? "").replace(/^#/, "").split("?");
+	if (pages.includes(name)) return false;
+	return pageIdentity(hash) !== at;
+}
+
+/**
+ * Which page a hash is, for the unsaved-edits guard: the hash's name, with an agent page's form named by what it was
+ * opened from (`a/new` from Main's card is that card's), and a chat by its hash as it is.
+ * @param {string} hash
+ */
+export function pageIdentity(hash) {
+	const [name = "", query = ""] = String(hash ?? "").replace(/^#/, "").split("?");
+	if (name === "a/new") {
+		const from = new URLSearchParams(query).get("from");
+		return from ? `a/new?from=${from}` : "a/new";
+	}
+	return name;
+}
+
+/** What each of the agent form's fields is, in the words "You changed …" says it with (unsavedWords). */
+const FIELD_WORDS = {
+	name: "its name",
+	avatar: "its letter and colour",
+	color: "its letter and colour",
+	face: "its face",
+	purpose: "what it's for",
+	model: "its model",
+	extensions: "its tools",
+	connectors: "its tools",
+	runs: "when it runs",
+	everyCount: "when it runs",
+	everyUnit: "when it runs",
+	dailyAt: "when it runs",
+	days: "when it runs",
+	watch: "when it runs",
+	watchPlugin: "when it runs",
+	dailyUsd: "its limits",
+	noDailyLimit: "its limits",
+	runsPerDay: "its limits",
+	noRunLimit: "its limits",
+	whenMacSleeps: "what it does when the Mac sleeps",
+	shareUserMd: "sharing your preferences",
+	briefFromMain: "Main's brief",
+};
+
+/**
+ * What an agent's page would lose on leaving it, in words ("its name and its tools"), or undefined when nothing: the
+ * fields as typed against those the edit started from (`pristine`), and its notes being rewritten (`notes`: the text
+ * typed, and what it was).
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown> | undefined} pristine
+ * @param {{ text: string, before: string } | undefined} [notes]
+ * @returns {string | undefined}
+ */
+export function unsavedWords(fields, pristine, notes) {
+	/** @type {string[]} */
+	const words = [];
+	if (fields && pristine) {
+		for (const key of new Set([...Object.keys(fields), ...Object.keys(pristine)])) {
+			if (JSON.stringify(fields[key]) === JSON.stringify(pristine[key])) continue;
+			const word = FIELD_WORDS[/** @type {keyof typeof FIELD_WORDS} */ (key)] ?? "its settings";
+			if (!words.includes(word)) words.push(word);
+		}
+	}
+	if (notes && notes.text !== notes.before) words.push("its notes");
+	if (words.length === 0) return undefined;
+	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
