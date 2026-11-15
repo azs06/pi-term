@@ -1,15 +1,18 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAIN_CONVERSATION } from "../../state.js";
+import { MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
-import { useApp, useConv, useTab, useTranscriptIds } from "../../store/hooks.ts";
+import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
-import { BrandMark } from "../common/Icon.tsx";
+import { useChatFace } from "../agents/BarAgent.tsx";
+import { useMainRun, useMainTile } from "../agents/main.ts";
+import { faceOf } from "../common/faces.ts";
+import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { thinkingFolds, waitingOnYou } from "./live.ts";
+import { faceExpression, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -31,6 +34,8 @@ export function ChatView() {
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	const folds = useThinkingFolds(ids);
+	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
+	const run = useRun();
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			{tail.hidden > 0 && (
@@ -38,7 +43,7 @@ export function ChatView() {
 					Show earlier messages ({tail.hidden})
 				</button>
 			)}
-			<ol id="log" className="log" aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
+			<ol id="log" className="log" data-run={run} aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
 				{ids.map((id, i) => (folds.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} fold={folds.merged.get(id)} />))}
 				<Working />
 			</ol>
@@ -50,25 +55,34 @@ export function ChatView() {
 
 /**
  * The chat's tail while it is busy: one line under the newest row, on the reply's left edge, from the moment a message
- * is sent until the run ends, so a chat that is working never looks like one that is idle: the live dot, beating, beside
- * "Working" (style.css .live-mark). A reply that is streaming, or thinking that is, carries the live mark itself, and
- * the line steps aside. While the chat waits on the user's approval it is not working and says nothing here: the card
- * above the composer says the run is paused, and the calls waiting on it say "waiting" on their own rows. Inside the
+ * is sent until the run ends, so a chat that is working never looks like one that is idle: the green status dot beside
+ * "Working", or "Writing" while a reply streams in. Thinking that is going says so on its own row, and the line steps
+ * aside. While the chat waits on the user's approval it is not working and says nothing here: the approval card's
+ * header says it is your turn, and the calls waiting on it say "waiting for you" on their own rows. Inside the
  * log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as it appears.
  *
  * No elapsed time: the store knows only that a run is going (run_start and a snapshot's run carry its inputs, not when
  * it began), and this device's clock at the frame would be wrong after a reload.
  */
 function Working() {
-	const busy = useConv((c) => c.busy);
-	const waiting = useConv((c) => waitingOnYou(c.approvals, c.focusId));
-	if (!busy || waiting) return null;
+	const run = useRun();
+	// A reply streaming in: what it is doing, in the mock-up's word.
+	const writing = useConv((c) => {
+		const last = c.items.get(c.ids.at(-1) ?? "");
+		return last?.kind === "assistant" && last.live;
+	});
+	if (run !== "working") return null;
 	return (
 		<li className="item working">
-			<span className="live-mark" aria-hidden="true"></span>
-			<span className="live-label">Working</span>
+			<StatusDot tone={RUN_TONE.working} />
+			<span className="live-label">{writing ? "Writing" : RUN_WORDS.working}</span>
 		</li>
 	);
+}
+
+/** The chat shown's run (live.ts runState): waiting on you, working, or nothing while idle. */
+function useRun(): RunState | undefined {
+	return useConv((c) => runState({ waiting: waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
 }
 
 /**
@@ -193,14 +207,23 @@ function Empty() {
 	// Not "nothing here" while the chat's snapshot is still on its way (a chat just opened has no rows until it comes).
 	const loading = useApp((s) => s.session.connected && s.conv.focusId !== PENDING_CHAT && s.session.loadedFocus !== s.conv.focusId);
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
-	// An agent's says its name.
+	// An agent's says its name, under its face when it wears one.
 	const title = useConv((c) => c.focus.title);
+	const agent = useShownAgent()?.agent as SummaryAgent | undefined;
+	const expression = useChatFace(agent);
+	// Main's face, when it wears one, stands where PiTerm's mark is (as an agent's face does on its own empty chat).
+	const mainTile = useMainTile();
+	const mainRun = useMainRun();
 	return (
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
-			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
-			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
+			{/* Main's empty chat carries PiTerm's mark (the first thing a new install shows), or the face Main wears instead:
+			    one figure over the words, never both. */}
+			{kind === "main" && (faceOf(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
+			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
+			{/* Nothing is running and nothing is asked: the user's turn, in words alone. Amber means an agent waits on an
+			    answer (dots.ts), so a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">
-				{{ main: "Nothing here yet.", thread: "What can I help with?", temp: "What can Main help with?", agent: `What can ${title || "this agent"} help with?` }[kind]}
+				Your turn
 			</p>
 			{/* What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
 			    in storage until the next sweep, about a day at most. */}

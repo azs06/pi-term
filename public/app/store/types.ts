@@ -31,7 +31,8 @@ export type Outgoing = { type: string; requestId?: string; conversationId?: numb
 
 export type Reaction = { emoji: string; user: boolean; agent: boolean };
 /** An agent's tile as transcript items carry it (state.js followAgents). */
-export type Tile = { name: string; avatar?: string; color?: string };
+/** An agent's tile: its letter (or emoji) and colour, or the face it wears instead (state.js AGENT_FACES). */
+export type Tile = { name: string; avatar?: string; color?: string; face?: string };
 
 type Base = { id: string | number };
 /** `tags`: what the message tagged with "@" (state.js splitTags); `via`: the chat a message tagging this agent came from. */

@@ -1,16 +1,95 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
+import { holdsChat, MAIN_CONVERSATION } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
+import type { FaceExpression } from "../common/faces.ts";
 
 /**
- * Whether the chat shown is held up on the user: an approval it asked for that is still waiting, or one a helper working
- * for this agent asked for (the card names the agent's chat, as state.js agentState reads it). The strip lists every
- * chat's approvals, so another chat's card doesn't count, and nor does a parked one (the agent stopped waiting on it).
+ * Whether the chat shown is held up on the user (state.js holdsChat, the rule its sidebar row reads too): an approval it
+ * asked for, or a helper working for its agent did, still waiting. The strip lists every chat's approvals, so another
+ * chat's card doesn't count, and nor does a parked one (the agent stopped waiting on it). `agentId`: the agent whose
+ * chat is shown, if it is one.
  */
-export function waitingOnYou(approvals: readonly Approval[], focusId: number): boolean {
-	const ours = (approval: Approval) => String(approval.conversationId) === String(focusId) || (approval.agent as { conversationId?: unknown } | undefined)?.conversationId === focusId;
-	return approvals.some((approval) => !approval.parkedAt && approval.decision === undefined && ours(approval));
+export function waitingOnYou(approvals: readonly Approval[], focusId: number, agentId?: string): boolean {
+	return approvals.some((approval) => holdsChat(approval, { id: focusId, agentId }));
+}
+
+/**
+ * Whether the chat's running task is held up on the user's answer: waitingOnYou, less a proposed schedule, whose tool
+ * has answered already (src/jobs/extension.ts), so the task runs on while its card waits. What the composer says a
+ * message does reads this.
+ */
+export function taskWaitsOnYou(approvals: readonly Approval[], focusId: number, agentId?: string): boolean {
+	return waitingOnYou(
+		approvals.filter((approval) => approval.kind !== "schedule"),
+		focusId,
+		agentId,
+	);
+}
+
+/**
+ * A chat's run, said once in the chat (its live line, or the approval card's header) and once on its sidebar row, each
+ * time with the status dot beside its words. Waiting on the user wins over working, so a turn held for an answer is
+ * never also drawn as working: nothing green anywhere while it waits. Paused, over today's limit and a scheduled run
+ * that failed are an agent's (its summary's lastRun); a chat with none of these has no state to say.
+ */
+export type RunState = "waiting" | "working" | "paused" | "over" | "failed";
+export function runState({ waiting, busy, paused = false, over = false, failed = false }: { waiting: boolean; busy: boolean; paused?: boolean; over?: boolean; failed?: boolean }): RunState | undefined {
+	if (waiting) return "waiting";
+	if (busy) return "working";
+	if (paused) return "paused";
+	if (over) return "over";
+	if (failed) return "failed";
+	return undefined;
+}
+
+/**
+ * An agent's run as its sidebar row has it (state.js agentRows: the row's `state`, waiting on an approval, paused or
+ * over today's limit; its summary's busy and last run): the one rule its row and the "@" picker's row both read.
+ */
+export function rowRun(row: { busy?: boolean; state?: string; agent?: { lastRun?: { outcome?: string } | null } }): RunState | undefined {
+	return runState({ waiting: row.state === "approval", busy: row.busy === true, paused: row.state === "paused", over: row.state === "over", failed: row.agent?.lastRun?.outcome === "failed" });
+}
+
+/**
+ * Main's run, the one rule every place Main shows reads (its sidebar row, its chat's header and empty screen, the "@"
+ * list): waiting on you while a card holds its chat, else working while it runs. `busy`: its chat's own, while it is the
+ * chat shown (its events are ahead of the rows); else its row's in the `summaries` frame.
+ */
+export function mainRun(summaries: readonly { id: number; busy?: boolean }[], approvals: readonly Approval[], busy?: boolean): RunState | undefined {
+	return runState({ waiting: waitingOnYou(approvals, MAIN_CONVERSATION), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
+}
+
+/** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */
+export function runWords(run: RunState | undefined, pausedReason?: string): string | undefined {
+	return run === "paused" && pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+}
+
+/** Each state in words, beside its dot. */
+export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
+
+/** Each state's dot: amber for your turn, green for working, red for failed, a hollow ring for an agent that can't run now. */
+export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "idle", failed: "failed" };
+
+/**
+ * Each state's face (common/faces.ts), for an agent that wears one: working looks at its work, waiting on you looks up,
+ * paused or over today's limit (the hollow ring: it can't run now) has its eyes closed. A failed run, or no state at all,
+ * looks at you: the red dot and its words say it failed.
+ */
+export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "ready" };
+
+/** The expression for a chat's run (runState), "ready" with none. */
+export function faceExpression(run: RunState | undefined): FaceExpression {
+	return run === undefined ? "ready" : RUN_FACE[run];
+}
+
+/**
+ * An agent's run as its sidebar row says it (AgentRows), for the other places its face shows (its chat's header and
+ * empty screen): waiting on you, working, paused, over today's limit, or its last scheduled run failed.
+ */
+export function agentRunState(agent: { paused?: boolean; today?: { overLimit?: boolean }; lastRun?: { outcome?: string } | null } | undefined, waiting: boolean, busy: boolean): RunState | undefined {
+	return runState({ waiting, busy, paused: agent?.paused === true, over: agent?.today?.overLimit === true, failed: agent?.lastRun?.outcome === "failed" });
 }
 
 /** A tool call's state as its row draws it (its node and its word). */
@@ -21,6 +100,17 @@ export function toolState(status: string | undefined, isError: boolean, waiting:
 	if (status === "done") return isError ? "failed" : "done";
 	if (waiting) return "waiting";
 	return status === "running" ? "running" : "starting";
+}
+
+/** A call's state in words, after the tool's name ("bash running", "gmail waiting for you"). */
+export const TOOL_STATE_WORDS: Record<ToolState, string> = { starting: "starting", running: "running", waiting: "waiting for you", done: "done", failed: "failed" };
+
+/**
+ * Whether a call's row ends in the block cursor: the cursor has one place in PiTerm, the end of a shell command's line
+ * while that command runs. Not while it starts or waits on your approval, not once it is done, and no other tool.
+ */
+export function shellCursor(name: string | undefined, state: ToolState): boolean {
+	return name === "bash" && state === "running";
 }
 
 /** An ISO 8601 time as a result writes it ("2026-11-12T08:38:59.802Z"). */

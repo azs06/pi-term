@@ -4,8 +4,8 @@
  * Dismiss instead of buttons that would do nothing.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
-import { agentEditRows, agentProposalRows, approvalLead, approvalView, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { patch } from "../../store/app.ts";
 import { composeIn } from "../../store/chat.ts";
@@ -13,16 +13,20 @@ import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
-import type { Approval } from "../../store/types.ts";
-import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
-import { CLOUD, DETAILS, PAUSE } from "./text.ts";
+import type { Approval, Tile } from "../../store/types.ts";
+import { useMainTile } from "../agents/main.ts";
+import { faceOf } from "../common/faces.ts";
+import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
+import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
+import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
+import { CLOUD, DETAILS } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
 type Ci = { repo: string; links?: { label: string; url: string }[]; versions?: string[]; active?: string[] };
 /** What Main's and an agent's cards carry beyond the strip's own fields. */
 type Fields = { at?: number; what?: string; detail?: string; code?: string; ci?: Ci; conversationTitle?: string };
 
-type Props = { approval: Approval; onDismiss: () => void };
+type Props = { approval: Approval; onDismiss: () => void; /** "1 of 2" while other cards wait under it. */ place?: string };
 
 const GONE = "No longer waiting for an answer.";
 
@@ -40,10 +44,11 @@ function answer(id: string, body: { approve: boolean; always?: boolean }): Promi
 }
 
 /** Main's card, or a dedicated agent's: the question, what it acts on under it, and its buttons; the chevron shows the rest. */
-export function ApprovalCard({ approval, onDismiss }: Props) {
+export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	const a = approval as Approval & Fields;
 	const summaries = useConv((c) => c.summaries);
-	const [open, setOpen] = useState(false);
+	// Open from the start: what a card asks is read whole before deciding (its chevron folds it away).
+	const [open, setOpen] = useState(true);
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
 	// The deadline's length, timed from now: the server's clock and this device's may disagree, and late is safe (the
@@ -139,11 +144,6 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	const more = body.length > 0;
 	const fold = () => setOpen(!open);
 
-	// A plain push may be allowed for good: No, Allow (this once), Always (every plain push from now on, on any machine).
-	const push = !view && !ci && a.kind === "push";
-	const label = (action: string, fallback: string) => view?.buttons.find((button) => button.action === action)?.label ?? fallback;
-	const offered = view?.buttons.find((button) => button.action === "always");
-
 	const decide = async (yes: boolean, forGood = false): Promise<boolean> => {
 		setBusy(true);
 		if (schedule) {
@@ -170,41 +170,17 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 		return response?.ok === true;
 	};
 
-	const deny = (
-		<button key="deny" type="button" className="ghost approval-deny" disabled={busy} onClick={() => void decide(false)}>
-			{label("deny", push ? "No" : "Deny")}
-		</button>
-	);
-	const approve = (
-		<button key="approve" type="button" className="primary" disabled={busy} onClick={() => void decide(true)}>
-			{label("once", ci ? "Allow pushes" : push ? "Allow" : "Approve")}
-		</button>
-	);
-	const always =
-		push || offered ? (
-			<button key="always" type="button" className="ghost" disabled={busy} title={offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)"} onClick={() => void decide(true, true)}>
-				{offered?.label ?? "Always"}
-			</button>
-		) : undefined;
 	// Change it: denied, and the chat that asked gets "Change the reply to @alice: " to finish.
 	const change = lead?.change;
-	const changeButton = change ? (
-		<button
-			key="change"
-			type="button"
-			className="ghost"
-			disabled={busy}
-			title={view?.buttons.find((button) => button.action === "change")?.title ?? "Deny this, and say what to change"}
-			onClick={async () => {
-				// Only once the denial is in: a card answered elsewhere meanwhile leaves the composer alone.
-				if (await decide(false)) composeIn(change.conversationId, change.text);
-			}}
-		>
-			{label("change", "Change it")}
-		</button>
-	) : undefined;
-	// One order on every card: the way out first, the primary last, at the row's right end (under the thumb on a phone).
-	const buttons = [deny, changeButton, always, approve];
+	const act = async (action: CardAction["action"]) => {
+		if (action === "once") return void decide(true);
+		if (action === "always") return void decide(true, true);
+		// Only once the denial is in: a card answered elsewhere meanwhile leaves the composer alone.
+		if (action === "change") return void ((await decide(false)) && change && composeIn(change.conversationId, change.text));
+		return void decide(false);
+	};
+	// The card's choices, as approvalActions.ts lists them: the way out first, the primary last, at the row's right end.
+	const buttons = approvalActions(a, summaries).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void act(choice.action)} />);
 
 	// An integration's post: its start under the question while folded; opened, the post itself follows, whole.
 	const what: ReactNode = lead ? <span className="approval-peek approval-peek-post">{lead.peek}</span> : null;
@@ -212,12 +188,13 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 	// it is what Approve lets happen, so it is read before the buttons, not behind a fold. Long, it scrolls in its box.
 	const command = !gone && !ci && !lead && !schedule && a.detail ? a.detail : undefined;
 	const toggles = more && !gone;
+	// What gives way when the strip is short: the request, or an opened body (useRoom).
+	const room = useRoom(!gone && (command !== undefined || (more && open)));
 	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
-		<article className={classes}>
-			{/* What the card means for the chat that asked: its run is paused until this is answered. A schedule only waits, and
-			    a repository's CI review refused the push and asks to allow the next ones: nothing is held, so they only ask. */}
-			{!gone && !a.parkedAt && <ApprovalKicker chat={view ? undefined : a.conversationTitle} paused={!schedule && !ci} />}
+		<article className={classes} ref={room.card}>
+			{/* Whose turn it is: yours, for the chat shown, else the agent or chat that asked, by name. */}
+			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} tile={view?.agent} place={place} />}
 			<div className="approval-row">
 				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
 				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
@@ -234,7 +211,8 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 							{a.conversationTitle && !view && a.parkedAt ? <span className="approval-chat">{a.conversationTitle}</span> : null}
 							{view ? (
 								<>
-									<Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />
+									{/* A face is in the header already, beside who is asking: once is enough. */}
+									{!faceOf(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
 									<b>{view.agent.name}</b>
 									{` wants to ${view.wants}`}
 								</>
@@ -253,28 +231,129 @@ export function ApprovalCard({ approval, onDismiss }: Props) {
 					</div>
 				)}
 			</div>
-			{command !== undefined && <pre className="approval-command">{command}</pre>}
+			{command !== undefined && <Detail what={a.what} detail={command} room={room} />}
 			{/* Approving a parked request means something else, so that stays in view. */}
-			{a.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Approving picks the task up again.</p> : null}
+			{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{more && !gone && (
-				<div className="approval-body" hidden={!open}>
+				<div className="approval-body approval-room" hidden={!open} ref={command === undefined ? (room.room as RefObject<HTMLDivElement>) : undefined} data-all={(command === undefined && room.all) || undefined}>
 					{body}
 				</div>
 			)}
-			{!gone && <div className="approval-actions">{buttons}</div>}
+			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
 
-/** The line over a waiting card: the thread that asked, by its title (Main's chat has none), and that its run is paused. */
-function ApprovalKicker({ chat, paused }: { chat?: string; paused: boolean }) {
+/**
+ * The header every waiting card has, the same on each: graphite, the amber dot, and whose turn it is in words. "Your
+ * turn: waiting for your approval" when the chat shown asked (state.js askedBy), else the agent or chat that asked by
+ * name (`who`, else askerName). A parked card (the agent stopped waiting on it) holds no turn now: a hollow ring and
+ * that it stopped. `place`: "1 of 2" while others wait under it.
+ */
+export function TurnHead({ approval, who, tile, place }: { approval: Approval; who?: string; tile?: Tile; place?: string }) {
+	const here = useConv((c) => askedBy(approval, { id: c.focusId, agentId: c.focus.agentId }));
+	const asker = useConv((c) => askerName(approval, c.summaries));
+	const name = here ? undefined : who || asker;
+	// Main's face, when it wears one and Main asked (agents/main.ts), as an agent's is beside its name.
+	const main = useMainTile();
+	const face = tile ?? (askedByMain(approval) ? main : undefined);
+	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
 	return (
-		<p className="approval-kicker">
-			{paused && <Icon path={PAUSE} size={14} />}
-			{/* A long title gives way, never the state. */}
-			{chat ? <span className="approval-kicker-chat">{chat}</span> : null}
-			<span className="approval-kicker-state">{`${chat ? "· " : ""}${paused ? "Paused until you answer" : "Needs your approval"}`}</span>
-		</p>
+		<header className="turn-head">
+			<StatusDot tone={approval.parkedAt ? "idle" : "turn"} />
+			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
+			{faceOf(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
+			<span className="turn-words">{words}</span>
+			{place && <span className="turn-place">{place}</span>}
+		</header>
+	);
+}
+
+/** One of a card's choices (approvalActions.ts): its primary amber, the others outlined. */
+function ChoiceButton({ choice, busy, onClick }: { choice: CardAction; busy: boolean; onClick: () => void }) {
+	return (
+		<button type="button" className={choice.primary ? "primary" : `ghost approval-${choice.action}`} disabled={busy} title={choice.title} onClick={onClick}>
+			{choice.label}
+		</button>
+	);
+}
+
+/** The approvals whose detail is header lines, then prose (src/approvals/approvals.ts): an email, a comment, a PR, a brief. */
+const PROSE = new Set(["Send an email", "Comment on GitHub", "Open a pull request", "Replace an agent's brief"]);
+
+/**
+ * The part of a card that gives way when the strip is short (its request, its body, a proposal's settings, a wake's
+ * lines), and the card's foot. That part scrolls in its own box, its foot fading while there is more; Show all, in the
+ * card's foot above its choices, lets it grow to all of it (the card scrolls then). The foot is held at the card's
+ * bottom, so neither the toggle nor a choice is ever under anything, and while the card itself scrolls past its foot
+ * (the keyboard up on a short phone), the foot's top edge fades what passes under it. Show all is offered only while
+ * something is really cut (scrollEdges.ts offerShowAll).
+ */
+type Room = { room: RefObject<HTMLElement | null>; card: RefObject<HTMLElement | null>; toggle: RefObject<HTMLButtonElement | null>; offered: boolean; all: boolean; flip: () => void };
+function useRoom(active: boolean): Room {
+	const room = useRef<HTMLElement>(null);
+	const card = useRef<HTMLElement>(null);
+	const toggle = useRef<HTMLButtonElement>(null);
+	const [all, setAll] = useState(false);
+	const [offered, setOffered] = useState(false);
+	const now = useRef({ offered, all, toggleRoom: 0 });
+	now.current.offered = offered;
+	now.current.all = all;
+	const decide = (_cut: boolean, box: HTMLElement) => {
+		const at = toggle.current;
+		// The room the toggle takes from the card (its height, its margins and the gap under it), learned while it shows.
+		if (at) {
+			const style = getComputedStyle(at);
+			now.current.toggleRoom = at.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) + (parseFloat(getComputedStyle(at.parentElement ?? at).rowGap) || 0);
+		}
+		const c = card.current;
+		setOffered(offerShowAll({ scrollHeight: box.scrollHeight, clientHeight: box.clientHeight, toggleRoom: now.current.toggleRoom, cardOverflow: c ? c.scrollHeight - c.clientHeight : 0, shown: now.current.offered, all: now.current.all }));
+	};
+	useScrollEdges(room, active, decide);
+	// The card's own edges: while it scrolls past its foot, the foot's top fades what is under it.
+	useScrollEdges(card, true);
+	return { room, card, toggle, offered: active && offered, all: active && all, flip: () => setAll(!all) };
+}
+
+/** A card's foot: Show all (or Show less) while its room is cut short, then its choices. */
+function CardFoot({ room, children }: { room?: Room; children: ReactNode }) {
+	return (
+		<div className="approval-foot">
+			{room?.offered && (
+				<button type="button" ref={room.toggle} className="text-button approval-show-all" aria-expanded={room.all} onClick={room.flip}>
+					{room.all ? "Show less" : "Show all"}
+				</button>
+			)}
+			<div className="approval-actions">{children}</div>
+		</div>
+	);
+}
+
+/**
+ * What Approve lets happen, whole and in view under the question, read before the buttons: a command in the machine's
+ * mono; an email, a comment, a pull request or a brief with its header lines (To, Subject; the repository) in mono and
+ * its words as prose, in the reading face, a paragraph to each blank line (a fade at its foot then always crosses words,
+ * never only the blank line between two paragraphs, so a request cut short never reads as finished).
+ */
+function Detail({ what, detail, room }: { what?: string; detail: string; room: Room }) {
+	const split = detail.indexOf("\n\n");
+	const prose = PROSE.has(what ?? "") && split >= 0;
+	return prose ? (
+		<div className="approval-command approval-mail approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+			<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
+			<div className="approval-prose">
+				{detail
+					.slice(split + 2)
+					.split(/\n{2,}/)
+					.map((paragraph, i) => (
+						<p key={i}>{paragraph}</p>
+					))}
+			</div>
+		</div>
+	) : (
+		<pre className="approval-command approval-room" ref={room.room as RefObject<HTMLPreElement>} data-all={room.all || undefined}>
+			{detail}
+		</pre>
 	);
 }
 
@@ -282,7 +361,7 @@ function ApprovalKicker({ chat, paused }: { chat?: string; paused: boolean }) {
  * The agent asks to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): one card whichever chat
  * asked, with when and why it failed, where tools run meanwhile, and Wake it / Not now (`POST /approvals/<id>`).
  */
-export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macOnline: boolean }) {
+export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props & { macOnline: boolean }) {
 	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
 	const [busy, setBusy] = useState(false);
 	const [gone, setGone] = useState(false);
@@ -295,14 +374,12 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 			toast("error", cloudWakeAnswerError(response?.status));
 		}
 	};
-	const [wake, notNow] = view.buttons.map(({ action, label }) => (
-		<button key={action} type="button" className={action === "once" ? "primary" : "ghost approval-deny"} disabled={busy} onClick={() => void decide(action === "once")}>
-			{label}
-		</button>
-	));
+	// Not now, then Wake it (approvalActions.ts).
+	const buttons = cloudWakeActions(approval, macOnline).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void decide(choice.action === "once")} />);
+	const room = useRoom(!gone);
 	return (
-		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"}>
-			{!gone && !approval.parkedAt && <ApprovalKicker paused />}
+		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"} ref={room.card}>
+			{!gone && <TurnHead approval={approval} who={(approval as { conversationTitle?: string }).conversationTitle} place={place} />}
 			<div className="approval-row">
 				<p className="approval-what">
 					{!gone && <Icon path={CLOUD} size={18} className="icon approval-what-icon" />}
@@ -314,32 +391,30 @@ export function CloudWakeCard({ approval, macOnline, onDismiss }: Props & { macO
 					</div>
 				)}
 			</div>
-			{!gone &&
-				view.lines.map((line, i) => (
-					<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
-						{line}
-					</p>
-				))}
-			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">The agent stopped waiting. Wake it picks the task up again.</p> : null}
 			{!gone && (
-				<div className="approval-actions">
-					{notNow}
-					{wake}
+				<div className="approval-body approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+					{view.lines.map((line, i) => (
+						<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
+							{line}
+						</p>
+					))}
 				</div>
 			)}
+			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Wake it picks the task up again.</p> : null}
+			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
 
 /** The agent Main proposes, or the settings it proposes for one (an edit, before → after). */
-type Proposed = { name?: string; avatar?: string; color?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
+type Proposed = { name?: string; avatar?: string; color?: string; face?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
 
 /**
  * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
  * and Main's brief, or an edit of one as a diff. Approve and Reject answer it (`POST /agents/drafts/<code>`); Edit opens
  * the New agent form prefilled, whose Create is the approval.
  */
-export function AgentProposalCard({ approval, onDismiss }: Props) {
+export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 	const a = approval as Approval & { code?: string; edit?: Proposed & { agentId: string; before: Record<string, unknown>; after: Record<string, unknown> }; agent?: Proposed };
 	const edit = a.edit;
 	const shown: Proposed = edit ?? a.agent ?? {};
@@ -354,6 +429,8 @@ export function AgentProposalCard({ approval, onDismiss }: Props) {
 		return () => clearTimeout(timer);
 	}, []);
 	const ariaLabel = edit ? `New settings for ${shown.name}` : "Proposed agent";
+	// Its settings and Main's brief give way when the strip is short (useRoom).
+	const room = useRoom(!gone);
 
 	if (gone)
 		return (
@@ -433,29 +510,30 @@ export function AgentProposalCard({ approval, onDismiss }: Props) {
 		);
 	}
 	return (
-		<article className="approval agent-proposal" aria-label={ariaLabel}>
+		<article className="approval agent-proposal" aria-label={ariaLabel} ref={room.card}>
+			{/* The same header as every card: Main's run waits on this, as on any card it asked for. */}
+			<TurnHead approval={approval} place={place} />
 			<div className="agent-proposal-head">
-				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color }} className="agent-avatar agent-proposal-tile" />
+				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color, face: shown.face }} className="agent-avatar agent-proposal-tile" />
 				<span className="agent-proposal-words">
-					<span className="agent-proposal-kicker">{edit ? "New settings · needs your approval" : "New agent · needs your approval"}</span>
+					<span className="agent-proposal-kicker">{edit ? "New settings" : "New agent"}</span>
 					<span className="agent-proposal-name">{shown.name ?? ""}</span>
 				</span>
 			</div>
-			{grid}
-			{/* The approval cards' one row: the way out first, the primary last at the right end. */}
-			<div className="approval-actions agent-proposal-actions">
-				<button type="button" className="ghost agent-proposal-reject" disabled={busy} onClick={() => void decide("reject")}>
-					Reject
-				</button>
-				{!edit && (
-					<button type="button" className="ghost" disabled={busy} onClick={() => patch("ui", { agentSheet: { mode: "proposal", approval } })}>
-						Edit
-					</button>
-				)}
-				<button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>
-					Approve
-				</button>
+			<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+				{grid}
 			</div>
+			{/* The approval cards' one row (approvalActions.ts): Reject, Edit for a new agent, Approve at the right end. */}
+			<CardFoot room={room}>
+				{proposalActions(approval).map((choice) => (
+					<ChoiceButton
+						key={choice.action}
+						choice={choice}
+						busy={busy}
+						onClick={() => (choice.action === "edit" ? patch("ui", { agentSheet: { mode: "proposal", approval } }) : void decide(choice.action === "approve" ? "approve" : "reject"))}
+					/>
+				))}
+			</CardFoot>
 		</article>
 	);
 }

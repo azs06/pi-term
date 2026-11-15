@@ -152,6 +152,7 @@ describe("the New agent form", () => {
 				name: "Reddit scout",
 				avatar: "R",
 				color: "orange",
+				face: null,
 				purpose: "Watch r/SaaS",
 				model: { provider: "faux", modelId: "chat" },
 				extensions: ["web", "reminders"],
@@ -231,6 +232,24 @@ describe("the New agent form", () => {
 		expect(agentChanges(record, body({ extensions: ["reminders"] }))).toEqual({ extensions: ["reminders"], tools: null });
 		// Left as it is, the allowlist stays.
 		expect(agentChanges(record, body({ name: "Other" }))).toEqual({ name: "Other" });
+	});
+
+	it("sends the face picked, or null for the letter, and only when it changed", () => {
+		expect(agentFormFields(undefined).face).toBe("");
+		expect(agentPayload(filled({ face: "fox" })).body?.face).toBe("fox");
+		expect(agentPayload(filled({ face: "" })).body?.face).toBeNull();
+		expect(agentPayload(filled({ face: "dragon" })).errors.face).toBe("Pick one of the faces.");
+		expect(agentErrorField("face must be one of pip, fox, bolt")).toBe("face");
+		// A record with none, opened and saved as it is, changes nothing; picking one sends it, and the letter again sends null.
+		const plain = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
+		const body = (record: Record<string, unknown>, extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
+		expect(agentChanges(plain, body(plain))).toEqual({});
+		expect(agentChanges(plain, body(plain, { face: "moggy" }))).toEqual({ face: "moggy" });
+		const fox = { ...plain, face: "fox" };
+		expect(agentFormFields(fox).face).toBe("fox");
+		expect(agentChanges(fox, body(fox))).toEqual({});
+		expect(agentChanges(fox, body(fox, { face: "" }))).toEqual({ face: null });
+		expect(agentChanges(fox, body(fox, { face: "boo" }))).toEqual({ face: "boo" });
 	});
 
 	it("fills settings from a record, a limit of none as No limit ticked", () => {

@@ -97,6 +97,29 @@ export function jobDetail(job: JobLine, timeZone?: string, now = Date.now(), loc
 	return describeJob(job, timeZone, now, locale, false);
 }
 
+/**
+ * The line in Today's running block: "Running now" first (the block's green dot is beside it), then what the job does,
+ * where it may act and how its last run went, as jobDetail says them.
+ */
+export function runningLine(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): string {
+	const rest = describeJob({ ...job, running: false, waitingSince: undefined }, timeZone, now, locale, false);
+	return rest ? `Running now · ${rest}` : "Running now";
+}
+
+/**
+ * Today's list split for its running block: the jobs running at this moment (`running`, the only ones that show
+ * green), and everything else in its order (`rest`), a job waiting for the Mac among them: it is not running yet.
+ */
+export function splitRunning(upcoming: AgendaItem[]): { running: JobLine[]; rest: AgendaItem[] } {
+	const running: JobLine[] = [];
+	const rest: AgendaItem[] = [];
+	for (const item of upcoming) {
+		if (item.kind === "job" && item.job.running && item.job.waitingSince === undefined) running.push(item.job);
+		else rest.push(item);
+	}
+	return { running, rest };
+}
+
 function describeJob(job: JobLine, timeZone: string | undefined, now: number, locale: string | undefined, next: boolean): string {
 	let rest = job.summary.startsWith(`${job.id}: `) ? job.summary.slice(job.id.length + 2) : job.summary;
 	const quoted = `"${job.title}", `;

@@ -26,8 +26,8 @@
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
- * @typedef {{ id: string, name: string, avatar: string, color?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -424,7 +424,7 @@ function followAgents(items, summaries) {
 	items.forEach((item, index) => {
 		if ((item.kind !== "agent-ask" && item.kind !== "report") || item.agentId === undefined) return;
 		const row = summaries.find((each) => each.agent?.id === item.agentId);
-		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }) } });
+		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }), ...(row.agent.face && { face: row.agent.face }) } });
 		if (item.kind !== "agent-ask") return;
 		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
 		item.working = !item.answered && row?.busy === true;
@@ -1119,13 +1119,14 @@ export function machineWords(machine) {
 /**
  * The line under a project page's name: its kind, where it lives (a GitHub project's repo at its clone's path), and
  * its copy on the cloud machine, or how an upload into it is going.
- * @param {{ kind: string, path: string, repo?: string, machine?: { state: string, error?: string | null } }} project
+ * @param {{ kind: string, path: string, name?: string, repo?: string, machine?: { state: string, error?: string | null } }} project
  * @param {string} [uploading] "Uploading 2 of 5…", while files go up
  */
 export function projectWhere(project, uploading) {
 	const kind = project.kind === "github" ? "GitHub" : "Folder";
 	const where = project.repo ? `${project.repo} at ${project.path}` : project.path;
-	return [kind, where, uploading ?? machineWords(project.machine)].join(" · ");
+	// A place that only says the name again (the title beside it says that already) is left out.
+	return [kind, where === project.name ? "" : where, uploading ?? machineWords(project.machine)].filter(Boolean).join(" · ");
 }
 
 /**
@@ -1362,6 +1363,16 @@ export function threadHeader(focus, threads, session) {
 	const settled = session?.pr !== undefined && (session.prState === "merged" || session.prState === "closed");
 	const status = !settled ? "" : session.prState === "merged" ? `PR #${session.pr} merged` : `PR #${session.pr} closed`;
 	return { bare, model: !settled, status };
+}
+
+/**
+ * Whether the phone's top bar offers New chat (with Main, store/chat.ts newChat): only where the app has one, with the
+ * thread UI on, on the chat. Not on an agent's chat (an agent has one chat) or a coding session (a new one starts from
+ * its project).
+ * @param {{ tab: string, threads: boolean, kind: string | undefined }} shown
+ */
+export function newChatInBar({ tab, threads, kind }) {
+	return threads && tab === "agent" && kind !== "agent" && kind !== "session";
 }
 
 /**
@@ -1792,16 +1803,38 @@ export function previewText(last) {
 /* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */
 
 /**
+ * Whether an approval was asked for by a chat: by the chat itself, by a helper working for its agent (the card names the
+ * agent, or the agent's chat), or Main's proposed change to its agent (docs/threads.md §18.9).
+ * @param {{ id?: unknown, conversationId?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
+ * @param {{ id: number, agentId?: string }} chat
+ */
+export function askedBy(approval, chat) {
+	if (String(approval.conversationId) === String(chat.id) || approval.agent?.conversationId === chat.id) return true;
+	return chat.agentId !== undefined && (approval.agent?.id === chat.agentId || approval.edit?.agentId === chat.agentId);
+}
+
+/**
+ * Whether a chat's turn waits on the user: an approval it asked for (askedBy) that is still unanswered and not parked (a
+ * parked one is one the agent stopped waiting on). The one rule the chat's live line, its tool rows and its sidebar row
+ * read, so a turn that waits on the user is never also drawn as working.
+ * @param {{ kind?: unknown, conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
+ * @param {{ id: number, agentId?: string }} chat
+ */
+export function holdsChat(approval, chat) {
+	// What Main proposes for an agent (kind "agent") holds nobody's task: propose_edit has already returned, and the agent
+	// it is about goes on running, so its chat and row keep saying what it is doing.
+	return approval.kind !== "agent" && approval.decision === undefined && !approval.parkedAt && askedBy(approval, chat);
+}
+
+/**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
- * @param {{ conversationId?: string, decision?: string, agent?: { id: string }, edit?: { agentId?: string } }[]} approvals the `approvals` frame's cards
+ * @param {{ kind?: unknown, conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }[]} approvals the `approvals` frame's cards (holdsChat)
  * @returns {"approval" | "paused" | "over" | undefined}
  */
 export function agentState(row, approvals = []) {
-	// Its chat's, or a helper's working for it (the card names the agent), or Main's proposed edit of it (docs/threads.md §18.9).
-	const its = (a) => a.conversationId === String(row.id) || (row.agent?.id !== undefined && (a.agent?.id === row.agent.id || a.edit?.agentId === row.agent.id));
-	if (approvals.some((a) => its(a) && a.decision === undefined)) return "approval";
+	if (approvals.some((a) => holdsChat(a, { id: row.id, agentId: row.agent?.id }))) return "approval";
 	if (row.agent?.paused) return "paused";
 	if (row.agent?.today?.overLimit) return "over";
 	return undefined;
@@ -1875,12 +1908,36 @@ export function agentComposerHint(agent, name) {
 /** The avatar tile's colours (the server's AGENT_COLORS), "" the plain ink tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"];
 
+/**
+ * Each colour as the tile draws it now, by name: the faces' palette (a dark tile, the letter in its body colour), since
+ * green means working, red failed and amber your turn. The stored names stay the server's, so agents saved before keep
+ * their tile; what the picker calls them follows what it draws.
+ */
+export const AGENT_COLOR_NAMES = { "": "Plain", orange: "Pink", blue: "Blue", green: "Sky", purple: "Lilac", red: "Cream", teal: "Teal", slate: "Slate" };
+
+/**
+ * The faces an agent may wear instead of its letter tile (the server's AGENT_FACES), by id; ui/common/faces.ts draws
+ * them. None ("") is the letter tile.
+ */
+export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"];
+
 /** What the tile shows: the avatar chosen, else the name's first letter. */
 export function avatarText(agent) {
 	const chosen = String(agent?.avatar ?? "").trim();
 	if (chosen) return chosen;
 	const first = [...String(agent?.name ?? "").trim()][0];
 	return first ? first.toUpperCase() : "?";
+}
+
+/**
+ * Main's tile, wherever Main shows (its sidebar row, its chat, its approval cards, the "@" list): the face it wears when
+ * its row names one (`face` on the main row of the `summaries` frame, kept on the server for every device), else its M.
+ * @param {Summary[]} summaries
+ * @returns {{ name: string, face?: string }}
+ */
+export function mainTile(summaries) {
+	const face = summaries.find((row) => row.kind === "main")?.face;
+	return { name: "Main", ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
 }
 
 /** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */
@@ -2024,7 +2081,8 @@ export function agentProposalRows(agent, choices = []) {
 	const limits = `${limitText("dailyUsd", agent.dailyUsd ?? null)} · ${limitText("runsPerDay", agent.runsPerDay ?? null)}`;
 	const chips = [...(agent.extensions ?? []).map(extensionLabel), ...(agent.connectors ?? [])];
 	return [
-		{ label: "Model", text: modelRefLabel(agent.model, choices) },
+		// None given: the agent is made with the default model (src/agent-do.ts, model ?? defaultModel).
+		{ label: "Model", text: modelRefLabel(agent.model, choices) || "The default model" },
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
@@ -2274,7 +2332,7 @@ export function agentNotesConflict(error) {
  * The New agent form, or the settings sheet, as typed: checked as the server will (src/agents/agents.ts checkAgent),
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
- * @param {{ name: string, avatar: string, color: string, purpose: string, model: string, extensions: string[], connectors?: string[],
+ * @param {{ name: string, avatar: string, color: string, face?: string, purpose: string, model: string, extensions: string[], connectors?: string[],
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
@@ -2310,6 +2368,7 @@ export function agentPayload(form) {
 		else if (runsPerDay > AGENT_LIMITS.maxRuns) errors.runsPerDay = `At most ${AGENT_LIMITS.maxRuns} a day, or tick No limit.`;
 	}
 	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
+	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
 	const { schedule, gate } = schedulePayload(form, errors);
 	if (Object.keys(errors).length > 0) return { errors };
 	return {
@@ -2318,6 +2377,8 @@ export function agentPayload(form) {
 			name,
 			avatar,
 			color: form.color ?? "",
+			// None is null: the letter tile.
+			face: form.face || null,
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
 			extensions: [...new Set(form.extensions ?? [])],
@@ -2347,6 +2408,7 @@ export function agentErrorField(message) {
 	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
 	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
+	if (/^face\b/.test(text)) return "face";
 	if (/\bmodel\b/i.test(text)) return "model";
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
@@ -2364,6 +2426,7 @@ export function agentFormFields(record) {
 		name: record?.name ?? "",
 		avatar: record?.avatar ?? "",
 		color: record?.color ?? "",
+		face: record?.face ?? "",
 		purpose: record?.purpose ?? "",
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
@@ -2412,7 +2475,8 @@ export function agentChanges(record, body) {
 	};
 	for (const [key, value] of Object.entries(body)) {
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
-		const was = record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		// No face is none on the record and null in the body: the letter tile either way.
+		const was = key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
@@ -2441,13 +2505,13 @@ export function agentErrorText(message) {
  * were.
  * @param {any} approval a card from the `approvals` frame
  * @param {Summary[]} [summaries]
- * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
+ * @returns {{ agent: { id: string, name: string, avatar?: string, color?: string, face?: string, conversationId?: number }, wants: string, buttons: { action: "once" | "always" | "change" | "deny", label: string, title?: string }[] } | undefined}
  */
 export function approvalView(approval, summaries = []) {
 	const asked = approval?.agent;
 	if (!asked?.id || approval.kind === "schedule" || approval.kind === "agent" || approval.kind === "cloud-wake") return undefined;
 	const live = summaries.find((row) => row.agent?.id === asked.id)?.agent;
-	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color } : {}) };
+	const agent = { ...asked, ...(live ? { name: live.name, avatar: live.avatar, color: live.color, face: live.face } : {}) };
 	const what = String(approval.what ?? "");
 	// "Push code" reads "wants to push code"; a word in capitals ("GitHub", "HTML") keeps them.
 	const lower = what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what;

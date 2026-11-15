@@ -15,6 +15,19 @@ import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
 import { keptMentions } from "./mentions.ts";
 
+/**
+ * The composer's placeholder, short enough for a phone's one line. While a task runs, a message steers it (after its
+ * next step) or queues as a follow-up. While that task waits on the user's answer to an approval card for this chat,
+ * the step can't end until the card is answered: a message answers nothing, it is read after the answer, so it says so.
+ */
+export function composerPlaceholder({ busy, waiting, temporary, agentTitle, main }: { busy: boolean; waiting: boolean; temporary: boolean; agentTitle?: string; main: boolean }): string {
+	if (busy && waiting) return "Steer or queue for after your answer";
+	if (busy) return "Steer this task or queue a follow-up";
+	if (temporary) return "Message Main (temporary)";
+	if (agentTitle) return `Message ${agentTitle}`;
+	return main ? "Message Main" : "Ask anything";
+}
+
 /* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */
 export const MAX_PHOTOS = 4;
 const MAX_EDGE = 1280;

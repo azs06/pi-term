@@ -1,6 +1,6 @@
 import { type ChangeEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { answerPath, pickerChoices, pickerSignature } from "../../state.js";
-import { app, patch, type Style } from "../../store/app.ts";
+import { app, patch } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
 import { useApp, useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { useSettledSession } from "../projects/Bar.tsx";
@@ -30,26 +30,29 @@ function options(choices: Choice[], current: string, path: Path): Option[] {
 	});
 }
 
-/** The select's font and side padding, read once per style (getComputedStyle), not on every fit. */
-let measured: { style: Style; bare: boolean; font: string; padding: number } | undefined;
+/** The select's font and side padding, read once per header (getComputedStyle), not on every fit. */
+let measured: { bare: boolean; font: string; padding: number } | undefined;
 let canvas: HTMLCanvasElement | undefined;
+/** A computed font-stretch as the canvas names it (it takes keywords only). */
+const STRETCHES: Record<string, CanvasFontStretch> = { "62.5%": "extra-condensed", "75%": "condensed", "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded" };
 
 /**
  * A select is as wide as its longest option: sized to the chosen one instead, so the chevron sits just after its name.
- * Runs when the options, the choice or the style change, and once the fonts are in; never on a render that changed none.
+ * Runs when the options or the choice change, and once the fonts are in; never on a render that changed none.
  */
 function fitModel(select: HTMLSelectElement | null): void {
 	if (!select) return;
-	const style = app.getState().prefs.style;
 	// A bare header's picker is the small line under the chat's name: a font of its own (style.css body[data-thread]).
 	const bare = document.body.hasAttribute("data-thread");
-	if (measured?.style !== style || measured.bare !== bare) {
+	if (measured?.bare !== bare) {
 		const computed = getComputedStyle(select);
-		measured = { style, bare, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`, padding: parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight) };
+		measured = { bare, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`, padding: parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight) };
 	}
 	const context = (canvas ??= document.createElement("canvas")).getContext("2d");
 	if (!context) return;
 	context.font = measured.font;
+	// The model's name is in the narrowed mono (style.css): measured as narrow as it is drawn.
+	context.fontStretch = STRETCHES[getComputedStyle(select).fontStretch] ?? "normal";
 	const text = select.selectedOptions[0]?.textContent ?? "";
 	select.style.width = `${Math.ceil(context.measureText(text).width + measured.padding) + 2}px`;
 }
@@ -62,7 +65,6 @@ export function ModelPicker() {
 	const { agent, choices: offered, runners } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
 	const connected = useConnected();
 	const reset = useApp((s) => s.session.pickerReset);
-	const style = useApp((s) => s.prefs.style);
 	const settled = useSettledSession().status !== "";
 	const bare = useBareHeader();
 	const ref = useRef<HTMLSelectElement>(null);
@@ -90,7 +92,7 @@ export function ModelPicker() {
 	}, [signature, reset]);
 	// In and out of a bare header the font changes (App.tsx sets body[data-thread] in a layout effect, before this runs).
 	useEffect(() => fitModel(ref.current), [bare]);
-	// A style's own font (Vercel's Geist) arrives after the first measure. The page's fonts load without holding up the
+	// The page's font (Geist) arrives after the first measure. The page's fonts load without holding up the
 	// first paint, so they may not even have started when `ready` settles: each font that finishes loading fits it again
 	// (app.js fitted on every render, which caught that by chance).
 	useEffect(() => {
@@ -103,7 +105,7 @@ export function ModelPicker() {
 			live = false;
 			document.fonts?.removeEventListener("loadingdone", refit);
 		};
-	}, [style]);
+	}, []);
 
 	const onChange = (event: ChangeEvent<HTMLSelectElement>) => {
 		const value = event.currentTarget.value;

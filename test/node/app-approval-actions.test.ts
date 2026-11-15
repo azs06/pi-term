@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import type { Approval, Summary } from "../../public/app/store/types.ts";
+import { approvalActions, askerName, type CardAction, cardActions, cloudWakeActions, proposalActions } from "../../public/app/ui/transcript/approvalActions.ts";
+
+// Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx). The one
+// look unified the cards' header and layout; these pin that each kept its own choices, words and meanings.
+
+const scout: Summary = { id: 9, kind: "agent", title: "Scout", updatedAt: 1, pinned: false, busy: false, agent: { id: "a1", name: "Scout", avatar: "", paused: false, dailyUsd: null, runsPerDay: null } };
+const card = (fields: Record<string, unknown>) => ({ id: "c1", what: "Run a shell command on the cloud machine", detail: "date", conversationId: "1", at: 1, ...fields }) as Approval;
+/** A card's choices as [action, label, primary]. */
+const shape = (actions: CardAction[]) => actions.map((each) => [each.action, each.label, each.primary]);
+
+describe("each card keeps its own choices", () => {
+	it("Main's plain request: Deny, then Approve", () => {
+		expect(shape(approvalActions(card({}), []))).toEqual([
+			["deny", "Deny", false],
+			["once", "Approve", true],
+		]);
+	});
+
+	it("a plain push: No, Always (every plain push from now on), then Allow (this once)", () => {
+		const actions = approvalActions(card({ kind: "push", what: "Push code", detail: "git push" }), []);
+		expect(shape(actions)).toEqual([
+			["deny", "No", false],
+			["always", "Always", false],
+			["once", "Allow", true],
+		]);
+		expect(actions.find((each) => each.action === "always")?.title).toBe("Allow plain pushes from now on, without asking (revoke in Settings)");
+	});
+
+	it("an agent's request with a grant: Deny, Always allow for it, then Allow once, two choices never merged", () => {
+		const actions = approvalActions(card({ conversationId: "9", what: "Comment on GitHub", agent: { id: "a1", name: "Scout", conversationId: 9 }, grant: { label: "Comments on GitHub" } }), [scout]);
+		expect(shape(actions)).toEqual([
+			["deny", "Deny", false],
+			["always", "Always allow for Scout", false],
+			["once", "Allow once", true],
+		]);
+		expect(actions.find((each) => each.action === "always")?.title).toBe("Comments on GitHub: from now on without asking, for Scout only (revoke in its settings)");
+	});
+
+	it("an agent's request with no grant offered: Deny, then Allow once", () => {
+		expect(shape(approvalActions(card({ conversationId: "9", agent: { id: "a1", name: "Scout", conversationId: 9 } }), [scout]))).toEqual([
+			["deny", "Deny", false],
+			["once", "Allow once", true],
+		]);
+	});
+
+	it("an integration's post: Deny, Change it (deny, and say what to change), then Approve", () => {
+		const lead = { text: "Agreed", change: "Change the reply to @alice: " };
+		const actions = approvalActions(card({ what: "Reply on X", detail: "POST /2/tweets", lead }), []);
+		expect(shape(actions)).toEqual([
+			["deny", "Deny", false],
+			["change", "Change it", false],
+			["once", "Approve", true],
+		]);
+		expect(actions.find((each) => each.action === "change")?.title).toBe("Deny this, and say what to change");
+	});
+
+	it("an agent's post: its Change it names the agent's chat", () => {
+		const lead = { text: "Agreed", change: "Change the reply: " };
+		const actions = approvalActions(card({ conversationId: "9", what: "Reply on X", lead, agent: { id: "a1", name: "Scout", conversationId: 9 } }), [scout]);
+		expect(shape(actions)).toEqual([
+			["deny", "Deny", false],
+			["change", "Change it", false],
+			["once", "Allow once", true],
+		]);
+		expect(actions.find((each) => each.action === "change")?.title).toBe("Deny this, and say what to change in Scout's chat");
+	});
+
+	it("a repository's CI review: Deny, then Allow pushes", () => {
+		expect(shape(approvalActions(card({ id: "ci-repo:1", ci: { repo: "o/r" } }), []))).toEqual([
+			["deny", "Deny", false],
+			["once", "Allow pushes", true],
+		]);
+	});
+
+	it("a schedule's proposal: Deny (drops it), then Approve", () => {
+		expect(shape(approvalActions(card({ kind: "schedule", code: "abc", what: "Schedule a brief?" }), []))).toEqual([
+			["deny", "Deny", false],
+			["once", "Approve", true],
+		]);
+	});
+
+	it("waking the cloud machine: Not now, then Wake it", () => {
+		const wake = card({ kind: "cloud-wake", wake: { at: 1, reason: "no container" } });
+		expect(shape(cloudWakeActions(wake, false))).toEqual([
+			["deny", "Not now", false],
+			["once", "Wake it", true],
+		]);
+		expect(shape(cloudWakeActions(wake, true))).toEqual(shape(cloudWakeActions(wake, false)));
+	});
+
+	it("Main's proposed agent: Reject, Edit (the form, whose Create approves), then Approve", () => {
+		expect(shape(proposalActions(card({ kind: "agent", code: "x", agent: { name: "Scout" } })))).toEqual([
+			["reject", "Reject", false],
+			["edit", "Edit", false],
+			["approve", "Approve", true],
+		]);
+	});
+
+	it("Main's proposed change to an agent: Reject, then Approve (no form to edit)", () => {
+		expect(shape(proposalActions(card({ kind: "agent", code: "y", edit: { agentId: "a1", before: {}, after: {} } })))).toEqual([
+			["reject", "Reject", false],
+			["approve", "Approve", true],
+		]);
+	});
+
+	it("a parked card keeps its choices: approving it picks the task up again", () => {
+		expect(shape(approvalActions(card({ parkedAt: 5 }), []))).toEqual(shape(approvalActions(card({}), [])));
+		expect(shape(approvalActions(card({ kind: "push", what: "Push code", parkedAt: 5 }), []))).toEqual(shape(approvalActions(card({ kind: "push", what: "Push code" }), [])));
+	});
+});
+
+describe("every card", () => {
+	const all: Approval[] = [
+		card({}),
+		card({ kind: "push", what: "Push code" }),
+		card({ conversationId: "9", agent: { id: "a1", name: "Scout", conversationId: 9 }, grant: { label: "Comments" } }),
+		card({ what: "Reply on X", lead: { text: "Agreed", change: "Change: " } }),
+		card({ ci: { repo: "o/r" } }),
+		card({ kind: "schedule", code: "abc" }),
+		card({ kind: "cloud-wake", wake: { at: 1 } }),
+		card({ kind: "agent", code: "x", agent: { name: "Scout" } }),
+		card({ kind: "agent", code: "y", edit: { agentId: "a1", before: {}, after: {} } }),
+	];
+
+	it("has exactly one primary (the amber button), last, and it is never Always", () => {
+		for (const approval of all) {
+			const actions = cardActions(approval, [scout], false);
+			expect(actions.filter((each) => each.primary)).toHaveLength(1);
+			expect(actions.at(-1)?.primary).toBe(true);
+			expect(actions.find((each) => each.primary)?.action).not.toBe("always");
+		}
+	});
+
+	it("starts with its way out", () => {
+		for (const approval of all) expect(["deny", "reject"]).toContain(cardActions(approval, [scout], false)[0]?.action);
+	});
+});
+
+it("names who asked, for a card's header in another chat, and says Main only for Main's chat", () => {
+	const thread: Summary = { id: 5, kind: "thread", title: "Bank follow-up", updatedAt: 1, pinned: false, busy: false };
+	expect(askerName(card({ conversationId: "1" }), [])).toBe("Main");
+	expect(askerName(card({ conversationId: "9" }), [scout])).toBe("Scout");
+	expect(askerName(card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 9 } }), [])).toBe("Scout");
+	expect(askerName(card({ kind: "cloud-wake", conversationId: "5" }), [thread])).toBe("Bank follow-up");
+	expect(askerName(card({ conversationId: "77", conversationTitle: "Old chat" }), [])).toBe("Old chat");
+	expect(askerName(card({ conversationId: "77" }), [])).toBe("Another chat");
+	// A proposed agent is Main's to ask, not the agent's that doesn't exist yet.
+	expect(askerName(card({ kind: "agent", conversationId: "1", agent: { name: "Scout" } }), [])).toBe("Main");
+	// The server's proposal cards carry no chat id: they are Main's all the same, never "Another chat".
+	expect(askerName({ id: "agent:abc", kind: "agent", agent: { name: "Scout" } } as never, [])).toBe("Main");
+	expect(askerName({ id: "agent:def", kind: "agent", edit: { agentId: "a1" } } as never, [scout])).toBe("Main");
+});

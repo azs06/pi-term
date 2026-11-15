@@ -40,6 +40,11 @@ describe("a proposed agent's card", () => {
 		]);
 	});
 
+	it("names the default model when Main gives none", () => {
+		const { model: _model, ...unset } = proposed;
+		expect(agentProposalRows(unset, choices)[0]).toEqual({ label: "Model", text: "The default model" });
+	});
+
 	it("says no limit, no tools, waiting for the Mac, an unshared USER.md, and a model the picker lacks by its id", () => {
 		const rows = agentProposalRows({ ...proposed, model: { provider: "x", modelId: "y-1" }, extensions: [], connectors: [], dailyUsd: null, runsPerDay: 1, whenMacSleeps: "wait", shareUserMd: false }, choices);
 		expect(rows).toEqual([
@@ -101,9 +106,9 @@ describe("a proposed edit's card", () => {
 		expect(agentEditRows({ before: { ...added.before, runsPerDay: 24 }, after: { ...added.after, runsPerDay: 48 } }).map((row: { label: string }) => row.label)).toEqual(["Runs a day", "Runs"]);
 	});
 
-	it("marks the agent's row as waiting on an approval", () => {
+	it("leaves the agent's row saying what it is doing: Main's proposal holds nobody's task", () => {
 		const row = { id: 7, kind: "agent", title: "Reddit scout", updatedAt: 1, pinned: false, busy: false, agent: { id: "a1", name: "Reddit scout", avatar: "", paused: false } };
-		expect(agentState(row, [{ id: "agent:abc", kind: "agent", edit: { agentId: "a1" } }])).toBe("approval");
+		expect(agentState(row, [{ id: "agent:abc", kind: "agent", edit: { agentId: "a1" } }])).toBeUndefined();
 		expect(agentState(row, [{ id: "agent:def", kind: "agent", agent: proposed }])).toBeUndefined();
 	});
 });

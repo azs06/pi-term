@@ -75,6 +75,17 @@ export const AGENT_DEFAULT_RUNS = 24;
 export const AGENT_NAME_CHARS = 60;
 /** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
+/**
+ * The faces an agent may wear instead of its letter tile (public/app/ui/common/faces.ts draws each, in four expressions):
+ * illustrated characters, by id. None is the letter tile.
+ */
+export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"] as const;
+export type AgentFace = (typeof AGENT_FACES)[number];
+
+/** A face as it was stored: one a later build no longer draws (or anything else) reads as none, the letter tile. */
+export function storedFace(value: unknown): AgentFace | undefined {
+	return typeof value === "string" && (AGENT_FACES as readonly string[]).includes(value) ? (value as AgentFace) : undefined;
+}
 
 /**
  * A new agent's tile colour, as the New agent form picks it (public/app/state.js `nextAgentColor`): the first no other
@@ -113,6 +124,8 @@ export type AgentRecord = {
 	readonly avatar: string;
 	/** One of `AGENT_COLORS`. */
 	readonly color: string;
+	/** One of `AGENT_FACES`, worn instead of the letter tile; none for the tile. */
+	readonly face?: AgentFace;
 	readonly purpose: string;
 	readonly brief: string;
 	readonly briefAt?: number;
@@ -144,6 +157,8 @@ export type AgentInput = {
 	readonly name?: unknown;
 	readonly avatar?: unknown;
 	readonly color?: unknown;
+	/** One of `AGENT_FACES`; null (or "") for the letter tile. Omitted on an edit, the one it has stays. */
+	readonly face?: unknown;
 	readonly purpose?: unknown;
 	readonly model?: unknown;
 	readonly thinkingLevel?: unknown;
@@ -183,6 +198,7 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
 	readonly pausedReason: PausedReason | undefined;
+	readonly face: AgentFace | undefined;
 	/** Given only when the input sets them: the agent writes its own at any time, and an edit mustn't put back older ones. */
 	readonly notes?: string;
 	/** Given only when the input sets it: the job to keep for the agent, or null for none (only when messaged). */
@@ -246,6 +262,17 @@ const fail = (message: string): never => {
 	throw new AgentInputError(message);
 };
 
+/**
+ * The face an edit leaves worn (an agent's, or Main's: src/conversations/conversations.ts `setMainFace`): the one worn
+ * when the input leaves it out, none (the letter) for null or "", else one of AGENT_FACES; anything else is refused.
+ */
+export function faceInput(value: unknown, current: AgentFace | undefined): AgentFace | undefined {
+	if (value === null || value === "") return undefined;
+	if (value === undefined) return current;
+	if (!(AGENT_FACES as readonly unknown[]).includes(value)) fail(`face must be one of ${AGENT_FACES.join(", ")}, or null for the letter`);
+	return value as AgentFace;
+}
+
 const list = (value: unknown, what: string): string[] => {
 	if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) fail(`${what} must be a list of names`);
 	return [...new Set(value as string[])];
@@ -280,6 +307,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	if (current !== undefined && input.briefFromMain === true) fail("briefFromMain is for a new agent: ask Main to refresh the brief instead");
 	if (current === undefined && input.paused !== undefined) fail("a new agent can't be paused");
 	const given = <K extends keyof AgentInput>(key: K) => input[key] !== undefined;
+
+	const face = faceInput(input.face, current?.face);
 
 	let name = current?.name;
 	if (given("name") || current === undefined) {
@@ -417,6 +446,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		name: name!,
 		avatar: given("avatar") ? avatarOf(input.avatar) : (current?.avatar ?? ""),
 		color,
+		face,
 		purpose: purpose!,
 		...(notes === undefined ? {} : { notes }),
 		model: model!,
@@ -506,6 +536,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	name TEXT NOT NULL,
 	avatar TEXT NOT NULL DEFAULT '',
 	color TEXT NOT NULL DEFAULT '',
+	face TEXT,
 	purpose TEXT NOT NULL,
 	brief TEXT NOT NULL DEFAULT '',
 	brief_at INTEGER,
@@ -530,7 +561,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -555,6 +586,7 @@ type Row = {
 	name: string;
 	avatar: string;
 	color: string;
+	face: string | null;
 	purpose: string;
 	brief: string;
 	brief_at: number | null;
@@ -584,6 +616,8 @@ const fromRow = (row: Row): AgentRecord => ({
 	name: row.name,
 	avatar: row.avatar,
 	color: row.color,
+	// One a later build no longer draws reads as none: the letter tile.
+	...(row.face !== null && (AGENT_FACES as readonly string[]).includes(row.face) ? { face: row.face as AgentFace } : {}),
 	purpose: row.purpose,
 	brief: row.brief,
 	...(row.brief_at === null ? {} : { briefAt: row.brief_at }),
@@ -622,6 +656,8 @@ export class Agents {
 		// The avatar's colour (PR 7) came after the table: added to one made before, ahead of the rebuild that copies it.
 		const columns = storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_agents)").toArray();
 		if (!columns.some((column) => column.name === "color")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN color TEXT NOT NULL DEFAULT ''");
+		// So did its face: none (the letter tile) for every agent made before.
+		if (!columns.some((column) => column.name === "face")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN face TEXT");
 		allowNoLimit(storage);
 	}
 
@@ -679,13 +715,14 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, purpose, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
 			record.avatar,
 			record.color,
+			record.face ?? null,
 			record.purpose,
 			record.notes,
 			modelKey(record.model),
@@ -710,11 +747,12 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
 			fields.color,
+			fields.face ?? null,
 			fields.purpose,
 			fields.notes ?? null,
 			modelKey(fields.model),

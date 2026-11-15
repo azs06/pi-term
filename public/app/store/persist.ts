@@ -1,6 +1,6 @@
 /*
  * This device's choices in localStorage, one key each with today's names and formats (not Zustand's persist, which
- * would put them all under one JSON key and lose every existing setting): pi-term.theme, .style, .sidebar, .agents,
+ * would put them all under one JSON key and lose every existing setting): pi-term.theme, .sidebar, .agents,
  * .flag.threads and .seen. pi-term.token is store/token.ts's; pi-term.pending-end.* is state.js's (store/chat.ts);
  * pi-term.draft.* and pi-term.outbox.* are store/unsent.ts's.
  * Read once into `prefs` and `chats.marks` before the first render; written back as they change.
@@ -8,47 +8,55 @@
 import { THREADS_FLAG_KEY, threadsFlag } from "../state.js";
 import { MEDIA, mediaQuery } from "../lib/media.ts";
 import { readKey, safeStorage, writeKey } from "../lib/storage.ts";
-import { app, DEFAULT_STYLE, patch, type Style, type Theme } from "./app.ts";
+import { app, patch, type Theme } from "./app.ts";
 import type { Mark } from "./types.ts";
 
 const THEME_KEY = "pi-term.theme";
-const STYLE_KEY = "pi-term.style";
 const SIDEBAR_KEY = "pi-term.sidebar";
 const AGENTS_OPEN_KEY = "pi-term.agents";
 const CHANGES_OPEN_KEY = "pi-term.changes";
 const SEEN_KEY = "pi-term.seen";
+/**
+ * Keys this app no longer reads, removed from a device the first time it opens: pi-term.style held the style picked in
+ * Settings (PiTerm, Navy, Graphite, Stark, Warm, Soft) before PiTerm had one look. Whatever it says is ignored.
+ */
+export const RETIRED_KEYS: readonly string[] = ["pi-term.style"];
 
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
-/** Each style's page colour in dark and light (style.css), for the browser's own bar. */
-export const STYLE_COLORS: Record<Style, { dark: string; light: string }> = {
-	shadcn: { dark: "#0d1116", light: "#ffffff" },
-	"pi-term": { dark: "#0b1424", light: "#edf1f6" },
-	chatgpt: { dark: "#212121", light: "#ffffff" },
-	vercel: { dark: "#000000", light: "#ffffff" },
-	claude: { dark: "#262624", light: "#faf9f5" },
-	macos: { dark: "#1e1e1e", light: "#f5f5f7" },
-};
-const isStyle = (style: string | undefined): style is Style => style !== undefined && style in STYLE_COLORS;
+/** The page's colour in dark and light (style.css :root --bg), for the browser's own bar; index.html says the same. */
+export const PAGE_COLORS = { dark: "#121315", light: "#ffffff" } as const;
+/**
+ * On a phone the top bar is graphite (style.css --side), so the browser's bar above it is too, not a white strip over it.
+ * index.html's first two theme-color metas say so for a phone's width (PHONE_BAR_MEDIA), before the page's own.
+ */
+export const BAR_COLORS = { dark: "#0b0c0d", light: "#17181a" } as const;
+export const PHONE_BAR_MEDIA = "(max-width: 640px)";
 
-function applyTheme(theme: Theme, style: Style): void {
-	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-	else delete document.documentElement.dataset.theme;
-	const colors = STYLE_COLORS[style];
-	for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = theme === "system" ? (meta.media.includes("dark") ? colors.dark : colors.light) : colors[theme];
+/** A theme-color meta's colour: graphite on a phone's width, else the page's; the theme chosen, else the system's. */
+export function themeColor(theme: Theme, media: string): string {
+	const scheme = theme === "system" ? (media.includes("dark") ? "dark" : "light") : theme;
+	return (media.includes(PHONE_BAR_MEDIA) ? BAR_COLORS : PAGE_COLORS)[scheme];
 }
 
-function applyStyle(style: Style): void {
-	document.documentElement.dataset.palette = style;
+/** The theme a device stored: light or dark, else System. */
+export function storedTheme(stored: string | undefined): Theme {
+	return THEMES.includes(stored as Theme) ? (stored as Theme) : "system";
+}
+
+/** Removes the retired keys, by default through writeKey (which survives storage that throws). */
+export function dropRetiredKeys(remove: (key: string) => void = (key) => writeKey(key, undefined)): void {
+	for (const key of RETIRED_KEYS) remove(key);
+}
+
+function applyTheme(theme: Theme): void {
+	if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+	else delete document.documentElement.dataset.theme;
+	for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = themeColor(theme, meta.media);
 }
 
 /** Choose the theme's mode (Settings). */
 export function setTheme(theme: Theme): void {
 	patch("prefs", { theme });
-}
-
-/** Choose the style (Settings). */
-export function setStyle(style: Style): void {
-	patch("prefs", { style });
 }
 
 /**
@@ -85,12 +93,9 @@ function readMarks(): Record<string, Mark> {
 
 /** Read the prefs into the store and keep them written back (main.tsx, once, before the first render). */
 export function installPrefs(): void {
-	const theme = readKey(THEME_KEY);
-	const style = readKey(STYLE_KEY);
 	app.setState({
 		prefs: {
-			theme: THEMES.includes(theme as Theme) ? (theme as Theme) : "system",
-			style: isStyle(style) ? style : DEFAULT_STYLE,
+			theme: storedTheme(readKey(THEME_KEY)),
 			// The page's pre-paint script opened it already, by the same rule (index.html).
 			sidebarOpen: mediaQuery(MEDIA.wide).matches && readKey(SIDEBAR_KEY) !== "closed",
 			agentsOpen: readKey(AGENTS_OPEN_KEY) !== "closed",
@@ -99,23 +104,14 @@ export function installPrefs(): void {
 		},
 		chats: { ...app.getState().chats, marks: readMarks() },
 	});
-	const { prefs } = app.getState();
-	applyStyle(prefs.style);
-	applyTheme(prefs.theme, prefs.style);
+	dropRetiredKeys();
+	applyTheme(app.getState().prefs.theme);
 
 	app.subscribe(
 		(s) => s.prefs.theme,
 		(theme) => {
 			writeKey(THEME_KEY, theme === "system" ? undefined : theme);
-			applyTheme(theme, app.getState().prefs.style);
-		},
-	);
-	app.subscribe(
-		(s) => s.prefs.style,
-		(style) => {
-			writeKey(STYLE_KEY, style === DEFAULT_STYLE ? undefined : style);
-			applyStyle(style);
-			applyTheme(app.getState().prefs.theme, style);
+			applyTheme(theme);
 		},
 	);
 	app.subscribe(

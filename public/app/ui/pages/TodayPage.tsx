@@ -6,8 +6,11 @@ import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
+import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
-import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobDetail, type Reminder, when } from "./when.ts";
+import { PageHead } from "./PageHead.tsx";
+import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
+import { KeepWords } from "../common/KeepWords.tsx";
 
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
@@ -27,8 +30,10 @@ const todayQuery = {
 
 const BELL_ICON = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
 const REPEAT_ICON = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
-const NOTE_ICON = "M5.5 3.5h9a1 1 0 0 1 1 1v8l-4 4h-6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1ZM15.5 12.5h-3a1 1 0 0 0-1 1v3M7.5 7.5h5M7.5 10h3";
+/** Resume: the play mark, as the sidebar's Resume has it. */
 const RUN_ICON = "M7 5.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L7.9 4.7a.6.6 0 0 0-.9.5Z";
+/** Run now: play to a bar (skip ahead to a run now), unlike Resume's plain play mark, so no glyph means two verbs. */
+const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.9.5ZM15.5 5v10";
 const PAUSE_ICON = "M7 5v10M13 5v10";
 const CANCEL_ICON = "M6 6l8 8M14 6l-8 8";
 
@@ -79,12 +84,12 @@ function cancelReminder(reminder: Reminder, zone: string | undefined): void {
 	});
 }
 
-/** A job's actions: Run and Pause, or Resume while it is paused. */
+/** A job's actions: Run now and Pause, or Resume while it is paused. Running, only Pause (there is no stopping a run). */
 function JobActions({ job }: { job: JobLine }) {
 	const paused = job.status === "paused";
 	return (
 		<>
-			{!paused && <Action label="Run" name={job.title} icon={RUN_ICON} run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
+			{!paused && !job.running && <Action label="Run now" name={job.title} icon={RUN_NOW_ICON} run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
 			<Action key={paused ? "resume" : "pause"} label={paused ? "Resume" : "Pause"} name={job.title} icon={paused ? RUN_ICON : PAUSE_ICON} run={() => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" })} />
 		</>
 	);
@@ -104,48 +109,71 @@ function itemDetail(item: AgendaItem, zone: string | undefined, now: number): st
 	return item.kind === "reminder" ? "Reminder" : jobDetail(item.job, zone, now);
 }
 
-/** When an item comes, in Next up's words; a job running or waiting says so instead. */
+/** When an item comes, in Next up's words; a job waiting for the Mac says so instead. */
 function itemWhen(item: AgendaItem, zone: string | undefined, now: number): string {
 	if (item.kind === "job" && item.job.waitingSince !== undefined) return "Waiting for the Mac";
-	if (item.kind === "job" && item.job.running) return "Running now";
 	const words = fromNow(item.at, zone, now);
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The first thing coming: when, in words, then what, with its actions. */
+/**
+ * A job running at this moment, on the machine's graphite: the green dot beside "Running now", its title, what it does
+ * and how it last went, and Pause (its later runs; this one finishes).
+ */
+function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; now: number }) {
+	const [state, ...rest] = runningLine(job, zone, now).split(" · ");
+	return (
+		<section className="today-now" aria-label={`Running now: ${job.title}`}>
+			<div className="today-now-text">
+				<p className="today-now-state">
+					<span className="page-dot live" aria-hidden="true"></span>
+					{state}
+				</p>
+				<p className="today-now-title">{job.title}</p>
+				{rest.length > 0 && <p className="today-now-detail">{rest.join(" · ")}</p>}
+			</div>
+			<div className="today-now-actions">
+				<JobActions job={job} />
+			</div>
+		</section>
+	);
+}
+
+/**
+ * The first thing coming: when, in words, as the section's lead; then its row laid out as every other row is, the time
+ * in the time's column, what it is, and its one quiet action.
+ */
 function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	const text = item.kind === "reminder" ? item.reminder.text : item.job.title;
 	const words = itemWhen(item, zone, now);
-	// The time itself beside the words, unless the words already say it ("tomorrow 9:00 AM").
+	// The time itself in the row, unless the job waits for the Mac (no time to give); the words don't say it again.
 	const time = clock(item.at, zone);
-	const showTime = item.kind === "reminder" || !(item.job.running || item.job.waitingSince !== undefined);
+	const showTime = item.kind === "reminder" || item.job.waitingSince === undefined;
+	const said = showTime && words.endsWith(time) ? words.slice(0, -time.length).trimEnd() : words;
 	return (
 		<div className="today-next-item">
-			<p className="today-next-when">
-				<span>{words}</span>
-				{showTime && !words.endsWith(time) && <span className="today-next-time">{time}</span>}
-			</p>
-			<p className="today-next-text">
-				<Icon path={item.kind === "reminder" ? BELL_ICON : REPEAT_ICON} />
-				<span>{text}</span>
-			</p>
-			<p className="today-next-detail">{itemDetail(item, zone, now)}</p>
-			<div className="today-next-actions">{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}</div>
+			<p className="today-next-when">{said}</p>
+			<ul className="today-list">
+				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)}>
+					{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}
+				</Row>
+			</ul>
 		</div>
 	);
 }
 
-/** A row of the list after Next up: its time, what it is, its actions. */
-function Row({ icon, time, quiet = false, main, sub, children }: { icon: string; time: string; quiet?: boolean; main: string; sub?: string; children?: ReactNode }) {
+/** A row of the list after Next up: its time (or its state, `quiet`), what it is, its actions. */
+function Row({ time, quiet = false, paused = false, main, sub, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; children?: ReactNode }) {
 	return (
 		<li className="today-row">
-			{/* quiet: a state in the time's place (Paused), not a time. */}
-			<span className={quiet ? "today-time quiet" : "today-time"}>{time}</span>
-			<span className="today-kind">
-				<Icon path={icon} />
+			<span className={quiet ? "today-time quiet" : "today-time"}>
+				{paused && <span className="page-dot paused" aria-hidden="true"></span>}
+				{time}
 			</span>
 			<div className="today-text">
-				<span>{main}</span>
+				<span>
+					<KeepWords text={main} />
+				</span>
 				{sub ? <small>{sub}</small> : null}
 			</div>
 			{children ? <div className="today-actions">{children}</div> : null}
@@ -156,15 +184,33 @@ function Row({ icon, time, quiet = false, main, sub, children }: { icon: string;
 function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	if (item.kind === "reminder")
 		return (
-			<Row icon={BELL_ICON} time={clock(item.at, zone)} main={item.reminder.text} sub="Reminder">
+			<Row time={clock(item.at, zone)} main={item.reminder.text} sub="Reminder">
 				<ReminderActions reminder={item.reminder} zone={zone} />
 			</Row>
 		);
-	const live = item.job.running || item.job.waitingSince !== undefined;
+	// Waiting for the Mac: it came due, so its time is now, said in words; its line says why it waits.
+	const waiting = item.job.waitingSince !== undefined;
 	return (
-		<Row icon={REPEAT_ICON} time={live ? "Now" : clock(item.at, zone)} main={item.job.title} sub={itemDetail(item, zone, now)}>
+		<Row time={waiting ? "Waiting" : clock(item.at, zone)} quiet={waiting} main={item.job.title} sub={itemDetail(item, zone, now)}>
 			<JobActions job={item.job} />
 		</Row>
+	);
+}
+
+const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+
+/** The header's +: a reminder or a job, each asked of Main in its chat, as the empty list's buttons do. */
+function openAddMenu(at: Rect): void {
+	const ask = (text: string) => () => {
+		closeMenu();
+		askMain(text);
+	};
+	openMenu(
+		<>
+			<MenuRow icon={BELL_ICON} label="Set a reminder" onClick={ask("Remind me at 5pm to ")} />
+			<MenuRow icon={REPEAT_ICON} label="Schedule a job" onClick={ask("Every weekday at 8am, ")} />
+		</>,
+		at,
 	);
 }
 
@@ -178,8 +224,9 @@ function AskButton({ label, ask }: { label: string; ask: string }) {
 }
 
 /**
- * #today: the date, Next up (the soonest reminder or job run, when in words), then the rest by day, soonest first, and
- * paused jobs; beside them on a wide screen (under them on a phone), notes waiting in the inbox.
+ * #today: the jobs running now on graphite (only while one runs), Next up (the soonest reminder or job run, when in
+ * words), then the rest by day, soonest first, and paused jobs; beside them on a wide screen (under them on a phone),
+ * the notes waiting for Main. The date is the header's summary.
  */
 export function TodayPage() {
 	const shown = useTab() === "today";
@@ -193,25 +240,33 @@ export function TodayPage() {
 	const zone = data?.reminders?.timeZone ?? data?.jobs?.timeZone;
 	const queued = data?.inbox?.queued ?? [];
 	const { upcoming, idle } = agenda(data?.reminders?.reminders ?? [], data?.jobs?.jobs ?? [], now);
-	const [next, ...rest] = upcoming;
+	const { running, rest: coming } = splitRunning(upcoming);
+	const [next, ...rest] = coming;
 	const failed = data ? [!data.reminders && "reminders", !data.jobs && "scheduled jobs"].filter(Boolean) : [];
+	const allPaused = idle.every((job) => job.status === "paused");
 	return (
-		<section id="today" className="page-view today-page" aria-labelledby="today-date" hidden={!shown}>
-			<header className="today-head">
-				<h1 id="today-date" className="page-title">{shown ? dayHeading(zone, now) : "Today"}</h1>
-			</header>
+		<section id="today" className="page-view today-page" aria-label="Today" hidden={!shown}>
+			{/* The bar names the page; the date is its summary, then Add (Main sets reminders and jobs: it asks there). */}
+			<PageHead shown={shown} summary={dayHeading(zone, now)}>
+				<button type="button" className="ghost page-icon-button" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
+					<Icon path={PLUS_ICON} />
+				</button>
+			</PageHead>
 			{data && (
-				<div className="today-layout">
-					<div className="today-main">
+				<div className="today-layout page-grid">
+					<div className="today-main page-lead">
+						{running.map((job) => (
+							<Running key={job.id} job={job} zone={zone} now={now} />
+						))}
 						<section className="today-next" aria-labelledby="today-next-title">
-							<h2 id="today-next-title" className="today-next-label">
+							<h2 id="today-next-title" className="page-sec-head">
 								Next up
 							</h2>
 							{next ? (
 								<NextUp item={next} zone={zone} now={now} />
 							) : (
 								<div className="today-next-empty">
-									<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : "Nothing coming up"}</p>
+									<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
 									<p>{failed.length === 2 ? "They'll show here once the server answers." : "Reminders Main sets for you, and jobs it runs on a schedule, show here, soonest first."}</p>
 									{failed.length < 2 && (
 										<div className="today-next-actions">
@@ -223,32 +278,26 @@ export function TodayPage() {
 							)}
 						</section>
 						{failed.length === 1 && <p className="today-failed">Couldn't load {failed[0]}.</p>}
-						{rest.length > 0 && (
-							<section className="today-later" aria-labelledby="today-later-title">
-								<h2 id="today-later-title" className="visually-hidden">
-									Later
-								</h2>
-								{byDay(rest, zone, now).map((day) => (
-									<div key={day.label} className="today-day">
-										<h3 className="today-day-name">{day.label}</h3>
-										<ul className="today-list">
-											{day.items.map((item) => (
-												<ItemRow key={item.kind === "job" ? `j:${item.job.id}` : `r:${item.reminder.id}`} item={item} zone={zone} now={now} />
-											))}
-										</ul>
-									</div>
-								))}
-							</section>
-						)}
+						{rest.length > 0 &&
+							byDay(rest, zone, now).map((day) => (
+								<section key={day.label} className="today-day" aria-label={day.label}>
+									<h2 className="page-sec-head">{day.label}</h2>
+									<ul className="today-list">
+										{day.items.map((item) => (
+											<ItemRow key={item.kind === "job" ? `j:${item.job.id}` : `r:${item.reminder.id}`} item={item} zone={zone} now={now} />
+										))}
+									</ul>
+								</section>
+							))}
 						{idle.length > 0 && (
 							// No time to file them under: a group of their own after the days, the time's column saying why.
 							<section className="today-day today-idle" aria-labelledby="today-paused-title">
-								<h2 id="today-paused-title" className="visually-hidden">
-									Paused and unscheduled jobs
+								<h2 id="today-paused-title" className="page-sec-head">
+									{allPaused ? "Paused" : "Paused or not scheduled"}
 								</h2>
 								<ul className="today-list">
 									{idle.map((job) => (
-										<Row key={job.id} icon={REPEAT_ICON} time={job.status === "paused" ? "Paused" : "No time"} quiet main={job.title} sub={jobDetail(job, zone, now)}>
+										<Row key={job.id} time={job.status === "paused" ? "Paused" : "No time"} quiet paused={job.status === "paused"} main={job.title} sub={jobDetail(job, zone, now)}>
 											<JobActions job={job} />
 										</Row>
 									))}
@@ -256,24 +305,24 @@ export function TodayPage() {
 							</section>
 						)}
 					</div>
-					<aside className="today-side" aria-labelledby="today-inbox-title">
-						<h2 id="today-inbox-title" className="today-side-head">
-							Inbox <small>workspace/inbox.md</small>
+					<aside className="today-side page-rail" aria-labelledby="today-inbox-title">
+						<h2 id="today-inbox-title" className="page-sec-head">
+							Notes waiting for Main
 						</h2>
 						{!data.inbox ? (
-							<p className="today-side-note">Couldn't load the inbox.</p>
+							<p className="today-side-note">Couldn't load the notes.</p>
 						) : queued.length ? (
-							<ul id="today-inbox" className="today-notes">
-								{queued.map((c, i) => (
-									<li key={`${c.at}:${i}`}>
-										<Icon path={NOTE_ICON} />
-										<div className="today-text">
+							<>
+								<ul id="today-inbox" className="today-notes">
+									{queued.map((c, i) => (
+										<li key={`${c.at}:${i}`}>
 											<span>{c.text}</span>
 											<small>{when(c.at, zone, now)}</small>
-										</div>
-									</li>
-								))}
-							</ul>
+										</li>
+									))}
+								</ul>
+								<AskButton label="Write a note" ask="" />
+							</>
 						) : (
 							<div className="today-side-note">
 								<p>Notes you save from the chat (+, then Save as note, or a voice note) wait here for Main.</p>

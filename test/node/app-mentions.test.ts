@@ -5,7 +5,7 @@ import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import type { Mention } from "../../public/app/store/types.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
-import { type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
+import { agentCandidate, type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
 // Tagging with "@" (src/agents/mentions.ts, public/app/ui/composer/mentions.ts): the picker's token, what a pick types,
@@ -15,6 +15,30 @@ beforeEach(() => {
 	resetBridge({ schedule: () => {} });
 	protocol.outbox.clear();
 	patch("composer", { draft: newDraft() });
+});
+
+describe("an agent's row in the picker", () => {
+	it("says each agent's state as its sidebar row does: the dot and the word, its face to match, nothing when idle", () => {
+		const owl = { id: "owl", name: "Night owl", avatar: "", face: "moggy", paused: true };
+		expect(agentCandidate(owl, "paused")).toMatchObject({ label: "Night owl", detail: "Paused", tone: "idle", expression: "asleep", tile: { name: "Night owl", face: "moggy" }, mention: { kind: "agent", id: "owl", label: "Night owl" } });
+		expect(agentCandidate({ ...owl, pausedReason: "main" }, "paused").detail).toBe("Paused by Main");
+		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: false }, "over")).toMatchObject({ detail: "Over today's limit", tone: "idle", expression: "asleep" });
+		expect(agentCandidate({ id: "scout", name: "Scout", avatar: "", face: "fox", paused: false }, "working")).toMatchObject({ detail: "Working", tone: "working", expression: "working" });
+		expect(agentCandidate({ id: "inbox", name: "Inbox", avatar: "", face: "boo", paused: false }, "waiting")).toMatchObject({ detail: "Waiting for your approval", tone: "turn", expression: "turn" });
+		expect(agentCandidate({ id: "price", name: "Price watch", avatar: "", color: "teal", paused: false }, "failed")).toMatchObject({ detail: "Last run failed", tone: "failed" });
+		// Idle: no word, no dot, its face as it is.
+		const idle = agentCandidate({ id: "reader", name: "Reader", avatar: "", face: "prof", paused: false }, undefined);
+		expect(idle.detail).toBeUndefined();
+		expect(idle.tone).toBeUndefined();
+		expect(idle.expression).toBeUndefined();
+		// A letter tile keeps its colour; there is no face to close.
+		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: true }, "paused").tile).toEqual({ name: "Trip planner", avatar: "", color: "orange" });
+	});
+
+	it("lists every agent, however many: none is left out of the picker for its state or its place", () => {
+		const agents: Candidate[] = Array.from({ length: 9 }, (_, i) => ({ key: `agent:a${i}`, section: "Agents", label: `Agent ${i}` }));
+		expect(rank(agents, "").filter((c) => c.section === "Agents")).toHaveLength(9);
+	});
 });
 
 describe("the token at the caret", () => {

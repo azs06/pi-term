@@ -1,39 +1,93 @@
 /*
- * Dark: deep navy, cool pale text, a clear blue accent. Light: Prussian ink on pale paper, an amber accent. In both,
- * the accent only ever means "working right now".
+ * PiTerm's one look, light and dark. Ink on white (or near-black), a graphite sidebar in both themes: the machine's
+ * surface, which also carries the approval card's header. Four colours carry meaning and nothing else:
+ *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and the one primary action;
+ *          amber on white is under 3:1, so an amber mark sits on graphite or carries an ink edge
+ *   green  an agent is working, and only that
+ *   red    failed
+ *   ink    focus rings, selection, Send: never amber
+ * Martian Mono is for what the machine produced (times, amounts, paths, commands, ids, models, code); everything else
+ * is Geist.
  */
 :root {
-	--navy: #0b1424;
-	--navy-up: #13213a;
-	--line: #2b3e5e;
-	--frost: #e4ebf6;
-	--frost-dim: #93a6c2;
-	--signal: #5b9dff;
-	--coral: #f08a7a;
-	--bg: var(--navy);
-	--surface: var(--navy-up);
-	--text: var(--frost);
-	--muted: var(--frost-dim);
-	--rule: var(--line);
-	--live: #4ade80;
-	--danger: var(--coral);
-	/* Added lines in a diff: a green that reads on the navy. */
-	--added: #7fcf9a;
-	--on-live: #06101f;
-	/* The tint of the user's own messages. */
-	--mine: var(--signal);
+	--bg: #ffffff;
+	--surface: #ffffff;
+	/* The inset fill (the user's bubble, code, tool output) and a step past it (hover on a fill). */
+	--surface-2: #f3f4f6;
+	--fill-2: #e9ebee;
+	--text: #101214;
+	--ink-2: #3a3f45;
+	--muted: #5c626b;
+	--rule: #e4e6ea;
+	--line: var(--rule);
+	/* A control's edge (inputs, outlined buttons, the composer): 3:1 or more on the page. */
+	--edge: #868d96;
+	--border-strong: var(--edge);
+	--input: var(--rule);
+	--primary: #101214;
+	--on-primary: #ffffff;
+	--ring: var(--edge);
+	--brand: var(--text);
+	--on-brand: var(--bg);
+	--focus: var(--text);
+	--signal: var(--text);
+	--mine: var(--text);
+	--amber: #f5a524;
+	--on-amber: #1a1205;
+	/* The primary action's edge: ink on white, amber itself on near-black. */
+	--go-edge: #101214;
+	/* Working: a green that reads as text (--live), and the brighter one filled marks use (the dot, the block cursor). */
+	--live: #12813f;
+	--live-mark: #17a34a;
+	--on-live: #ffffff;
+	--danger: #c4281c;
+	--added: #12813f;
+	/* A warning in words (an integration that needs setting up): ink, as amber text on white is under 4.5:1. */
+	--waiting: var(--text);
+	/* Graphite: the sidebar, the approval card's header, the phone's top bar. */
+	--side: #17181a;
+	--side-ink: #eceded;
+	--side-muted: #a3a9b2;
+	--side-sel: #2c2e33;
+	/* The graphite blocks on a page (Today's running block, an approval card's header) and their edge: in dark, a
+	   filled graphite clearly lighter than the page, with an edge, so they read as raised, not as one more card. */
+	--side-raised: var(--side);
+	--side-edge: transparent;
+	/* What is picked (a segment, a page in Settings' list, a chip, the open file): ink in light; in dark a mid-grey fill
+	   (3:1 or more against the page and its track) with white words, filled rather than outlined, and not a glaring
+	   white bar. */
+	--sel-bg: var(--text);
+	--sel-ink: var(--bg);
+	--sel-edge: var(--text);
+	/* A dialog's edge against the scrim. */
+	--modal-edge: var(--rule);
+	--sidebar: var(--side);
+	--sidebar-drawer: var(--side);
+	--sidebar-accent: var(--side-sel);
+	--bubble: var(--surface-2);
+	--on-bubble: var(--text);
+	--bubble-edge: transparent;
+	--pressed: var(--bg);
+	--pressed-edge: transparent;
+	--knob: var(--muted);
+	--knob-on: #ffffff;
+	--scrim: rgb(0 0 0 / 0.45);
+	--shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+	--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	--shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
 
-	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
-	--mono: "Martian Mono", ui-monospace, monospace;
-	/* A reply's text: the body font, unless a style reads in another (Claude's serif). */
+	--body: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
+	/* A reply's text. */
 	--reading: var(--body);
 	--gutter: 16px;
 	/* Two corners: a small one on controls and rows (buttons, inputs, chips, list rows), a larger one on the surfaces they
-	 * sit on (the composer, cards, bubbles, the sidebar, dialogs). Round dots, and the composer's round buttons, keep 50%. */
-	--radius: 6px;
-	--radius-lg: 10px;
+	 * sit on (the composer, cards, bubbles, dialogs). Round dots keep 50%. */
+	--radius: 8px;
+	--radius-lg: 12px;
 	/*
-	 * The type scale: each kind of text has one role, the same on every page. The chat's own reading text (body, 17px)
+	 * The type scale: each kind of text has one role, the same on every page. The chat's own reading text (16px)
 	 * stands apart; everything around it takes one of these.
 	 *   page     a page's or dialog's title
 	 *   section  a section's name: Connectors, Memory, Reminders, Repos
@@ -42,434 +96,85 @@
 	 *   hint     the small line under a label, counts and states; always muted
 	 *   code     paths, ids, commands, diffs
 	 *   control  buttons and toggles
-	 *   eyebrow  the chat's small capital labels (You, Thinking, a tool's name)
+	 *   eyebrow  the chat's small labels
 	 */
 	--type-page: 600 18px/1.3 var(--body);
 	--type-section: 600 15px/1.3 var(--body);
 	--type-label: 500 14px/1.35 var(--body);
 	--type-text: 400 14px/1.5 var(--body);
-	--type-hint: 400 12px/1.45 var(--body);
-	--type-code: 400 12px/1.5 var(--mono);
-	--type-control: 500 13px/1 var(--body);
-	--type-eyebrow: 500 10px/1.2 var(--mono);
-	color-scheme: dark;
-}
-
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"]) {
-		--bg: #edf1f6;
-		--surface: #f8fafc;
-		--text: #102c4a;
-		--muted: #4d6987;
-		--rule: #9db3c9;
-		--live: #a35f00;
-		--danger: #a83a26;
-		--added: #2f6f3a;
-		--on-live: #fff;
-		--mine: #2f6f3a;
-		color-scheme: light;
-	}
-}
-/* Light chosen in Settings, whatever the system says (dark chosen is the default above, kept by the :not). */
-:root[data-theme="light"] {
-	--bg: #edf1f6;
-	--surface: #f8fafc;
-	--text: #102c4a;
-	--muted: #4d6987;
-	--rule: #9db3c9;
-	--live: #a35f00;
-	--danger: #a83a26;
-	--added: #2f6f3a;
-	--on-live: #fff;
-	--mine: #2f6f3a;
+	--type-hint: 400 12.5px/1.45 var(--body);
+	--type-code: semi-condensed 400 12.5px/1.5 var(--mono);
+	--type-control: 500 14px/1 var(--body);
+	--type-eyebrow: 500 12px/1.2 var(--body);
 	color-scheme: light;
 }
 
-/*
- * Styles, chosen in Settings: each a palette for dark and for light, and its fonts. On <html> it styles the page; on a
- * Settings card it styles that card's preview. Dark is the default; light follows the system or the chosen mode, as above.
- * The keys are stored on devices and listed by index.html's boot script, so they keep their old names; what Settings
- * calls each (SettingsDialog.tsx STYLE_OPTIONS): shadcn is "PiTerm", the default; pi-term is "Navy"; chatgpt is
- * "Graphite"; vercel is "Stark"; claude is "Warm"; macos is "Soft".
- */
-/* Only PiTerm (shadcn) has a brand accent: a card of another style in Settings doesn't inherit the page's. */
-[data-palette]:not([data-palette="shadcn"]) {
-	--brand: initial;
-	--on-brand: initial;
-}
-/* Navy: the original PiTerm palette. */
-[data-palette="pi-term"] {
-	--body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
-	--mono: "Martian Mono", ui-monospace, monospace;
-	--reading: var(--body);
-	--bg: #0b1424;
-	--surface: #13213a;
-	--text: #e4ebf6;
-	--muted: #93a6c2;
-	--rule: #2b3e5e;
-	--live: #4ade80;
-	--danger: #f08a7a;
-	--added: #7fcf9a;
-	--on-live: #06101f;
-	--mine: #5b9dff;
-	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="pi-term"],
-	:root:not([data-theme="dark"]) [data-palette="pi-term"] {
-		--bg: #edf1f6;
-		--surface: #f8fafc;
-		--text: #102c4a;
-		--muted: #4d6987;
-		--rule: #9db3c9;
-		--live: #a35f00;
-		--danger: #a83a26;
-		--added: #2f6f3a;
-		--on-live: #fff;
-		--mine: #2f6f3a;
-		color-scheme: light;
+/* Dark: the system's, unless Settings chose light; or chosen in Settings. The sidebar is a step darker than the page. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--bg: #121315;
+		--surface: #121315;
+		--surface-2: #1c1e21;
+		--fill-2: #26292d;
+		--text: #f1f2f3;
+		--ink-2: #c9ccd1;
+		--muted: #a0a6af;
+		--rule: #2a2d31;
+		--edge: #6f7680;
+		--primary: #f1f2f3;
+		--on-primary: #121315;
+		--go-edge: #f5a524;
+		--live: #3ddc84;
+		--live-mark: #3ddc84;
+		--on-live: #0b0c0d;
+		--danger: #ff6b5e;
+		--added: #3ddc84;
+		--side: #0b0c0d;
+		--side-sel: #232529;
+		--side-raised: #30333a;
+		--side-edge: #4a4e56;
+		--sel-bg: #686d77;
+		--sel-ink: #ffffff;
+		--sel-edge: #686d77;
+		--modal-edge: #5d626a;
+		--pop: #1f2125;
+		--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
+		--knob-on: #121315;
+		--scrim: rgb(0 0 0 / 0.6);
+		color-scheme: dark;
 	}
 }
-:root[data-theme="light"][data-palette="pi-term"],
-:root[data-theme="light"] [data-palette="pi-term"] {
-	--bg: #edf1f6;
-	--surface: #f8fafc;
-	--text: #102c4a;
-	--muted: #4d6987;
-	--rule: #9db3c9;
-	--live: #a35f00;
-	--danger: #a83a26;
-	--added: #2f6f3a;
-	--on-live: #fff;
-	--mine: #2f6f3a;
-	color-scheme: light;
-}
-[data-palette="chatgpt"] {
-	--body: ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, Arial, sans-serif;
-	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-	--reading: var(--body);
-	--bg: #212121;
-	--surface: #2f2f2f;
-	--text: #ececec;
-	--muted: #afafaf;
-	--rule: #424242;
-	--live: #10a37f;
-	--danger: #f87171;
-	--added: #4ade80;
-	--on-live: #fff;
-	--mine: #a3a3a3;
-	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="chatgpt"],
-	:root:not([data-theme="dark"]) [data-palette="chatgpt"] {
-		--bg: #ffffff;
-		--surface: #f7f7f8;
-		--text: #0d0d0d;
-		--muted: #5d5d5d;
-		--rule: #d9d9e3;
-		--live: #0e8a6c;
-		--danger: #c62828;
-		--added: #1a7f37;
-		--on-live: #fff;
-		--mine: #6b6b6b;
-		color-scheme: light;
-	}
-}
-:root[data-theme="light"][data-palette="chatgpt"],
-:root[data-theme="light"] [data-palette="chatgpt"] {
-	--bg: #ffffff;
-	--surface: #f7f7f8;
-	--text: #0d0d0d;
-	--muted: #5d5d5d;
-	--rule: #d9d9e3;
-	--live: #0e8a6c;
-	--danger: #c62828;
-	--added: #1a7f37;
-	--on-live: #fff;
-	--mine: #6b6b6b;
-	color-scheme: light;
-}
-[data-palette="vercel"] {
-	--body: Geist, ui-sans-serif, system-ui, sans-serif;
-	--mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-	--reading: var(--body);
-	--bg: #000000;
-	--surface: #0a0a0a;
-	--text: #ededed;
-	--muted: #a1a1a1;
-	--rule: #2e2e2e;
-	--live: #2f8bff;
-	--danger: #ff6166;
-	--added: #62c073;
-	--on-live: #fff;
-	--mine: #a1a1a1;
-	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="vercel"],
-	:root:not([data-theme="dark"]) [data-palette="vercel"] {
-		--bg: #ffffff;
-		--surface: #fafafa;
-		--text: #171717;
-		--muted: #666666;
-		--rule: #e5e5e5;
-		--live: #0070f3;
-		--danger: #da2f35;
-		--added: #297a3a;
-		--on-live: #fff;
-		--mine: #8f8f8f;
-		color-scheme: light;
-	}
-}
-:root[data-theme="light"][data-palette="vercel"],
-:root[data-theme="light"] [data-palette="vercel"] {
-	--bg: #ffffff;
-	--surface: #fafafa;
-	--text: #171717;
-	--muted: #666666;
-	--rule: #e5e5e5;
-	--live: #0070f3;
-	--danger: #da2f35;
-	--added: #297a3a;
-	--on-live: #fff;
-	--mine: #8f8f8f;
-	color-scheme: light;
-}
-[data-palette="claude"] {
-	--body: ui-sans-serif, -apple-system, system-ui, "Segoe UI", sans-serif;
-	--mono: ui-monospace, "SF Mono", Menlo, monospace;
-	--reading: ui-serif, "Iowan Old Style", Georgia, serif;
-	--bg: #262624;
-	--surface: #30302e;
-	--text: #faf9f5;
-	--muted: #b7b5a9;
-	--rule: #45443f;
-	--live: #d97757;
-	--danger: #f07c7c;
-	--added: #8fbf7f;
-	--on-live: #1a1915;
-	--mine: #d97757;
-	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="claude"],
-	:root:not([data-theme="dark"]) [data-palette="claude"] {
-		--bg: #faf9f5;
-		--surface: #ffffff;
-		--text: #141413;
-		--muted: #5e5d59;
-		--rule: #dedcd1;
-		--live: #c15f3c;
-		--danger: #b3261e;
-		--added: #3d7a3d;
-		--on-live: #fff;
-		--mine: #c15f3c;
-		color-scheme: light;
-	}
-}
-:root[data-theme="light"][data-palette="claude"],
-:root[data-theme="light"] [data-palette="claude"] {
-	--bg: #faf9f5;
-	--surface: #ffffff;
-	--text: #141413;
-	--muted: #5e5d59;
-	--rule: #dedcd1;
-	--live: #c15f3c;
-	--danger: #b3261e;
-	--added: #3d7a3d;
-	--on-live: #fff;
-	--mine: #c15f3c;
-	color-scheme: light;
-}
-[data-palette="macos"] {
-	--body: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Helvetica Neue", sans-serif;
-	--mono: ui-monospace, "SF Mono", Menlo, monospace;
-	--reading: var(--body);
-	--bg: #1e1e1e;
-	--surface: #2c2c2e;
-	--text: #f5f5f7;
-	--muted: #98989d;
-	--rule: #3a3a3c;
-	--live: #0a84ff;
-	--danger: #ff453a;
-	--added: #30d158;
-	--on-live: #fff;
-	--mine: #0a84ff;
-	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="macos"],
-	:root:not([data-theme="dark"]) [data-palette="macos"] {
-		--bg: #f5f5f7;
-		--surface: #ffffff;
-		--text: #1d1d1f;
-		--muted: #6e6e73;
-		--rule: #d2d2d7;
-		--live: #007aff;
-		--danger: #d70015;
-		--added: #248a3d;
-		--on-live: #fff;
-		--mine: #007aff;
-		color-scheme: light;
-	}
-}
-:root[data-theme="light"][data-palette="macos"],
-:root[data-theme="light"] [data-palette="macos"] {
-	--bg: #f5f5f7;
-	--surface: #ffffff;
-	--text: #1d1d1f;
-	--muted: #6e6e73;
-	--rule: #d2d2d7;
-	--live: #007aff;
-	--danger: #d70015;
-	--added: #248a3d;
-	--on-live: #fff;
-	--mine: #007aff;
-	color-scheme: light;
-}
-
-/*
- * PiTerm, the default style (key shadcn, built on shadcn/ui's neutral theme, ui.shadcn.com/docs/theming): its grays
- * cast in PiTerm's ink, the faint blue of the original Prussian-ink-on-paper and navy palette (Navy, key pi-term,
- * above), kept low enough that every gray still reads as a gray; the same ink at full strength is its one accent,
- * --brand, used in a few marked places (below). A white or near-black page, visible 1px edges,
- * Tailwind's shadow scale on what is raised, and a primary filled with the text's color. Its treatments beyond color
- * (the composer as a card, tabs, switches, the bubble) are at the end of this file, under [data-palette="shadcn"]; what
- * differs between dark and light is a token here, so System mode (no data-theme) gets them too.
- */
-[data-palette="shadcn"] {
-	--body: Geist, ui-sans-serif, system-ui, sans-serif;
-	--mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-	--reading: var(--body);
-	--radius: 8px;
-	--radius-lg: 12px;
-	--shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-	--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-	--shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-	--bg: #0d1116;
-	--surface: #151a20;
-	/* shadcn's muted: inset fills (code, tool output) and the tab tray. */
-	--surface-2: #23282f;
-	/* The frame recedes: docked, the sidebar sits a step below the chat; as a drawer over it, a sheet a step above. */
-	--sidebar: #06090e;
-	--sidebar-drawer: #13181e;
-	/* The selected row: a tint of the text, so it reads the same on the docked column and on the lighter drawer. */
-	--sidebar-accent: rgb(245 247 249 / 0.1);
-	--text: #f5f7f9;
-	--muted: #9ea5af;
-	/* shadcn's --input alpha rather than its --border (10%), which is too faint beside the page's many rules. */
-	--rule: rgb(255 255 255 / 0.15);
-	--line: var(--rule);
-	--border-strong: rgb(255 255 255 / 0.2);
-	--input: #2c3137;
-	--primary: #e1e5ea;
-	--on-primary: #14191f;
-	--ring: #6b727b;
-	/*
-	 * PiTerm's accent: its own ink, the hue the grays are cast in, at full strength. It marks what you can act on or
-	 * have chosen (Send with something to send, the focus ring, links in a reply, the row or card that is selected, a
-	 * switch that is on), and nothing else. It is not --live: green still only ever means "working right now".
-	 */
-	--brand: #74a7e8;
-	--on-brand: #0d1116;
-	--focus: var(--brand);
-	/* The user's turn: a quiet grey bubble with the text's ink, as ChatGPT's and Claude's are (a filled near-black block
-	   was the heaviest thing on a light page). In dark it sits a clear step above the inset fills (code, cards); in light
-	   a step below them, so it never reads as a code block. Its text keeps 16:1 in light, 10:1 in dark. */
-	--bubble: #343b44;
-	--on-bubble: var(--text);
-	--bubble-edge: var(--rule);
-	/* The pressed tab in a tray, and its edge. */
-	--pressed: color-mix(in srgb, var(--text) 10%, transparent);
-	--pressed-edge: var(--rule);
-	/* A switch's knob, off and on: grey on the pale track while off, the page's color on the filled track while on, so
-	   on and off are never each other's mirror (and never the accent's green). Each knob is 3:1 or more on its track. */
-	--knob: var(--muted);
-	--knob-on: var(--on-primary);
-	/* What dims the page under a drawer, a dialog or a sheet: darker in dark, where the page is already near-black. */
+:root[data-theme="dark"] {
+	--bg: #121315;
+	--surface: #121315;
+	--surface-2: #1c1e21;
+	--fill-2: #26292d;
+	--text: #f1f2f3;
+	--ink-2: #c9ccd1;
+	--muted: #a0a6af;
+	--rule: #2a2d31;
+	--edge: #6f7680;
+	--primary: #f1f2f3;
+	--on-primary: #121315;
+	--go-edge: #f5a524;
+	--live: #3ddc84;
+	--live-mark: #3ddc84;
+	--on-live: #0b0c0d;
+	--danger: #ff6b5e;
+	--added: #3ddc84;
+	--side: #0b0c0d;
+	--side-sel: #232529;
+	--side-raised: #30333a;
+	--side-edge: #4a4e56;
+	--sel-bg: #686d77;
+	--sel-ink: #ffffff;
+	--sel-edge: #686d77;
+	--modal-edge: #5d626a;
+	--pop: #1f2125;
+	--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
+	--knob-on: #121315;
 	--scrim: rgb(0 0 0 / 0.6);
-	--live: #4ade80;
-	--on-live: #0a0a0a;
-	--danger: #ff6467;
-	--added: #7fcf9a;
-	--mine: var(--brand);
-	--signal: var(--brand);
 	color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-	:root:not([data-theme="dark"])[data-palette="shadcn"],
-	:root:not([data-theme="dark"]) [data-palette="shadcn"] {
-		--bg: #ffffff;
-		--surface: #ffffff;
-		--surface-2: #f3f5f8;
-		--sidebar: #f3f6fa;
-		--sidebar-drawer: var(--sidebar);
-		--sidebar-accent: #e3e8ef;
-		--text: #0a1017;
-		/* A step darker than shadcn's #737373, so it keeps 4.5:1 on the inset fills and the sidebar's selected row. */
-		--muted: #5c646e;
-		--rule: #e3e7ec;
-		--border-strong: #cfd5dc;
-		--input: #e3e7ec;
-		--primary: #141b24;
-		--on-primary: #f9fafc;
-		--ring: #9fa5ad;
-		--brand: #1762b6;
-		--on-brand: #ffffff;
-		--focus: var(--brand);
-		--bubble: #ebeef3;
-		--on-bubble: var(--text);
-		--bubble-edge: var(--bubble);
-		--pressed: var(--bg);
-		--pressed-edge: transparent;
-		--knob: var(--muted);
-		--knob-on: #ffffff;
-		--scrim: rgb(0 0 0 / 0.45);
-		--live: #15803d;
-		--on-live: #ffffff;
-		--danger: #dc2626;
-		--added: #2f6f3a;
-		--mine: var(--brand);
-		--signal: var(--brand);
-		color-scheme: light;
-	}
-}
-:root[data-theme="light"][data-palette="shadcn"],
-:root[data-theme="light"] [data-palette="shadcn"] {
-	--bg: #ffffff;
-	--surface: #ffffff;
-	--surface-2: #f3f5f8;
-	--sidebar: #f3f6fa;
-	--sidebar-drawer: var(--sidebar);
-	--sidebar-accent: #e3e8ef;
-	--text: #0a1017;
-	--muted: #5c646e;
-	--rule: #e3e7ec;
-	--border-strong: #cfd5dc;
-	--input: #e3e7ec;
-	--primary: #141b24;
-	--on-primary: #f9fafc;
-	--ring: #9fa5ad;
-	--brand: #1762b6;
-	--on-brand: #ffffff;
-	--focus: var(--brand);
-	--bubble: #ebeef3;
-	--on-bubble: var(--text);
-	--bubble-edge: var(--bubble);
-	--pressed: var(--bg);
-	--pressed-edge: transparent;
-	--knob: var(--muted);
-	--knob-on: #ffffff;
-	--scrim: rgb(0 0 0 / 0.45);
-	--live: #15803d;
-	--on-live: #ffffff;
-	--danger: #dc2626;
-	--added: #2f6f3a;
-	--mine: var(--brand);
-	--signal: var(--brand);
-	color-scheme: light;
 }
 
 * {
@@ -501,7 +206,7 @@ body {
 body {
 	background: var(--bg);
 	color: var(--text);
-	font: 17px/1.55 var(--body);
+	font: 16px/1.6 var(--body);
 	display: grid;
 	/* One column no wider than the screen: an auto column grows to its widest content (the header), and the page scrolls sideways. */
 	grid-template-columns: minmax(0, 1fr);
@@ -1027,9 +732,10 @@ a.side-row.session-link[aria-current="page"] {
 .pr-meta {
 	font: var(--type-hint);
 }
-/* The state's tone, on the icon and the words: green for ready, red for failed; merged in the text color. */
+/* The state's tone, on the icon and the words: red for failed; ready (checks passed) and merged in the text color, since
+   green means an agent is working. The state is in words beside it. */
 .pr-ready :is(.pr-icon, .pr-state) {
-	color: var(--added);
+	color: var(--text);
 }
 .pr-failed :is(.pr-icon, .pr-state) {
 	color: var(--danger);
@@ -1092,19 +798,12 @@ a.side-row.session-link[aria-current="page"] {
 		margin-block: -11px;
 	}
 }
+/* Open in the chat says so in words, without a dot: a dot is an agent's state, and green means working. */
 .project-open {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
 	color: var(--text);
-}
-/* Open in the chat: a green dot (--added, green in every style; the accent means "working right now"). */
-.project-open::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--added);
 }
 .project-file {
 	min-height: 52px;
@@ -1148,11 +847,6 @@ a.side-row.session-link[aria-current="page"] {
  * An added project's page (#p/<id>): wider than the other views' reading column, for its two columns of cards (Settings'
  * cards: the surface, the larger corner). Its head: the icon, the name over where it lives, Open in chat and ⋯.
  */
-/* (.page-view sets the reading column's padding later in this file: two classes, so this wider one holds.) */
-.page-view.project-page {
-	padding-inline: max(var(--gutter), (100% - 1080px) / 2);
-	padding-top: 20px;
-}
 .project-head {
 	display: flex;
 	align-items: center;
@@ -1185,25 +879,27 @@ a.side-row.session-link[aria-current="page"] {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* Open in chat: a pill; open, it is tinted green with its dot, and says a tap closes it. */
-.project-open-button {
+/* Open in chat: an outlined button, the header's one text-button look; open, the state in words (a state of the chat,
+   not work going on, so no dot) and Close as a button of its own. */
+.project-open-button,
+.project-close-button {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	min-height: var(--control-h);
-	padding: 0 14px;
-	border-radius: 999px;
+	justify-content: center;
 	white-space: nowrap;
 }
-.project-open-button.is-open {
-	border-color: var(--added);
-	background: color-mix(in srgb, var(--added) 14%, transparent);
+.project-open-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
 }
-.project-open-dot {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--added);
+.project-open-state[hidden] {
+	display: none;
+}
+.project-open-words {
+	font: var(--type-text);
+	color: var(--muted);
+	white-space: nowrap;
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
 .project-head-more {
@@ -1431,6 +1127,11 @@ a.side-row.session-link[aria-current="page"] {
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
+/* A project's notes fade at the foot only where something is cut: short ones end on a line as legible as the rest. */
+.project-notes.clamped:not(.cut) {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
 .project-notes-more {
 	margin-top: 4px;
 }
@@ -1531,8 +1232,8 @@ a.side-row.session-link[aria-current="page"] {
 		padding-top: 22vh;
 	}
 }
-@media (min-width: 720px) {
-	/* The page has the name as its heading: the bar doesn't repeat it. */
+@media (min-width: 720px) and (max-width: 959px) {
+	/* The page has the name as its heading: the bar doesn't repeat it (a computer's bar is the page's header). */
 	body[data-tab="project"] .view-title {
 		display: none;
 	}
@@ -1564,17 +1265,17 @@ a.side-row.session-link[aria-current="page"] {
 	.project-where-line {
 		white-space: normal;
 	}
-	.project-open-button {
-		justify-content: center;
+	/* Across the page, under the thumb: the same outlined button, a phone's height; open, the state and Close on one
+	   line. */
+	.project-head :is(.project-open-button, .project-close-button) {
 		min-height: 48px;
-		border-radius: var(--radius-lg);
 		font-size: 15px;
-		background: var(--text);
-		color: var(--bg);
-		border-color: var(--text);
 	}
-	.project-open-button.is-open {
-		color: var(--text);
+	.project-open-state {
+		justify-content: space-between;
+	}
+	.project-head .project-close-button {
+		min-width: 96px;
 	}
 	.project-grid {
 		display: flex;
@@ -1645,27 +1346,6 @@ a.side-row.session-link[aria-current="page"] {
 		min-height: 44px;
 		min-width: 44px;
 	}
-}
-/* Add project: a row like the projects', in the muted color. */
-button.project-add {
-	width: 100%;
-	color: var(--muted);
-	font: inherit;
-	text-align: left;
-	background: transparent;
-	border: 0;
-	display: flex;
-	gap: 10px;
-	align-items: center;
-	min-height: 44px;
-	padding: 0 10px;
-	border-radius: var(--radius);
-}
-button.project-add .git-name {
-	color: var(--muted);
-}
-button.project-add:hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 /*
  * Add project: a modal, not a bottom sheet. The whole screen on a phone, a dialog in the middle of a wide one. Its
@@ -1790,8 +1470,7 @@ button.project-add:hover {
 }
 .repo-badge {
 	font: var(--type-eyebrow);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	letter-spacing: 0;
 	padding: 2px 6px;
 	border: 1px solid var(--rule);
 	border-radius: 999px;
@@ -1880,8 +1559,7 @@ button.project-add:hover {
 }
 .diff-repo {
 	font: var(--type-eyebrow);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
+	letter-spacing: 0;
 	color: var(--muted);
 	margin: 0;
 	padding: 4px var(--gutter) 6px;
@@ -1922,7 +1600,7 @@ button.project-add:hover {
 	color: var(--danger);
 }
 .diff-hunk {
-	color: var(--live);
+	color: var(--muted);
 }
 .diff-meta {
 	color: var(--muted);
@@ -2250,51 +1928,12 @@ button.project-add:hover {
 .approval-folded > .icon {
 	color: var(--muted);
 }
-.approval-folded > .icon:first-child {
-	width: 16px;
-	height: 16px;
-	margin-left: -4px;
-	color: var(--text);
-	stroke-width: 2.25;
-}
 .approval-folded-what {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-/* "Paused until you answer": the run's state, led by two still bars in ink. */
-.approval-kicker {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	margin: 0 0 -4px;
-	font: 500 13px/1.35 var(--body);
-	color: var(--muted);
-	min-width: 0;
-}
-/* The bars' own edge on the card's text edge (the icon's box has room around its strokes). */
-.approval-kicker .icon {
-	width: 16px;
-	height: 16px;
-	margin-left: -5px;
-	color: var(--text);
-	stroke-width: 2.25;
-}
-/* A thread's title gives way to the state, never the other way round. */
-.approval-kicker-chat {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.approval-kicker-state {
-	flex: none;
-	white-space: nowrap;
-}
-.approval-kicker-chat + .approval-kicker-state {
-	margin-left: -2px;
 }
 /* The chevron (a card with more to read) and the question. */
 .approval-row {
@@ -2343,7 +1982,7 @@ button.project-add:hover {
 	--box: var(--surface-2, var(--bg));
 	margin: 0;
 	padding: 10px 12px;
-	font: 400 13px/1.55 var(--mono);
+	font: semi-condensed 400 13px/1.55 var(--mono);
 	color: var(--text);
 	/* While there is more below, a shadow at the box's foot says so: a cover in the box's colour scrolls with the text
 	   and hides the shadow once the end is in view (no script, every style). */
@@ -2492,13 +2131,13 @@ button.project-add:hover {
 }
 /* A phone: full-width choices in one row at the foot, under the thumb, each a full touch target. */
 @media (max-width: 640px) {
-	.approval > .approval-actions {
+	.approval-foot > .approval-actions {
 		margin-left: 0;
 		margin-top: 2px;
 	}
 	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
 	   still last. */
-	.approval > .approval-actions button {
+	.approval-foot > .approval-actions button {
 		flex: 1 1 0;
 		min-width: fit-content;
 		min-height: 48px;
@@ -2589,10 +2228,6 @@ button.project-add:hover {
 	max-height: 14em;
 	overflow-y: auto;
 }
-.agent-proposal-reject {
-	color: var(--danger);
-}
-
 /* Live tickers (src/ticker/), pinned under the bar: a scoreboard card each; the chevron folds one to its headline. */
 .tickers {
 	display: grid;
@@ -2649,8 +2284,7 @@ button.project-add:hover {
 	border: 1px solid var(--rule);
 	border-radius: 999px;
 	font: var(--type-eyebrow);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
+	letter-spacing: 0;
 	color: var(--muted);
 }
 .ticker[data-tone="live"] .ticker-badge {
@@ -2761,7 +2395,7 @@ button.project-add:hover {
 }
 .ticker-score {
 	flex: none;
-	font: 600 22px/1.15 var(--mono);
+	font: semi-condensed 600 22px/1.15 var(--mono);
 	font-variant-numeric: tabular-nums;
 	letter-spacing: -0.02em;
 }
@@ -2788,8 +2422,7 @@ button.project-add:hover {
 	content: "won";
 	margin-left: 8px;
 	font: var(--type-eyebrow);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
+	letter-spacing: 0;
 	vertical-align: middle;
 	color: var(--muted);
 }
@@ -2844,8 +2477,7 @@ button.project-add:hover {
 .ticker-eyebrow {
 	margin: 0;
 	font: var(--type-eyebrow);
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
+	letter-spacing: 0;
 	color: var(--muted);
 }
 .ticker-events {
@@ -2981,8 +2613,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 
 .item-label {
 	font: var(--type-eyebrow);
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
+	letter-spacing: 0;
 	display: block;
 	color: var(--muted);
 	margin-bottom: 6px;
@@ -3399,7 +3030,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 /* Inline code: a word set in the mono face on a small chip, a little smaller than the words around it; a chip that
    wraps keeps its padding and corners on each line. */
 .body code {
-	font: 0.85em/1.4 var(--mono);
+	font: semi-condensed 0.85em/1.4 var(--mono);
 	background: var(--surface);
 	padding: 0.12em 0.38em;
 	border-radius: calc(var(--radius) - 2px);
@@ -3885,13 +3516,13 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 /* A call's line reads as code at the chat's secondary size: the tool's name in ink, its state in words beside it, what
    it was given in grey after them. */
 .tool-name {
-	font: 500 14px/1.6 var(--mono);
+	font: semi-condensed 500 14px/1.6 var(--mono);
 	flex: none;
 	color: var(--text);
 }
 
 .tool-cmd {
-	font: 400 14px/1.6 var(--mono);
+	font: semi-condensed 400 14px/1.6 var(--mono);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3923,13 +3554,42 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .item.tool:is([data-state="running"], [data-state="starting"]) .tool-state {
 	color: var(--live);
 }
+/*
+ * The block cursor: PiTerm's one, at the end of a shell command's line while it runs (Rows.tsx, live.ts shellCursor).
+ * The command takes only its own width, so the cursor follows its last character; a long one is still cut short, the
+ * cursor kept. It blinks; under reduced motion it stands still (the page-wide rule).
+ */
+.tool-shell {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+.tool-shell .tool-cmd {
+	flex: 0 1 auto;
+	color: var(--text);
+}
+.shell-cursor {
+	flex: none;
+	width: 0.55em;
+	height: 1.15em;
+	font-size: 14px;
+	background: var(--live-mark);
+	animation: shell-blink 1.1s steps(1) infinite;
+}
+@keyframes shell-blink {
+	50% {
+		opacity: 0;
+	}
+}
 .item.tool[data-state="failed"] .tool-state {
 	color: var(--danger);
 }
 
 /* What the call printed: capped, scrolling inside, and faded at the cut while there is more below (Rows.tsx data-more). */
 .tool-output {
-	font: 400 13.5px/1.6 var(--mono);
+	font: semi-condensed 400 13.5px/1.6 var(--mono);
 	margin: 8px 0 0;
 	max-height: min(320px, 45vh);
 	overflow: auto;
@@ -4159,25 +3819,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	white-space: nowrap;
 }
 
-/*
- * A reply while it streams: the live dot (the chat's tail's) at the end of its last words, not on a line of its own under
- * the paragraph. A body that ends in something else (a table, code) carries it after that. Only while it is the newest
- * row (the tail follows it): words followed by a tool call in the same message leave the dot to the tail.
- */
-.item[data-live="true"]:has(+ .item.working) .body > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.item[data-live="true"]:has(+ .item.working) .body > :is(ul, ol):last-child > li:last-child::after,
-.item[data-live="true"]:has(+ .item.working) .body:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
-	content: "";
-	display: inline-block;
-	width: 0.5em;
-	height: 0.5em;
-	margin-left: 0.3em;
-	vertical-align: 0.05em;
-	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
-}
-
 .empty {
 	max-width: 520px;
 	margin: 18vh auto 0;
@@ -4222,7 +3863,8 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	text-align: left;
 	background: transparent;
-	border: 1px solid var(--rule);
+	/* A control's edge, 3:1 on the page: the rule's grey was a hairline nobody could see as a button. */
+	border: 1px solid var(--edge);
 	border-radius: var(--radius-lg);
 	cursor: pointer;
 }
@@ -4360,16 +4002,16 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 
 /*
- * The chat's tail while it is busy (ChatView's Working): "Working" under the newest row, on the reply's left edge, from
- * the send to the run's end, in ink at the chat's secondary size and led by its mark. The one thing that moves: the
- * live dot beside "Working", or beside "Thinking" while it thinks (the dot a streaming reply ends its words with, which
- * then takes over, and the line steps aside). Waiting on an approval it is not working: the line goes, and the card
- * says the run is paused; nothing green, nothing moving. Reduced motion: the dot stands still.
+ * The chat's tail while it is busy (ChatView's Working): the live line under the newest row, on the reply's left edge,
+ * from the send to the run's end: the green status dot beside "Working", or "Writing" while a reply streams in. Thinking
+ * that is going says it on its own row, with the same dot, and the line steps aside. Waiting on an approval it is not
+ * working: the line goes, and the approval card's header says it is your turn; nothing green anywhere. Nothing here
+ * moves: the one thing that blinks is a running shell command's cursor.
  */
 .item.working {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 9px;
 	min-height: 32px;
 	font: 500 15px/1.4 var(--body);
 	color: var(--text);
@@ -4379,19 +4021,10 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: var(--live);
-	animation: beat 1.6s ease-in-out infinite;
+	background: var(--live-mark);
 }
-.item.assistant[data-live="true"] + .item.working,
 .item.thinking[data-live="true"] + .item.working {
 	display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	/* The streaming dot is a pseudo-element, which the page-wide rule's `*` doesn't reach. */
-	.item[data-live="true"] .body::after,
-	.item[data-live="true"] .body *::after {
-		animation: none !important;
-	}
 }
 
 /* Photos waiting to be sent, and photos in the user's messages. */
@@ -4533,6 +4166,9 @@ textarea {
 	font: 400 15px/1.3 var(--body);
 }
 .mention-detail {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	flex: none;
 	max-width: 40%;
 	overflow: hidden;
@@ -4661,7 +4297,7 @@ button {
 	border-radius: var(--radius);
 	padding: 12px 14px;
 	cursor: pointer;
-	border: 1px solid var(--rule);
+	border: 1px solid var(--edge);
 	background: transparent;
 	color: var(--text);
 	min-height: 44px;
@@ -4779,8 +4415,8 @@ button:disabled {
 /*
  * The form controls of the pages, Settings and the sheets, drawn by the app rather than the browser (whose dark
  * checkboxes and radios were solid grey discs, and whose select had its own chevron): a box, a circle and a select
- * in the inputs' edge and corner, filled with the primary when chosen. The primary is shadcn's; other styles fill
- * with the text color. The chat's controls (the composer, the bar's model picker) are outside these containers.
+ * in the inputs' edge and corner, filled with the primary (ink) when chosen. The chat's controls (the composer,
+ * the bar's model picker) are outside these containers.
  */
 :is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
 	appearance: none;
@@ -4802,8 +4438,8 @@ button:disabled {
 :is(.page-view, .sheet, .token) input[type="radio"]:not(.switch) {
 	border-radius: 50%;
 }
-/* The Theme and Style pickers' radios stay hidden inside their tiles, which show the choice. */
-.settings :is(.theme-option, .style-option) > input[type="radio"] {
+/* The Theme picker's radios stay hidden inside its tiles, which show the choice. */
+.settings .theme-option > input[type="radio"] {
 	position: absolute;
 	opacity: 0;
 	pointer-events: none;
@@ -4846,7 +4482,8 @@ button:disabled {
 	background-repeat: no-repeat;
 	background-position: right 10px center;
 	background-size: 16px;
-	border: 1px solid var(--rule);
+	/* A control's edge (3:1 or more), as the fields beside it have. */
+	border: 1px solid var(--edge);
 	border-radius: var(--radius);
 	cursor: pointer;
 }
@@ -4873,7 +4510,7 @@ button:disabled {
 	box-sizing: border-box;
 	color: var(--text);
 	background: transparent;
-	border: 1px solid var(--rule);
+	border: 1px solid var(--edge);
 	border-radius: var(--radius);
 	padding: 6px 14px;
 }
@@ -4932,39 +4569,6 @@ button:disabled {
 		background: transparent;
 		border: 1px solid var(--rule);
 	}
-}
-/* The memory's size, and the button that folds it now. */
-.memory-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-}
-.memory-head {
-	margin-bottom: 12px;
-}
-/* On a phone the bar names the page already. */
-@media (max-width: 719px) {
-	.memory-page > .page-title {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
-}
-.memory-head .sheet-note {
-	padding: 0;
-}
-.memory-head button {
-	font: var(--type-control);
-	flex: none;
-	min-height: var(--control-h);
-	padding: 0 12px;
-	border: 1px solid var(--rule);
-}
-.memory-head button:hover {
-	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 /*
  * Memory (MemoryPage.tsx): what the agent remembers in its own words first, at reading size, then the messages it keeps
@@ -5110,8 +4714,16 @@ button:disabled {
 }
 .memory-group-text {
 	display: grid;
-	gap: 3px;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: baseline;
+	gap: 3px 6px;
 	min-width: 0;
+}
+.memory-group-text > :only-child {
+	grid-column: 1 / -1;
+}
+.memory-group-text > small {
+	grid-column: 2;
 }
 .memory-group-label {
 	font: var(--type-label);
@@ -5120,9 +4732,6 @@ button:disabled {
 	-webkit-line-clamp: 2;
 	overflow: hidden;
 	overflow-wrap: anywhere;
-}
-.memory-group-label > .memory-kind {
-	margin-right: 6px;
 }
 .memory-group-text > small {
 	font: var(--type-hint);
@@ -5279,7 +4888,7 @@ button.primary.danger {
  * the title, a line in the pages' text size, then the buttons at the foot, Cancel before the action.
  */
 .token {
-	border: 1px solid var(--rule);
+	border: 1px solid var(--modal-edge);
 	border-radius: var(--radius-lg);
 	background: var(--surface);
 	color: var(--text);
@@ -5334,12 +4943,6 @@ button.primary.danger {
 	color: var(--danger);
 }
 
-@keyframes beat {
-	50% {
-		opacity: 0.35;
-	}
-}
-
 @media (prefers-reduced-motion: reduce) {
 	* {
 		animation: none !important;
@@ -5376,13 +4979,14 @@ button.primary.danger {
 	--type-label: 500 15px/1.4 var(--body);
 	--type-text: 400 15px/1.55 var(--body);
 	--type-hint: 400 13px/1.45 var(--body);
-	--type-code: 400 13px/1.5 var(--mono);
+	--type-code: semi-condensed 400 13px/1.5 var(--mono);
 	--type-control: 500 14px/1 var(--body);
 }
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 20px max(var(--gutter), (100% - 760px) / 2) 32px;
+	/* The one page grid (the pages block at the end of this file): the same box on every page. */
+	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) 40px;
 }
 /* One gap between a page's sections, Settings' too (.settings-body's gap). */
 .page-view > section + section {
@@ -5418,84 +5022,100 @@ button.primary.danger {
 }
 
 /*
- * Today: the date as the page's title, then one thing first, Next up (when, in words, at the page's largest size, then
- * what), then the rest by day as a plain list with the time in a column of its own. On a wide page the inbox sits
- * beside, a quieter column behind a hairline; on a phone it follows.
+ * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
+ * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
+ * mono, and paused jobs. The notes waiting for Main in the rail.
  */
 #today {
 	container: today / inline-size;
-	padding-inline: max(var(--gutter), (100% - 1040px) / 2);
-}
-/* A page's title at its top (Today's date, Memory): the page's one 20px line, above everything it holds. */
-.page-title {
-	font: var(--type-page);
-	margin: 4px 0 18px;
-}
-.today-layout {
-	display: grid;
-	gap: 36px;
-	align-items: start;
-}
-@container today (min-width: 860px) {
-	.today-layout {
-		grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
-		gap: 48px;
-	}
-	.today-side {
-		border-left: 1px solid var(--rule);
-		padding-left: 24px;
-		min-height: 160px;
-	}
 }
 .today-main {
+	display: flex;
+	flex-direction: column;
+	gap: 30px;
+}
+/* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
+.today-now {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 16px;
+	padding: 16px 18px;
+	border-radius: var(--radius-lg);
+	background: var(--side-raised);
+	box-shadow: inset 0 0 0 1px var(--side-edge);
+	color: var(--side-ink);
+}
+.today-now-text {
+	flex: 1 1 280px;
 	min-width: 0;
 }
-.today-next {
-	padding: 18px 20px 18px;
-	border-radius: var(--radius-lg);
-	background: color-mix(in srgb, var(--text) 4.5%, transparent);
+.today-now-text p {
+	margin: 0;
+	overflow-wrap: anywhere;
 }
-.today-next-label {
-	font: var(--type-hint);
-	font-weight: 500;
-	color: var(--muted);
-	margin: 0 0 4px;
+.today-now-state {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font: 500 14px/1.4 var(--body);
+}
+.today-now-title {
+	font: 600 17px/1.4 var(--body);
+	margin-top: 4px !important;
+}
+.today-now-detail {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--side-muted);
+}
+.today-now-actions {
+	display: flex;
+	gap: 8px;
+}
+.today-now :is(button.ghost.today-action) {
+	background: transparent;
+	color: var(--side-ink);
+	border-color: var(--side-muted);
+}
+.today-now button.ghost.today-action:hover:not(:disabled) {
+	background: var(--side-sel);
+}
+.today-now button.ghost.today-action:focus-visible {
+	outline-color: var(--side-ink);
+}
+/* The status dot (Settings.dc.html's legend): green working, hollow paused; always beside its word. */
+.page-dot {
+	display: inline-block;
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--amber);
+}
+.page-dot.live {
+	background: var(--live-mark);
+}
+.page-dot.paused {
+	background: transparent;
+	border: 1.5px solid currentColor;
+}
+/* Next up: when, in words, as the section's lead; then its row, laid out as the rows under it are (the time in the
+   time's column), with no second rule between them. */
+.today-next-item {
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.today-next-item .today-row {
+	border-top: 0;
+	padding-bottom: 0;
 }
 .today-next-when {
-	font: var(--type-page);
+	font: 600 20px/1.3 var(--body);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 2px 10px;
 	margin: 0;
-}
-.today-next-time {
-	font: var(--type-label);
-	font-weight: 400;
-	color: var(--muted);
-	font-variant-numeric: tabular-nums;
-}
-.today-next-text {
-	font: var(--type-label);
-	font-size: 17px;
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	margin: 10px 0 0;
-	overflow-wrap: anywhere;
-}
-.today-next-text .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 2px;
-	color: var(--muted);
-}
-.today-next-detail {
-	font: var(--type-hint);
-	color: var(--muted);
-	margin: 2px 0 0 26px;
-	overflow-wrap: anywhere;
 }
 .today-next-actions {
 	display: flex;
@@ -5503,45 +5123,25 @@ button.primary.danger {
 	gap: 8px;
 	margin-top: 16px;
 }
-/* On a wide page the actions stand at the panel's far edge, level with what they act on. */
-.today-next-item {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	column-gap: 16px;
+.today-next-empty {
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
 }
-.today-next-item > p {
-	grid-column: 1;
-}
-.today-next-item .today-next-actions {
-	grid-column: 2;
-	grid-row: 1 / span 3;
-	align-self: end;
-	margin: 0;
+.today-next-empty .today-next-when {
+	font-size: 17px;
 }
 .today-next-empty p:not(.today-next-when) {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 6px 0 0;
 	max-width: 52ch;
 }
 .today-failed {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
-	margin: 16px 0 0;
+	margin: 0;
 }
-/* A day's name over its rows: small and quiet, so the rows carry the page. */
-.today-later {
-	margin-top: 8px;
-}
-.today-day {
-	margin-top: 24px;
-}
-.today-day-name {
-	font: var(--type-hint);
-	font-weight: 600;
-	color: var(--muted);
-	margin: 0 0 6px;
-}
+/* The rows: ruled above, the time in a 76px column, the words, the actions at the far edge. */
 .today-list,
 .today-notes {
 	list-style: none;
@@ -5550,41 +5150,49 @@ button.primary.danger {
 }
 .today-row {
 	display: grid;
-	grid-template-columns: 72px 18px minmax(0, 1fr) auto;
-	column-gap: 12px;
-	align-items: start;
-	padding: 11px 0;
-}
-/* Every row ruled above, the first under its day's name too: one rhythm, whether a day has one row or five. */
-.today-row,
-.today-notes > li + li {
+	grid-template-columns: 76px minmax(0, 1fr) auto;
+	column-gap: 16px;
+	align-items: center;
+	padding: 12px 0;
 	border-top: 1px solid var(--rule);
 }
-.today-time.quiet {
-	font: var(--type-hint);
-	color: var(--muted);
-	padding-top: 2px;
-}
-/* The group with no day: as far from the last day as the days are from each other. */
-.today-idle {
-	margin-top: 28px;
-}
 .today-time {
-	font: var(--type-label);
-	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-.today-kind {
+.today-time.quiet {
+	font: 400 13.5px/1.4 var(--body);
 	color: var(--muted);
-	padding-top: 1px;
 }
-.today-kind .icon {
-	width: 18px;
-	height: 18px;
+.today-text {
+	font: 500 15px/1.4 var(--body);
+	min-width: 0;
+	display: grid;
+	gap: 2px;
+	overflow-wrap: anywhere;
+}
+.today-text small {
+	font: 400 13.5px/1.45 var(--body);
+	color: var(--muted);
+}
+/* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
+   "in": common/KeepWords.tsx keeps such a word whole) or a hyphenation point. */
+.today-text > span,
+.confirm-dialog :is(#confirm-title, #confirm-text) {
+	hyphens: none;
+	text-wrap: balance;
+}
+.keep-word {
+	display: inline-block;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 .today-actions {
 	display: flex;
-	gap: 6px;
+	gap: 8px;
 	align-self: center;
 }
 .today-action {
@@ -5592,74 +5200,68 @@ button.primary.danger {
 	align-items: center;
 	gap: 6px;
 }
-:is(.page-view, .settings) button.ghost.today-action {
-	padding: 0 10px 0 8px;
-}
+/* Words on a computer's buttons (Today.dc.html); a phone's are 44px icons, their words kept for a screen reader. */
 .today-action .icon {
-	width: 16px;
-	height: 16px;
+	display: none;
+	width: 18px;
+	height: 18px;
 }
-.today-side {
-	min-width: 0;
-}
-.today-side-head {
-	font: var(--type-label);
-	font-weight: 600;
-	margin: 0 0 6px;
-}
-.today-side-head small {
-	font: var(--type-hint);
+/* A row's one action is quiet, as a text button is (no edge, muted, filled when pointed at), so a column of them
+   doesn't outweigh what the rows say; the running block's Pause keeps its edge on the graphite. */
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
+	min-height: var(--control-h-row);
+	padding: 0 10px;
+	border-color: transparent;
+	background: transparent;
 	color: var(--muted);
-	margin-left: 6px;
+}
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* The rail: each note ruled above, its words then when it was saved, in the mono. */
+.today-side {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 14px;
+}
+.today-side > h2 {
+	margin: 0;
+}
+.today-notes {
+	align-self: stretch;
 }
 .today-notes > li {
 	display: flex;
-	gap: 10px;
-	padding: 10px 0;
+	flex-direction: column;
+	gap: 2px;
+	padding: 11px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 15px/1.45 var(--body);
+	overflow-wrap: anywhere;
 }
-.today-notes .icon {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	margin-top: 1px;
+.today-notes small {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	color: var(--muted);
 }
 .today-side-note {
-	font: var(--type-text);
+	font: 400 15px/1.55 var(--body);
 	color: var(--muted);
 	margin: 0;
 }
 .today-side-note p {
 	margin: 0 0 12px;
 }
-/* A phone: the time over a narrower column and no kind mark; the actions are 44px icons beside the words, never under them. */
+/* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {
-	.today-next {
+	.today-now {
 		padding: 16px;
 	}
-	.today-next-item {
-		display: block;
-	}
-	.today-next-detail {
-		margin-left: 0;
-	}
-	.today-next-item .today-next-actions {
-		margin-top: 14px;
-	}
-	.today-next-text .icon {
-		display: none;
-	}
 	.today-row {
-		grid-template-columns: 62px minmax(0, 1fr) auto;
+		grid-template-columns: 64px minmax(0, 1fr) auto;
 		column-gap: 10px;
 		padding: 8px 0;
-	}
-	.today-kind {
-		display: none;
-	}
-	.today-time,
-	.today-text {
-		padding-top: 4px;
 	}
 	.today-actions {
 		gap: 0;
@@ -5671,10 +5273,10 @@ button.primary.danger {
 		padding: 0;
 		justify-content: center;
 		border-color: transparent;
+		background: transparent;
 	}
 	.today-actions .today-action .icon {
-		width: 18px;
-		height: 18px;
+		display: block;
 	}
 	.today-actions .today-action-label {
 		position: absolute;
@@ -5827,8 +5429,8 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	align-items: center;
 	gap: 8px;
 }
-/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π and cursor in the color
-   that reads on it. Every style has a --primary or falls back to its text. */
+/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π in the colour
+   that reads on it (ink on white; in the graphite sidebar, a light tile with a graphite π). */
 .brand-mark {
 	flex: none;
 	width: 20px;
@@ -5843,9 +5445,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-width: 44;
 	stroke-linecap: round;
 	stroke-linejoin: round;
-}
-.brand-mark-cursor {
-	fill: var(--on-primary, var(--bg));
 }
 /* Docked beside the chat, the sidebar is shut by the bar's panel button next to it: a second close button says the same. */
 @media (min-width: 960px) {
@@ -6178,10 +5777,10 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	width: 12px;
 	height: 12px;
 }
+/* Private wears the same chip as Public (one treatment: its edge, the surface, the words in ink); its lock where Public
+   has the arrow out says it opens nothing. */
 .artifact-private {
-	color: var(--muted);
-	border-color: transparent;
-	background: color-mix(in srgb, var(--surface) 70%, transparent);
+	color: var(--text);
 	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
@@ -6224,9 +5823,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	}
 }
 /* A gallery wider than the reading column: the previews are the page. */
-#artifacts {
-	padding-inline: max(var(--gutter), (100% - 1120px) / 2);
-}
 .artifact-grid {
 	list-style: none;
 	display: grid;
@@ -6342,7 +5938,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	margin-bottom: 2px;
 }
 .preview-code {
-	font: 400 10px/1.55 var(--mono);
+	font: semi-condensed 400 10px/1.55 var(--mono);
 	gap: 0;
 	white-space: pre;
 }
@@ -6472,6 +6068,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .tile-ext {
 	font: var(--type-hint);
 	font-family: var(--mono);
+	font-stretch: 85%;
 	color: var(--muted);
 }
 @media (max-width: 600px) {
@@ -6538,87 +6135,6 @@ a.side-row > * {
 .setting > button.danger:hover:not(:disabled) {
 	color: var(--danger);
 	border-color: color-mix(in srgb, var(--danger) 40%, var(--rule));
-}
-/* A setting whose control is too wide to sit beside its name: the control goes under it. */
-.setting-stack {
-	flex-direction: column;
-	align-items: stretch;
-}
-/* Style: a card per style, drawn in that style's own colors and font (style.css sets them on [data-palette]). */
-.style-picker {
-	/* Each card takes its own style's colors, its edge too: the PiTerm card's strong blue rule read as a second
-	   selection. The edges and the selection ring are the page's, resolved here before a card's palette applies. */
-	--picker-edge: var(--rule);
-	--picker-ring: var(--text);
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-	gap: 8px;
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-.style-option {
-	position: relative;
-	display: grid;
-	overflow: hidden;
-	color: var(--text);
-	background: var(--surface);
-	border: 1px solid var(--picker-edge);
-	border-radius: var(--radius);
-	cursor: pointer;
-}
-.style-option:has(:checked) {
-	box-shadow: 0 0 0 2px var(--picker-ring);
-}
-.style-option:has(:focus-visible) {
-	outline: 2px solid var(--text);
-	outline-offset: 3px;
-}
-.style-option input {
-	position: absolute;
-	opacity: 0;
-	pointer-events: none;
-}
-.style-preview {
-	position: relative;
-	display: grid;
-	gap: 5px;
-	height: 58px;
-	padding: 10px;
-	box-sizing: border-box;
-	background: var(--bg);
-	border-bottom: 1px solid var(--rule);
-}
-.style-bubble {
-	justify-self: end;
-	width: 46%;
-	height: 10px;
-	border-radius: 3px;
-	background: color-mix(in srgb, var(--mine) 24%, var(--surface));
-	border: 1px solid color-mix(in srgb, var(--mine) 40%, var(--rule));
-}
-.style-line {
-	width: 82%;
-	height: 4px;
-	border-radius: 2px;
-	background: color-mix(in srgb, var(--text) 55%, transparent);
-}
-.style-line.short {
-	width: 54%;
-}
-.style-dot {
-	position: absolute;
-	left: 10px;
-	top: 12px;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	/* Each style's accent: PiTerm's own, else the color its working mark takes. */
-	background: var(--brand, var(--live));
-}
-.style-name {
-	font: 500 13px/1 var(--body);
-	padding: 9px 10px;
 }
 /*
  * Settings: one page at a time, its rows grouped on cards (iOS's and ChatGPT's settings). On a phone the first page's
@@ -6719,29 +6235,28 @@ a.side-row > * {
 	align-items: center;
 	gap: 6px;
 }
+/* The status dot only where it has a meaning: green while it builds, red when it failed; otherwise the word alone. */
 .deploy-state::before {
+	display: none;
 	width: 8px;
 	height: 8px;
 	content: "";
-	background: var(--muted);
 	border-radius: 50%;
 }
-/* A build row is a link to it: not underlined, as the other rows aren't. Green as a diff's added lines, in every style. */
+/* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
 .deploy-build {
 	text-decoration: none;
-}
-.deploy-build[data-state="success"] .deploy-state::before {
-	background: var(--added);
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
 }
 .deploy-build[data-state="failed"] .deploy-state::before {
+	display: block;
 	background: var(--danger);
 }
-.deploy-build[data-state="in_progress"] .deploy-state::before,
-.deploy-build[data-state="queued"] .deploy-state::before {
-	background: var(--signal);
+.deploy-build[data-state="in_progress"] .deploy-state::before {
+	display: block;
+	background: var(--live-mark);
 }
 .deploy-check {
 	display: inline-grid;
@@ -6830,6 +6345,9 @@ a.side-row > * {
 }
 .switch:disabled {
 	opacity: 0.45;
+	cursor: not-allowed;
+}
+.switch:disabled[aria-busy="true"] {
 	cursor: progress;
 }
 label.setting {
@@ -7067,7 +6585,7 @@ label.setting {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 /* The add forms (a connector, a repo's branches): in line with the card's rows, fields at the one control height. */
 .connector-form {
@@ -7331,7 +6849,7 @@ a.integration-out:hover {
 	min-height: 34px;
 }
 .copy-row > code {
-	font: 400 13px/1.55 var(--mono);
+	font: semi-condensed 400 13px/1.55 var(--mono);
 	padding: 10px 14px 12px;
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
@@ -7391,7 +6909,7 @@ a.integration-out:hover {
 	width: 18px;
 	height: 18px;
 	margin: 1px 0 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 
 /* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
@@ -7667,71 +7185,63 @@ a.integration-out:hover {
 }
 
 /*
- * Usage: the price of the models, by day and by model. The page is a column of cards like Today's: the period and
- * measure, the four figures, then a section each (a heading over its card), the page's gap between them.
+ * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
+ * then a table per model; the sources and the footnote in the rail. The page's palette only: ink, muted, and nothing
+ * else on the chart.
  */
 #usage-body {
-	display: grid;
-	/* No wider than the page: an auto column grows to a long model id, and the page scrolls sideways. */
-	grid-template-columns: minmax(0, 1fr);
+	display: flex;
+	flex-direction: column;
 	gap: 28px;
 }
 #usage-status:empty {
 	display: none;
 }
-#usage-body > .sheet-note {
-	padding: 0;
+#usage-rail {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
 }
-.usage-controls {
+/* The figures: the first large, the rest beside it, wrapping on a phone. */
+.usage-figures {
 	display: flex;
 	flex-wrap: wrap;
-	justify-content: space-between;
-	gap: 8px 12px;
+	align-items: baseline;
+	gap: 12px 44px;
 }
-.usage-controls .artifact-filter {
-	margin: 0;
+.usage-figure {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
 }
-/* A phone's width holds both trays on one line, a little narrower. */
-@media (max-width: 420px) {
-	.usage-controls .artifact-filter button {
-		padding: 0 9px;
-	}
-}
-/* The four figures: four across, two by two on a phone; figures in tabular digits, so they line up as they change. */
-.usage-stats {
-	list-style: none;
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 10px;
-	margin: -12px 0 0;
-	padding: 0;
-}
-@media (max-width: 559px) {
-	.usage-stats {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-.usage-stats li {
-	display: grid;
-	gap: 4px;
-	padding: 12px 14px;
-	background: var(--surface);
-	border-radius: var(--radius-lg);
-}
-.usage-stat-value {
-	font: 600 20px/1.2 var(--body);
-	font-variant-numeric: tabular-nums;
-}
-.usage-stat-label {
-	font: var(--type-hint);
+.usage-figure-label {
+	font: 400 14px/1.4 var(--body);
 	color: var(--muted);
 }
-.usage-card {
-	padding: 12px;
+.usage-figure-value {
+	font: 500 17px/2 var(--body);
 }
-/* The chart, its key and the day picked are one card's parts: no rules between them but the one over the day. */
-.settings-card.usage-card > :not([hidden]) ~ :not([hidden]) {
-	border-top: 0;
+.usage-figure-value .mono {
+	font: semi-condensed 500 15px/2 var(--mono);
+}
+.usage-figure:not(.big) > .usage-figure-value:not(:has(*)) {
+	font: semi-condensed 500 17px/2 var(--mono);
+}
+.usage-figure.big .usage-figure-value {
+	font: semi-condensed 600 34px/1.3 var(--mono);
+}
+.usage-note,
+.usage-footnote {
+	font: 400 13.5px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
+}
+/* The chart: ink bars on the page's rules, the axis in the mono. */
+.usage-figure-chart {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
 }
 .usage-chart {
 	display: block;
@@ -7742,118 +7252,161 @@ a.integration-out:hover {
 .usage-grid {
 	stroke: var(--rule);
 	stroke-width: 1;
-	opacity: 0.55;
+}
+.usage-base {
+	stroke: var(--edge);
+	stroke-width: 1;
 }
 .usage-axis {
+	font: semi-condensed 400 11.5px var(--mono);
 	fill: var(--muted);
-	font: 400 11px var(--body);
-	font-variant-numeric: tabular-nums;
+}
+.usage-axis.picked {
+	fill: var(--text);
+	font-weight: 600;
 }
 .usage-hit {
 	fill: transparent;
-	cursor: pointer;
-}
-.usage-day:hover .usage-hit,
-.usage-day:focus-visible .usage-hit {
-	fill: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .usage-day {
+	cursor: pointer;
 	outline: none;
 }
 .usage-bar {
-	rx: 1.5;
+	fill: var(--ink-2);
 }
-.usage-legend {
-	list-style: none;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 14px;
-	margin: 10px 2px 0;
-	padding: 0;
-	font: var(--type-hint);
-	color: var(--muted);
+.usage-day:hover .usage-bar {
+	fill: var(--text);
 }
-.usage-legend li,
-.usage-detail-list li,
-.usage-model-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
+.usage-day.picked .usage-bar {
+	fill: var(--text);
+	stroke: var(--bg);
+	stroke-width: 2px;
+	paint-order: stroke;
+	outline: 2px solid var(--text);
+	outline-offset: 1px;
 }
-.usage-swatch {
-	flex: none;
-	width: 10px;
-	height: 10px;
-	border-radius: 3px;
+.usage-day:focus-visible .usage-hit {
+	fill: none;
+	stroke: var(--focus);
+	stroke-width: 2px;
 }
+/* The day picked: a sentence, then each model's part of it. */
 .usage-detail {
-	margin: 12px 2px 0;
-	padding-top: 12px;
-	border-top: 1px solid var(--rule);
-}
-.usage-detail > .sheet-note {
-	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 }
 .usage-detail-head {
-	font: var(--type-label);
-	margin: 0 0 6px;
+	font: 400 14px/1.5 var(--body);
+	color: var(--muted);
+	margin: 0;
 }
+.usage-detail-head,
+.usage-note {
+	font-variant-numeric: tabular-nums;
+}
+:is(.usage-detail-head, .usage-note) .usage-value {
+	color: var(--text);
+	font-weight: 500;
+}
+/* Across the lead, its amounts at the same right edge as the table's under it. */
 .usage-detail-list {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	display: grid;
-	gap: 4px;
-	font: var(--type-text);
 }
-.usage-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.usage-detail-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 6px 0;
+	border-top: 1px solid var(--rule);
+	font: 400 14px/1.4 var(--body);
+}
+.usage-detail-list .mono {
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	white-space: nowrap;
 }
-/* Figures in the page's type with tabular digits (not code), so a column of them lines up. */
-.usage-num {
-	flex: none;
-	font: var(--type-text);
-	font-variant-numeric: tabular-nums;
+/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
+.usage-table {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	/* Wider than the page all the same (a long model name, a narrow phone): a shadow at the edge with more beyond it,
+	   covered by one in the page's colour that scrolls with the table once that edge is reached (no script). */
+	background:
+		linear-gradient(to right, var(--bg) 50%, transparent) left / 32px 100% no-repeat local,
+		linear-gradient(to left, var(--bg) 50%, transparent) right / 32px 100% no-repeat local,
+		linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent) left / 14px 100% no-repeat scroll,
+		linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent) right / 14px 100% no-repeat scroll;
+}
+.usage-table:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+.page-table {
+	width: 100%;
+	border-collapse: collapse;
+	font: 400 14.5px/1.4 var(--body);
+}
+.page-table th {
+	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
+	text-align: left;
+	padding: 8px 12px 8px 0;
+	border-bottom: 1px solid var(--edge);
+	white-space: nowrap;
 }
-.page-list > li.usage-model {
-	display: grid;
-	gap: 8px;
-	padding: 12px 14px;
+.page-table td {
+	padding: 9px 12px 9px 0;
+	border-bottom: 1px solid var(--rule);
+	vertical-align: top;
 }
-.usage-model-head .usage-name {
-	font: var(--type-label);
+.page-table :is(th, td).n {
+	text-align: right;
 }
-/* The model's id, first in its facts: what the logs and the provider's bill call it. */
-.usage-model-id {
+.page-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.page-table td.mono {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	white-space: nowrap;
+}
+.usage-model {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 12ch;
+}
+#usage-body .usage-table .page-table {
+	min-width: 520px;
+}
+.usage-model-id.mono {
+	font: semi-condensed 400 11.5px/1.4 var(--mono);
+	color: var(--muted);
 	overflow-wrap: anywhere;
 }
-/* Where the counting starts and what it leaves out: a footnote, at the metadata's size. */
-.usage-footnote {
-	font: var(--type-hint);
-	margin-top: 24px;
+.usage-section {
+	min-width: 0;
 }
-/* The facts under a model, in line with its name and bar (not the note's own inset). */
-.usage-model .sheet-note {
-	font: var(--type-hint);
-	margin: 0;
-	padding: 0;
-}
-.usage-share {
-	height: 6px;
-	border-radius: 3px;
-	background: color-mix(in srgb, var(--text) 9%, transparent);
-	overflow: hidden;
-}
-.usage-share > span {
-	display: block;
-	height: 100%;
-	border-radius: 3px;
+@media (max-width: 600px) {
+	.usage-figures {
+		gap: 10px 28px;
+	}
+	/* A phone leaves out the columns worked out from the others (a call's price, a model's share; usage.js), so the
+	   tables fit its width; the rest keep their measure. */
+	#usage-body .usage-table .page-table {
+		min-width: 0;
+	}
+	.page-table .aside {
+		display: none;
+	}
+	.page-table :is(th, td):has(+ .aside:last-child) {
+		padding-right: 0;
+	}
+	.usage-figure.big {
+		flex-basis: 100%;
+	}
 }
 
 /*
@@ -7928,19 +7481,11 @@ a.integration-out:hover {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-/* Working right now: the accent dot, as on a background run. */
-.chat-busy {
+/* Its run's state: the status dot (its words are for a screen reader and the hover). */
+.chat-run {
 	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: run-pulse 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-	.chat-busy {
-		animation: none;
-	}
+	display: inline-grid;
+	place-items: center;
 }
 .chat-more {
 	min-width: 32px;
@@ -7988,10 +7533,6 @@ a.integration-out:hover {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
-	/* Back to the main chat, beside the menu; a computer's docked sidebar has Main's row instead. */
-	.bar .chat-back {
-		display: inline-grid;
-	}
 	/* The agent and the model on one line, the thread's title centered under them. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;
@@ -8253,12 +7794,6 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	display: grid;
 	gap: 2px;
 }
-.agent-line {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
 .agent-name {
 	flex: 1;
 	min-width: 0;
@@ -8282,14 +7817,6 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.agent-busy {
-	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	animation: run-pulse 1.6s ease-in-out infinite;
-}
 .agent-unread {
 	flex: none;
 	min-width: 18px;
@@ -8303,14 +7830,8 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
-.agent-busy[hidden],
 .agent-unread[hidden] {
 	display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.agent-busy {
-		animation: none;
-	}
 }
 /* Experimental: a new chat with Main, at its row's far edge; the row's time and preview make room for it. */
 .agent-new-thread {
@@ -8433,7 +7954,7 @@ body:not([data-tab="agent"]) .bar-agent {
 }
 
 /*
- * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with a dashed circle, ink on paper while one is on
+ * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with an hourglass, ink on paper while one is on
  * (aria-pressed); under the bar, a dashed pill says what it is; the composer is dashed too. Only on the chat. On a phone
  * the toggle is a round icon at the bar's end (TempPhone.dc.html).
  */
@@ -8519,13 +8040,9 @@ body:not([data-tab="agent"]) .temp-banner {
 	background: color-mix(in srgb, var(--bg) 45%, var(--surface));
 }
 
-/* End this temporary chat?: the delete dialog's card; End and delete is the filled button. On a phone the buttons
-   stack, the answer first (as the ChatGPT and Claude apps' sheets). */
-.temp-end .temp-end-confirm {
-	background: var(--text);
-	border-color: var(--text);
-	color: var(--bg);
-}
+/* End this temporary chat?: the delete dialog's card; End and delete deletes it, so it is the dialog's one filled red
+   button, as every confirmation of a destructive act. On a phone the buttons stack, the answer first (as the ChatGPT
+   and Claude apps' sheets). */
 .temp-end .chat-delete-actions {
 	flex-wrap: wrap;
 }
@@ -8544,43 +8061,54 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 
 /*
- * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), each a
- * token here, a shade that holds white text in light and dark alike; the plain tile is ink on paper, as Main's.
+ * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), drawn from
+ * the faces' palette (ui/common/faces.ts): the tile a face sits on, the letter in that face's body colour. The same in
+ * light and dark, as the faces are. No tile is green, red or amber, which say working, failed and your turn; the stored
+ * names stay the server's (state.js AGENT_COLOR_NAMES says what each draws now). The plain tile is ink on paper, as Main's.
  */
 :root {
-	--avatar-orange: #c2410c;
-	--avatar-blue: #1d4ed8;
-	--avatar-green: #15803d;
-	--avatar-purple: #7e22ce;
-	--avatar-red: #b91c1c;
-	--avatar-teal: #0f766e;
-	--avatar-slate: #475569;
-	/* An approval waiting: amber, as the mockup's dot (Main.dc.html). */
-	--waiting: #d97706;
-}
-.agent-avatar[data-color] {
-	color: #fff;
+	--avatar-orange: #4a2036;
+	--avatar-orange-ink: #ff9ec7;
+	--avatar-blue: #232a4d;
+	--avatar-blue-ink: #9db4ff;
+	--avatar-green: #14334a;
+	--avatar-green-ink: #7cc8ff;
+	--avatar-purple: #2c2147;
+	--avatar-purple-ink: #c9a7ff;
+	--avatar-red: #3a3526;
+	--avatar-red-ink: #efe6cc;
+	--avatar-teal: #123a36;
+	--avatar-teal-ink: #6fd6c4;
+	--avatar-slate: #1e2738;
+	--avatar-slate-ink: #8fa3c7;
 }
 .agent-avatar[data-color="orange"] {
 	background: var(--avatar-orange);
+	color: var(--avatar-orange-ink);
 }
 .agent-avatar[data-color="blue"] {
 	background: var(--avatar-blue);
+	color: var(--avatar-blue-ink);
 }
 .agent-avatar[data-color="green"] {
 	background: var(--avatar-green);
+	color: var(--avatar-green-ink);
 }
 .agent-avatar[data-color="purple"] {
 	background: var(--avatar-purple);
+	color: var(--avatar-purple-ink);
 }
 .agent-avatar[data-color="red"] {
 	background: var(--avatar-red);
+	color: var(--avatar-red-ink);
 }
 .agent-avatar[data-color="teal"] {
 	background: var(--avatar-teal);
+	color: var(--avatar-teal-ink);
 }
 .agent-avatar[data-color="slate"] {
 	background: var(--avatar-slate);
+	color: var(--avatar-slate-ink);
 }
 
 /* The rows under Main: a link each (a row's own styles are Main's), then New agent with a dashed tile. */
@@ -8593,37 +8121,6 @@ body:not([data-tab="agent"]) .temp-banner {
 a.agent-row {
 	text-decoration: none;
 }
-.agent-item[data-state="paused"] .agent-name,
-.agent-item[data-state="paused"] .agent-avatar {
-	opacity: 0.6;
-}
-/* A row's glyph: paused (⏸), over today's limit ($), or a dot while an approval waits. */
-.agent-glyph {
-	flex: none;
-	display: inline-grid;
-	place-items: center;
-	color: var(--muted);
-	font: 600 12px/1 var(--body);
-}
-.agent-glyph .icon {
-	width: 14px;
-	height: 14px;
-	stroke-width: 2.4;
-}
-.agent-glyph-over {
-	width: 16px;
-	height: 16px;
-	border: 1.5px solid currentColor;
-	border-radius: 50%;
-	font-size: 10px;
-}
-.agent-glyph-approval {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--waiting);
-}
-
 /* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
 	display: grid;
@@ -8778,7 +8275,8 @@ body:not([data-tab="agent"]) .agent-next {
 	font: var(--type-text);
 	color: var(--text);
 	background: transparent;
-	border: 1px solid var(--rule);
+	/* A control's edge (3:1 or more), as every other field's. */
+	border: 1px solid var(--edge);
 	border-radius: var(--radius);
 	padding: 6px 10px;
 	min-width: 0;
@@ -8844,9 +8342,9 @@ body:not([data-tab="agent"]) .agent-next {
 	font: var(--type-control);
 }
 .agent-form .agent-chip[aria-pressed="true"] {
-	background: var(--text);
-	border-color: var(--text);
-	color: var(--bg);
+	background: var(--sel-bg);
+	border-color: var(--sel-edge);
+	color: var(--sel-ink);
 }
 .agent-check {
 	display: flex;
@@ -8861,7 +8359,7 @@ body:not([data-tab="agent"]) .agent-next {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 /* When it runs: a radio a row, the interval's and time's fields beside theirs, the day chips under the daily one. */
 .agent-runs {
@@ -8887,7 +8385,7 @@ body:not([data-tab="agent"]) .agent-next {
 	width: 18px;
 	height: 18px;
 	margin: 0;
-	accent-color: var(--live);
+	accent-color: var(--text);
 }
 .agent-runs-choice > label {
 	cursor: pointer;
@@ -9072,7 +8570,17 @@ body:not([data-tab="agent"]) .agent-next {
 		padding: 12px 20px 20px;
 		margin-bottom: -20px;
 		background: var(--surface);
+		--foot-bg: var(--surface);
 	}
+}
+/* What scrolls under the held foot fades out at its edge rather than being sliced (a label cut in half). */
+.agent-form > .agent-actions::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 100%;
+	height: 16px;
+	background: linear-gradient(to top, var(--foot-bg, var(--bg)), transparent);
+	pointer-events: none;
 }
 @media (max-width: 719px) {
 	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
@@ -9240,95 +8748,344 @@ a.setup-chip:hover {
 }
 
 /*
- * PiTerm's treatments (key shadcn) beyond color (its palette is with the others at the top). Scoped to the style, so
- * the others draw as they did; every dark/light difference is a token there. The scope is in :where(), so each rule weighs what its
- * element selector does: the sheet's states (recording, busy, a temporary chat's composer, a settled approval, your own
- * reaction) are more specific and still win, as they do in every other style. Its focus ring is the --focus token.
+ * PiTerm's treatments beyond colour (its tokens are at the top of this file). Each rule weighs only what its own
+ * selector does, so the states earlier in the sheet (recording, busy, a temporary chat's composer, a settled approval,
+ * your own reaction) are more specific and still win. Its focus ring is the --focus token: ink.
  */
-:where(:root[data-palette="shadcn"]) .composer textarea:focus-visible {
+.composer textarea:focus-visible {
 	outline: none;
 }
 
 /*
- * The frame recedes and the chat is the figure: the sidebar a step off the page (toned in light, below it in dark, a
- * sheet above it as a phone's drawer), the chat's bar on the page with no rule under it (a view's keeps its rule, above),
- * and the bar's Temporary a quiet button until it is on. The sidebar's icons are muted, so its names lead.
+ * The status dot: amber is your turn (an agent waits on your answer; a chat merely ready has none), green an agent
+ * working, red failed, a hollow ring paused, over its limit or asleep. It always sits beside its state in words, and amber only on graphite (the
+ * sidebar, the approval card's header), where it keeps 3:1.
  */
-:where(:root[data-palette="shadcn"]) .sidebar {
+.status-dot {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--amber);
+}
+.status-dot[data-tone="working"] {
+	background: var(--live-mark);
+}
+.status-dot[data-tone="failed"] {
+	background: var(--danger);
+}
+.status-dot[data-tone="idle"] {
+	background: transparent;
+	border: 1.5px solid currentColor;
+}
+
+/*
+ * The sidebar is graphite in both themes: the machine's console beside the chat. Its own tokens, so everything drawn in
+ * it (rows, headings, menus' triggers, focus rings, light-dark()) reads on graphite whatever the page's theme is.
+ */
+.sidebar {
+	--bg: var(--side);
+	--surface: var(--side);
+	--surface-2: var(--side-sel);
+	--text: var(--side-ink);
+	--muted: var(--side-muted);
+	--rule: rgb(255 255 255 / 0.1);
+	--edge: #6f7680;
+	--border-strong: var(--edge);
+	--primary: var(--side-ink);
+	--on-primary: var(--side);
+	/* What is picked on graphite: the light ink, as in the phone's bar. */
+	--sel-bg: var(--side-ink);
+	--sel-ink: var(--side);
+	--sel-edge: var(--side-ink);
+	--brand: var(--side-ink);
+	--focus: var(--side-ink);
+	--live: #3ddc84;
+	--live-mark: #3ddc84;
+	--danger: #ff8a7f;
+	color-scheme: dark;
+	color: var(--text);
 	background: var(--sidebar-drawer);
 }
 @media (min-width: 960px) {
-	:where(:root[data-palette="shadcn"]) .sidebar {
+	.sidebar {
 		background: var(--sidebar);
-		border-right: 1px solid var(--rule);
+		border-right: 0;
+		/* Its edge against the chat: none in light, where graphite meets white; a rule in dark, where they are close. */
+		box-shadow: inset -1px 0 0 var(--side-edge);
 	}
 }
-:where(:root[data-palette="shadcn"]) .sidebar .nav-row .icon {
-	color: var(--muted);
+/*
+ * Its layout (the mock-up's): the brand, Agents, the views, Devices, Projects, then Settings at the foot, each group a
+ * small grey heading over rows. A row is its name, and at its far edge one fixed column: an agent's time or status dot,
+ * a device's state, a project's count. The views and Settings carry no icons; the row on screen is a neutral fill, never
+ * the accent.
+ */
+.sidebar {
+	padding-top: calc(16px + env(safe-area-inset-top));
+	padding-inline: max(12px, env(safe-area-inset-left)) 12px;
 }
-:where(:root[data-palette="shadcn"]) .sidebar .nav-row:is(:hover, [aria-current="page"]) .icon {
+.sidebar-head {
+	padding: 0 0 18px 8px;
+}
+.sidebar-title {
+	font: 600 18px/1 var(--body);
+	letter-spacing: -0.01em;
+	gap: 10px;
+}
+.sidebar .brand-mark {
+	width: 30px;
+	height: 30px;
+}
+.sidebar-scroll {
+	gap: 22px;
+}
+/* Rows scrolled under the header (or with more below, over Settings) fade out at that edge instead of being sliced
+   (Sidebar.tsx sets the attributes as it scrolls). */
+.sidebar-scroll[data-scrolled] {
+	mask-image: linear-gradient(to bottom, transparent, #000 10px);
+}
+.sidebar-scroll[data-more-below] {
+	mask-image: linear-gradient(to top, transparent, #000 10px);
+}
+.sidebar-scroll[data-scrolled][data-more-below] {
+	mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+.sidebar :is(.sidebar-section, .agent-list, .agent-rows, .sidebar-nav) {
+	gap: 2px;
+}
+/* A group's heading: muted, its add button (a + with its name) at the far edge. */
+.sidebar .sidebar-heading,
+.sidebar .agents-toggle {
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+	min-height: 28px;
+	margin: 0;
+	padding: 0 8px;
+}
+.sidebar .sidebar-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.sidebar .sidebar-heading::after {
+	content: none;
+}
+.sidebar .agents-toggle {
+	gap: 6px;
+	background: transparent;
+}
+.sidebar .agents-toggle > .icon:first-child {
+	display: none;
+}
+.sidebar .agents-toggle > span {
+	flex: none;
+}
+.sidebar .agents-toggle:hover {
+	color: var(--text);
+	background: transparent;
+}
+.sidebar :is(.agent-add, .project-add) {
+	width: 28px;
+	min-width: 28px;
+	height: 28px;
+	min-height: 28px;
+	padding: 0;
 	color: var(--text);
 }
-/* A row under the pointer: half the selected row's fill, so the one on screen stays the one that stands out. */
-:where(:root[data-palette="shadcn"]) .nav-row:hover,
-:where(:root[data-palette="shadcn"]) .agent-item:hover {
-	background: color-mix(in srgb, var(--sidebar-accent) 50%, transparent);
+.sidebar :is(.agent-add, .project-add) .icon {
+	width: 16px;
+	height: 16px;
 }
-:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]) {
+/* The views and Settings: words only, 36px rows (44px under a finger). */
+.sidebar .nav-row {
+	font: 400 14.5px/1.3 var(--body);
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar :is(.sidebar-nav, .sidebar-foot) .nav-row > .icon {
+	display: none;
+}
+.sidebar .nav-hint {
+	font: semi-condensed 400 12.5px/1 var(--mono);
+	color: var(--muted);
+}
+.sidebar-foot {
+	margin: 8px 0 0;
+	padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
+	border-top: 0;
+}
+/* Hover is a step toward the selection's fill; the row on screen has it whole, in the medium weight. */
+.sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
+	background: color-mix(in srgb, var(--side-sel) 60%, transparent);
+}
+.sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
+	background: var(--side-sel);
+}
+.sidebar .nav-row[aria-current="page"],
+.sidebar .agent-row[aria-current="page"] .agent-name {
+	font-weight: 600;
+}
+/* Agents: a tile, the name over its last line (or its state in words), and the far column. */
+.sidebar .agent-item {
+	border-radius: 6px;
+}
+.sidebar .agent-row {
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar .agent-avatar {
+	width: 30px;
+	height: 30px;
+	border-radius: 23%;
+	font: 600 13px/1 var(--body);
+}
+.sidebar .agent-avatar:not([data-color]) {
+	background: var(--side-sel);
+	color: var(--side-ink);
+}
+.sidebar .agent-row[aria-current="page"] .agent-avatar {
+	outline: 2px solid var(--side-ink);
+	outline-offset: 1px;
+}
+.sidebar .agent-text {
+	gap: 0;
+}
+.sidebar .agent-name {
+	font: 500 14.5px/1.3 var(--body);
+}
+.sidebar .agent-preview {
+	font: 400 13px/1.4 var(--body);
+	color: var(--muted);
+}
+/* The far column: a fixed width so every row's names line up, the time in the machine's mono, the dot centred under
+   where the time would end, the unread count under it. */
+.agent-meta {
+	flex: none;
+	min-width: 52px;
+	display: grid;
+	justify-items: end;
+	align-content: center;
+	gap: 4px;
+	color: var(--muted);
+}
+.agent-meta .agent-time {
+	font: semi-condensed 400 12px/1.3 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.agent-meta .agent-unread {
+	background: var(--side-ink);
+	color: var(--side);
+}
+/* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus), so every row's column
+   lines up and nothing shifts under the pointer. Under a finger, with no hover, the ⋯ of the row on screen sits after it. */
+.sidebar .agent-row-more,
+.sidebar .agent-new-thread {
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
+	min-width: 28px;
+	min-height: 28px;
+	margin: 0;
+	background: var(--side-sel);
+}
+.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+	visibility: hidden;
+}
+.sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
+	visibility: visible;
+}
+@media (pointer: fine) {
+	.sidebar .agent-item:not(:hover, :focus-within) .agent-new-thread {
+		visibility: hidden;
+	}
+}
+@media (pointer: coarse) {
+	.sidebar .agent-new-thread {
+		position: static;
+		transform: none;
+		min-width: 44px;
+		min-height: 44px;
+		background: transparent;
+	}
+	.sidebar .agent-row-more {
+		position: static;
+		transform: none;
+		display: none;
+		min-width: 44px;
+		min-height: 44px;
+		background: transparent;
+	}
+	.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+		display: inline-grid;
+		visibility: visible;
+	}
+}
+/* Devices and projects: the name, and the state at the far edge in the sidebar's small type; no icon, no dot. */
+.sidebar :is(.device, a.side-row, .git-repo summary) {
+	min-height: 36px;
+	padding: 6px 8px;
+	gap: 10px;
+	border-radius: 6px;
+}
+.sidebar :is(.device, .git, .runs) {
+	font: 400 14.5px/1.3 var(--body);
+	color: var(--text);
+}
+.sidebar .device > .git-icon,
+.sidebar .device .device-state::before {
+	display: none;
+}
+.sidebar .git-name {
+	font: 400 14.5px/1.3 var(--body);
+}
+.sidebar :is(.device .device-state, .git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: 400 13px/1.3 var(--body);
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.sidebar .git-leader {
+	background: transparent;
+}
+@media (pointer: coarse) {
+	.sidebar :is(.nav-row, .agent-row, .device, a.side-row, .git-repo summary) {
+		min-height: 44px;
+	}
+	.sidebar :is(.agent-add, .project-add) {
+		width: 44px;
+		min-width: 44px;
+		height: 44px;
+		min-height: 44px;
+		margin-right: -8px;
+	}
+}
+/* The phone's menu button marks a sleeping Mac in grey, as its row says it: asleep is not a fault. */
+body[data-mac="offline"] #sidebar-toggle::after {
+	background: var(--muted);
+}
+/* Elsewhere (Settings' list on a wide screen) a row on screen is the same neutral fill. */
+.nav-row[aria-current="page"] {
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+	font-weight: 500;
+}
+.bar .temp-toggle:not([aria-pressed="true"]) {
 	background: transparent;
 	border-color: transparent;
 	box-shadow: none;
 	color: var(--muted);
 }
 @media (hover: hover) {
-	:where(:root[data-palette="shadcn"]) .bar .temp-toggle:not([aria-pressed="true"]):hover {
+	.bar .temp-toggle:not([aria-pressed="true"]):hover {
 		background: color-mix(in srgb, var(--text) 7%, transparent);
 		color: var(--text);
 	}
-}
-/*
- * The sidebar's groups: shadcn's SidebarGroupLabel, a small grey label, and rows whose state sits at the far edge with
- * no rule leading to it. A machine that is asleep is not a fault: its state is grey, in the sidebar's own type.
- */
-:where(:root[data-palette="shadcn"]) .sidebar-heading {
-	font: 500 12px/1.3 var(--body);
-	color: var(--muted);
-	margin-bottom: 2px;
-}
-:where(:root[data-palette="shadcn"]) .sidebar-heading::after,
-:where(:root[data-palette="shadcn"]) .sidebar .git-leader {
-	background: transparent;
-}
-:where(:root[data-palette="shadcn"]) .sidebar .device {
-	font: var(--type-text);
-	color: var(--text);
-}
-:where(:root[data-palette="shadcn"]) .sidebar .device .device-state {
-	font: var(--type-hint);
-	color: var(--muted);
-}
-:where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state {
-	color: var(--text);
-}
-/* A row's state at its far edge ("2 files", "clean", "4 changed", a run's time) in the sidebar's small type, with
-   figures of one width; the mono face stays for what is code (a branch, a path). */
-:where(:root[data-palette="shadcn"]) .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
-	font: var(--type-hint);
-	font-variant-numeric: tabular-nums;
-}
-/* Awake is not working: an online machine's dot is filled in the text's color, not the accent. And the phone's menu
-   button marks a sleeping Mac in the same grey as its row, not as a fault. */
-:where(:root[data-palette="shadcn"]) .sidebar .device[data-state="online"] .device-state::before {
-	background: currentColor;
-	border-color: currentColor;
-}
-:where(:root[data-palette="shadcn"]) body[data-mac="offline"] #sidebar-toggle::after {
-	background: var(--muted);
-}
-:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"],
-:where(:root[data-palette="shadcn"]) .agent-item:has(.agent-row[aria-current="page"]) {
-	background: color-mix(in srgb, var(--brand) 13%, transparent);
-	font-weight: 500;
 }
 
 /*
@@ -9337,80 +9094,77 @@ a.setup-chip:hover {
  * ring takes it through --focus. A task running is still the green (--live) alone: Stop stays ink, and Send, while a
  * task runs, is the outlined Steer.
  */
-:where(:root[data-palette="shadcn"]) .nav-row[aria-current="page"] .icon {
-	color: var(--brand);
+.nav-row[aria-current="page"] .icon {
+	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled) {
+#send.primary:not(:disabled) {
 	background: var(--brand);
 	border-color: var(--brand);
 	color: var(--on-brand);
 }
-:where(:root[data-palette="shadcn"]) #send.primary:not(:disabled):hover {
+#send.primary:not(:disabled):hover {
 	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
 }
-:where(:root[data-palette="shadcn"]) .body a {
+.body a {
 	color: var(--brand);
 	text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
 }
-:where(:root[data-palette="shadcn"]) .body a:hover {
+.body a:hover {
 	text-decoration-color: currentColor;
 }
 /* A switch that is on: its track and knob as the switch's own rules draw them, from these two tokens. */
-:where(:root[data-palette="shadcn"]) .switch:checked {
+.switch:checked {
 	--primary: var(--brand);
 	--knob-on: var(--on-brand);
 }
-:where(:root[data-palette="shadcn"]) .style-picker {
-	--picker-ring: var(--brand);
-}
 /* In the theme tray the chosen one's icon (a phone shows them); its word stays the text's color, which the accent on the
    dark tray's lifted tab would put under 4.5:1. */
-:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) .icon {
+.theme-option:has(:checked) .icon {
 	color: var(--brand);
 }
-:where(:root[data-palette="shadcn"]) .agent-avatar {
+.agent-avatar {
 	border-radius: var(--radius);
 }
-:where(:root[data-palette="shadcn"]) .agent-avatar:not([data-color]) {
+.agent-avatar:not([data-color]) {
 	background: var(--primary);
 	color: var(--on-primary);
 }
 
 /* Buttons: primary filled with --primary (the composer's Stop too, while a task runs); outlined ones lifted by
    shadow-xs. The mic keeps its danger outline while recording. */
-:where(:root[data-palette="shadcn"]) button.primary,
-:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording) {
+button.primary,
+#voice.primary:not(.recording) {
 	background: var(--primary);
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
-:where(:root[data-palette="shadcn"]) button.primary:hover:not(:disabled),
-:where(:root[data-palette="shadcn"]) #voice.primary:not(.recording):hover {
+button.primary:hover:not(:disabled),
+#voice.primary:not(.recording):hover {
 	background: color-mix(in srgb, var(--primary) 80%, transparent);
 }
-:where(:root[data-palette="shadcn"]) .project-chip,
-:where(:root[data-palette="shadcn"]) .temp-toggle,
-:where(:root[data-palette="shadcn"]) .round.add {
+.project-chip,
+.temp-toggle,
+.round.add {
 	background: var(--bg);
 	border: 1px solid var(--border-strong);
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .project-chip:hover,
-:where(:root[data-palette="shadcn"]) .temp-toggle:hover,
-:where(:root[data-palette="shadcn"]) .round.add:hover {
+.project-chip:hover,
+.temp-toggle:hover,
+.round.add:hover {
 	background: var(--surface-2);
 }
-:where(:root[data-palette="shadcn"]) .temp-toggle[aria-pressed="true"] {
-	background: var(--primary);
-	border-color: var(--primary);
-	color: var(--on-primary);
+.temp-toggle[aria-pressed="true"] {
+	background: var(--sel-bg);
+	border-color: var(--sel-edge);
+	color: var(--sel-ink);
 }
-:where(:root[data-palette="shadcn"]) .round.add[aria-expanded="true"] {
+.round.add[aria-expanded="true"] {
 	background: var(--surface-2);
 }
 /* A phone's header keeps the temporary toggle a bare icon until it is on. */
 @media (max-width: 640px) {
-	:where(:root[data-palette="shadcn"]) .temp-toggle:not([aria-pressed="true"]) {
+	.temp-toggle:not([aria-pressed="true"]) {
 		background: transparent;
 		border-color: transparent;
 		box-shadow: none;
@@ -9418,35 +9172,35 @@ a.setup-chip:hover {
 }
 
 /* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
-:where(:root[data-palette="shadcn"]) .item.user .body {
+.item.user .body {
 	background: var(--bubble);
 	color: var(--on-bubble);
 	border: 1px solid var(--bubble-edge);
 	border-radius: 14px;
 }
-:where(:root[data-palette="shadcn"]) .item.user .body .mention {
+.item.user .body .mention {
 	color: inherit;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
-:where(:root[data-palette="shadcn"]) .item.agent-message .body {
+.item.agent-message .body {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .body code,
-:where(:root[data-palette="shadcn"]) .body pre,
-:where(:root[data-palette="shadcn"]) .tool-output,
-:where(:root[data-palette="shadcn"]) .modal .body :is(pre, code) {
+.body code,
+.body pre,
+.tool-output,
+.modal .body :is(pre, code) {
 	background: var(--surface-2);
 }
-:where(:root[data-palette="shadcn"]) .body pre {
+.body pre {
 	border: 1px solid var(--rule);
 }
-:where(:root[data-palette="shadcn"]) .body pre code {
+.body pre code {
 	background: none;
 }
-:where(:root[data-palette="shadcn"]) .reaction {
+.reaction {
 	background: var(--surface-2);
 	border-color: transparent;
 	border-radius: 999px;
@@ -9457,141 +9211,206 @@ a.setup-chip:hover {
  * one a step lighter than the page (a shadow doesn't show on near-black). Focus darkens its edge: --focus, not shadcn's
  * --ring (#a1a1a1 on white is 2.6:1, under the 3:1 a focus mark needs).
  */
-:where(:root[data-palette="shadcn"]) .composer {
+.composer {
 	background: var(--surface);
 	background: light-dark(var(--surface), color-mix(in srgb, var(--surface) 25%, var(--surface-2)));
 	border: 1px solid var(--border-strong);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.14);
 }
-:where(:root[data-palette="shadcn"]) .composer:focus-within {
+.composer:focus-within {
 	border-color: var(--focus);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -8px rgb(0 0 0 / 0.18);
 }
 /* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
-:where(:root[data-palette="shadcn"]) .composer .round.add {
+.composer .round.add {
 	background: transparent;
 	box-shadow: none;
 }
-:where(:root[data-palette="shadcn"]) .composer .round.add:hover,
-:where(:root[data-palette="shadcn"]) .composer .round.add[aria-expanded="true"] {
+.composer .round.add:hover,
+.composer .round.add[aria-expanded="true"] {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 /* A waiting card is the one raised thing over the chat: the stronger edge and the large shadow, a step above the composer. */
-:where(:root[data-palette="shadcn"]) .approval:not(.approval-gone) {
+.approval:not(.approval-gone) {
 	border: 1px solid var(--border-strong);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), var(--shadow-lg);
 }
 /* On a dark page a shadow doesn't show: the card takes the composer's lifted surface, and its code box sinks to the page's. */
-:where(:root[data-palette="shadcn"]) .approval {
+.approval {
 	background: light-dark(var(--surface), color-mix(in srgb, var(--surface) 25%, var(--surface-2)));
 }
-:where(:root[data-palette="shadcn"]) .approval-command {
+.approval-command {
 	--box: light-dark(var(--surface-2), var(--bg));
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
    Main's Deny is, not alarms. */
-:where(:root[data-palette="shadcn"]) :is(.approval-links a, .approval-quote-head a) {
+:is(.approval-links a, .approval-quote-head a) {
 	color: var(--brand);
 }
-:where(:root[data-palette="shadcn"]) :is(.agent-proposal-reject, .approval-agent .approval-deny) {
+.approval-agent .approval-deny {
 	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) .mention-menu,
-:where(:root[data-palette="shadcn"]) .message-menu {
+.mention-menu,
+.message-menu {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-lg);
+}
+/* The @ picker stands clear of the composer, lifted off the page (an edge and the larger shadow), and what it would
+   half cover under it (a new chat's starters) steps aside while it is open rather than showing sliced. */
+.mention-menu {
+	bottom: calc(100% + 10px);
+	border-color: var(--modal-edge);
+	box-shadow: var(--shadow-xl), 0 0 0 1px rgb(0 0 0 / 0.02);
+}
+body:has(#mention-menu) .starters {
+	visibility: hidden;
 }
 
 /*
  * Cards (Today, Memory, Settings, a project's, Usage's figures, an artifact) and the dialog: one card, its edge and the
  * smallest shadow, in light as in dark (on a white page the surface alone draws no card at all).
  */
-:where(:root[data-palette="shadcn"]) .settings-card,
-:where(:root[data-palette="shadcn"]) .project-card,
-:where(:root[data-palette="shadcn"]) .usage-stats li,
-:where(:root[data-palette="shadcn"]) .artifact-card,
-:where(:root[data-palette="shadcn"]) .trash-cards > .project-file,
-:where(:root[data-palette="shadcn"]) .setup-step,
-:where(:root[data-palette="shadcn"]) .integration-notice {
+.settings-card,
+.project-card,
+.artifact-card,
+.trash-cards > .project-file,
+.setup-step,
+.integration-notice {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	box-shadow: var(--shadow-xs);
 }
 /* A phone's Recently deleted row closes the project's card of rows (hidden on a wide screen). */
-:where(:root[data-palette="shadcn"]) .project-trash-row {
+.project-trash-row {
 	border: 1px solid var(--rule);
 	border-top: 0;
 	box-shadow: var(--shadow-xs);
 }
-:where(:root[data-palette="shadcn"]) .artifact-card:hover {
+.artifact-card:hover {
 	border-color: var(--border-strong);
 }
-:where(:root[data-palette="shadcn"]) .artifact-preview {
+.artifact-preview {
 	background: var(--surface-2);
 	border-bottom-color: var(--rule);
 }
-:where(:root[data-palette="shadcn"]) .settings-head {
+.settings-head {
 	color: var(--text);
 	font-weight: 600;
 }
 @media (min-width: 720px) {
-	:where(:root[data-palette="shadcn"]) .sheet.modal[open] {
+	.sheet.modal[open] {
 		background: var(--surface);
-		border: 1px solid var(--rule);
+		border: 1px solid var(--modal-edge);
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	:where(:root[data-palette="shadcn"]) .modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
+	.modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
 		background: transparent;
 		box-shadow: none;
 	}
 }
 /* The scrim, one token for dialogs, sheets and the drawer. A browser that doesn't pass custom properties into
    ::backdrop gets the half-black it had before. */
-:where(:root[data-palette="shadcn"]) .sheet::backdrop,
-:where(:root[data-palette="shadcn"]) .token::backdrop {
+.sheet::backdrop,
+.token::backdrop {
 	background: var(--scrim, rgb(0 0 0 / 0.5));
 }
-:where(:root[data-palette="shadcn"]) .sidebar-backdrop {
+.sidebar-backdrop {
 	background: var(--scrim);
 }
 
-/* Theme and other segmented choices: shadcn's Tabs, the pressed one lifted out of a muted tray. */
-:where(:root[data-palette="shadcn"]) .theme-picker {
-	background: var(--surface-2);
-	padding: 3px;
-	border-radius: 10px;
-}
-:where(:root[data-palette="shadcn"]) .theme-option {
+/*
+ * Segmented choices (pt.css .seg): one outlined group as wide as its choices, the choice made filled in ink (selection
+ * is ink, never amber). Settings' Theme, Artifacts' kinds, Usage's period and measure, a file's Table and Source, an
+ * integration's Used by.
+ */
+.theme-picker,
+.segmented,
+.artifact-filter {
+	display: inline-flex;
+	flex: none;
+	flex-wrap: nowrap;
+	width: fit-content;
+	max-width: 100%;
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--bg);
+	border: 1px solid var(--edge);
 	border-radius: var(--radius);
-	border: 1px solid transparent;
+	overflow: hidden;
 }
-:where(:root[data-palette="shadcn"]) .theme-option:has(:checked) {
-	background: var(--pressed);
-	border-color: var(--pressed-edge);
-	color: var(--text);
-	box-shadow: var(--shadow-sm);
+/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
+.artifact-filter {
+	overflow-x: auto;
+	scrollbar-width: none;
 }
-:where(:root[data-palette="shadcn"]) .segmented,
-:where(:root[data-palette="shadcn"]) .artifact-filter {
-	background: var(--surface-2);
+.artifact-filter > * {
+	flex: none;
+}
+.theme-option,
+.segmented > button,
+.artifact-filter > button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: auto;
+	min-height: 34px;
+	padding: 0 14px;
 	border: 0;
-	padding: 3px;
-	border-radius: 10px;
-}
-:where(:root[data-palette="shadcn"]) .segmented > button[aria-pressed="true"],
-:where(:root[data-palette="shadcn"]) .artifact-filter button[aria-pressed="true"] {
-	background: var(--pressed);
+	border-radius: 0;
+	background: var(--bg);
 	color: var(--text);
-	box-shadow: var(--shadow-sm);
+	font: 400 14px/1 var(--body);
+	white-space: nowrap;
+	box-shadow: none;
 }
-:where(:root[data-palette="shadcn"]) .style-option {
-	border-radius: 10px;
-	box-shadow: var(--shadow-xs);
+.theme-option:hover:not(:has(:checked)),
+.segmented > button:hover:not([aria-pressed="true"]),
+.artifact-filter > button:hover:not([aria-pressed="true"]) {
+	background: var(--surface-2);
+	color: var(--text);
 }
-:where(:root[data-palette="shadcn"]) .style-option:has(:checked) {
-	box-shadow: 0 0 0 2px var(--picker-ring);
+.theme-option:has(:checked),
+.segmented > button[aria-pressed="true"],
+.artifact-filter > button[aria-pressed="true"] {
+	background: var(--sel-bg);
+	color: var(--sel-ink);
+	font-weight: 500;
+	box-shadow: inset 0 0 0 1px var(--sel-edge);
+}
+.theme-option .icon {
+	display: none;
+}
+.artifact-filter > button .artifact-count {
+	color: inherit;
+	opacity: 0.8;
+	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+/* On the picked choice its count is in the choice's own words' colour, so it keeps 4.5:1 on the dark theme's grey. */
+.artifact-filter > button[aria-pressed="true"] .artifact-count {
+	opacity: 1;
+}
+/* Inside the group's clipped edge, the focus ring is drawn inward; on the ink choice, in the page's colour. */
+.theme-option:has(:focus-visible),
+.segmented > button:focus-visible,
+.artifact-filter > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -4px;
+}
+.theme-option:has(:checked:focus-visible),
+.segmented > button[aria-pressed="true"]:focus-visible,
+.artifact-filter > button[aria-pressed="true"]:focus-visible {
+	outline-color: var(--bg);
+}
+@media (pointer: coarse) {
+	.theme-option,
+	.segmented > button,
+	.artifact-filter > button {
+		min-height: 44px;
+	}
 }
 
 /*
@@ -9600,16 +9419,1589 @@ a.setup-chip:hover {
  * (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and the cards, and the knob
  * 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
-:where(:root[data-palette="shadcn"]) .switch {
+.switch {
 	background: light-dark(#848c96, #666d77);
 }
-:where(:root[data-palette="shadcn"]) .switch::before {
+.switch::before {
 	background: var(--surface);
 	box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), var(--shadow-sm);
 }
-:where(:root[data-palette="shadcn"]) .switch:checked {
+.switch:checked {
 	background: var(--primary);
 }
-:where(:root[data-palette="shadcn"]) .switch:checked::before {
+.switch:checked::before {
 	background: var(--on-primary);
+}
+
+/*
+ * The chat, in the one look. The user's turn is a grey bubble tucked toward the composer; a reply is plain 16px text on
+ * the page; the work between them is a quiet list on a rule, each call's state a word after its tool's name; code sits
+ * on the inset fill in ink, its keywords bold and its comments italic and grey.
+ */
+.item.user .body {
+	max-width: min(82%, 600px);
+	padding: 10px 15px;
+	font-size: 16px;
+	line-height: 1.55;
+	border: 0;
+	border-radius: 12px 12px 3px 12px;
+}
+.item.assistant .body {
+	font-size: 16px;
+	line-height: 1.62;
+}
+.body code {
+	font-size: 0.82em;
+	background: var(--surface-2);
+	padding: 1px 5px;
+	border-radius: 4px;
+}
+/* Links in a reply are ink, underlined: the accent is for your turn, not for links. */
+.body a {
+	color: var(--text);
+	text-decoration-color: var(--edge);
+}
+.body a:hover {
+	text-decoration-color: currentColor;
+}
+
+/* The work: a 2px rule down its left edge, a line per call: the tool's name in ink, its state in words, then what it
+   was given in the machine's mono. No node beside each call: the word says the state. */
+.tool-list {
+	margin: 4px 0 8px 2px;
+	padding: 2px 0 2px 14px;
+	border-left: 2px solid var(--rule);
+	gap: 7px;
+}
+.tool-list > .item.tool {
+	padding: 0;
+}
+.tool-node {
+	display: none;
+}
+.tool-card summary {
+	gap: 2px 10px;
+}
+.tool-name {
+	font: 500 14.5px/1.5 var(--body);
+	color: var(--text);
+}
+.tool-state {
+	margin-left: 0;
+	font: 400 14.5px/1.5 var(--body);
+	color: var(--muted);
+}
+/* A finished call says "done", as every call says its state. */
+.item.tool[data-state="done"] .tool-state {
+	display: inline;
+}
+.tool-cmd {
+	font: semi-condensed 400 12.5px/1.5 var(--mono);
+	color: var(--muted);
+	align-self: center;
+}
+.item.tool[data-state="failed"] :is(.tool-name, .tool-state) {
+	color: var(--danger);
+}
+.tool-reason {
+	font: 400 14.5px/1.5 var(--body);
+	color: var(--muted);
+}
+.tool-output {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	background: var(--surface-2);
+	border-radius: var(--radius);
+}
+
+/* Code: the inset fill, no edge, ink on it; a keyword bold, a comment italic and grey, everything else ink. */
+.body pre,
+.body pre[data-code-block] {
+	background: var(--surface-2);
+	border: 0;
+	border-radius: var(--radius);
+}
+.body pre code,
+.body .code-scroll > code {
+	font: semi-condensed 400 13px/1.65 var(--mono);
+}
+.code-head {
+	border-bottom: 0;
+	padding: 4px 4px 0 14px;
+	min-height: 34px;
+}
+.code-lang {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+.body .code-scroll > code {
+	padding: 6px 14px 12px;
+}
+.tok-keyword {
+	color: inherit;
+	font-weight: 600;
+}
+.tok-string,
+.tok-function,
+.tok-constant,
+.tok-link {
+	color: inherit;
+}
+.tok-comment {
+	color: var(--muted);
+	font-style: italic;
+}
+
+/* The composer: the page's colour, a control's edge (ink while you type in it), no shadow. Send is ink; while a task
+   runs, Stop is the outlined button in its place and Send, beside it, steers. */
+.composer {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: var(--radius-lg);
+	box-shadow: none;
+	padding: 12px 12px 10px 16px;
+}
+.composer:focus-within {
+	border-color: var(--text);
+	box-shadow: none;
+}
+.composer textarea {
+	padding: 0 0 4px;
+	font-size: 16px;
+}
+#stop.primary {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	color: var(--text);
+}
+#stop.primary:hover {
+	background: var(--surface-2);
+}
+.composer .round.add {
+	border: 1px solid var(--edge);
+}
+
+/* The chat's header: the agent's name, then its model in the machine's mono, muted. */
+.bar-agent + .model select {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar {
+		display: none;
+	}
+}
+
+/* A scheduled job's report, a note, a GitHub event: set off by the quiet rule, its label in ink with its sign before it.
+   Green is only ever "working", so neither the rule nor the label takes it. */
+.item.job {
+	border-left-color: var(--rule);
+}
+.item.job .item-label,
+.item.capture .item-label,
+.item.github .item-label {
+	color: var(--text);
+	font-weight: 500;
+	letter-spacing: 0;
+}
+.item .card > summary > .card-icon {
+	flex: none;
+	align-self: center;
+	color: var(--muted);
+}
+
+/*
+ * The one approval card, every kind alike (ApprovalCards.tsx): a graphite header with the amber dot and whose turn it
+ * is, the question as its title, what Approve lets happen whole and readable (a command in mono; an email's or a
+ * comment's words as prose), then its choices with one amber primary at the right end. Its edge is ink (the edge
+ * colour in dark). Others waiting fold under it as one line each, "Next:" and their place. The strip scrolls when a
+ * card is long; the choices stay at its foot in view.
+ */
+.approval:not(.approval-gone) {
+	border: 1.5px solid var(--text);
+	box-shadow: none;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .approval:not(.approval-gone) {
+		border-color: var(--edge);
+	}
+}
+:root[data-theme="dark"] .approval:not(.approval-gone) {
+	border-color: var(--edge);
+}
+.approval,
+.agent-proposal {
+	padding: 0 16px 16px;
+	gap: 12px;
+	overflow: clip;
+	background: var(--bg);
+	border-radius: var(--radius-lg);
+}
+.approval-gone {
+	padding-top: 14px;
+	outline: 0;
+	border: 1px solid var(--rule);
+}
+.turn-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	margin: 0 -16px;
+	padding: 9px 16px;
+	background: var(--side-raised);
+	box-shadow: inset 0 -1px 0 var(--side-edge);
+	color: var(--side-ink);
+	font: 500 14.5px/1.4 var(--body);
+}
+.turn-words {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.turn-place {
+	flex: none;
+	margin-left: auto;
+	color: var(--side-muted);
+	font: semi-condensed 400 12.5px/1.4 var(--mono);
+}
+.approval-what {
+	font: 600 16.5px/1.4 var(--body);
+}
+/*
+ * A card that is taller than the strip gives way in one place only: what Approve lets happen (or an opened card's body)
+ * scrolls in its own box, so the header, the question and the choices stay whole and nothing slides under them. The
+ * strip is a column, and the open card's slot may shrink to its height; every other part keeps its own. While there is
+ * more below, the box's foot fades out (ApprovalCards.tsx sets data-more-below), so no line reads as cut mid-glyph; at
+ * its end it is whole. When even the fixed parts and a few lines of the box don't fit (the keyboard up on a phone), the
+ * card itself scrolls, its choices held at its foot: nothing is ever cut off out of reach.
+ */
+.approvals {
+	display: flex;
+	flex-direction: column;
+}
+.approval-slot {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval-slot:has(> div:not([hidden])) {
+	flex: 0 1 auto;
+}
+.approval-slot > div {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.approval {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+}
+.approval > * {
+	flex: none;
+}
+.approval > .approval-room {
+	flex: 0 1 auto;
+	/* It gives way down to about five lines (fewer on a short screen), never below; a shorter one stays whole
+	   (scrollEdges.ts measures it). */
+	min-height: min(var(--content-height, 0px), 100px, 12dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.approval > .approval-room[data-more-below] {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+/* A body that holds controls (a link, Exact request, Main's brief) is never faded, so no control ever looks disabled:
+   cut short, it ends on a rule instead, what is under it clipped at the edge. */
+.approval > .approval-room.approval-body[data-more-below] {
+	mask-image: none;
+	box-shadow: 0 1px 0 var(--edge);
+}
+/* Show all (ApprovalCards.tsx useRoom, offered only while that part is really cut short): it takes its whole height and
+   the card scrolls instead, its foot held at its bottom; the strip may then take the screen down to the composer. */
+.approval > .approval-room[data-all] {
+	flex: none;
+	min-height: 0;
+	overflow: visible;
+	mask-image: none;
+}
+.approvals:has(.approval-room[data-all]) {
+	max-height: calc(100dvh - 200px);
+}
+/* While the card scrolls past its held foot (a short phone, the keyboard up), the foot is raised over what passes under
+   it: a rule and a shadow at its top edge, nothing faded, so no control in the card ever looks disabled. Only content
+   passes under it: Show all and the choices are in the foot itself. */
+.approval[data-more-below] > .approval-foot {
+	box-shadow: 0 -1px 0 var(--rule), 0 -6px 10px -6px rgb(0 0 0 / 0.18);
+}
+.approval-command {
+	max-height: none;
+	background: var(--surface-2);
+	color: var(--text);
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+}
+.approval-mail {
+	display: grid;
+	gap: 10px;
+	padding: 0;
+	background: none;
+	white-space: normal;
+}
+.approval-mail-head {
+	margin: 0;
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	color: var(--muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.approval-prose {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	font: 400 15.5px/1.6 var(--reading);
+	color: var(--text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.approval-prose > p {
+	margin: 0;
+}
+.approval-detail,
+.approval-lead,
+.approval-quote blockquote {
+	max-height: none;
+}
+/* Its foot, held at its bottom: Show all when something is cut, then its choices, outlined in a control's edge; the one
+   primary amber with an ink edge (amber's own in dark), ink words. */
+.approval > .approval-foot {
+	position: sticky;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0 -16px;
+	padding: 4px 16px 16px;
+	background: var(--bg);
+}
+/* A proposal's settings and a wake's lines keep the card's spacing inside the part that gives way. */
+.approval > .agent-proposal-room,
+.approval-wake > .approval-room {
+	gap: 12px;
+}
+/* Show all is a short line so the request keeps the room; its touch target still reaches 44px, over the gap above and
+   below it (never over a choice). */
+.approval-foot > .approval-show-all {
+	position: relative;
+	align-self: flex-start;
+	min-height: 28px;
+	margin-top: -4px;
+}
+.approval-foot > .approval-show-all::after {
+	content: "";
+	position: absolute;
+	inset: -8px 0 -8px;
+}
+/* The foot's own padding is the card's: a sticky row keeps inside the card's padding, so a second 16px under it would
+   be a blank band the request could have had. */
+.approval:has(> .approval-foot) {
+	padding-bottom: 0;
+}
+.approval-actions button.ghost {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	color: var(--text);
+}
+.approval-actions button.ghost:hover:not(:disabled) {
+	background: var(--surface-2);
+}
+.approval-actions button.primary {
+	background: var(--amber);
+	border: 1px solid var(--go-edge);
+	color: var(--on-amber);
+	font-weight: 600;
+}
+.approval-actions button.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--amber) 86%, #000);
+}
+.approval :is(.approval-links a, .approval-quote-head a) {
+	color: var(--text);
+	text-decoration: underline;
+}
+.approval-warn {
+	color: var(--text);
+	font-weight: 500;
+}
+/* Another card waiting: one line under the open one, "Next:" and its question, its place in mono. */
+.approval-folded {
+	gap: 10px;
+	padding: 10px 12px 10px 16px;
+	font: 400 14.5px/1.35 var(--body);
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: 10px;
+}
+.approval-folded:hover {
+	border-color: var(--text);
+}
+.approval-folded-place {
+	flex: none;
+	margin-left: auto;
+	color: var(--muted);
+	font: semi-condensed 400 12.5px/1 var(--mono);
+}
+.approval-folded > .icon:last-child {
+	color: var(--muted);
+}
+
+/* ========================================================================================================================
+ * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
+ * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
+ * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. The grid: a lead column (760px at
+ * most) and an optional rail (260 to 340px) beside it, wrapping under it when there is no room, in one box as wide as
+ * both, the same gutters and section spacing on every page.
+ * ===================================================================================================================== */
+:root {
+	--page-x: 16px;
+	--page-top: 20px;
+	--page-lead: 760px;
+	--page-rail: 340px;
+	--page-gap: 56px;
+	--page-max: calc(var(--page-lead) + var(--page-gap) + var(--page-rail));
+}
+@media (min-width: 720px) {
+	:root {
+		--page-x: 24px;
+		--page-top: 28px;
+	}
+}
+@media (min-width: 960px) {
+	:root {
+		--page-x: 40px;
+		--page-top: 32px;
+	}
+}
+
+/* The header: the summary after the title, muted, cut to fit; a machine's value (a path) in the mono. */
+.page-summary {
+	min-width: 0;
+	margin: 0 0 0 10px;
+	font: 400 14px/1.3 var(--body);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.page-summary:empty,
+.page-actions:empty {
+	display: none;
+}
+.page-summary-text.mono {
+	font: semi-condensed 400 12.5px/1.3 var(--mono);
+}
+.page-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+@media (min-width: 960px) {
+	/* The chat's header height exactly: its rule drawn under it, not added to it. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"]) .bar {
+		position: relative;
+		z-index: 2;
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+	.bar-center:has(> .page-summary:not(:empty)) {
+		flex: 0 1 auto;
+	}
+	.bar .page-actions {
+		margin-right: 8px;
+	}
+}
+/* Narrower: the summary and the actions on one line over the page. */
+.page-head-inline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin: -4px 0 20px;
+}
+.page-head-inline .page-summary {
+	flex: 1 1 auto;
+	margin: 0;
+	white-space: normal;
+}
+.page-head-inline .page-actions {
+	flex-wrap: wrap;
+	margin-left: auto;
+}
+/* Usage's period and measure: one row on a phone, so the figures start right under them. */
+@media (max-width: 640px) {
+	.page-head-inline .page-actions:has(> [aria-label="Period"]) {
+		flex-wrap: nowrap;
+		margin-left: 0;
+	}
+	.page-actions:has(> [aria-label="Period"]) .artifact-filter > button {
+		padding-inline: 10px;
+	}
+}
+
+/* The header's and the pages' buttons: one outlined control, 36px (a finger's 44px on a touch screen). */
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	border: 1px solid var(--edge);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--text);
+	font: 500 14px/1 var(--body);
+}
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost:hover:not(:disabled) {
+	background: var(--surface-2);
+}
+/* A destructive one keeps its red words and edge. */
+:is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
+	color: var(--danger);
+	border-color: var(--danger);
+}
+:is(.page-actions, .page-view) button.ghost.page-icon-button {
+	display: inline-grid;
+	place-items: center;
+	width: max(36px, var(--control-h-row));
+	padding: 0;
+}
+.page-icon-button .icon {
+	width: 18px;
+	height: 18px;
+}
+/*
+ * The page header's far end has two looks only: an action in words is the outlined button above; an action as an icon
+ * (Today's +, Files' reload, a project's ⋯) is the same outlined control, square. On a computer, where the sidebar is
+ * always beside the page, the top-level pages have no Back: the sidebar is the way back to the chat (a phone keeps
+ * its drawer, and a project's page its Back).
+ */
+@media (min-width: 960px) {
+	/* Its look only: whether it shows is the page's (Files' reload shows on Files alone). */
+	.bar .tree-refresh,
+	:is(.page-actions, .project-page) .project-head-more {
+		place-items: center;
+		width: max(36px, var(--control-h-row));
+		min-width: 0;
+		height: max(36px, var(--control-h-row));
+		min-height: 0;
+		padding: 0;
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+	}
+	.bar .tree-refresh {
+		margin-right: 8px;
+	}
+	.bar .tree-refresh:hover,
+	:is(.page-actions, .project-page) .project-head-more:hover {
+		background: var(--surface-2);
+	}
+	.bar .tree-refresh .icon,
+	.page-actions .project-head-more .icon {
+		width: 18px;
+		height: 18px;
+	}
+	body[data-sidebar="open"]:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
+		display: none;
+	}
+}
+
+/* The grid: a lead column and a rail beside it, the rail under it once there is no room for both. */
+.page-grid {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 36px var(--page-gap);
+}
+.page-lead {
+	flex: 999 1 460px;
+	max-width: var(--page-lead);
+	min-width: 0;
+}
+/* The rail gives way first (from 240px), so the lead keeps its full width wherever both fit, and a page with a rail
+   lines up with one without (Today and Usage end where Memory does). */
+.page-rail {
+	flex: 1 1 240px;
+	max-width: var(--page-rail);
+	min-width: 0;
+}
+@media (max-width: 719px) {
+	.page-grid {
+		gap: 28px;
+	}
+	.page-rail {
+		max-width: none;
+	}
+}
+/* A page with no rail: its lead alone, at the lead's width. */
+.page-solo > * {
+	max-width: var(--page-lead);
+}
+/* A section's name over what it holds: one size on every page. */
+:is(.page-view, .settings) :is(.settings-head, .page-sec-head) {
+	font: 600 14px/1.4 var(--body);
+	color: var(--text);
+	margin: 0 0 8px;
+	padding: 0;
+}
+.page-view > section + section {
+	margin-top: 30px;
+}
+
+/* Files: the folders as the grid's rail on the left, the file in the lead; each scrolls on its own. */
+@media (min-width: 720px) {
+	.files-panes {
+		grid-template-columns: minmax(220px, 260px) minmax(0, var(--page-lead));
+		justify-content: start;
+		column-gap: var(--page-gap);
+		padding-inline: max(var(--page-x), (100% - var(--page-max)) / 2);
+	}
+	.files-tree {
+		padding: var(--page-top) 0 40px;
+		border-right: 0;
+	}
+	.files-view {
+		padding: var(--page-top) 0 40px;
+	}
+	.files-panel[data-alone] .files-panes {
+		grid-template-columns: minmax(0, var(--page-lead));
+	}
+}
+@media (min-width: 720px) and (max-width: 959px) {
+	.files-panes {
+		column-gap: 32px;
+	}
+}
+
+/* A project's page: its work in the lead, the agent's notes in the rail. */
+@media (min-width: 720px) {
+	.project-grid {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 36px var(--page-gap);
+	}
+	.project-grid > .project-col {
+		flex: 999 1 460px;
+		max-width: var(--page-lead);
+	}
+	/* The rail as every page's (.page-rail): it gives way first, from 240px, so the lead ends and the rail starts where
+	   they do on Today and Usage. */
+	.project-grid > #project-notes {
+		flex: 1 1 240px;
+		max-width: var(--page-rail);
+		min-width: 0;
+	}
+}
+
+/* Artifacts (Artifacts.dc.html): the kinds as one segmented choice, then the tiles on the grid, three across on a
+   computer: a preview on the inset fill, then the name and what and when, under a rule. */
+#artifacts .artifact-filter {
+	margin-bottom: 20px;
+}
+#artifacts .artifact-grid {
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	/* Every tile as tall as the tallest (one with a third line), row after row. */
+	grid-auto-rows: 1fr;
+	gap: 20px;
+}
+#artifacts .artifact-card {
+	--preview-h: 140px;
+	border: 1px solid var(--rule);
+	border-radius: 10px;
+	box-shadow: none;
+	background: var(--bg);
+}
+#artifacts .artifact-card:hover {
+	border-color: var(--edge);
+}
+#artifacts .artifact-card:has(.artifact-card-link:focus-visible) {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+#artifacts .artifact-card-link:focus-visible {
+	outline: none;
+}
+#artifacts .artifact-preview {
+	border-radius: 9px 9px 0 0;
+	background: var(--surface-2);
+	border-bottom: 1px solid var(--rule);
+}
+#artifacts .artifact-card .artifact-text {
+	gap: 2px;
+	padding: 11px 44px 12px 14px;
+}
+#artifacts .artifact-name {
+	font: 500 15px/1.4 var(--body);
+}
+#artifacts :is(.artifact-meta, .artifact-hint) {
+	font: 400 13px/1.45 var(--body);
+	color: var(--muted);
+}
+@media (max-width: 600px) {
+	#artifacts .artifact-grid {
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: 12px;
+	}
+	#artifacts .artifact-card {
+		--preview-h: 124px;
+	}
+}
+
+/* Files (Files.dc.html): the tree's selection in neutral ink, the file's name over its facts, then the file. */
+.folders-tree {
+	--trees-selected-bg-override: var(--sel-bg);
+	--trees-selected-fg-override: var(--sel-ink);
+	--trees-selected-focused-border-color-override: var(--sel-edge);
+	--trees-focus-ring-color-override: var(--text);
+	--trees-fg-muted-override: var(--muted);
+}
+.files-view-head {
+	flex-wrap: wrap;
+	column-gap: 12px;
+	row-gap: 2px;
+}
+/* The file's name, its title; narrower, its path under it in the mono, then its facts. */
+.files-view-head .files-path {
+	flex: 1 1 100%;
+	order: 1;
+	margin-top: 10px;
+	font: 600 18px/1.3 var(--body);
+	color: var(--text);
+}
+.files-where {
+	flex: 1 1 100%;
+	order: 2;
+	margin: 0;
+	font: var(--type-code);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.files-view-head .files-facts {
+	order: 3;
+}
+@media (min-width: 960px) {
+	.files-view-head .files-path {
+		flex: 0 1 auto;
+		order: 0;
+		margin-top: 0;
+		font: 600 20px/1.3 var(--body);
+		color: var(--text);
+	}
+	.files-view-head .files-facts {
+		order: 0;
+	}
+	.files-view-head {
+		align-items: baseline;
+		margin-bottom: 14px;
+	}
+}
+.files-facts {
+	margin: 0;
+	font: 400 14px/1.4 var(--body);
+	color: var(--muted);
+}
+.files-facts,
+.project-file-meta {
+	font-variant-numeric: tabular-nums;
+}
+.files-facts-sep {
+	margin: 0 3px;
+}
+.files-view:has(.files-pick) .files-facts {
+	display: none;
+}
+/* A file's line (its table's size, or Markdown) beside Table / Source. */
+.file-read-bar > .file-note {
+	font: 400 13.5px/1.4 var(--body);
+	color: var(--muted);
+}
+/* A table (pt.css table.t): heads in the muted voice over a control's edge, rows on the page's rules, figures in the
+   mono at the right; it scrolls inside its box when it is wider or longer than the page. */
+.file-table {
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
+}
+.file-table table {
+	font: 400 14.5px/1.4 var(--body);
+}
+.file-table :is(th, td) {
+	padding: 9px 16px 9px 0;
+}
+.file-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.file-table th {
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+	background: var(--bg);
+	border-bottom: 1px solid var(--edge);
+}
+.file-table td.num {
+	font: semi-condensed 400 12.5px/1.6 var(--mono);
+}
+.file-table tbody tr:last-child td {
+	border-bottom: 1px solid var(--rule);
+}
+/* Wider than the page (a phone): the edge with more beyond it fades out, so a cut column reads as "scroll for more"
+   (FileText.tsx sets data-more-right / data-more-left as it scrolls). */
+.file-table[data-more-right] {
+	mask-image: linear-gradient(to left, transparent, #000 40px);
+}
+.file-table[data-more-left] {
+	mask-image: linear-gradient(to right, transparent, #000 40px);
+}
+.file-table[data-more-left][data-more-right] {
+	mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
+/* Memory, Settings and a project's page: rows on the page's rules (pt.css .set), not on cards; every row ruled above,
+   flush with the section's name. */
+:is(.memory-page, .settings) .settings-card {
+	background: none;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	overflow: visible;
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]) {
+	border-top: 1px solid var(--rule);
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
+	border-bottom: 1px solid var(--rule);
+}
+.settings .settings-card > .setting {
+	min-height: 0;
+	padding: 14px 0;
+}
+.settings .settings-card > .sheet-note {
+	padding: 12px 0;
+}
+.settings .settings-card + .settings-card {
+	margin-top: 16px;
+}
+.settings .setting-text small {
+	font: 400 13.5px/1.45 var(--body);
+}
+.memory-page .memory-section,
+.memory-page > .memory-section:first-of-type {
+	margin-top: 30px;
+}
+.memory-page .memory-intro {
+	font: 400 15px/1.55 var(--body);
+	color: var(--muted);
+	padding: 0;
+	margin: 0 0 16px;
+}
+.memory-page .memory-entry {
+	padding: 14px 0 8px;
+}
+.memory-page .memory-group-head {
+	padding: 12px 0;
+}
+.memory-page .memory-group-head:hover {
+	background: none;
+}
+.memory-page .memory-group-head:hover .memory-group-text {
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
+}
+.memory-page .memory-items {
+	padding-left: 24px;
+}
+
+/* A project's page on a computer: its sections as the pages' sections (a name over ruled rows), not cards. */
+@media (min-width: 720px) {
+	.project-page .project-card {
+		padding: 0;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.project-page .project-col {
+		display: flex;
+		flex-direction: column;
+		gap: 30px;
+	}
+	.project-page .project-card-head {
+		min-height: 0;
+		margin: 0 0 8px;
+	}
+	/* What sits at a section name's far end (Edit, +, when the notes changed) doesn't make its row taller than the name,
+	   so every section's name starts at the page's top line, the lead's and the rail's alike. */
+	.project-page .project-card-head > :not(h2) {
+		margin-block: -8px;
+	}
+	.project-page .project-card-head h2 {
+		font: 600 14px/1.4 var(--body);
+	}
+	.project-page #project-notes.project-card {
+		border-left: 0;
+		padding: 0;
+	}
+}
+
+/* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page
+   shown, the pages listed on the left as the grid's rail, the rows in the lead. */
+@media (min-width: 720px) {
+	.settings {
+		--modal-width: 1080px;
+		--modal-height: min(calc(100dvh - 64px), 860px);
+	}
+	.sheet.settings[open] {
+		background: var(--bg);
+	}
+	.sheet.settings > .panel-head {
+		justify-content: flex-start;
+		gap: 0;
+		min-height: 54px;
+		padding: 8px 8px 6px 24px;
+		background: var(--bg);
+		border-bottom: 1px solid var(--rule);
+	}
+	.sheet.settings > .panel-head h2 {
+		flex: none;
+		font: 600 16px/1.2 var(--body);
+	}
+	.sheet.settings > .panel-head .settings-summary {
+		flex: 1 1 auto;
+	}
+	.sheet.settings > .settings-layout {
+		grid-template-columns: minmax(180px, 220px) minmax(0, var(--page-lead));
+		column-gap: 48px;
+		padding: 0 24px 0 24px;
+	}
+	.settings-nav {
+		padding: 28px 0;
+		border-right: 0;
+	}
+	.settings-nav .nav-row .icon {
+		display: none;
+	}
+	.settings-nav .nav-row,
+	.settings-nav .nav-row:hover,
+	.settings-nav .nav-row[aria-current="page"] {
+		font: 400 15px/1.3 var(--body);
+		min-height: 36px;
+		padding: 8px 10px;
+		border-radius: 6px;
+		color: var(--text);
+	}
+	.settings-nav .nav-row:hover {
+		background: var(--surface-2);
+	}
+	.settings-nav .nav-row[aria-current="page"] {
+		background: var(--sel-bg);
+		color: var(--sel-ink);
+		box-shadow: inset 0 0 0 1px var(--sel-edge);
+		font-weight: 500;
+	}
+	.settings-body {
+		gap: 30px;
+		padding: 28px 0 40px;
+	}
+}
+/* Settings' other rows (a built-in connector, Connect a server) in line with the rows above them. */
+.settings :is(.integration-row, .connector-add > summary) {
+	padding-left: 0;
+	padding-right: 0;
+}
+/* Settings' legend of the status dot: a quiet line of the four states, each its dot, its word, and what it means in
+   the muted voice, so the settings around it stay what the page is about. On the page's white the amber dot carries
+   an ink edge (amber's own on near-black), as the empty chat's does. */
+.dot-legend {
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 28px;
+	margin: 10px 0 0;
+	padding: 0;
+}
+.dot-legend li {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 8px;
+	font: 400 14px/1.45 var(--body);
+}
+/* Every dot the same size, each with the same ink edge inside it on the light page (amber needs it on white, and one
+   dot drawn unlike the others would read as another kind of state); none in dark, where every dot clears 3:1 alone.
+   The hollow ring's edge is the ring. */
+.dot-legend :is(.status-dot, .dot-legend-none) {
+	align-self: center;
+	flex: none;
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
+}
+.dot-legend .status-dot:not([data-tone="idle"]) {
+	box-shadow: inset 0 0 0 1.5px light-dark(var(--go-edge), transparent);
+}
+.dot-legend-name {
+	font-weight: 500;
+	color: var(--text);
+	white-space: nowrap;
+}
+.dot-legend small {
+	font: inherit;
+	color: var(--muted);
+}
+/* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
+:is(.page-actions, .project-page) .project-head-more,
+.project-page .session-task,
+.settings .connector-add :is(input, textarea, select) {
+	border-color: var(--edge);
+}
+.settings button.danger {
+	border-color: var(--danger);
+}
+@media (min-width: 720px) {
+	/* The header's rule drawn under it, not added to it: the chat header's 54px exactly. */
+	.sheet.settings > .panel-head {
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+}
+/* A row that is itself a button (a phone's Connectors, Approvals): its rule a line drawn on it, not a control's edge. */
+.settings .settings-card > button.setting:not([hidden]) {
+	border: 0;
+	box-shadow: inset 0 1px 0 var(--rule);
+}
+.settings .settings-card > button.setting:not([hidden]):last-child {
+	box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule);
+}
+/* A machine's value inside a line of words (a branch, a PR's number, a size): the mono, a step smaller. */
+.project-page :is(.session-meta, .project-file small) .mono {
+	font: semi-condensed 400 0.92em/1 var(--mono);
+}
+
+/* ==========================================================================================================================
+   Agent faces (ui/common/faces.ts, Avatar in ui/common/Icon.tsx): an agent may wear one of eight illustrated characters
+   instead of its letter tile. Only the tile itself is styled here; where it sits stays its place's.
+   ========================================================================================================================== */
+/* The face is its own tile: drawn on a 64-grid square whose corners are 23% round, at whatever size its place gives. */
+.agent-avatar.agent-face {
+	padding: 0;
+	overflow: hidden;
+	background: none;
+	border-radius: 23%;
+}
+.agent-face > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+/* Where a face shows beyond the sidebar rows (which size it already): a wide screen's chat header shows a face where it
+   shows no letter tile, an agent's or Main's (a phone's bar keeps to the name, as the ChatGPT and Claude apps do: its
+   drawer and the chat's empty screen show the face); the empty screen of an agent's chat puts it over its question, and
+   Main's face takes the mark's place on Main's; an approval card's graphite header puts it beside who is asking. */
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar.agent-face {
+		display: block;
+		flex: none;
+		width: 26px;
+		height: 26px;
+	}
+}
+.agent-avatar.empty-face {
+	width: 64px;
+	height: 64px;
+	margin: 0 auto 16px;
+}
+.agent-avatar.turn-face {
+	flex: none;
+	width: 26px;
+	height: 26px;
+}
+/* Face, in an agent's settings (AgentFields FacePicker, Agent.dc.html): the eight as buttons, the one worn with an ink
+   ring (never amber: selection is ink), then how it looks in each state on graphite, as the sidebar shows it. */
+.face-section {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+.face-note,
+.face-quiet {
+	margin: 0;
+	color: var(--muted);
+	font: 400 14px/1.45 var(--body);
+}
+.face-picks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+/* All eight in one row on a wide sheet; four to a row on a phone, each well past 44px. */
+.face-pick {
+	display: grid;
+	place-items: center;
+	width: 56px;
+	height: 56px;
+	padding: 5px;
+	border: 1px solid var(--edge);
+	border-radius: 13px;
+	background: var(--bg);
+	cursor: pointer;
+}
+.face-pick:hover {
+	border-color: var(--text);
+}
+.face-pick[aria-pressed="true"] {
+	padding: 4px;
+	border: 2px solid var(--text);
+}
+.face-pick > svg,
+.face-state-art > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+.face-letter {
+	justify-self: start;
+}
+.face-preview {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+.face-state {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	min-width: 0;
+	padding: 10px;
+	border-radius: 10px;
+	background: var(--side);
+	color: var(--side-ink);
+}
+.face-state-art {
+	width: 48px;
+	height: 48px;
+}
+.face-state-word {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font: 500 14px/1.3 var(--body);
+}
+.face-state small {
+	color: var(--side-muted);
+	font: 400 12.5px/1.35 var(--body);
+}
+/* Main's face in Settings (settings/MainFace.tsx): the same section, on the page's rules as Settings' rows are (a rule
+   under its name, one closing it). */
+.settings .face-section.main-face {
+	gap: 12px;
+	padding-bottom: 16px;
+	border-bottom: 1px solid var(--rule);
+}
+.settings .main-face > .settings-head {
+	margin: 0;
+	padding-bottom: 8px;
+	border-bottom: 1px solid var(--rule);
+}
+/* A pick that wasn't saved says so in the danger colour, as the agent sheet's errors do. */
+.settings .main-face .agent-error {
+	color: var(--danger);
+	font: 400 13.5px/1.45 var(--body);
+}
+@media (max-width: 640px) {
+	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */
+	.face-picks {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 10px;
+	}
+	.face-pick {
+		width: auto;
+		height: auto;
+		aspect-ratio: 1;
+		padding: 8px;
+	}
+	.face-pick[aria-pressed="true"] {
+		padding: 7px;
+	}
+	.face-preview {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/*
+ * ---------- The phone (up to 640px wide): the redesign's phone screens ----------
+ * Everything here is inside the phone query, so the desktop look is untouched. 640px is where the bar's pieces already
+ * take their phone form (the temporary toggle as a round icon, the agent's tile gone).
+ */
+.bar-new-chat {
+	display: none;
+}
+@media (max-width: 640px) {
+	/*
+	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
+	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
+	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
+	 * (Settings, a file, the recently deleted files, an agent's settings) carries the same bar.
+	 */
+	.bar,
+	.sheet.page > .panel-head {
+		--bg: var(--side);
+		--surface: var(--side);
+		--surface-2: var(--side-sel);
+		--text: var(--side-ink);
+		--muted: var(--side-muted);
+		--rule: rgb(255 255 255 / 0.1);
+		--edge: #6f7680;
+		--border-strong: var(--edge);
+		--primary: var(--side-ink);
+		--on-primary: var(--side);
+		--sel-bg: var(--side-ink);
+		--sel-ink: var(--side);
+		--sel-edge: var(--side-ink);
+		--brand: var(--side-ink);
+		--focus: var(--side-ink);
+		--live: #3ddc84;
+		--live-mark: #3ddc84;
+		--danger: #ff8a7f;
+		color-scheme: dark;
+		color: var(--text);
+	}
+	body[data-tab] .bar {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 4px;
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+		background: var(--side);
+		border-bottom: 0;
+		box-shadow: none;
+	}
+	.bar-start,
+	.bar-end {
+		margin: 0;
+	}
+	/* Icons in the bar's ink, not muted: they are its controls. 44px each (a finger's). */
+	.bar .icon-button,
+	.bar .temp-toggle:not([aria-pressed="true"]) {
+		color: var(--text);
+	}
+	.bar .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	/* The drawer's views have the drawer for the way back, as the mock-up's and the ChatGPT app's pages do; a project's
+	   page keeps its Back. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
+		display: none;
+	}
+	.bar .project-chip {
+		border-color: var(--edge);
+	}
+	.bar-new-chat {
+		display: inline-grid;
+	}
+	/* A page's name: on the left after the menu, at the bar's title size. */
+	.bar .view-title {
+		font: 600 17px/1.2 var(--body);
+		padding-left: 4px;
+	}
+
+	/*
+	 * On the chat the title is the agent's name over its model, in the machine's mono (PhoneApproval.dc.html). The model's
+	 * line is the picker: its box reaches up under the name, so the whole title is one 44px target for it. The name lets
+	 * a tap through, Main's and an agent's alike: two targets stacked in a 56px bar could not each be 44px. An agent's
+	 * menu stays a key press away on its name, and a tap away on its drawer row's ⋯ (44px).
+	 */
+	body[data-tab="agent"]:not([data-thread]) .bar-center {
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		gap: 0;
+		padding-left: 4px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
+		position: relative;
+		z-index: 1;
+		max-width: 100%;
+		padding-left: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
+		pointer-events: none;
+	}
+	/* An agent's name is a button (its focus ring needs the room): its padding keeps the words in line with the model's. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
+		padding-left: 6px;
+	}
+	/* A thread's bare header: its model in the machine's mono too, under the name, and the same one 44px target: the
+	   model's box reaches up under the title (which takes no tap: renaming is in its sidebar row), and the bar keeps the
+	   chat's 56px. */
+	body[data-thread] .bar .chat-title {
+		position: relative;
+		z-index: 1;
+		pointer-events: none;
+	}
+	body[data-thread][data-tab="agent"] .bar-center .model {
+		margin-top: -19px;
+	}
+	/* The model under the name: Martian Mono's even cells read as spaced-out letters at this size beside a 16px name
+	   (its tracking is normal), so the bar sets it at the face's condensed width. */
+	body[data-thread] .bar .model select {
+		font: condensed 400 12px/1.3 var(--mono);
+		height: 44px;
+		min-height: 44px;
+		padding-top: 19px;
+	}
+	body[data-thread] .bar .model::after {
+		top: auto;
+		bottom: 7px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-name {
+		font: 600 16px/1.25 var(--body);
+		max-width: none;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
+		flex: 0 1 auto;
+		min-width: 0;
+		font: 400 13px/1.25 var(--body);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model {
+		max-width: 100%;
+		margin-top: -22px;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select {
+		font: condensed 400 12px/1.3 var(--mono);
+		color: var(--muted);
+		height: 44px;
+		min-height: 44px;
+		max-width: calc(100% + 6px);
+		/* 6px either side of the words, so the focus ring clears them; the words stay under the name. */
+		margin-left: -6px;
+		padding: 22px 18px 0 6px;
+		border-radius: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:hover {
+		background: transparent;
+		color: var(--text);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model::after {
+		top: auto;
+		bottom: 3px;
+		right: 2px;
+		width: 12px;
+		height: 12px;
+	}
+	/* Focus on the picker rings the title it stands for, in the bar's ink. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent + .model select:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 0;
+		border-radius: var(--radius);
+	}
+
+	/* A page over the chat: the same graphite bar, its title at the bar's size, its Back and Close 44px. */
+	.sheet.page > .panel-head {
+		min-height: calc(56px + env(safe-area-inset-top));
+		padding-top: calc(6px + env(safe-area-inset-top));
+		padding-bottom: 6px;
+		padding-right: max(6px, env(safe-area-inset-right));
+		background: var(--side);
+		border-bottom: 0;
+	}
+	.sheet.page > .panel-head h2 {
+		font: 600 17px/1.2 var(--body);
+		color: var(--text);
+	}
+	.sheet.page > .panel-head .icon-button {
+		min-width: 44px;
+		min-height: 44px;
+		color: var(--text);
+	}
+
+	/*
+	 * The chat's foot: an approval card grows to the request it shows until it and the composer take about 70% of the
+	 * screen, so what is approved is read whole in most cases and a little of the chat stays in view above; beyond that
+	 * the request scrolls in its box, its foot fading, with Show all under it (see the approval card above). With the
+	 * keyboard up the strip keeps room for a few lines of the request rather than shrinking it away. The composer sits
+	 * just clear of the home indicator, not a full gap above it.
+	 */
+	.approvals {
+		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
+		max-height: min(max(calc(70dvh - 120px), 280px), calc(100dvh - 190px));
+	}
+	.approvals:has(.approval-room[data-all]) {
+		max-height: calc(100dvh - 190px);
+	}
+	/* A short screen (a small phone, the keyboard up): the card's fixed parts close up so the request keeps a few lines;
+	   its choices stay full touch targets. */
+	@media (max-height: 600px) {
+		.approval {
+			gap: 8px;
+		}
+		.turn-head {
+			padding-block: 6px;
+		}
+		.approval > .approval-foot {
+			gap: 6px;
+			padding-bottom: 10px;
+		}
+		.approval-foot > .approval-actions button {
+			min-height: 44px;
+		}
+	}
+	.composer {
+		margin-bottom: max(10px, env(safe-area-inset-bottom));
+	}
+
+	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" in words (no dot: amber is an agent waiting on you), what
+	   happens next, then the app's own starters as a row of outlined buttons that wraps; the composer under them, ready. */
+	.empty {
+		max-width: none;
+		margin: 12dvh 0 0;
+		padding: 0 4px;
+		text-align: left;
+	}
+	/* An agent's face stands where Main's mark does: at the start of the left-aligned lines, the mark's size. */
+	.brand-mark.empty-mark,
+	.agent-avatar.empty-face {
+		width: 48px;
+		height: 48px;
+		margin: 0 0 20px;
+	}
+	.empty-title {
+		font: 600 28px/1.2 var(--body);
+		letter-spacing: -0.01em;
+		margin: 0 0 10px;
+	}
+	#empty-text {
+		font: 400 16px/1.5 var(--body);
+		color: var(--muted);
+		margin: 0;
+	}
+	.starters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		max-width: none;
+		margin: 24px 0 0;
+	}
+	.starter {
+		width: auto;
+		min-height: 44px;
+		padding: 0 14px;
+		font: 500 14px/1.2 var(--body);
+		border-color: var(--edge);
+		border-radius: var(--radius);
+	}
+
+	/*
+	 * A destructive confirm (common/ConfirmDialog.tsx) as a bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet
+	 * is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
+	 * the way out, each the sheet's full width. Escape, the way out, or a tap on the scrim above it cancels; focus stays in
+	 * it (a modal dialog). No grab handle: the sheet has no drag.
+	 */
+	dialog.confirm-dialog {
+		inset: auto 0 0;
+		width: 100%;
+		max-width: none;
+		max-height: calc(100dvh - 48px);
+		margin: 0;
+		overflow-y: auto;
+		padding: 22px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: 16px 16px 0 0;
+		background: var(--bg);
+	}
+	.confirm-dialog .token-title {
+		font: 600 18px/1.3 var(--body);
+		font-variation-settings: normal;
+		margin: 0 0 6px;
+	}
+	.confirm-dialog p:not(.token-title) {
+		font: 400 15px/1.5 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		gap: 10px;
+		margin-top: 20px;
+	}
+	.confirm-dialog .chat-delete-actions button {
+		min-height: 48px;
+		font: 500 16px/1 var(--body);
+	}
+	.confirm-dialog .chat-delete-actions .ghost {
+		background: var(--bg);
+		border: 1px solid var(--edge);
+		color: var(--text);
+	}
+	/* One rule for a destructive act: the dialog that confirms it carries the one filled red button, as on a computer;
+	   the entry point that opened it (a page's Delete, Revoke, Forget) is outlined in red. */
+	.confirm-dialog .danger-button {
+		background: var(--danger);
+		border: 1px solid var(--danger);
+		color: var(--bg);
+		font-weight: 600;
+	}
+}
+
+/*
+ * Dark's own lift: a shadow alone doesn't show on a dark page, so what floats over it (a menu, the @ picker, a dialog,
+ * the phone's confirming sheet) takes a surface a step lighter than the page, a visible edge, and a deep shadow.
+ */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.confirm-dialog)) {
+		background: var(--pop);
+		border-color: var(--modal-edge);
+		box-shadow: var(--pop-shadow);
+	}
+}
+:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.confirm-dialog)) {
+	background: var(--pop);
+	border-color: var(--modal-edge);
+	box-shadow: var(--pop-shadow);
+}
+@media (min-width: 720px) {
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) :is(.sheet.modal[open], dialog.confirm-dialog) {
+			--surface: var(--pop);
+			background: var(--pop);
+			border-color: var(--modal-edge);
+			box-shadow: var(--pop-shadow);
+		}
+	}
+	:root[data-theme="dark"] :is(.sheet.modal[open], dialog.confirm-dialog) {
+		--surface: var(--pop);
+		background: var(--pop);
+		border-color: var(--modal-edge);
+		box-shadow: var(--pop-shadow);
+	}
+}
+/* The phone's confirming sheet: the raised surface (its buttons drawn on it), an edge along its top, a shadow upward. */
+@media (max-width: 640px) {
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) dialog.confirm-dialog {
+			--bg: var(--pop);
+			background: var(--pop);
+			box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
+		}
+	}
+	:root[data-theme="dark"] dialog.confirm-dialog {
+		--bg: var(--pop);
+		background: var(--pop);
+		box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
+	}
 }

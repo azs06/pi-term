@@ -1983,6 +1983,23 @@ export class AgentDO extends DurableObject<Env> {
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
+			// Main's own settings (it has no agent record): `PATCH /main {face?}`, the face it wears (null or "" for its letter).
+			if (url.pathname === "/main") {
+				if (request.method !== "PATCH") return Response.json({ error: "not found" }, { status: 404 });
+				const body = (await request.json().catch(() => undefined)) as { face?: unknown } | undefined;
+				if (body === null || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "expected an object" }, { status: 400 });
+				const unknown = Object.keys(body).filter((key) => key !== "face");
+				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
+				try {
+					this.conversations.setMainFace(body.face);
+				} catch (error) {
+					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });
+					throw error;
+				}
+				// Every device's Main row, chat header and empty chat follow it.
+				this.clients.broadcastSummaries();
+				return Response.json(await this.conversations.mainSummary());
+			}
 			if (url.pathname === "/conversations" || url.pathname.startsWith("/conversations/")) return await this.conversationsRoute(request, url);
 			if (url.pathname === "/agents" || url.pathname.startsWith("/agents/")) return await this.agentsRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/wait") {
@@ -2251,7 +2268,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of
 	 * those fields but `briefFromMain`, `notes`, and `paused`; a limit of null is none), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
@@ -3432,6 +3449,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (unknown.length > 0 || modelGone) {
 					current = this.agents.update(current.id, {
 						...current,
+						face: current.face,
 						// Left as they are: the agent may write its own at any time.
 						notes: undefined,
 						extensions: current.extensions.filter((name) => !unknown.includes(name)),
@@ -4335,6 +4353,7 @@ export class AgentDO extends DurableObject<Env> {
 				name: agent.name,
 				avatar: agent.avatar,
 				color: agent.color,
+				...(agent.face === undefined ? {} : { face: agent.face }),
 				paused: agent.status === "paused",
 				...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }),
 				dailyUsd: agent.dailyUsd,
@@ -5143,7 +5162,7 @@ export class AgentDO extends DurableObject<Env> {
 				before.scheduleText = runsInWords(scheduled);
 				after.scheduleText = runsInWords(scheduleIn(draft.changes, scheduled));
 			}
-			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, before, after } });
+			cards.push({ ...card, what: `New settings for ${record.name}`, edit: { agentId: record.id, name: record.name, avatar: record.avatar, color: record.color, ...(record.face === undefined ? {} : { face: record.face }), before, after } });
 		}
 		// A card asked in a thread says which (Approval.conversationTitle); the main chat's say nothing. An agent's names the
 		// agent, as it is now (§18.7): its name, tile and chat, also when a helper working for it asked.
@@ -5151,7 +5170,7 @@ export class AgentDO extends DurableObject<Env> {
 			const { conversationId: asked, agentId } = approval as Partial<Approval>;
 			const agent = agentId === undefined ? undefined : this.agents.get(agentId);
 			if (agent !== undefined) {
-				return { ...(approval as object), agent: { id: agent.id, name: agent.name, avatar: agent.avatar, color: agent.color, conversationId: agent.conversationId } };
+				return { ...(approval as object), agent: { id: agent.id, name: agent.name, avatar: agent.avatar, color: agent.color, ...(agent.face === undefined ? {} : { face: agent.face }), conversationId: agent.conversationId } };
 			}
 			const row = asked === undefined || asked === String(ROOT_CONVERSATION_ID) ? undefined : this.conversations.live(Number(asked));
 			return row === undefined ? approval : { ...(approval as object), conversationTitle: row.title || "Untitled chat" };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, threadHeader, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
+import { acceptOpened, adoptPendingDraft, ago, chatHash, chatNavigation, NEW_CHAT_REPLAY_MS, dropSavedNote, emptyState, endSavedEdit, groupChats, heldToDraft, isFreshChat, lastMessage, machineWords, newChatInBar, parseRoute, projectHash, projectWhere, relativeTime, resendOnOpen, resetConversation, settleRestore, sizeLabel, THREADS_FLAG_KEY, threadsFlag, threadHeader, trashSession, unreadCount, urlFocus } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["settings", "diff"] };
 
@@ -66,6 +66,9 @@ describe("project pages", () => {
 		expect(projectWhere({ kind: "folder", path: "~/cloud/projects/notes", machine: { state: "absent" } })).toBe("Folder · ~/cloud/projects/notes · not on the cloud machine yet");
 		expect(projectWhere({ kind: "github", repo: "azs06/pi-term", path: "~/cloud/azs06/pi-term", machine: { state: "ready" } })).toBe("GitHub · azs06/pi-term at ~/cloud/azs06/pi-term · on the cloud machine");
 		expect(projectWhere({ kind: "folder", path: "~/p", machine: { state: "ready" } }, "Uploading 2 of 5…")).toBe("Folder · ~/p · Uploading 2 of 5…");
+		// Where it lives only says its name again: left out, the title beside it says that.
+		expect(projectWhere({ kind: "folder", name: "kyoto-trip", path: "kyoto-trip", machine: { state: "absent" } })).toBe("Folder · not on the cloud machine yet");
+		expect(projectWhere({ kind: "folder", name: "kyoto-trip", path: "~/cloud/projects/kyoto-trip", machine: { state: "absent" } })).toBe("Folder · ~/cloud/projects/kyoto-trip · not on the cloud machine yet");
 		expect(machineWords({ state: "failed", error: "disk full" })).toBe("sync failed: disk full");
 		expect(machineWords({ state: "failed" })).toBe("sync failed: unknown error");
 		expect(machineWords({ state: "syncing" })).toBe("syncing…");
@@ -342,6 +345,21 @@ describe("threadsFlag", () => {
 				},
 			}),
 		).toBe(false);
+	});
+});
+
+describe("newChatInBar", () => {
+	it("offers New chat on the chat only with the thread UI on", () => {
+		expect(newChatInBar({ tab: "agent", threads: true, kind: "main" })).toBe(true);
+		expect(newChatInBar({ tab: "agent", threads: true, kind: "thread" })).toBe(true);
+		expect(newChatInBar({ tab: "agent", threads: false, kind: "main" })).toBe(false);
+		expect(newChatInBar({ tab: "today", threads: true, kind: "main" })).toBe(false);
+	});
+
+	it("leaves a temporary chat for a new one, but not an agent's chat or a coding session", () => {
+		expect(newChatInBar({ tab: "agent", threads: true, kind: "temp" })).toBe(true);
+		expect(newChatInBar({ tab: "agent", threads: true, kind: "agent" })).toBe(false);
+		expect(newChatInBar({ tab: "agent", threads: true, kind: "session" })).toBe(false);
 	});
 });
 

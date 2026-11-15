@@ -10,9 +10,10 @@ import { current } from "../../store/conversation.ts";
 import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from "../../store/hooks.ts";
 import type { Tab } from "../../store/types.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
+import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
-import { addButton, addFiles, clock, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
+import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 
 /**
  * #composer: the tray, the file pickers, the hint, the input, and under it a row of + and the context meter at one end,
@@ -202,8 +203,9 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 		ref.current?.focus();
 		ref.current?.setSelectionRange(at, at);
 	}, [text]);
-	// Short enough for a phone's one line.
-	const placeholder = busy ? "Steer this task or queue a follow-up" : temporary ? "Message Main (temporary)" : agent ? `Message ${agent.title}` : main ? "Message Main" : "Ask anything";
+	// The task waiting on an approval card for this chat (live.ts taskWaitsOnYou: not a proposed schedule's).
+	const waiting = useConv((c) => taskWaitsOnYou(c.approvals, c.focusId, c.focus.agentId));
+	const placeholder = composerPlaceholder({ busy, waiting, temporary, agentTitle: agent?.title, main });
 	const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 	const pick = (candidate: Candidate) => {
 		if (token === undefined || caret === null) return;

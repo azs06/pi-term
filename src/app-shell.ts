@@ -20,7 +20,7 @@
  * The sha256 of each inline script in public/index.html, as CSP names them. scripts/build.ts refuses a page with an
  * inline script that isn't listed here, so a changed script fails the build, not the page.
  */
-export const SHELL_SCRIPT_HASHES = ["sha256-PEeJnVkG6Wv1VyOBPVu/PQWSDvLvN7vstfhniVdS7ho="];
+export const SHELL_SCRIPT_HASHES = ["sha256-nK4Ssxt+r1pbb9ZUJgZuvjrxJOsFQSylZnHR4nczzhs="];
 
 /** The page's policy at `url`: the socket is named by its own scheme, since Safari before 15.4 didn't count ws(s): as 'self'. */
 export function shellPolicy(url: URL): string {

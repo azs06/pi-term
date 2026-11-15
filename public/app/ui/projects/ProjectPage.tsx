@@ -8,6 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { ago, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
@@ -20,6 +21,7 @@ import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, proj
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, FOLDER_ICON, MORE_ICON, NEXT_ICON, openCount, ProjectButton, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
+import { PageHead } from "../pages/PageHead.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
@@ -42,8 +44,21 @@ export function ProjectPage() {
 		if (panel.current) panel.current.scrollTop = 0;
 	}, [projectShown]);
 	const loading = projectShown !== undefined && !project;
+	// On a computer the bar is the page's header: the name is its title, where it lives its summary, Open and ⋯ its actions.
+	const wide = useMediaQuery(MEDIA.wide);
+	const more = (
+		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
+		</button>
+	);
 	return (
-		<section id="project" className="page-view project-page" aria-labelledby="project-name" hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
+		<section id="project" className="page-view project-page" aria-label={project?.name ?? "Project"} hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
+			{wide ? (
+				<PageHead shown={tab === "project" && !loading} summary={<Where project={project} />}>
+					<OpenButton project={project} />
+					{more}
+				</PageHead>
+			) : (
 			<header className="project-head" hidden={loading}>
 				<span id="project-icon" className="project-icon" aria-hidden="true">
 					{project && <Icon path={project.kind === "folder" ? FOLDER_ICON : REPO_ICON} />}
@@ -53,10 +68,9 @@ export function ProjectPage() {
 					<Where project={project} />
 				</div>
 				<OpenButton project={project} />
-				<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
-				</button>
+				{more}
 			</header>
+			)}
 			<p id="project-status" className="sheet-note" hidden={!loading}>
 				{loading ? "Loading…" : ""}
 			</p>
@@ -108,26 +122,28 @@ function Where({ project }: { project: Project | undefined }) {
 	);
 }
 
-/** Open in chat: the dot, and a tap closes it (the chat leaves the project); closed, a tap opens it. A folder's only. */
+/**
+ * Open in chat: closed, one outlined button opens it; open, the state as a sentence in the muted voice ("Open in Main's
+ * chat": a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A
+ * folder's only (src/projects: it opens in the main chat).
+ */
 function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
 	const open = project?.open ?? false;
+	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
+	const hidden = !project || project.kind !== "folder";
+	if (open && project)
+		return (
+			<span id="project-open" className="project-open-state" hidden={hidden}>
+				<span className="project-open-words">Open in Main's chat</span>
+				<ProjectButton className="ghost project-close-button" title={`The chat stops working in ${project.name}`} aria-label={`Close ${project.name} in the chat`} run={run}>
+					Close
+				</ProjectButton>
+			</span>
+		);
 	return (
-		<ProjectButton
-			id="project-open"
-			className={`project-open-button${open ? " is-open" : ""}`}
-			hidden={!project || project.kind !== "folder"}
-			title={project ? (open ? `The chat works in ${project.name}: tap to close it` : `Work in ${project.name} in the chat`) : undefined}
-			aria-label={project ? (open ? `Open in chat. Close ${project.name}` : `Open ${project.name} in chat`) : undefined}
-			run={() => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false))}
-		>
-			{open ? (
-				<>
-					<span className="project-open-dot"></span>Open in chat · Close
-				</>
-			) : (
-				"Open in chat"
-			)}
+		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={run}>
+			Open in chat
 		</ProjectButton>
 	);
 }
@@ -237,7 +253,18 @@ function Sessions({ project, full }: { project: Project; full: Project["sessions
 						<li key={session.conversationId}>
 							<a className="session-row" href={sessionHash(session.conversationId)}>
 								<span className="session-title">{session.title || "Untitled session"}</span>
-								<span className="session-meta">{`${session.branch}${session.pr ? ` · PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""} · ${ago(session.updatedAt, now)}`}</span>
+								{/* The branch and the PR's number are the machine's values, in its mono; the rest in words. */}
+								<span className="session-meta">
+									<span className="mono">{session.branch}</span>
+									{session.pr ? (
+										<>
+											{" · PR "}
+											<span className="mono">#{session.pr}</span>
+											{session.prState ? ` ${session.prState}` : ""}
+										</>
+									) : null}
+									{` · ${ago(session.updatedAt, now)}`}
+								</span>
 							</a>
 						</li>
 					))}
@@ -428,7 +455,8 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 									<ProjectButton className="project-file-name" title={`View ${file.path}`} run={() => viewProjectFile(id, file.path).then(() => false)}>
 										{file.path}
 									</ProjectButton>
-									<small className="">{[sizeLabel(file.size), `by ${BY[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ")}</small>
+									{/* Its size, who wrote it and when: one face for the line, its digits even-width (style.css). */}
+									<small className="project-file-meta">{[sizeLabel(file.size), `by ${BY[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ")}</small>
 								</span>
 								<ProjectButton className="icon-button" aria-label={`Download ${file.path}`} title="Download" run={() => downloadProjectFile(id, file.path).then(() => false)}>
 									<Icon path={DOWNLOAD_ICON} />
@@ -532,7 +560,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 					<p className="project-hint">The agent keeps notes here as it works.</p>
 				) : (
 					<>
-						<div ref={text} className={`body project-notes${all ? "" : " clamped"}`} dangerouslySetInnerHTML={{ __html: notesMarkdown(notes) }}></div>
+						<div ref={text} className={`body project-notes${all ? "" : " clamped"}${!all && cut ? " cut" : ""}`} dangerouslySetInnerHTML={{ __html: notesMarkdown(notes) }}></div>
 						<TextButton className="project-notes-more" hidden={!all && !cut} onClick={onAll}>
 							{all ? "Show less" : "Show all"}
 						</TextButton>

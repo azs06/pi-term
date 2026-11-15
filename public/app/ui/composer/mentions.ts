@@ -3,7 +3,34 @@
  * text. Agents get the message in their own chats (src/agents/mentions.ts); chats, projects, artifacts and files are
  * named to the model by a line under the message (state.js `tagLine`), as attached files are.
  */
+import type { SummaryAgent } from "../../state.js";
 import type { Mention, Tile } from "../../store/types.ts";
+import type { DotTone } from "../common/dots.ts";
+import type { FaceExpression } from "../common/faces.ts";
+import { RUN_FACE, RUN_TONE, type RunState, runWords } from "../transcript/live.ts";
+
+/**
+ * An agent's row in the picker: its tile, and its state as its sidebar row says it (live.ts rowRun): the dot and the
+ * word, its face to match (a paused one's eyes closed), and nothing at all while it is idle.
+ */
+export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused" | "pausedReason">, run: RunState | undefined): Candidate {
+	return {
+		key: `agent:${agent.id}`,
+		section: "Agents",
+		label: agent.name,
+		...(run && { detail: runWords(run, agent.pausedReason), tone: RUN_TONE[run], expression: RUN_FACE[run] }),
+		tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) },
+		mention: { kind: "agent", id: agent.id, label: agent.name },
+	};
+}
+
+/**
+ * Main's row in the picker (offered outside Main's chat), as an agent's: its tile (its face when it wears one, else its
+ * M: state.js mainTile) and its state as its sidebar row says it (live.ts mainRun), the dot, word and face together.
+ */
+export function mainCandidate(tile: Tile, run: RunState | undefined): Candidate {
+	return agentCandidate({ id: MAIN_TAG, name: "Main", avatar: "", color: "", face: tile.face, paused: false, pausedReason: undefined }, run);
+}
 
 /** A "@" being typed: where it starts in the text, and what follows it up to the caret. */
 export type Token = { start: number; query: string };
@@ -15,8 +42,14 @@ export type Candidate = {
 	label: string;
 	detail?: string;
 	tile?: Tile;
+	/** The face's expression, for a tile that wears one (a paused agent's eyes are closed, as on its sidebar row). */
+	expression?: FaceExpression;
+	/** An agent's status dot, beside its state in `detail`, as on its sidebar row. */
+	tone?: DotTone;
 	mention?: Mention;
 	folder?: boolean;
+	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
+	icon?: string;
 };
 
 export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";
@@ -28,7 +61,7 @@ export const MAIN_TAG = "main";
 /** Agents one message may tag, Main counted (src/agents/mentions.ts `MAX_MENTIONED_AGENTS`, which this must match): the picker offers no more. */
 export const MAX_TAGGED_AGENTS = 3;
 
-/** Rows a section shows, at most: more while the "@" has nothing after it, the agents first. */
+/** Rows a section shows, at most; the agents all show (they come first, and the picker scrolls), so none is left out. */
 export const PER_SECTION = 5;
 
 /**
@@ -64,7 +97,7 @@ export function rank(candidates: readonly Candidate[], query: string): Candidate
 			.map((c, index) => ({ c, index, s: section === "Files" ? 1 : score(c.label, query) }))
 			.filter((x) => x.s > 0)
 			.sort((a, b) => b.s - a.s || a.index - b.index)
-			.slice(0, PER_SECTION);
+			.slice(0, section === "Agents" ? undefined : PER_SECTION);
 		out.push(...fitting.map((x) => x.c));
 	}
 	return out;

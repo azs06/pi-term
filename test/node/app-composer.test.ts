@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
-import { clock, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
+import { clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
 
 beforeEach(() => {
 	resetBridge({ schedule: () => {} });
@@ -54,4 +54,25 @@ it("sends nothing for an empty draft, and no images field without photos", () =>
 	const [sent] = [...protocol.outbox.values()];
 	expect(sent).not.toHaveProperty("images");
 	expect(sent).toMatchObject({ steer: false, text: "hi" });
+});
+
+it("says what a message does while the task waits on the user's answer: it is read after it, it answers nothing", () => {
+	const idle = { busy: false, waiting: false, temporary: false, main: true };
+	expect(composerPlaceholder({ ...idle, busy: true, waiting: true })).toBe("Steer or queue for after your answer");
+	expect(composerPlaceholder({ ...idle, busy: true })).toBe("Steer this task or queue a follow-up");
+	// A card waiting for this chat but no task running (a helper's): a message is an ordinary one.
+	expect(composerPlaceholder({ ...idle, waiting: true })).toBe("Message Main");
+	expect(composerPlaceholder({ ...idle, main: false, agentTitle: "Inbox" })).toBe("Message Inbox");
+	expect(composerPlaceholder({ ...idle, temporary: true })).toBe("Message Main (temporary)");
+	expect(composerPlaceholder({ ...idle, main: false })).toBe("Ask anything");
+});
+
+it("counts a card the task waits on, not a proposed schedule, whose tool has already answered", async () => {
+	const { taskWaitsOnYou } = await import("../../public/app/ui/transcript/live.ts");
+	const email = { id: "e1", what: "Send an email", conversationId: "1", at: 1 } as never;
+	const schedule = { id: "schedule:abc", kind: "schedule", code: "abc", conversationId: "1", at: 1 } as never;
+	expect(taskWaitsOnYou([email], 1)).toBe(true);
+	expect(taskWaitsOnYou([schedule], 1)).toBe(false);
+	// Another chat's card: not this task's.
+	expect(taskWaitsOnYou([email], 2)).toBe(false);
 });

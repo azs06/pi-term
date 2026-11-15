@@ -1,5 +1,7 @@
-import { expect, it } from "vitest";
-import { failureReason, groupLabel, notesToggle, openCard, outputParts, shortTime, shownParts, summaryParts, thinkingFolds, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { describe, expect, it } from "vitest";
+import { agentState, holdsChat } from "../../public/app/state.js";
+import type { Approval } from "../../public/app/store/types.ts";
+import { agentRunState, faceExpression, failureReason, groupLabel, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -139,6 +141,72 @@ it("doesn't count another chat's card, a parked one, or one already answered", (
 	expect(waitingOnYou([card({ conversationId: "1", decision: "approved" })], 1)).toBe(false);
 });
 
+it("counts a card asked for by the agent shown only in that agent's chat, and never what Main proposes", () => {
+	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a1")).toBe(true);
+	// Main's proposed change to the agent holds no task: the tool that proposed it has returned, and the agent runs on.
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", edit: { agentId: "a1" } })], 9, "a1")).toBe(false);
+	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a2")).toBe(false);
+	// A proposed new agent holds no chat either, Main's included.
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 9)).toBe(false);
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 1)).toBe(false);
+});
+
+it("ends a call's line in the block cursor only while a shell command runs", () => {
+	expect(shellCursor("bash", "running")).toBe(true);
+	// Not before it starts, while it waits on you, once it is done or failed.
+	for (const state of ["starting", "waiting", "done", "failed"] as const) expect(shellCursor("bash", state)).toBe(false);
+	// No other tool, running or not.
+	for (const name of ["read", "write", "edit", "gmail", "remind", undefined]) expect(shellCursor(name, "running")).toBe(false);
+});
+
+it("says each call's state in words after its name", () => {
+	expect(TOOL_STATE_WORDS).toEqual({ starting: "starting", running: "running", waiting: "waiting for you", done: "done", failed: "failed" });
+});
+
+describe("a chat's run, said once in the chat and once on its sidebar row", () => {
+	it("waits on you before anything else: a turn held for an answer is never also working", () => {
+		expect(runState({ waiting: true, busy: true })).toBe("waiting");
+		expect(runState({ waiting: true, busy: true, paused: true, over: true, failed: true })).toBe("waiting");
+		expect(RUN_TONE[runState({ waiting: true, busy: true }) ?? "working"]).toBe("turn");
+	});
+
+	it("is working while busy and nothing waits, green and in words", () => {
+		expect(runState({ waiting: false, busy: true })).toBe("working");
+		expect(runState({ waiting: false, busy: true, paused: true })).toBe("working");
+		expect([RUN_TONE.working, RUN_WORDS.working]).toEqual(["working", "Working"]);
+	});
+
+	it("says an agent is paused, over today's limit or its last run failed, in that order, when it isn't running", () => {
+		expect(runState({ waiting: false, busy: false, paused: true, over: true, failed: true })).toBe("paused");
+		expect(runState({ waiting: false, busy: false, over: true, failed: true })).toBe("over");
+		expect(runState({ waiting: false, busy: false, failed: true })).toBe("failed");
+		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "idle", "failed"]);
+	});
+
+	it("has nothing to say for an idle chat", () => {
+		expect(runState({ waiting: false, busy: false })).toBeUndefined();
+	});
+
+	it("puts every state in words beside its dot", () => {
+		expect(RUN_WORDS).toEqual({ waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" });
+	});
+});
+
+it("doesn't hold an agent's running task on Main's proposal to change it", () => {
+	const proposal = { id: "agent:abc", kind: "agent", edit: { agentId: "a1" } };
+	expect(holdsChat(proposal, { id: 9, agentId: "a1" })).toBe(false);
+	expect(waitingOnYou([proposal as never], 9, "a1")).toBe(false);
+});
+
+it("reads one rule for the chat and its sidebar row: a parked or answered card holds neither", () => {
+	const row = { id: 9, kind: "agent" as const, title: "Scout", updatedAt: 1, pinned: false, busy: true, agent: { id: "a1", name: "Scout", avatar: "", paused: false, dailyUsd: null, runsPerDay: null } };
+	for (const approval of [card({ conversationId: "9" }), card({ conversationId: "9", parkedAt: 5 }), card({ conversationId: "9", decision: "approved" }), card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 9 } })] as Approval[]) {
+		const chat = waitingOnYou([approval], 9, "a1");
+		expect(holdsChat(approval, { id: 9, agentId: "a1" })).toBe(chat);
+		expect(agentState(row, [approval]) === "approval").toBe(chat);
+	}
+});
+
 it("names a burst by its count while its calls go, and by its summary once they're done", () => {
 	expect(groupLabel("Running 1 command, reading 1 file", true, 2)).toBe("2 tool calls");
 	expect(groupLabel("Running 1 command", true, 1)).toBe("1 tool call");
@@ -186,4 +254,29 @@ it("opens the card the user picked while it waits, else the first", () => {
 	expect(openCard(["a", "b"], "b")).toBe("b");
 	expect(openCard(["a"], "b")).toBe("a");
 	expect(openCard([], undefined)).toBeUndefined();
+});
+
+describe("an agent's face follows its state, as its dot and words do", () => {
+	it("looks at its work while working, up while waiting on you, shuts its eyes when it can't run, else looks at you", () => {
+		expect(faceExpression(runState({ waiting: false, busy: true }))).toBe("working");
+		expect(faceExpression(runState({ waiting: true, busy: true }))).toBe("turn");
+		expect(faceExpression(runState({ waiting: false, busy: false, paused: true }))).toBe("asleep");
+		expect(faceExpression(runState({ waiting: false, busy: false, over: true }))).toBe("asleep");
+		// A failed run says so in red, with its words: the face doesn't act it out.
+		expect(faceExpression(runState({ waiting: false, busy: false, failed: true }))).toBe("ready");
+		expect(faceExpression(undefined)).toBe("ready");
+		// Every state has one, and the hollow ring's states are the asleep ones.
+		for (const state of Object.keys(RUN_WORDS) as (keyof typeof RUN_WORDS)[]) expect(RUN_FACE[state] === "asleep").toBe(RUN_TONE[state] === "idle");
+	});
+
+	it("reads an agent's state as its sidebar row does, waiting on you first", () => {
+		const scout = { paused: false, today: { overLimit: false }, lastRun: null };
+		expect(agentRunState(scout, false, false)).toBeUndefined();
+		expect(agentRunState(scout, false, true)).toBe("working");
+		expect(agentRunState({ ...scout, paused: true }, true, true)).toBe("waiting");
+		expect(agentRunState({ ...scout, paused: true }, false, false)).toBe("paused");
+		expect(agentRunState({ ...scout, today: { overLimit: true } }, false, false)).toBe("over");
+		expect(agentRunState({ ...scout, lastRun: { outcome: "failed" } }, false, false)).toBe("failed");
+		expect(agentRunState(undefined, false, false)).toBeUndefined();
+	});
 });

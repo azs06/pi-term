@@ -48,11 +48,12 @@ export function AgentSheet() {
 			closeOnBackdrop
 		>
 			<header className="panel-head">
-				{/* The summary's tile is in the head (its colour and letter, picked in the fields, where the form has its own). */}
+				{/* The agent's tile in the head, the same in its summary and while it is edited (the form's own tile shows a
+				    new pick before it is saved); a tap on it edits, from the summary. */}
 				<Avatar
 					agent={sheet && settings ? (sheet.record ?? sheet.fields) : undefined}
 					id="agent-sheet-avatar"
-					hidden={!summary}
+					hidden={!settings}
 					onClick={() => sheet && summary && sheet.record && !sheet.busy && startAgentEdit(sheet.key, true)}
 				/>
 				<h2 id="agent-sheet-title">{settings ? (sheet.record?.name ?? "Agent") : sheet?.proposal ? "New agent from Main" : "New agent"}</h2>

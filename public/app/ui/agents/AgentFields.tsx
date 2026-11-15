@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
-import { AGENT_COLORS, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel } from "../../state.js";
+import { AGENT_COLOR_NAMES, AGENT_COLORS, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel } from "../../state.js";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { SummaryAgent } from "../../state.js";
+import { faceOf } from "../common/faces.ts";
+import { Avatar } from "../common/Icon.tsx";
+import { FacePicker } from "./FacePicker.tsx";
 import { agentModels, change, closeSheet, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
 
 /** The fields that are typed as text. */
@@ -82,7 +85,13 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 	);
 }
 
-/** The colour swatches and the letter, under the tile (Pick a colour and letter). */
+/** Face, in the sheet: the one picked kept with the rest of the fields (state.js agentPayload: `face`, or null for the letter). */
+function SheetFacePicker({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	return <FacePicker face={faceOf(fields)} name={fields.name.trim() || "this agent"} letter={avatarText(fields)} error={errors.face} headingId="face-heading" headingClassName="agent-section" onPick={(face) => setField(key, "face", face)} />;
+}
+
+/** The colour swatches (each showing the letter in its colours) and the letter, under the tile (Pick a colour and letter). */
 function Picker({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const color = fields.color ?? "";
@@ -100,7 +109,7 @@ function Picker({ sheet }: { sheet: Sheet }) {
 						className="agent-avatar agent-swatch"
 						role="radio"
 						aria-checked={color === each}
-						aria-label={each || "Plain"}
+						aria-label={AGENT_COLOR_NAMES[each as keyof typeof AGENT_COLOR_NAMES]}
 						tabIndex={color === each || (!known && index === 0) ? 0 : -1}
 						data-color={each || undefined}
 						onClick={() => pick(each)}
@@ -112,7 +121,9 @@ function Picker({ sheet }: { sheet: Sheet }) {
 							pick(AGENT_COLORS[to]);
 							(event.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
 						}}
-					></button>
+					>
+						{avatarText(fields)}
+					</button>
 				))}
 			</div>
 			<Field label="Letter or emoji" error={errors.avatar}>
@@ -235,16 +246,21 @@ export function AgentFields({ sheet }: { sheet: Sheet }) {
 
 	return (
 		<>
-			{/* The tile (its colour and letter, picked under it), then the name beside it. */}
+			{/* The tile (its face, or its colour and letter, picked under it), then the name beside it. */}
 			<div className="agent-head">
-				<button type="button" className="agent-avatar agent-tile" aria-label="Pick a colour and letter" aria-expanded={sheet.picking} data-color={fields.color || undefined} onClick={() => change(key, (s) => ({ picking: !s.picking }))}>
-					{avatarText(fields)}
-				</button>
+				{faceOf(fields) ? (
+					<Avatar agent={fields} className="agent-avatar agent-tile" />
+				) : (
+					<button type="button" className="agent-avatar agent-tile" aria-label="Pick a colour and letter" aria-expanded={sheet.picking} data-color={fields.color || undefined} onClick={() => change(key, (s) => ({ picking: !s.picking }))}>
+						{avatarText(fields)}
+					</button>
+				)}
 				<Field label="Name" error={errors.name}>
 					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Reddit scout" autoComplete="off" />
 				</Field>
 			</div>
-			{(sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
+			{!faceOf(fields) && (sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
+			<SheetFacePicker sheet={sheet} />
 			<Field label="What it's for" error={errors.purpose}>
 				<textarea
 					rows={3}

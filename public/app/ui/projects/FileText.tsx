@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { delimiterFor, numericColumns, parseCsv, type Table } from "../../lib/csv.ts";
 import { markdown } from "../../lib/markdown.ts";
+import { enhanceCodeBlocks } from "../transcript/codeBlocks.ts";
+import { useScrollEdges } from "../common/scrollEdges.ts";
 import { textMode } from "./viewing.ts";
 
 /** The rows a table shows, past its header: enough to read, few enough to draw at once. */
@@ -64,6 +66,8 @@ function Rendered({ text }: { text: string }) {
 		};
 		// Error events don't bubble: caught on the way down. Ones that failed before this ran are found by their size.
 		el.addEventListener("error", failed, true);
+		// Code blocks as a reply's: the language and Copy over each, the box scrolling sideways with its edge faded.
+		enhanceCodeBlocks(el);
 		for (const img of el.querySelectorAll("img")) if (img.complete && img.naturalWidth === 0) missing(img);
 		return () => el.removeEventListener("error", failed, true);
 	}, [html]);
@@ -76,11 +80,14 @@ function CsvTable({ name, table }: { name: string; table: Table }) {
 	const [head = [], ...body] = rows;
 	const columns = Math.max(0, ...rows.map((row) => row.length));
 	const figures = useMemo(() => numericColumns(rows.slice(1)), [rows]);
+	// Wider than the page, it scrolls sideways in its box, and the edge with more beyond it fades (style.css).
+	const box = useRef<HTMLDivElement>(null);
+	useScrollEdges(box, rows.length > 0);
 	if (!rows.length) return <p className="file-note">This file is empty.</p>;
 	const cells = (row: string[]) => Array.from({ length: columns }, (_, i) => row[i] ?? "");
 	return (
 		// Focusable, so the keyboard can scroll it sideways.
-		<div className="file-table" role="region" aria-label={`${name}, as a table`} tabIndex={0}>
+		<div ref={box} className="file-table" role="region" aria-label={`${name}, as a table`} tabIndex={0}>
 			<table>
 				<thead>
 					<tr>

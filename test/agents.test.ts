@@ -800,6 +800,78 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await selected(stub, made.conversationId)).tools).toBeUndefined();
 	});
 
+	it("keeps the face an agent wears, refusing one PiTerm doesn't draw, and null puts the letter back", async () => {
+		const stub = agent("agents-face");
+		expect((await call(stub, "/agents", "POST", { ...scout, face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
+		expect((await call(stub, "/agents", "POST", { ...scout, face: 7 })).status).toBe(400);
+		const plain = (await call(stub, "/agents", "POST", scout)).body;
+		expect(plain.face).toBeUndefined();
+		const made = (await call(stub, "/agents", "POST", { ...scout, name: "Fox scout", face: "fox" })).body;
+		expect(made.face).toBe("fox");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "boo" })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "Boo" })).status).toBe(400);
+		// Left out of an edit, a pause or a resume, it stays.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { name: "Ghost scout" })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: true })).body.face).toBe("boo");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: false })).body.face).toBe("boo");
+		// Its sidebar row carries it; the letter tile's has none.
+		const rows = (await inside(stub, (instance) => instance.summaries())).filter((r: any) => r.kind === "agent");
+		expect(rows.find((r: any) => r.agent.id === made.id).agent).toMatchObject({ name: "Ghost scout", face: "boo" });
+		expect(rows.find((r: any) => r.agent.id === plain.id).agent.face).toBeUndefined();
+		// Null (or "") is the letter again.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: null })).body.face).toBeUndefined();
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "pip" })).body.face).toBe("pip");
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "" })).body.face).toBeUndefined();
+		expect((await call(stub, `/agents/${made.id}`)).body.face).toBeUndefined();
+	});
+
+	it("keeps the face Main wears on its row for every device, refusing one PiTerm doesn't draw, and null puts the M back", async () => {
+		const stub = agent("main-face");
+		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];
+		// Unset: Main's row has no face (the app draws its M).
+		expect(await mainRow()).not.toHaveProperty("face");
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "summaries");
+		const set = await call(stub, "/main", "PATCH", { face: "fox" });
+		expect(set.status).toBe(200);
+		expect(set.body).toMatchObject({ kind: "main", face: "fox" });
+		// Every open app is sent the rows again, Main's with its face; never under `agent` (that is a dedicated agent's).
+		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.face === "fox")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(frame.list[0]).toMatchObject({ kind: "main", face: "fox" });
+		expect(frame.list[0]!.agent).toBeUndefined();
+		// Refused: a face it doesn't draw, another type, a setting Main doesn't have, a body that isn't an object.
+		expect((await call(stub, "/main", "PATCH", { face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
+		expect((await call(stub, "/main", "PATCH", { face: "Fox" })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { face: 3 })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { face: "boo", name: "Bob" })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", ["boo"])).status).toBe(400);
+		expect((await call(stub, "/main", "GET")).status).toBe(404);
+		expect((await mainRow()).face).toBe("fox");
+		// Left out, it stays.
+		expect((await call(stub, "/main", "PATCH", {})).body.face).toBe("fox");
+		// Null (or "") is the letter again.
+		expect((await call(stub, "/main", "PATCH", { face: null })).body).not.toHaveProperty("face");
+		expect(await mainRow()).not.toHaveProperty("face");
+		expect((await call(stub, "/main", "PATCH", { face: "pip" })).body.face).toBe("pip");
+		expect((await call(stub, "/main", "PATCH", { face: "" })).body).not.toHaveProperty("face");
+		// One a later build no longer draws reads as none.
+		await inside(stub, (_instance, state) => state.storage.kv.put("main-face", "dragon"));
+		expect(await mainRow()).not.toHaveProperty("face");
+		client.socket.close();
+	});
+
+	it("adds the face to a table made before it, every agent on its letter", async () => {
+		const stub = agent("agents-face-migration");
+		const made = (await call(stub, "/agents", "POST", scout)).body;
+		await inside(stub, (_instance, state) => {
+			state.storage.sql.exec("ALTER TABLE pt_agents DROP COLUMN face");
+		});
+		await abortAllDurableObjects();
+		const again = agent("agents-face-migration");
+		expect((await call(again, `/agents/${made.id}`)).body).toMatchObject({ id: made.id, name: "Reddit scout" });
+		expect((await call(again, `/agents/${made.id}`, "PATCH", { face: "moggy" })).body.face).toBe("moggy");
+	});
+
 	it("adds the colour to a table made before it, keeping its rows", async () => {
 		const stub = agent("agents-color-migration");
 		const made = (await call(stub, "/agents", "POST", scout)).body;

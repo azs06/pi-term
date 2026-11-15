@@ -1,19 +1,21 @@
 /*
- * Settings: the theme's mode and style, the access token this browser keeps, and its pages. A page in the URL
+ * Settings: the theme's mode, the access token this browser keeps, and its pages. A page in the URL
  * (#settings): its dialog is open while the route names it. Notifications (pages) and Experimental (sidebar) are other
  * regions' sections in its General page.
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
-import { app, patch, type Style, type Theme } from "../../store/app.ts";
+import { app, patch, type Theme } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
-import { setStyle, setTheme } from "../../store/persist.ts";
+import { setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
 import { closePage, usePageOpen } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { LEGEND, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
+import { StatusDot } from "../common/Icon.tsx";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
 import { ExperimentalSection } from "../sidebar/Experimental.tsx";
@@ -22,37 +24,28 @@ import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
+import { MainFaceSection } from "./MainFace.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 
 /** Settings' pages: one at a time (style.css shows only the sections whose data-page names it). */
 type Page = "general" | "connectors" | "approvals" | "token" | "integration";
 const PAGE_TITLES: Record<Page, string> = { general: "Settings", connectors: "Connectors", approvals: "Approvals", token: "Access token", integration: "Connectors" };
+/** The page shown, as a wide screen's header says it after "Settings" (the list on the left names it too). */
+const SECTION_NAMES: Record<Page, string> = { ...PAGE_TITLES, general: "General" };
 
 const THEME_OPTIONS: [Theme, string, string][] = [
 	["system", "System", "M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7.5 16.5h5M10 13.5v3"],
 	["light", "Light", ""],
 	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
 ];
-/**
- * The styles as Settings names them: PiTerm's own first, the others by how they look. The keys stay as devices stored
- * them (and as index.html's boot script lists them); only the names changed.
- */
-const STYLE_OPTIONS: [Style, string][] = [
-	["shadcn", "PiTerm"],
-	["pi-term", "Navy"],
-	["chatgpt", "Graphite"],
-	["vercel", "Stark"],
-	["claude", "Warm"],
-	["macos", "Soft"],
-];
-const CHEVRON = <svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
+/** The status dot's four states (the sidebar's rows, the chat's state line, Today's running block), as the legend says them. */
+const CHEVRON =<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>;
 
 export function SettingsDialog() {
 	const open = usePageOpen("settings");
 	const jump = useApp((s) => s.ui.settingsJump);
 	const shown = useApp((s) => s.ui.integrationShown);
 	const theme = useApp((s) => s.prefs.theme);
-	const style = useApp((s) => s.prefs.style);
 	/** Where Settings picks its pages from a list on its left; narrower, from the Agent card's rows, with no token page. */
 	const wide = useMediaQuery(MEDIA.twoPanes);
 	const [page, setPage] = useState<Page>("general");
@@ -154,7 +147,9 @@ export function SettingsDialog() {
 					</svg>
 				</button>
 				{/* On a phone a page opened from General is named in the bar, beside Back (the list names it on a wide screen). */}
-				<h2 id="settings-title">{plugin ? plugin.label : !wide && page !== "general" ? PAGE_TITLES[page] : "Settings"}</h2>
+				<h2 id="settings-title">{wide ? "Settings" : plugin ? plugin.label : page !== "general" ? PAGE_TITLES[page] : "Settings"}</h2>
+				{/* A wide screen's header, as every page's: the title, then the page shown, muted. */}
+				{wide && <p className="page-summary settings-summary">{plugin ? `Connectors · ${plugin.label}` : SECTION_NAMES[page]}</p>}
 				<button type="button" id="settings-close" className="icon-button" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 						<path d="M5 5l10 10M15 5L5 15" />
@@ -211,31 +206,32 @@ export function SettingsDialog() {
 										))}
 									</fieldset>
 								</div>
-								<div className="setting setting-stack">
-									<span className="setting-text">
-										<span>Style</span>
-										<small>Colors and fonts, in light and dark</small>
-									</span>
-									<fieldset id="style" className="style-picker">
-										<legend className="visually-hidden">Style</legend>
-										{STYLE_OPTIONS.map(([value, label]) => (
-											<label key={value} className="style-option" data-palette={value}>
-												<input type="radio" name="style" value={value} checked={style === value} onChange={() => setStyle(value)} />
-												<span className="style-preview" aria-hidden="true">
-													<span className="style-bubble"></span>
-													<span className="style-line"></span>
-													<span className="style-line short"></span>
-													<span className="style-dot"></span>
-												</span>
-												<span className="style-name">{label}</span>
-											</label>
-										))}
-									</fieldset>
-								</div>
 							</div>
+						</section>
+						{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
+						<section data-page="general" aria-labelledby="dots-title">
+							<h3 id="dots-title" className="settings-head">
+								What the status dot means
+							</h3>
+							<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
+							<ul className="dot-legend">
+								{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
+								{LEGEND.map((key) => {
+									const tone = STATE_TONE[key];
+									return (
+										<li key={key}>
+											{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
+											<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
+											<small>{STATE_WORDS[key].means}</small>
+										</li>
+									);
+								})}
+							</ul>
 						</section>
 						<AlertsSection />
 						<ExperimentalSection />
+						{/* Main has no agent sheet: its face is picked here, with the same section an agent's settings have. */}
+						<MainFaceSection />
 						{/* On a phone, the Agent card's rows open the pages a wide screen lists on the left. */}
 						<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
 							<h3 id="agent-title" className="settings-head">

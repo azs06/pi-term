@@ -28,7 +28,7 @@ import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
-import { failureReason, groupLabel, summaryParts, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
@@ -408,7 +408,7 @@ const NODES: Record<ToolState, string> = {
 function Tool({ item }: { item: ToolItem }) {
 	const output = item.result ?? item.output ?? "";
 	// While this chat waits on an approval, its calls still going wait with it, not "running" (live.ts waitingOnYou).
-	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId));
+	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
 	const state = toolState(item.status, Boolean(item.isError), waiting);
 	// A failure's first words, as the result has them, on the line under the call: the raw output stays folded.
 	const reason = state === "failed" ? failureReason(output) : "";
@@ -421,8 +421,11 @@ function Tool({ item }: { item: ToolItem }) {
 	useLayoutEffect(() => {
 		if (details.current) details.current.open = open;
 	}, [open]);
+	// The block cursor's one place: the end of a shell command while it runs (not while it waits on you, or once done).
+	const shell = shellCursor(item.name, state);
+	const command = toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined);
 	return (
-		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state}>
+		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
 			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
 				<path d={NODES[state]} />
 			</svg>
@@ -430,8 +433,16 @@ function Tool({ item }: { item: ToolItem }) {
 				<summary>
 					{/* The state beside the name it is about, not across the row: "bash running", "read failed". */}
 					<span className="tool-name">{item.name}</span>
-					<span className="tool-state">{state}</span>
-					<span className="tool-cmd">{toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined)}</span>
+					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
+					{shell ? (
+						// The command and its cursor share the line's rest: a long command is cut short, the cursor kept after it.
+						<span className="tool-shell">
+							<span className="tool-cmd">{command}</span>
+							<span className="shell-cursor" aria-hidden="true"></span>
+						</span>
+					) : (
+						<span className="tool-cmd">{command}</span>
+					)}
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				<ToolOutput output={output} status={item.status} failed={state === "failed"} />
@@ -484,17 +495,23 @@ function Line({ item }: { item: LineItem }) {
 	return <li className={`item ${item.kind}`}>{item.text}</li>;
 }
 
+/** The bell (a reminder) and repeat (a scheduled job) signs, as Today draws them (pages/TodayPage.tsx). */
+const BELL = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
+const REPEAT = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
+
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line,
  * its label and the first line of its text; a tap shows the rest.
  */
 function Card({ item }: { item: CardItem | LinkCardItem }) {
 	const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-	const title = item.kind === "job" ? `⏰ ${item.title}` : item.kind === "capture" ? "Note" : item.title;
+	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`}>
 			<details className="card">
 				<summary>
+					{/* A job's report (a reminder's among them): the bell or repeat sign Today draws before its label, not an emoji. */}
+					{item.kind === "job" && <Icon path={item.title === "Reminder" ? BELL : REPEAT} size={14} className="icon card-icon" />}
 					<span className="item-label">{`${title}${when ? ` · ${when}` : ""}`}</span>
 					<span className="card-peek">{peek(item.text)}</span>
 				</summary>
