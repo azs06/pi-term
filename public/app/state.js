@@ -27,7 +27,7 @@
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -1925,6 +1925,17 @@ export function avatarText(agent) {
 	if (chosen) return chosen;
 	const first = [...String(agent?.name ?? "").trim()][0];
 	return first ? first.toUpperCase() : "?";
+}
+
+/**
+ * Main's tile, wherever Main shows (its sidebar row, its chat, its approval cards, the "@" list): the face it wears when
+ * its row names one (`face` on the main row of the `summaries` frame, kept on the server for every device), else its M.
+ * @param {Summary[]} summaries
+ * @returns {{ name: string, face?: string }}
+ */
+export function mainTile(summaries) {
+	const face = summaries.find((row) => row.kind === "main")?.face;
+	return { name: "Main", ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
 }
 
 /** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */

@@ -1,4 +1,4 @@
-import { holdsChat, MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
+import { MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
 import { goToChat, newChat } from "../../store/chat.ts";
@@ -6,9 +6,9 @@ import { current } from "../../store/conversation.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { showTab } from "../../store/route.ts";
-import { chatSummary, summaryInputs } from "../../store/unread.ts";
+import { useMainRow, useMainTile } from "../agents/main.ts";
 import { Avatar, type DotTone, StatusDot } from "../common/Icon.tsx";
-import { RUN_TONE, RUN_WORDS, runState } from "../transcript/live.ts";
+import { faceExpression, RUN_TONE, RUN_WORDS } from "../transcript/live.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
 export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: string }) {
@@ -45,20 +45,12 @@ export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: numb
  */
 export function MainRow() {
 	const now = useNow(60_000);
-	// The chat shown's live words and busy count only while that is the main chat: another's streaming draws nothing here.
-	const inputs = useApp(
-		useShallow((s) => {
-			const all = summaryInputs(s);
-			return all.focusId === MAIN_CONVERSATION && all.loadedFocus === MAIN_CONVERSATION ? all : { ...all, last: undefined, busy: false };
-		}),
-	);
 	const { tab, threadsOn } = useApp(useShallow((s) => ({ tab: s.ui.tab, threadsOn: s.prefs.threadsOn })));
-	const main = chatSummary(MAIN_CONVERSATION, inputs);
-	// Its run's state, as its chat says it (live.ts runState): waiting on you wins over working.
-	const waiting = useApp((s) => s.conv.approvals.some((approval) => holdsChat(approval, { id: MAIN_CONVERSATION })));
-	const run = runState({ waiting, busy: main.busy });
+	// Its last message and its run's state, as its chat says it (agents/main.ts): waiting on you wins over working.
+	const { main, run, focusId } = useMainRow();
+	const tile = useMainTile();
 	// With the threads under it, "The main chat" is the row marked, not Main's own.
-	const marked = !threadsOn && tab === "agent" && inputs.focusId === MAIN_CONVERSATION;
+	const marked = !threadsOn && tab === "agent" && focusId === MAIN_CONVERSATION;
 	return (
 		<div className="agent-item" data-agent="main">
 			{/* The main chat: the one with memory. Its preview is its last message; the dot shows it working. */}
@@ -76,8 +68,8 @@ export function MainRow() {
 					showTab("agent");
 				}}
 			>
-				{/* Main has no record to keep a face (src/agents/agents.ts): its letter, as one tile like the rest. */}
-				<Avatar agent={{ name: "Main" }} />
+				{/* Its face when it wears one (Settings), looking as its state says, as an agent's row does; else its M. */}
+				<Avatar agent={tile} expression={faceExpression(run)} />
 				<span className="agent-text">
 					<span className="agent-name">Main</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}

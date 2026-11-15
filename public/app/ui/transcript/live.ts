@@ -1,7 +1,7 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
-import { holdsChat } from "../../state.js";
+import { holdsChat, MAIN_CONVERSATION } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
 
@@ -50,6 +50,15 @@ export function runState({ waiting, busy, paused = false, over = false, failed =
  */
 export function rowRun(row: { busy?: boolean; state?: string; agent?: { lastRun?: { outcome?: string } | null } }): RunState | undefined {
 	return runState({ waiting: row.state === "approval", busy: row.busy === true, paused: row.state === "paused", over: row.state === "over", failed: row.agent?.lastRun?.outcome === "failed" });
+}
+
+/**
+ * Main's run, the one rule every place Main shows reads (its sidebar row, its chat's header and empty screen, the "@"
+ * list): waiting on you while a card holds its chat, else working while it runs. `busy`: its chat's own, while it is the
+ * chat shown (its events are ahead of the rows); else its row's in the `summaries` frame.
+ */
+export function mainRun(summaries: readonly { id: number; busy?: boolean }[], approvals: readonly Approval[], busy?: boolean): RunState | undefined {
+	return runState({ waiting: waitingOnYou(approvals, MAIN_CONVERSATION), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
 }
 
 /** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */

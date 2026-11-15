@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect } from "react";
-import { agentStatusLine, type SummaryAgent } from "../../state.js";
+import { agentStatusLine, MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
 import { useConnected, useConv, useShownAgent, useTab } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { FaceExpression } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
 import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
+import { useMainRun, useMainTile } from "./main.ts";
 
 /**
  * #bar-agent: the bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its
@@ -20,6 +21,10 @@ export function BarAgent() {
 	const details = agent?.agent as SummaryAgent | undefined;
 	const line = agent ? agentStatusLine(details) : "";
 	const expression = useChatFace(details);
+	// Main's own chat shows its face (agents/main.ts), in its run's state; any other chat with no agent keeps the M.
+	const mainShown = useConv((c) => c.focusId === MAIN_CONVERSATION);
+	const mainTile = useMainTile();
+	const mainRun = useMainRun();
 	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 	const open = (bar: HTMLElement) => {
 		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect());
@@ -42,7 +47,7 @@ export function BarAgent() {
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
-			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar agent={{ name: "Main" }} id="bar-agent-avatar" />}
+			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar agent={mainShown ? mainTile : { name: "Main" }} expression={faceExpression(mainRun)} id="bar-agent-avatar" />}
 			<span className="bar-agent-text">
 				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : "Main"}</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>

@@ -66,6 +66,16 @@ export function askerName(approval: Approval, summaries: readonly Summary[]): st
 	return row?.agent?.name || row?.title || a.conversationTitle || "Another chat";
 }
 
+/**
+ * Whether Main asked for a card, so its header may wear Main's face: a card from Main's own chat, with no agent a helper
+ * works for (a proposed agent, kind "agent", is what Main asks about, not who asks). By id, never by a name.
+ */
+export function askedByMain(approval: Approval): boolean {
+	const a = approval as Card & { agent?: { name?: unknown } };
+	if (typeof a.agent?.name === "string" && a.kind !== "agent" && a.agent.name) return false;
+	return String(a.conversationId ?? "") === String(MAIN_CONVERSATION);
+}
+
 /** Every card's choices, by its kind (Approvals.tsx Card picks the card the same way). */
 export function cardActions(approval: Approval, summaries: readonly Summary[], macOnline: boolean): CardAction[] {
 	if (approval.kind === "agent") return proposalActions(approval);

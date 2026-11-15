@@ -7,11 +7,12 @@ import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
+import { useMainRun, useMainTile } from "../agents/main.ts";
 import { faceOf } from "../common/faces.ts";
 import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
+import { faceExpression, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -210,10 +211,14 @@ function Empty() {
 	const title = useConv((c) => c.focus.title);
 	const agent = useShownAgent()?.agent as SummaryAgent | undefined;
 	const expression = useChatFace(agent);
+	// Main's face, when it wears one, stands where PiTerm's mark is (as an agent's face does on its own empty chat).
+	const mainTile = useMainTile();
+	const mainRun = useMainRun();
 	return (
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
-			{/* Main's empty chat carries PiTerm's mark: the first thing a new install shows. */}
-			{kind === "main" && <BrandMark className="brand-mark empty-mark" />}
+			{/* Main's empty chat carries PiTerm's mark (the first thing a new install shows), or the face Main wears instead:
+			    one figure over the words, never both. */}
+			{kind === "main" && (faceOf(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
 			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
 			{/* Nothing is running and nothing is asked: the user's turn, in words alone. Amber means an agent waits on an
 			    answer (dots.ts), so a chat that is merely ready has no dot. */}

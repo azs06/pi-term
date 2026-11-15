@@ -5,15 +5,15 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { agentRows, MAIN_CONVERSATION } from "../../state.js";
+import { agentRows, MAIN_CONVERSATION, mainTile } from "../../state.js";
 import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, Icon, FOLDER_ICON as PROJECT_FOLDER_ICON, REPO_ICON, StatusDot } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
-import { rowRun } from "../transcript/live.ts";
-import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
+import { mainRun, rowRun } from "../transcript/live.ts";
+import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
 const ICONS: Record<Section, string> = {
 	Agents: "M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4.5 16.5a5.5 5.5 0 0 1 11 0",
@@ -50,7 +50,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		const shownAgent = summaries.find((row) => row.id === focusId)?.agent?.id;
 		const more = taggedAgents.length < MAX_TAGGED_AGENTS;
 		// Main, from any other chat: it gets the message in its own chat, and its answer comes back here as an agent's.
-		if (more && focusId !== MAIN_CONVERSATION && !taggedAgents.includes(MAIN_TAG)) all.push({ key: `agent:${MAIN_TAG}`, section: "Agents", label: "Main", tile: { name: "Main" }, mention: { kind: "agent", id: MAIN_TAG, label: "Main" } });
+		if (more && focusId !== MAIN_CONVERSATION && !taggedAgents.includes(MAIN_TAG)) all.push(mainCandidate(mainTile(summaries), mainRun(summaries, approvals)));
 		// In the sidebar's order, each with its row's state (state.js agentRows, live.ts rowRun).
 		for (const row of more ? agentRows(summaries, approvals) : []) {
 			const agent = row.agent;

@@ -14,10 +14,11 @@ import { current } from "../../store/conversation.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval, Tile } from "../../store/types.ts";
+import { useMainTile } from "../agents/main.ts";
 import { faceOf } from "../common/faces.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
-import { approvalActions, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
+import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
@@ -253,12 +254,15 @@ export function TurnHead({ approval, who, tile, place }: { approval: Approval; w
 	const here = useConv((c) => askedBy(approval, { id: c.focusId, agentId: c.focus.agentId }));
 	const asker = useConv((c) => askerName(approval, c.summaries));
 	const name = here ? undefined : who || asker;
+	// Main's face, when it wears one and Main asked (agents/main.ts), as an agent's is beside its name.
+	const main = useMainTile();
+	const face = tile ?? (askedByMain(approval) ? main : undefined);
 	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
 	return (
 		<header className="turn-head">
 			<StatusDot tone={approval.parkedAt ? "idle" : "turn"} />
-			{/* The asking agent's face, when it wears one: looking up at you while it waits, at you once it stopped. */}
-			{faceOf(tile) && <Avatar agent={tile} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
+			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
+			{faceOf(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
 			<span className="turn-words">{words}</span>
 			{place && <span className="turn-place">{place}</span>}
 		</header>

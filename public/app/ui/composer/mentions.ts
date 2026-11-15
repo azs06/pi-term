@@ -24,6 +24,14 @@ export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar
 	};
 }
 
+/**
+ * Main's row in the picker (offered outside Main's chat), as an agent's: its tile (its face when it wears one, else its
+ * M: state.js mainTile) and its state as its sidebar row says it (live.ts mainRun), the dot, word and face together.
+ */
+export function mainCandidate(tile: Tile, run: RunState | undefined): Candidate {
+	return agentCandidate({ id: MAIN_TAG, name: "Main", avatar: "", color: "", face: tile.face, paused: false, pausedReason: undefined }, run);
+}
+
 /** A "@" being typed: where it starts in the text, and what follows it up to the caret. */
 export type Token = { start: number; query: string };
 
