@@ -10714,44 +10714,25 @@ body[data-tab="files"] .waitbar {
 }
 @media (max-width: 640px) {
 	/*
-	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
-	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
-	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
-	 * (a file, the recently deleted files) carries the same bar.
+	 * The top bar is the page's header, as on a computer: the page's surface and ink, a rule under it, in light and in
+	 * dark (only the drawer stays graphite). The menu, or Back on a step below a page, the title, and the chat's or
+	 * page's own action at the right end. Everything in it reads on the page's tokens (its dots carry the page's ink
+	 * edge). A full-screen page over the chat (a file, the recently deleted files) carries the same bar.
 	 */
-	.bar,
-	.sheet.page > .panel-head {
-		--dot-edge: transparent;
-		--dot-idle: var(--side-muted);
-		--bg: var(--side);
-		--surface: var(--side);
-		--surface-2: var(--side-sel);
-		--text: var(--side-ink);
-		--muted: var(--side-muted);
-		--rule: rgb(255 255 255 / 0.1);
-		--edge: #6f7680;
-		--border-strong: var(--edge);
-		--primary: var(--side-ink);
-		--on-primary: var(--side);
-		--sel-bg: var(--side-ink);
-		--sel-ink: var(--side);
-		--sel-edge: var(--side-ink);
-		--brand: var(--side-ink);
-		--focus: var(--side-ink);
-		--live: #3ddc84;
-		--live-mark: #3ddc84;
-		--danger: #ff8a7f;
-		color-scheme: dark;
-		color: var(--text);
-	}
 	body[data-tab] .bar {
 		grid-template-columns: auto minmax(0, 1fr) auto;
 		gap: 4px;
 		min-height: calc(56px + env(safe-area-inset-top));
 		padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
-		background: var(--side);
+		background: var(--bg);
 		border-bottom: 0;
-		box-shadow: none;
+		box-shadow: 0 1px 0 var(--rule);
+	}
+	/* One leading control, as the ChatGPT and Claude apps have: Back on a step below a page (it leads up to the page,
+	   which has the menu), the menu everywhere else. A swipe from the edge still opens the drawer anywhere. */
+	.bar-start:has(> .page-back) > #sidebar-toggle,
+	body[data-tab="project"] .bar-start > #sidebar-toggle {
+		display: none;
 	}
 	.bar-start,
 	.bar-end {
@@ -10890,14 +10871,14 @@ body[data-tab="files"] .waitbar {
 		border-radius: var(--radius);
 	}
 
-	/* A page over the chat: the same graphite bar, its title at the bar's size, its Back and Close 44px. */
+	/* A page over the chat: the same bar, its title at the bar's size, its Back and Close 44px. */
 	.sheet.page > .panel-head {
 		min-height: calc(56px + env(safe-area-inset-top));
 		padding-top: calc(6px + env(safe-area-inset-top));
 		padding-bottom: 6px;
 		padding-right: max(6px, env(safe-area-inset-right));
-		background: var(--side);
-		border-bottom: 0;
+		background: var(--bg);
+		border-bottom: 1px solid var(--rule);
 	}
 	.sheet.page > .panel-head h2 {
 		font: 600 17px/1.2 var(--body);
