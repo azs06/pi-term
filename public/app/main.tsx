@@ -30,7 +30,7 @@ installConnection();
 // What is unread, and what this page tells the server it showed, kept current from the first frame.
 installUnread();
 installRouter();
-// Before the first route: a sign-in's return names #settings, so the first route opens it.
+// Before the first route: a sign-in's return names Settings' page (#settings/connectors…), so the first route shows it.
 signInReturn();
 applyRoute();
 void start();

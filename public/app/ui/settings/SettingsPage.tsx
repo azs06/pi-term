@@ -14,7 +14,7 @@ import type { Theme } from "../../store/app.ts";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { setTheme } from "../../store/persist.ts";
 import { qk, queryClient } from "../../store/queries.ts";
-import { applyRoute, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
+import { applyRoute, goBack, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
@@ -75,8 +75,12 @@ export function SettingsPage() {
 		goTo(settingsHash("integration", id));
 		void reloadIntegrations();
 	};
-	/** The header's sections: one in the place of another, replaced as views are (Back doesn't walk through them). */
+	/**
+	 * The header's sections: one in the place of another, replaced as views are (Back doesn't walk through them).
+	 * Connectors from a built-in connector's page is its Back.
+	 */
 	const pick = (to: SettingsSection) => {
+		if (section === "integration" && to === "connectors") return goBack(settingsHash("connectors"));
 		replaceUrl(settingsHash(to));
 		applyRoute();
 	};

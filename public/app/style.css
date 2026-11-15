@@ -4507,8 +4507,8 @@ button:disabled {
 	color: var(--muted);
 }
 /*
- * A modal: Settings, an agent's sheet, Add project and Recently deleted. The whole screen on a phone (.page's, or Add
- * project's own); a dialog in the middle of a wide screen, in Settings' look: on the surface colour, its title bar
+ * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
+ * project's own); a dialog in the middle of a wide screen: on the surface colour, its title bar
  * fixed and only its body scrolling. Each sets its size in --modal-width and --modal-height.
  */
 @media (min-width: 720px) {
@@ -5214,10 +5214,13 @@ button.primary.danger {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 14px;
+	gap: 8px;
 }
 .today-side > h2 {
 	margin: 0;
+}
+.today-side > button {
+	margin-top: 6px;
 }
 .today-notes {
 	align-self: stretch;
@@ -9216,7 +9219,7 @@ body:has(#mention-menu) .starters {
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	.modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
+	.modal :is(.settings-card, .trash-cards > .project-file) {
 		background: transparent;
 		box-shadow: none;
 	}
@@ -10528,7 +10531,7 @@ body:has(#mention-menu) .starters {
 	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
 	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
 	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
-	 * (Settings, a file, the recently deleted files, an agent's settings) carries the same bar.
+	 * (a file, the recently deleted files) carries the same bar.
 	 */
 	.bar,
 	.sheet.page > .panel-head {

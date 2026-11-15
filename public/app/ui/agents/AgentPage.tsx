@@ -80,11 +80,12 @@ export function AgentPage() {
 
 	// Its edit follows the URL: arriving at #a/<id>/edit edits (once the record is read), Back from it shows the summary
 	// (the guard asked first). A Save or Cancel ends the edit: the URL goes back to its settings.
-	const wasEditing = useRef(false);
+	const was = useRef<{ key?: number; editing: boolean }>({ editing: false });
 	useEffect(() => {
 		if (!at || at.new || !sheet || sheet.mode !== "settings") return;
-		const before = wasEditing.current;
-		wasEditing.current = Boolean(sheet.editing);
+		// Editing a moment ago, on this same opening (another agent's page starts afresh).
+		const before = was.current.key === sheet.key && was.current.editing;
+		was.current = { key: sheet.key, editing: Boolean(sheet.editing) };
 		if (at.edit && !sheet.editing) {
 			if (before) goBack(agentPageHash({ id: at.id }));
 			else if (sheet.record && !sheet.busy) {
