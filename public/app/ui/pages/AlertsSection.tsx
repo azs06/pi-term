@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { toast } from "../../lib/toast.ts";
 import { authHeaders, postJSON } from "../../store/queries.ts";
@@ -9,6 +9,18 @@ export function AlertsSection() {
 	const { shown, on, drawn } = useStore(alerts);
 	const [busy, setBusy] = useState(false);
 	const toggle = useRef<HTMLInputElement>(null);
+	// The browser's permission, read again whenever this page comes back to the front: unblocked in the browser's
+	// settings meanwhile, the switch can turn on again without a reload.
+	const [, setSeen] = useState(0);
+	useEffect(() => {
+		const look = () => setSeen((n) => n + 1);
+		document.addEventListener("visibilitychange", look);
+		window.addEventListener("focus", look);
+		return () => {
+			document.removeEventListener("visibilitychange", look);
+			window.removeEventListener("focus", look);
+		};
+	}, []);
 	const denied = shown && Notification.permission === "denied";
 	// Left to the browser between draws (it flips on the tap), set here only once the subscription is known.
 	useLayoutEffect(() => {
